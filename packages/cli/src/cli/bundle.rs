@@ -86,8 +86,8 @@ impl Bundle {
                 }
             }
 
-            // Web can use its root_dir directly.
-            BundleFormat::Web => bundles.push(client.root_dir()),
+            // Web and OHOS can use their root_dir directly.
+            BundleFormat::Web | BundleFormat::Ohos => bundles.push(client.root_dir()),
             BundleFormat::Server => bundles.push(client.root_dir()),
         };
 

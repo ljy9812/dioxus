@@ -11,6 +11,7 @@
 // Platform-specific build code
 mod android;
 mod apple;
+mod ohos;
 mod web;
 mod windows;
 
@@ -23,6 +24,7 @@ mod renderer;
 mod request;
 
 pub(crate) use android::AndroidTools;
+pub(crate) use ohos::{get_ohos_tools, OhosTools};
 pub(crate) use assets::*;
 pub(crate) use builder::*;
 pub(crate) use context::*;
