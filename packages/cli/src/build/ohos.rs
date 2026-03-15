@@ -109,6 +109,37 @@ impl OhosTools {
             .join(format!("{}-clang++", triple.to_string()))
     }
 
+    /// Locate the `hdc` device bridge, preferring the copy bundled with the SDK.
+    pub(crate) fn hdc(&self) -> Result<PathBuf> {
+        let toolchains = self.sdk_root.join("toolchains");
+        for name in ["hdc", "hdc.exe"] {
+            let bundled = toolchains.join(name);
+            if bundled.exists() {
+                return Ok(bundled);
+            }
+        }
+
+        which::which("hdc").context("Failed to find `hdc` in PATH")
+    }
+
+    /// Locate DevEco Studio's `hvigorw` build tool.
+    pub(crate) fn hvigorw(&self) -> Result<PathBuf> {
+        deveco_tool(&["tools", "hvigor", "bin"], &["hvigorw.bat", "hvigorw"])
+            .or_else(|| which::which("hvigorw").ok())
+            .context(
+                "Failed to find `hvigorw`. Set `DEVECO_HOME` to your DevEco Studio installation.",
+            )
+    }
+
+    /// Locate DevEco Studio's `ohpm` package manager.
+    pub(crate) fn ohpm(&self) -> Result<PathBuf> {
+        deveco_tool(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"])
+            .or_else(|| which::which("ohpm").ok())
+            .context(
+                "Failed to find `ohpm`. Set `DEVECO_HOME` to your DevEco Studio installation.",
+            )
+    }
+
     pub(crate) fn ar_path(&self) -> PathBuf {
         self.llvm_bin().join("llvm-ar")
     }
@@ -205,6 +236,34 @@ fn autodetect_ohos_native_root() -> Option<PathBuf> {
         .find(|path| path.join("llvm").join("bin").exists())
 }
 
+/// The DevEco Studio installation directory, if it can be found.
+fn deveco_home() -> Option<PathBuf> {
+    var_or_debug("DEVECO_HOME")
+        .or_else(|| var_or_debug("DEVECO_STUDIO_HOME"))
+        .or_else(|| {
+            std::env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .map(|path| path.join("Programs").join("DevEco Studio"))
+                .filter(|path| path.exists())
+        })
+        .or_else(|| {
+            let mac = PathBuf::from("/Applications/DevEco-Studio.app/Contents");
+            mac.exists().then_some(mac)
+        })
+}
+
+/// Look for a DevEco-bundled tool at `<home>/<relative_dir>/<name>`.
+fn deveco_tool(relative_dir: &[&str], names: &[&str]) -> Option<PathBuf> {
+    let home = deveco_home()?;
+    let dir = relative_dir
+        .iter()
+        .fold(home, |path, part| path.join(part));
+    names
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.exists())
+}
+
 fn var_or_debug(name: &str) -> Option<PathBuf> {
     use std::env::var;
 
@@ -212,4 +271,28 @@ fn var_or_debug(name: &str) -> Option<PathBuf> {
         .inspect_err(|_| tracing::trace!("{name} not set"))
         .ok()
         .map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ohos_tools_prefers_bundled_hdc() {
+        let temp = tempfile::tempdir().unwrap();
+        let sdk_root = temp.path().join("sdk");
+        let native_root = sdk_root.join("native");
+        let bundled_hdc = sdk_root.join("toolchains").join("hdc");
+
+        std::fs::create_dir_all(bundled_hdc.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(native_root.join("llvm/bin")).unwrap();
+        std::fs::write(&bundled_hdc, b"").unwrap();
+
+        let tools = OhosTools {
+            sdk_root,
+            native_root,
+        };
+
+        assert_eq!(tools.hdc().unwrap(), bundled_hdc);
+    }
 }
