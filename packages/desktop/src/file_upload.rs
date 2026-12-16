@@ -41,41 +41,50 @@ pub(crate) struct FileDialogRequest {
 
 #[allow(unused)]
 impl FileDialogRequest {
-    #[cfg(not(any(
-        target_os = "windows",
-        target_os = "macos",
-        all(target_os = "linux", not(target_env = "ohos")),
-        target_os = "dragonfly",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
-    )))]
+    #[cfg(all(
+        not(target_env = "ohos"),
+        not(any(
+            target_os = "windows",
+            target_os = "macos",
+            all(target_os = "linux", not(target_env = "ohos")),
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))
+    ))]
     pub(crate) fn get_file_event(&self) -> Vec<PathBuf> {
         vec![]
     }
 
-    #[cfg(not(any(
-        target_os = "windows",
-        target_os = "macos",
-        all(target_os = "linux", not(target_env = "ohos")),
-        target_os = "dragonfly",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
-    )))]
+    #[cfg(all(
+        not(target_env = "ohos"),
+        not(any(
+            target_os = "windows",
+            target_os = "macos",
+            all(target_os = "linux", not(target_env = "ohos")),
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))
+    ))]
     pub(crate) fn get_file_event_sync(&self) -> Vec<PathBuf> {
         vec![]
     }
 
-    #[cfg(not(any(
-        target_os = "windows",
-        target_os = "macos",
-        all(target_os = "linux", not(target_env = "ohos")),
-        target_os = "dragonfly",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
-    )))]
+    #[cfg(all(
+        not(target_env = "ohos"),
+        not(any(
+            target_os = "windows",
+            target_os = "macos",
+            all(target_os = "linux", not(target_env = "ohos")),
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))
+    ))]
     pub(crate) async fn get_file_event_async(&self) -> Vec<PathBuf> {
         vec![]
     }
@@ -228,7 +237,56 @@ impl FileDialogRequest {
     }
 }
 
-enum Filters {
+#[cfg(target_env = "ohos")]
+impl FileDialogRequest {
+    /// Runs the OHOS system picker and returns the selected filesystem paths.
+    ///
+    /// URIs that cannot map to a path are dropped with a warning; invalid
+    /// folder/multi combinations are rejected before the picker opens.
+    pub(crate) async fn get_file_event_async(&self) -> Vec<PathBuf> {
+        use crate::file_dialog::{
+            accept_to_filters, file_uri_to_path, show, FileDialogOptions, FileDialogType,
+        };
+
+        let dialog_type = if self.directory {
+            FileDialogType::OpenFolder
+        } else {
+            FileDialogType::OpenFile
+        };
+        let options = FileDialogOptions {
+            dialog_type,
+            allow_many: self.multiple,
+            suggested_name: None,
+            default_location: None,
+            filters: accept_to_filters(self.accept.as_deref()),
+            parent_window_id: 0,
+        };
+        if let Err(error) = options.validate() {
+            tracing::warn!("rejecting OHOS file dialog request: {error}");
+            return Vec::new();
+        }
+
+        match show(options).await {
+            Ok(selection) => selection
+                .files
+                .iter()
+                .filter_map(|uri| match file_uri_to_path(uri) {
+                    Ok(path) => Some(path),
+                    Err(error) => {
+                        tracing::warn!("dropping OHOS file selection '{uri}': {error}");
+                        None
+                    }
+                })
+                .collect(),
+            Err(error) => {
+                tracing::warn!("OHOS file dialog failed: {error}");
+                Vec::new()
+            }
+        }
+    }
+}
+
+pub(crate) enum Filters {
     Extension(String),
     Mime(String),
     Audio,
@@ -237,7 +295,7 @@ enum Filters {
 }
 
 impl Filters {
-    fn as_extensions(&self) -> Vec<&str> {
+    pub(crate) fn as_extensions(&self) -> Vec<&str> {
         match self {
             Filters::Extension(extension) => vec![extension.as_str()],
             Filters::Mime(_) => vec![],

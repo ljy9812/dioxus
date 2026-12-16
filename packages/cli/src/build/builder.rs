@@ -509,10 +509,8 @@ impl AppBuilder {
                             krate,
                             fresh,
                             ..
-                        } => {
-                            if !fresh {
-                                tracing::info!("Compiled [{current:>3}/{total}]: {krate}");
-                            }
+                        } if !fresh => {
+                            tracing::info!("Compiled [{current:>3}/{total}]: {krate}");
                         }
                         BuildStage::RunningBindgen => tracing::info!("Running wasm-bindgen..."),
                         BuildStage::CopyingAssets {
@@ -964,7 +962,9 @@ impl AppBuilder {
                     .await;
             }
             if self.build.bundle == BundleFormat::Ohos {
-                _ = self.copy_file_to_ohos_tmp(&output_path, &bundled_name).await;
+                _ = self
+                    .copy_file_to_ohos_tmp(&output_path, &bundled_name)
+                    .await;
             }
             bundled_names.push(bundled_name);
         }
@@ -1045,8 +1045,13 @@ impl AppBuilder {
 
         let sandbox_target = dioxus_cli_config::ohos_asset_override_dir().join(bundled_name);
         let application_id = self.build.bundle_identifier();
-        Self::copy_ohos_staged_asset_to_sandbox(&hdc, &application_id, &staged_target, &sandbox_target)
-            .await?;
+        Self::copy_ohos_staged_asset_to_sandbox(
+            &hdc,
+            &application_id,
+            &staged_target,
+            &sandbox_target,
+        )
+        .await?;
 
         Ok(sandbox_target)
     }

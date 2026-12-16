@@ -8,7 +8,15 @@
 mod android_sync_lock;
 mod app;
 mod assets;
+/// OHOS autostart settings (OHOS-only).
+#[cfg(target_env = "ohos")]
+pub mod autostart;
+/// System clipboard read/write, clear and graceful permission degradation.
+pub mod clipboard;
 mod config;
+/// OHOS deep-link URIs (OHOS-only).
+#[cfg(target_env = "ohos")]
+pub mod deep_link;
 mod default_icon;
 mod desktop_context;
 mod document;
@@ -16,15 +24,21 @@ mod edits;
 mod element;
 mod event_handlers;
 mod events;
+/// System file dialog options, validation and URI conversion.
+pub mod file_dialog;
 mod file_upload;
 mod hooks;
 mod ipc;
 mod menubar;
 mod mobile;
 pub mod notification;
+/// Runtime permission requests.
+pub mod permission;
 mod protocol;
 mod query;
 mod shortcut;
+/// External URL opening and file-manager reveal.
+pub mod url;
 mod waker;
 mod webview;
 

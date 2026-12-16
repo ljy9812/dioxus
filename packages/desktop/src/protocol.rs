@@ -197,13 +197,23 @@ fn file_dialog_responder_sync(
     let file_dialog: FileDialogRequest = serde_json::from_slice(&data_from_header)
         .context("Failed to parse x-dioxus-data header as JSON")?;
 
-    #[cfg(feature = "tokio_runtime")]
+    // OHOS has no tokio runtime on the launch path, and the system picker must
+    // not block the main thread. Wait on a dedicated std thread instead.
+    #[cfg(target_env = "ohos")]
+    std::thread::spawn(move || {
+        let file_list = futures::executor::block_on(file_dialog.get_file_event_async());
+        if let Err(err) = respond_to_file_dialog(file_dialog, file_list, responder) {
+            tracing::warn!("failed to respond to the OHOS file dialog request: {err:?}");
+        }
+    });
+
+    #[cfg(all(not(target_env = "ohos"), feature = "tokio_runtime"))]
     tokio::spawn(async move {
         let file_list = file_dialog.get_file_event_async().await;
         _ = respond_to_file_dialog(file_dialog, file_list, responder);
     });
 
-    #[cfg(not(feature = "tokio_runtime"))]
+    #[cfg(all(not(target_env = "ohos"), not(feature = "tokio_runtime")))]
     {
         let file_list = file_dialog.get_file_event_sync();
         respond_to_file_dialog(file_dialog, file_list, responder)?;
@@ -230,33 +240,21 @@ fn respond_to_file_dialog(
         .values
         .retain(|x| x.key != file_dialog.target_name);
 
-    // And then insert the new ones
+    // And then insert the new ones. OHOS selections may reference URIs whose
+    // metadata is not readable (`file://docs` grants URI access, not fs
+    // access); each bad entry is skipped instead of discarding the form.
+    #[cfg(target_env = "ohos")]
+    append_ohos_file_entries(
+        &mut file_dialog.values,
+        &file_dialog.target_name,
+        position_of_entry,
+        file_list,
+    );
+
+    #[cfg(not(target_env = "ohos"))]
     for path in file_list {
-        let file = std::fs::metadata(&path).context("Failed to get file metadata")?;
-        file_dialog.values.insert(
-            position_of_entry,
-            SerializedFormObject {
-                key: file_dialog.target_name.clone(),
-                text: None,
-                file: Some(SerializedFileData {
-                    size: file.len(),
-                    last_modified: file
-                        .modified()
-                        .context("Failed to get file modified time")?
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or_default() as _,
-                    content_type: Some(
-                        dioxus_asset_resolver::native::get_mime_from_ext(
-                            path.extension().and_then(|s| s.to_str()),
-                        )
-                        .to_string(),
-                    ),
-                    contents: Default::default(),
-                    path,
-                }),
-            },
-        );
+        let entry = serialized_file_entry(path, &file_dialog.target_name)?;
+        file_dialog.values.insert(position_of_entry, entry);
     }
 
     // And then respond with the updated file dialog
@@ -272,4 +270,68 @@ fn respond_to_file_dialog(
     );
 
     Ok(())
+}
+
+/// Builds one serialized form entry from a selected path.
+fn serialized_file_entry(path: PathBuf, key: &str) -> dioxus_core::Result<SerializedFormObject> {
+    let file = std::fs::metadata(&path).context("Failed to get file metadata")?;
+    let last_modified = file
+        .modified()
+        .context("Failed to get file modified time")?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or_default();
+    Ok(SerializedFormObject {
+        key: key.to_string(),
+        text: None,
+        file: Some(SerializedFileData {
+            size: file.len(),
+            last_modified,
+            content_type: Some(
+                dioxus_asset_resolver::native::get_mime_from_ext(
+                    path.extension().and_then(|s| s.to_str()),
+                )
+                .to_string(),
+            ),
+            contents: Default::default(),
+            path,
+        }),
+    })
+}
+
+/// OHOS-only tolerant insertion: skips entries whose metadata is unreadable
+/// while keeping the successful ones in selection order.
+#[cfg(target_env = "ohos")]
+fn append_ohos_file_entries(
+    values: &mut Vec<SerializedFormObject>,
+    target_name: &str,
+    position_of_entry: usize,
+    file_list: Vec<PathBuf>,
+) {
+    let mut inserted = 0usize;
+    for path in file_list {
+        match serialized_file_entry(path, target_name) {
+            Ok(entry) => {
+                values.insert(position_of_entry + inserted, entry);
+                inserted += 1;
+            }
+            Err(err) => {
+                tracing::warn!("skipping an OHOS file selection entry: {err:?}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Task 3.6: the request responder must be movable into `std::thread::spawn`
+    /// (the OHOS file dialog worker). `wry` provides `unsafe impl Send`; this
+    /// pins the bound so a future wry change is caught at compile time.
+    #[test]
+    fn request_async_responder_is_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<RequestAsyncResponder>();
+    }
 }

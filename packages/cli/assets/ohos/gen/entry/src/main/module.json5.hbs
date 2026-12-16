@@ -30,7 +30,20 @@
             "actions": [
               "action.system.home"
             ]
-          }
+          }{{#if url_schemes}},{{/if}}{{#each url_schemes}}
+          {
+            "entities": [
+              "entity.system.browsable"
+            ],
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "scheme": "{{this}}"
+              }
+            ]
+          }{{#unless @last}},{{/unless}}{{/each}}
         ]
       }
     ],
@@ -48,10 +61,17 @@
         ]
       }
     ],
-    "requestPermissions": [
+    "requestPermissions": [{{#each request_permissions}}
       {
-        "name": "ohos.permission.INTERNET"
-      }
+        "name": "{{this}}",
+        "reason": "$string:permission_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
+      }{{#unless @last}},{{/unless}}{{/each}}
     ]
   }
 }

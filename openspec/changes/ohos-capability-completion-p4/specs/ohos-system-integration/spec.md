@@ -1,0 +1,84 @@
+# ohos-system-integration Specification
+
+## Purpose
+
+让 OpenHarmony 应用打开外部链接、在文件管理器中定位目录、读取深链、查询与跳转自启
+设置，并申请系统权限。
+
+## ADDED Requirements
+
+### Requirement: 打开外部 URL
+
+OHOS 应用 SHALL 能打开外部 URL；URL 必须带非空 scheme 且不含空白。
+
+#### Scenario: 合法绝对 URL
+- **WHEN** 传入 `https://example.com`、`mailto:a@b`、`myapp://open/path` 或
+  `http+unix://x`
+- **THEN** 校验通过并调用系统链接打开器
+
+#### Scenario: 缺少 scheme
+- **WHEN** 传入空字符串、`example.com` 或 `https:`
+- **THEN** 校验失败，错误说明 URL 必须是带 scheme 的绝对地址
+
+#### Scenario: 含空白
+- **WHEN** 传入 `https://exa mple.com` 或 ` https://x`
+- **THEN** 校验失败，错误说明 URL 不能包含空白
+
+### Requirement: 在文件管理器中定位目录
+
+OHOS 应用 SHALL 能在系统文件管理器中打开指定绝对目录；空路径 SHALL 被拒绝。
+
+#### Scenario: 空 reveal 路径
+- **WHEN** 传入空字符串或仅含空白的路径
+- **THEN** 校验失败并返回错误
+
+#### Scenario: 绝对路径打开文件管理器
+- **WHEN** 传入存在的绝对目录路径（如 `/storage/Users/currentUser/Documents`）
+- **THEN** 系统文件管理器打开该目录
+
+### Requirement: 深链初始与最新 URI
+
+OHOS 应用 SHALL 能读取冷启动 want 的初始 URI 与最近一次 want 的 URI；普通启动无
+URI 时 SHALL 返回空。
+
+#### Scenario: 普通启动无 URI
+- **WHEN** 应用由桌面图标普通启动，未携带深链
+- **THEN** 读取初始 URI 返回 `None`
+
+#### Scenario: 深链启动设置初始 URI
+- **WHEN** 应用由 `dioxusrunner://demo` 外部拉起
+- **THEN** 读取初始 URI 返回 `Some("dioxusrunner://demo")`
+
+#### Scenario: onNewWant 更新最新 URI
+- **WHEN** 应用已运行，收到第二个深链 want
+- **THEN** 最新 URI 变为第二个 want 的值，初始 URI 保持冷启动值不变
+
+### Requirement: 自启设置
+
+OHOS 应用 SHALL 能查询自启状态并打开系统自启设置页；API 21 以下查询 SHALL 返回
+`false`。
+
+#### Scenario: API 21 以下自启为 false
+- **WHEN** 系统 API 版本低于 21，查询自启状态
+- **THEN** 返回 `false`，不产生错误
+
+#### Scenario: API 21+ 查询与设置页
+- **WHEN** 系统 API 版本为 21 或更高，查询自启状态并调用 enable 或 disable
+- **THEN** 查询返回系统当前状态，enable/disable 打开系统“应用启动管理”设置页
+
+### Requirement: 申请系统权限
+
+OHOS 应用 SHALL 能向系统申请一组权限；空列表或空白权限名 SHALL 被拒绝；结果 SHALL
+与请求顺序一致。
+
+#### Scenario: 空权限列表被拒绝
+- **WHEN** 传入空列表或仅含空白字符串的列表
+- **THEN** 返回错误，错误说明权限列表必须包含非空权限名
+
+#### Scenario: 结果与请求顺序一致
+- **WHEN** 请求 `["ohos.permission.CAMERA", "ohos.permission.MICROPHONE"]`
+- **THEN** 返回两项结果，权限名顺序与请求一致
+
+#### Scenario: 系统权限对话框
+- **WHEN** 在设备上请求未授予的权限
+- **THEN** 系统弹出权限对话框并列出所请求的权限

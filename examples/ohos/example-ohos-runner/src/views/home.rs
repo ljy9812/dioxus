@@ -30,6 +30,11 @@ pub fn Home() -> Element {
                 onclick: move |_| state.page.set(Page::Tests),
                 "测试套件 (Tests)"
             }
+            button {
+                style: "margin-left: 8px;",
+                onclick: move |_| state.page.set(Page::Manual),
+                "手动用例 (Manual)"
+            }
         }
     }
 }

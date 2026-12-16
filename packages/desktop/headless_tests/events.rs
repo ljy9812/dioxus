@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use dioxus::html::geometry::euclid::Vector3D;
 use dioxus::prelude::*;
 use dioxus_desktop::DesktopContext;

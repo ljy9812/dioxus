@@ -5,6 +5,7 @@ use futures_timer::Delay;
 
 use crate::views::example::ExamplePage;
 use crate::views::home::Home;
+use crate::views::manual::Manual;
 use crate::views::tests::TestsPage;
 use crate::views::{autostart, Page, RunnerState};
 
@@ -55,6 +56,7 @@ pub fn App() -> Element {
                 Page::Home => rsx! { Home {} },
                 Page::Example(id) => rsx! { ExamplePage { id } },
                 Page::Tests => rsx! { TestsPage {} },
+                Page::Manual => rsx! { Manual {} },
             }}
         }
     }

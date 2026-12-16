@@ -138,7 +138,21 @@ async fn test_harnesses() {
             .asrt(r#"dx build --ohos"#, |targets| async move {
                 let t = targets.unwrap();
                 assert_eq!(t.client.bundle, BundleFormat::Ohos);
-                assert_eq!(t.client.triple, TestHarnessBuilder::host_ohos_triple());
+                // A connected OHOS device's CPU ABI takes precedence over the
+                // host architecture; otherwise the build targets the host.
+                let expected = TestHarnessBuilder::host_ohos_triple();
+                let device_triples = [
+                    "aarch64-unknown-linux-ohos",
+                    "armv7-unknown-linux-ohos",
+                    "x86_64-unknown-linux-ohos",
+                ];
+                assert!(
+                    t.client.triple == expected
+                        || device_triples.contains(&t.client.triple.to_string().as_str()),
+                    "unexpected OHOS triple {:?} (host {:?})",
+                    t.client.triple,
+                    expected
+                );
             }),
         TestHarnessBuilder::new("harness-fullstack-multi-target-no-default")
             .deps(r#"dioxus = { workspace = true, features = ["fullstack"] }"#)

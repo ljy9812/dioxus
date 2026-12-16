@@ -1,0 +1,8 @@
+# example-ohos-runner 设备配置。
+#
+# `READ_PASTEBOARD` 让剪贴板读回用例可执行；未授予时 `clipboard.write_read_text`
+# 降级为 Skip 并写明原因。`dioxusrunner` 是手动深链用例使用的 scheme
+# （`hdc shell aa start ... -U "dioxusrunner://demo"`）。
+[ohos]
+permissions = ["ohos.permission.READ_PASTEBOARD"]
+url_schemes = ["dioxusrunner"]

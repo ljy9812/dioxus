@@ -12,6 +12,7 @@
 mod android;
 mod apple;
 mod ohos;
+mod ohos_manifest;
 mod web;
 mod windows;
 
@@ -24,9 +25,10 @@ mod renderer;
 mod request;
 
 pub(crate) use android::AndroidTools;
-pub(crate) use ohos::{get_ohos_tools, OhosTools};
 pub(crate) use assets::*;
 pub(crate) use builder::*;
 pub(crate) use context::*;
+pub(crate) use ohos::{get_ohos_tools, OhosTools};
+pub(crate) use ohos_manifest::{ohos_request_permissions, ohos_url_schemes};
 pub(crate) use patch::*;
 pub(crate) use request::*;

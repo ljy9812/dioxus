@@ -55,6 +55,11 @@ pub(crate) struct DioxusConfig {
     /// Linux-specific configuration.
     #[serde(default)]
     pub(crate) linux: LinuxConfig,
+
+    /// OpenHarmony-specific configuration (permissions and deep-link schemes
+    /// rendered into the generated ability).
+    #[serde(default)]
+    pub(crate) ohos: OhosConfig,
 }
 
 /// Platform identifier for bundle resolution.
@@ -153,6 +158,7 @@ impl Default for DioxusConfig {
             macos: MacosConfig::default(),
             windows: WindowsConfig::default(),
             linux: LinuxConfig::default(),
+            ohos: OhosConfig::default(),
         }
     }
 }

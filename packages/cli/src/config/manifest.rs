@@ -1554,9 +1554,69 @@ fn simplify_schema(schema: &mut schemars::schema::SchemaObject) {
     }
 }
 
+/// OpenHarmony-specific configuration.
+///
+/// These values only affect `dx build --platform ohos`; other platforms ignore
+/// this section entirely.
+///
+/// Example:
+/// ```toml
+/// [ohos]
+/// permissions = ["ohos.permission.READ_PASTEBOARD"]
+/// url_schemes = ["dioxusrunner"]
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
+pub struct OhosConfig {
+    /// Extra system permissions added to the generated `module.json5`.
+    ///
+    /// `ohos.permission.INTERNET` is always declared; entries here are appended
+    /// after it and deduplicated. Names must use the `ohos.permission.` prefix
+    /// and only ASCII uppercase letters, digits and underscores.
+    #[serde(default)]
+    pub permissions: Vec<String>,
+
+    /// Extra deep-link URL schemes merged with `[deep_links] schemes` and
+    /// written into the generated ability's `skills` as browsable URIs.
+    #[serde(default)]
+    pub url_schemes: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_ohos_permissions_and_schemes() {
+        let toml = r#"
+            [ohos]
+            permissions = ["ohos.permission.READ_PASTEBOARD", "ohos.permission.CAMERA"]
+            url_schemes = ["dioxusrunner", "myapp"]
+        "#;
+
+        #[derive(Deserialize)]
+        struct Config {
+            #[serde(default)]
+            ohos: OhosConfig,
+        }
+
+        let config: Config = toml::from_str(toml).unwrap();
+        assert_eq!(
+            config.ohos.permissions,
+            vec![
+                "ohos.permission.READ_PASTEBOARD".to_string(),
+                "ohos.permission.CAMERA".to_string(),
+            ]
+        );
+        assert_eq!(
+            config.ohos.url_schemes,
+            vec!["dioxusrunner".to_string(), "myapp".to_string()]
+        );
+
+        // Missing `[ohos]` stays empty.
+        let default: Config = toml::from_str("").unwrap();
+        assert!(default.ohos.permissions.is_empty());
+        assert!(default.ohos.url_schemes.is_empty());
+    }
 
     #[test]
     fn test_parse_permissions() {

@@ -2,6 +2,7 @@
 
 pub mod example;
 pub mod home;
+pub mod manual;
 pub mod tests;
 
 use dioxus::prelude::*;
@@ -13,6 +14,7 @@ pub enum Page {
     Home,
     Example(&'static str),
     Tests,
+    Manual,
 }
 
 /// UI state shared between the root component and the pages through context.

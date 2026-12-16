@@ -1,8 +1,14 @@
 import { LazyPlugin, NativeAbility } from '@ohos-rs/ability'
 import window from '@ohos.window'
 import { AppControlPlugin } from '@ohos-rs/ability-plugin-app-control'
+import { AutostartPlugin } from '@ohos-rs/ability-plugin-autostart'
+import { ClipboardPlugin } from '@ohos-rs/ability-plugin-clipboard'
+import { DeepLinkPlugin } from '@ohos-rs/ability-plugin-deep-link'
+import { FilesPlugin } from '@ohos-rs/ability-plugin-files'
 import { NotificationPlugin } from '@ohos-rs/ability-plugin-notification'
+import { PermissionPlugin } from '@ohos-rs/ability-plugin-permission'
 import { ResourcePlugin } from '@ohos-rs/ability-plugin-resource'
+import { UrlPlugin } from '@ohos-rs/ability-plugin-url'
 import { WebviewPlugin, WebviewSyncPlugin } from '@ohos-rs/ability-plugin-webview'
 import { WindowPlugin } from '@ohos-rs/ability-plugin-window'
 
@@ -30,6 +36,15 @@ export default class EntryAbility extends NativeAbility {
     // The scheme prefixes the response URI notification taps deliver; it must
     // match the scheme the Rust side parses (`notification.parse_response`).
     new LazyPlugin(() => new NotificationPlugin({ scheme: "dioxus" })),
+    // P4 capabilities: file dialogs, clipboard, external URL / reveal, deep
+    // links, autostart settings and runtime permission requests. Each bridges
+    // to the matching Rust plugin registered by `dioxus_desktop`.
+    new LazyPlugin(() => new FilesPlugin()),
+    new LazyPlugin(() => new ClipboardPlugin()),
+    new LazyPlugin(() => new UrlPlugin()),
+    new LazyPlugin(() => new DeepLinkPlugin()),
+    new LazyPlugin(() => new AutostartPlugin()),
+    new LazyPlugin(() => new PermissionPlugin()),
   ]
 
   protected override async loadWindowStageContent(windowStage: window.WindowStage): Promise<void> {

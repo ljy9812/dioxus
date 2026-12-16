@@ -64,9 +64,16 @@ wry = { workspace = true, features = ["os-webview", "protocol", "linux-body"] }
 [target.'cfg(target_env = "ohos")'.dependencies]
 openharmony-ability = { path = "../../../deps-tauri3/openharmony-ability/crates/ability" }
 openharmony-ability-plugin-app-control = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-app-control" }
+openharmony-ability-plugin-autostart = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-autostart" }
+openharmony-ability-plugin-clipboard = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-clipboard" }
+openharmony-ability-plugin-deep-link = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-deep-link" }
+openharmony-ability-plugin-files = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-files" }
 openharmony-ability-plugin-notification = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-notification" }
+openharmony-ability-plugin-permission = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-permission" }
 openharmony-ability-plugin-resource = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-resource" }
+openharmony-ability-plugin-url = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-url" }
 openharmony-ability-plugin-window = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-window" }
+futures = { workspace = true }
 
 [target.'cfg(all(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"), not(target_env = "ohos")))'.dependencies]
 global-hotkey = "0.7.0"

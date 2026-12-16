@@ -3569,6 +3569,7 @@ dependencies = [
  "dioxus-ssr",
  "dunce",
  "exitcode",
+ "futures",
  "futures-channel",
  "futures-util",
  "generational-box",
@@ -3587,8 +3588,14 @@ dependencies = [
  "objc_id",
  "openharmony-ability",
  "openharmony-ability-plugin-app-control",
+ "openharmony-ability-plugin-autostart",
+ "openharmony-ability-plugin-clipboard",
+ "openharmony-ability-plugin-deep-link",
+ "openharmony-ability-plugin-files",
  "openharmony-ability-plugin-notification",
+ "openharmony-ability-plugin-permission",
  "openharmony-ability-plugin-resource",
+ "openharmony-ability-plugin-url",
  "openharmony-ability-plugin-window",
  "percent-encoding",
  "rand 0.9.4",
@@ -9881,6 +9888,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ohos-native-pasteboard-sys"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75263c57f264a0ffeb2c9208c5396fc7df5d31748a57db7ebd1d60e381b9db88"
+dependencies = [
+ "ohos-udmf-sys",
+]
+
+[[package]]
 name = "ohos-native-window-manager-sys"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9896,6 +9912,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a41aaf0b64c8f0caa005ac1e2775cf8385f886667b62dacbc6441bf10d1d066"
 dependencies = [
  "ohos-native-buffer-sys",
+]
+
+[[package]]
+name = "ohos-pasteboard-binding"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "841b3d81717bed8fceb1f090c5192c92dc4cbd4692e6243d03d7de4dc26e1122"
+dependencies = [
+ "ohos-enum-derive",
+ "ohos-native-pasteboard-sys",
+ "ohos-udmf-binding",
 ]
 
 [[package]]
@@ -9917,6 +9944,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f975fc2f533a962a33e68c7fe8ed28b332b7c8e84981865726f3e2429a06a5d2"
 dependencies = [
  "napi-sys-ohos",
+]
+
+[[package]]
+name = "ohos-udmf-binding"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25ee2ffc10abe560488c57a5ae2299f83c7954bcf7f10c2fdad47aae59cea243"
+dependencies = [
+ "ohos-enum-derive",
+ "ohos-image-native-binding",
+ "ohos-udmf-sys",
 ]
 
 [[package]]
@@ -10062,8 +10100,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "openharmony-ability-plugin-autostart"
+version = "1.0.0-beta.6"
+dependencies = [
+ "napi-derive-ohos",
+ "napi-ohos",
+ "openharmony-ability",
+]
+
+[[package]]
+name = "openharmony-ability-plugin-clipboard"
+version = "1.0.0-beta.6"
+dependencies = [
+ "napi-derive-ohos",
+ "napi-ohos",
+ "ohos-image-native-binding",
+ "ohos-pasteboard-binding",
+ "ohos-udmf-binding",
+ "openharmony-ability",
+ "png 0.17.16",
+]
+
+[[package]]
+name = "openharmony-ability-plugin-deep-link"
+version = "1.0.0-beta.6"
+dependencies = [
+ "napi-derive-ohos",
+ "napi-ohos",
+ "openharmony-ability",
+]
+
+[[package]]
+name = "openharmony-ability-plugin-files"
+version = "1.0.0-beta.7"
+dependencies = [
+ "napi-derive-ohos",
+ "napi-ohos",
+ "openharmony-ability",
+]
+
+[[package]]
 name = "openharmony-ability-plugin-notification"
 version = "1.0.0-beta.8"
+dependencies = [
+ "napi-derive-ohos",
+ "napi-ohos",
+ "openharmony-ability",
+]
+
+[[package]]
+name = "openharmony-ability-plugin-permission"
+version = "1.0.0-beta.6"
 dependencies = [
  "napi-derive-ohos",
  "napi-ohos",
@@ -10077,6 +10164,15 @@ dependencies = [
  "napi-derive-ohos",
  "napi-ohos",
  "ohos-resource-manager-binding",
+ "openharmony-ability",
+]
+
+[[package]]
+name = "openharmony-ability-plugin-url"
+version = "1.0.0-beta.6"
+dependencies = [
+ "napi-derive-ohos",
+ "napi-ohos",
  "openharmony-ability",
 ]
 

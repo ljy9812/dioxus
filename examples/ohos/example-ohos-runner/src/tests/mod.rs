@@ -2,9 +2,12 @@
 //! point is to prove the harness loop (run -> assert -> report -> hilog) and
 //! the `document::eval` IPC round trip on device.
 
+pub mod clipboard;
 pub mod core;
+pub mod files;
 pub mod harness;
 pub mod notification;
+pub mod system;
 pub mod window;
 
 use std::time::Duration;
@@ -87,6 +90,109 @@ pub fn all() -> Vec<TestCase> {
                 "manual: open the Notification example, allow notifications, tap Show, then \
                  verify the entry in the notification center and that tapping it brings the \
                  app forward (response URI)",
+            ),
+        },
+        TestCase {
+            id: "files.options_validation",
+            name: "file dialog rejects invalid options before the picker",
+            category: Category::Auto,
+            timeout: Duration::from_secs(15),
+            run: files::options_validation,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "clipboard.write_read_text",
+            name: "clipboard text/HTML/image write-read and clear",
+            category: Category::SideEffect,
+            timeout: Duration::from_secs(25),
+            run: clipboard::write_read_text,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "url.open_url_validation",
+            name: "external URL rejects invalid input",
+            category: Category::Auto,
+            timeout: Duration::from_secs(15),
+            run: system::open_url_validation,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "deep_link.initial_none",
+            name: "normal launch has no initial deep-link URI",
+            category: Category::Auto,
+            timeout: Duration::from_secs(15),
+            run: system::initial_none,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "files.dialog_manual",
+            name: "system file picker flows",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: || {
+                Box::pin(async {
+                    crate::harness::TestOutcome::Skip(
+                        "manual: open the picker from the Manual panel".to_string(),
+                    )
+                })
+            },
+            manual_reason: Some(
+                "manual: from the Manual panel open a file, several files, a folder and a save \
+                 dialog; verify the returned URIs/paths and that the app stays responsive while \
+                 the picker is open",
+            ),
+        },
+        TestCase {
+            id: "clipboard.cross_app_paste",
+            name: "clipboard round trip with another app",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: || {
+                Box::pin(async {
+                    crate::harness::TestOutcome::Skip(
+                        "manual: needs a second app and READ_PASTEBOARD".to_string(),
+                    )
+                })
+            },
+            manual_reason: Some(
+                "manual: copy text in another app and read it here, then write here and paste in \
+                 the other app; grant READ_PASTEBOARD first",
+            ),
+        },
+        TestCase {
+            id: "deep_link.launch_manual",
+            name: "deep link initial/latest URI on external launch",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: || {
+                Box::pin(async {
+                    crate::harness::TestOutcome::Skip(
+                        "manual: launch through hdc aa start with a URI".to_string(),
+                    )
+                })
+            },
+            manual_reason: Some(
+                "manual: `hdc shell aa start -a EntryAbility -b <bundle> -U \
+                 \"dioxusrunner://demo\"`; initial_uri keeps the first URI while latest_uri \
+                 follows later wants",
+            ),
+        },
+        TestCase {
+            id: "system.autostart_permission_manual",
+            name: "reveal / autostart settings / permission dialog",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: || {
+                Box::pin(async {
+                    crate::harness::TestOutcome::Skip(
+                        "manual: needs the system settings and permission dialogs".to_string(),
+                    )
+                })
+            },
+            manual_reason: Some(
+                "manual: from the Manual panel reveal the Documents directory, open the autostart \
+                 settings page (enable/disable/is_enabled) and request READ_PASTEBOARD; verify \
+                 the system dialog lists the requested permission",
             ),
         },
         TestCase {

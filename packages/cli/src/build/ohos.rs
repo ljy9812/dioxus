@@ -7,7 +7,10 @@
 
 use crate::Result;
 use anyhow::Context;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use target_lexicon::{Architecture, Triple};
 
 /// The tools for OpenHarmony (DevEco SDK + native sysroot).
@@ -107,7 +110,7 @@ impl OhosTools {
             return self.llvm_bin().join("clang.exe");
         }
 
-        self.llvm_bin().join(format!("{}-clang", triple.to_string()))
+        self.llvm_bin().join(format!("{}-clang", triple))
     }
 
     pub(crate) fn ohos_cxx(&self, triple: &Triple) -> PathBuf {
@@ -115,8 +118,7 @@ impl OhosTools {
             return self.llvm_bin().join("clang++.exe");
         }
 
-        self.llvm_bin()
-            .join(format!("{}-clang++", triple.to_string()))
+        self.llvm_bin().join(format!("{}-clang++", triple))
     }
 
     /// The linker driver for the target.
@@ -127,9 +129,7 @@ impl OhosTools {
     /// `clang.exe`.
     pub(crate) fn ohos_linker(&self, triple: &Triple) -> Result<PathBuf> {
         if !cfg!(windows) {
-            return Ok(self
-                .llvm_bin()
-                .join(format!("{}-clang", triple.to_string())));
+            return Ok(self.llvm_bin().join(format!("{}-clang", triple)));
         }
 
         let shim = crate::Workspace::dioxus_data_dir()
@@ -181,9 +181,7 @@ impl OhosTools {
     pub(crate) fn ohpm(&self) -> Result<PathBuf> {
         deveco_tool(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"])
             .or_else(|| which::which("ohpm").ok())
-            .context(
-                "Failed to find `ohpm`. Set `DEVECO_HOME` to your DevEco Studio installation.",
-            )
+            .context("Failed to find `ohpm`. Set `DEVECO_HOME` to your DevEco Studio installation.")
     }
 
     /// Probe the first connected OHOS device and map its CPU ABI to a Rust triple.
@@ -195,20 +193,12 @@ impl OhosTools {
         // `HOS_HDC_SERVER_PORT`-style noise is harmless; any parse failure just
         // falls back to the host architecture.
         let hdc = self.hdc().ok()?;
-        let targets = std::process::Command::new(&hdc)
-            .args(["list", "targets"])
-            .output()
-            .ok()?;
-        let stdout = String::from_utf8_lossy(&targets.stdout);
-        let serial = stdout
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty() && !line.eq_ignore_ascii_case("[empty]"))?;
+        let serial = self.first_device_serial()?;
 
         let abi = std::process::Command::new(&hdc)
             .args([
                 "-t",
-                serial,
+                serial.as_str(),
                 "shell",
                 "param",
                 "get",
@@ -277,9 +267,9 @@ impl OhosTools {
     }
 }
 
-fn resolve_ohos_native_root(path: &PathBuf) -> Option<PathBuf> {
+fn resolve_ohos_native_root(path: &Path) -> Option<PathBuf> {
     if path.join("llvm").join("bin").exists() {
-        return Some(path.clone());
+        return Some(path.to_path_buf());
     }
 
     if path.join("native").join("llvm").join("bin").exists() {
@@ -373,9 +363,7 @@ fn deveco_home() -> Option<PathBuf> {
 /// Look for a DevEco-bundled tool at `<home>/<relative_dir>/<name>`.
 fn deveco_tool(relative_dir: &[&str], names: &[&str]) -> Option<PathBuf> {
     let home = deveco_home()?;
-    let dir = relative_dir
-        .iter()
-        .fold(home, |path, part| path.join(part));
+    let dir = relative_dir.iter().fold(home, |path, part| path.join(part));
     names
         .iter()
         .map(|name| dir.join(name))

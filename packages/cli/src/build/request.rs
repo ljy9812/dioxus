@@ -721,8 +721,7 @@ impl BuildRequest {
                 // architecture (emulator on x86_64) when no device is attached.
                 triple = triple
                     .or_else(|| {
-                        super::get_ohos_tools()
-                            .and_then(|tools| tools.autodetect_device_triple())
+                        super::get_ohos_tools().and_then(|tools| tools.autodetect_device_triple())
                     })
                     .or_else(|| {
                         let host_target = match Triple::host().architecture {
@@ -1225,14 +1224,12 @@ impl BuildRequest {
 
                 // todo: this can occasionally swallow errors, so we should figure out what exactly is going wrong
                 //       since that is a really bad user experience.
-                Message::BuildFinished(finished) => {
-                    if !finished.success {
-                        bail!(
-                            "cargo build finished with errors for target: {} [{}]",
-                            self.main_target,
-                            self.triple
-                        );
-                    }
+                Message::BuildFinished(finished) if !finished.success => {
+                    bail!(
+                        "cargo build finished with errors for target: {} [{}]",
+                        self.main_target,
+                        self.triple
+                    );
                 }
                 _ => {}
             }
@@ -3057,6 +3054,8 @@ impl BuildRequest {
             version_code: u64,
             ability_deps: Vec<OhosAbilityDep>,
             ability_modules: Vec<OhosAbilityModule>,
+            request_permissions: Vec<String>,
+            url_schemes: Vec<String>,
         }
 
         let root = self.root_dir();
@@ -3099,6 +3098,8 @@ impl BuildRequest {
             .clone()
             .unwrap_or_else(|| "Please describe the basic information.".to_string());
         let (ability_deps, ability_modules) = Self::ohos_ability_setup(&root)?;
+        let request_permissions = super::ohos_request_permissions(&self.config)?;
+        let url_schemes = super::ohos_url_schemes(&self.config)?;
         let hbs_data = OhosHandlebarsObjects {
             app_name: self.bundled_app_name(),
             bundle_name: self.bundle_identifier(),
@@ -3110,6 +3111,8 @@ impl BuildRequest {
             version_code: self.ohos_version_code(),
             ability_deps,
             ability_modules,
+            request_permissions,
+            url_schemes,
         };
         let hbs = handlebars::Handlebars::new();
 
@@ -4000,7 +4003,7 @@ const OHOS_ABILITY_REGISTRY_VERSION: &str = "1.0.0-beta.8";
 
 /// The ArkTS packages the generated ability needs: (path relative to the
 /// ability repository root, package name, hvigor module name).
-const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
+pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
     ("native_ability", "@ohos-rs/ability", "native_ability"),
     (
         "plugins/app-control",
@@ -4008,15 +4011,41 @@ const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
         "plugin_app_control",
     ),
     (
+        "plugins/autostart",
+        "@ohos-rs/ability-plugin-autostart",
+        "plugin_autostart",
+    ),
+    (
+        "plugins/clipboard",
+        "@ohos-rs/ability-plugin-clipboard",
+        "plugin_clipboard",
+    ),
+    (
+        "plugins/deep-link",
+        "@ohos-rs/ability-plugin-deep-link",
+        "plugin_deep_link",
+    ),
+    (
+        "plugins/files",
+        "@ohos-rs/ability-plugin-files",
+        "plugin_files",
+    ),
+    (
         "plugins/notification",
         "@ohos-rs/ability-plugin-notification",
         "plugin_notification",
+    ),
+    (
+        "plugins/permission",
+        "@ohos-rs/ability-plugin-permission",
+        "plugin_permission",
     ),
     (
         "plugins/resource",
         "@ohos-rs/ability-plugin-resource",
         "plugin_resource",
     ),
+    ("plugins/url", "@ohos-rs/ability-plugin-url", "plugin_url"),
     (
         "plugins/webview",
         "@ohos-rs/ability-plugin-webview",
@@ -4026,6 +4055,34 @@ const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
         "plugins/window",
         "@ohos-rs/ability-plugin-window",
         "plugin_window",
+    ),
+];
+
+/// ArkTS factory names paired with the package that provides them. The
+/// `EntryAbility.ets.hbs` template must register each factory exactly once in
+/// `bridgePlugins`; the CLI tests walk this table.
+#[cfg(test)]
+const OHOS_PLUGIN_FACTORIES: &[(&str, &str)] = &[
+    ("@ohos-rs/ability-plugin-window", "new WindowPlugin()"),
+    (
+        "@ohos-rs/ability-plugin-app-control",
+        "new AppControlPlugin()",
+    ),
+    ("@ohos-rs/ability-plugin-webview", "new WebviewPlugin()"),
+    ("@ohos-rs/ability-plugin-webview", "new WebviewSyncPlugin()"),
+    ("@ohos-rs/ability-plugin-resource", "new ResourcePlugin()"),
+    (
+        "@ohos-rs/ability-plugin-notification",
+        "new NotificationPlugin(",
+    ),
+    ("@ohos-rs/ability-plugin-files", "new FilesPlugin()"),
+    ("@ohos-rs/ability-plugin-clipboard", "new ClipboardPlugin()"),
+    ("@ohos-rs/ability-plugin-url", "new UrlPlugin()"),
+    ("@ohos-rs/ability-plugin-deep-link", "new DeepLinkPlugin()"),
+    ("@ohos-rs/ability-plugin-autostart", "new AutostartPlugin()"),
+    (
+        "@ohos-rs/ability-plugin-permission",
+        "new PermissionPlugin()",
     ),
 ];
 
@@ -4240,9 +4297,8 @@ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    const ENTRY_ABILITY_TEMPLATE: &str = include_str!(
-        "../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs"
-    );
+    const ENTRY_ABILITY_TEMPLATE: &str =
+        include_str!("../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs");
 
     /// Every vendored ArkTS package must appear in the EntryAbility template:
     /// vendoring a package the template never imports silently disables that
@@ -4261,20 +4317,62 @@ mod tests {
     /// ArkTS factory to exist in the template's `bridgePlugins` list.
     #[test]
     fn every_bridge_factory_is_registered() {
-        for factory in [
-            "new WindowPlugin()",
-            "new AppControlPlugin()",
-            "new WebviewPlugin()",
-            // wry's `set_ohos_app` registers the sync webview bridge too.
-            "new WebviewSyncPlugin()",
-            "new ResourcePlugin()",
-            "new NotificationPlugin(",
-        ] {
+        for (package, factory) in OHOS_PLUGIN_FACTORIES {
             assert!(
                 ENTRY_ABILITY_TEMPLATE.contains(factory),
-                "EntryAbility.ets.hbs does not register {factory}"
+                "EntryAbility.ets.hbs does not register {factory} (from {package})"
+            );
+            assert_eq!(
+                ENTRY_ABILITY_TEMPLATE.matches(factory).count(),
+                1,
+                "{factory} must be registered exactly once"
             );
         }
+    }
+
+    /// Package names and hvigor module names must each be unique; a duplicate
+    /// would make the generated `build-profile.json5` ambiguous.
+    #[test]
+    fn ohos_ability_package_names_are_unique() {
+        let packages: HashSet<&str> = OHOS_ABILITY_PACKAGES.iter().map(|(_, p, _)| *p).collect();
+        let modules: HashSet<&str> = OHOS_ABILITY_PACKAGES.iter().map(|(_, _, m)| *m).collect();
+        assert_eq!(packages.len(), OHOS_ABILITY_PACKAGES.len());
+        assert_eq!(modules.len(), OHOS_ABILITY_PACKAGES.len());
+    }
+
+    /// Every ArkTS plugin that ships a Rust bridge must be a path dependency of
+    /// `dioxus-desktop`; `futures` is required for the OHOS worker thread.
+    #[test]
+    fn every_bridge_crate_is_a_desktop_ohos_dependency() {
+        const DESKTOP_MANIFEST: &str = include_str!("../../../desktop/Cargo.toml");
+        let marker = r#"[target.'cfg(target_env = "ohos")'.dependencies]"#;
+        let start = DESKTOP_MANIFEST
+            .find(marker)
+            .expect("desktop Cargo.toml has the OHOS target section");
+        let section = &DESKTOP_MANIFEST[start..];
+        let end = section[1..]
+            .find("\n[")
+            .map(|index| index + 1)
+            .unwrap_or(section.len());
+        let section = &section[..end];
+
+        for crate_name in [
+            "openharmony-ability-plugin-files",
+            "openharmony-ability-plugin-clipboard",
+            "openharmony-ability-plugin-url",
+            "openharmony-ability-plugin-deep-link",
+            "openharmony-ability-plugin-autostart",
+            "openharmony-ability-plugin-permission",
+        ] {
+            assert!(
+                section.contains(crate_name),
+                "desktop OHOS dependencies are missing {crate_name}"
+            );
+        }
+        assert!(
+            section.contains("futures = { workspace = true }"),
+            "desktop OHOS dependencies are missing futures"
+        );
     }
 
     /// `notification::parse_response` on the Rust side and the
@@ -4289,14 +4387,17 @@ mod tests {
     /// `oh_modules/` inside them survive the re-vendor pass.
     #[test]
     fn prune_drops_stale_vendor_packages_only() {
-        let dir =
-            std::env::temp_dir().join(format!("dx-ohos-vendor-prune-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("dx-ohos-vendor-prune-{}", std::process::id()));
         let vendor = dir.join("vendor");
         let _ = std::fs::remove_dir_all(&dir);
         let known = vendor.join("plugins").join("webview");
         std::fs::create_dir_all(known.join("oh_modules").join("@ohos-rs")).unwrap();
         let stale = vendor.join("plugins").join("webview-cookie");
         std::fs::create_dir_all(&stale).unwrap();
+        let files = vendor.join("plugins").join("files");
+        std::fs::create_dir_all(files.join("oh_modules")).unwrap();
+        let files_old = vendor.join("plugins").join("files-old");
+        std::fs::create_dir_all(&files_old).unwrap();
         std::fs::create_dir_all(vendor.join("native_ability")).unwrap();
         std::fs::create_dir_all(vendor.join("legacy")).unwrap();
 
@@ -4304,6 +4405,8 @@ mod tests {
 
         assert!(known.join("oh_modules").join("@ohos-rs").is_dir());
         assert!(!stale.exists());
+        assert!(files.join("oh_modules").is_dir());
+        assert!(!files_old.exists());
         assert!(!vendor.join("legacy").exists());
         assert!(vendor.join("native_ability").is_dir());
         let _ = std::fs::remove_dir_all(&dir);

@@ -5,8 +5,19 @@ use crate::{
 };
 use dioxus_core::*;
 use dioxus_document::eval;
+use openharmony_ability::OpenHarmonyApp;
 use std::any::Any;
 use tao::event::{Event, StartCause, WindowEvent};
+
+/// Shared ability handle, set once by [`setup_ohos_runtime`]. Capability
+/// modules (files, clipboard, url, deep-link, autostart, permission) use it to
+/// reach the registered bridge plugins.
+static OHOS_APP: std::sync::OnceLock<OpenHarmonyApp> = std::sync::OnceLock::new();
+
+/// Returns the ability handle after [`setup_ohos_runtime`] has run.
+pub(crate) fn ohos_app() -> Option<&'static OpenHarmonyApp> {
+    OHOS_APP.get()
+}
 
 fn load_debug_env_file() {
     if !cfg!(debug_assertions) {
@@ -42,6 +53,10 @@ fn setup_ohos_runtime(desktop_config: &Config) {
     };
     let ohos_app = event_loop.openharmony_app().clone();
 
+    // Capability modules (files, clipboard, url, deep-link, autostart,
+    // permission) resolve the shared handle from here.
+    let _ = OHOS_APP.set(ohos_app.clone());
+
     // wry stores the app handle for main-thread detection and sandbox paths.
     wry::set_ohos_app(ohos_app.clone());
 
@@ -62,8 +77,8 @@ fn setup_ohos_runtime(desktop_config: &Config) {
         ohos_app.registered_plugin::<openharmony_ability_plugin_window::WindowBridgePlugin>(),
         std::result::Result::Ok(None)
     ) {
-        if let Err(err) = ohos_app
-            .register_plugin(openharmony_ability_plugin_window::WindowBridgePlugin)
+        if let Err(err) =
+            ohos_app.register_plugin(openharmony_ability_plugin_window::WindowBridgePlugin)
         {
             tracing::error!("failed to register the OHOS window bridge plugin: {err}");
         }
@@ -71,8 +86,8 @@ fn setup_ohos_runtime(desktop_config: &Config) {
 
     // tao's exit chain and lifecycle events route through this plugin.
     if matches!(
-        ohos_app.registered_plugin::<openharmony_ability_plugin_app_control::AppControlBridgePlugin>(
-        ),
+        ohos_app
+            .registered_plugin::<openharmony_ability_plugin_app_control::AppControlBridgePlugin>(),
         std::result::Result::Ok(None)
     ) {
         if let Err(err) =
@@ -95,14 +110,84 @@ fn setup_ohos_runtime(desktop_config: &Config) {
     // System notifications (`crate::notification`); the ArkTS counterpart
     // (`NotificationPlugin`) is in the EntryAbility template.
     if matches!(
-        ohos_app.registered_plugin::<openharmony_ability_plugin_notification::NotificationBridgePlugin>(
-        ),
+        ohos_app
+            .registered_plugin::<openharmony_ability_plugin_notification::NotificationBridgePlugin>(
+            ),
         std::result::Result::Ok(None)
     ) {
         if let Err(err) = ohos_app
             .register_plugin(openharmony_ability_plugin_notification::NotificationBridgePlugin)
         {
             tracing::error!("failed to register the OHOS notification bridge plugin: {err}");
+        }
+    }
+
+    // P4 capability plugins. Each ArkTS factory lives in the EntryAbility
+    // template; the Rust bridge must be present for the corresponding module
+    // (files, clipboard, url, deep-link, autostart, permission).
+    if matches!(
+        ohos_app.registered_plugin::<openharmony_ability_plugin_files::FilesBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) =
+            ohos_app.register_plugin(openharmony_ability_plugin_files::FilesBridgePlugin)
+        {
+            tracing::error!("failed to register the OHOS files bridge plugin: {err}");
+        }
+    }
+
+    if matches!(
+        ohos_app.registered_plugin::<openharmony_ability_plugin_clipboard::ClipboardBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) =
+            ohos_app.register_plugin(openharmony_ability_plugin_clipboard::ClipboardBridgePlugin)
+        {
+            tracing::error!("failed to register the OHOS clipboard bridge plugin: {err}");
+        }
+    }
+
+    if matches!(
+        ohos_app.registered_plugin::<openharmony_ability_plugin_url::UrlBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) = ohos_app.register_plugin(openharmony_ability_plugin_url::UrlBridgePlugin)
+        {
+            tracing::error!("failed to register the OHOS url bridge plugin: {err}");
+        }
+    }
+
+    if matches!(
+        ohos_app.registered_plugin::<openharmony_ability_plugin_deep_link::DeepLinkBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) =
+            ohos_app.register_plugin(openharmony_ability_plugin_deep_link::DeepLinkBridgePlugin)
+        {
+            tracing::error!("failed to register the OHOS deep-link bridge plugin: {err}");
+        }
+    }
+
+    if matches!(
+        ohos_app.registered_plugin::<openharmony_ability_plugin_autostart::AutostartBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) =
+            ohos_app.register_plugin(openharmony_ability_plugin_autostart::AutostartBridgePlugin)
+        {
+            tracing::error!("failed to register the OHOS autostart bridge plugin: {err}");
+        }
+    }
+
+    if matches!(
+        ohos_app
+            .registered_plugin::<openharmony_ability_plugin_permission::PermissionBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) =
+            ohos_app.register_plugin(openharmony_ability_plugin_permission::PermissionBridgePlugin)
+        {
+            tracing::error!("failed to register the OHOS permission bridge plugin: {err}");
         }
     }
 

@@ -80,7 +80,7 @@
 | p1 | 基线固化与跨平台回归 | ohos-capability-completion-p1 | ✅ 完成 2026-12-16 | — | host check 矩阵 + 设备 runner 回归 | W1 |
 | p2 | 测试与归档基础设施 | ohos-capability-completion-p2 | ✅ 完成 2026-12-16 | p1 | host cargo test + 设备 UT 脚本 + 归档文件评审 | W2 |
 | p3 | ability 基线迁移与通知 | ohos-capability-completion-p3 | ✅ 完成 2026-12-16 | p2 | main checkout 编译/冒烟门禁 + 设备 runner + 真机通知 | W3 |
-| p4 | 文件对话框、剪贴板与系统集成 | ohos-capability-completion-p4 | ○ 待设计 | p3 | host UT + runner auto/side-effect + manual | W4 |
+| p4 | 文件对话框、剪贴板与系统集成 | ohos-capability-completion-p4 | ✅ 完成 2026-12-16 | p3 | host UT + runner auto/side-effect + manual | W4 |
 | p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ○ 待设计 | p3 | host UT + runner 钩子注入 + manual | W5 |
 | p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ○ 待设计 | p3 | host UT + runner side-effect + manual | W4 |
 | p7 | dx 工具链与设备自动化 | ohos-capability-completion-p7 | ○ 待设计 | p2 | CLI 单测 + dx init 冒烟 + HMR 真机验证 | W5 |
@@ -260,6 +260,45 @@ Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `l
 - **关键风险**: folder 选择仅 2in1 + FolderSelection；剪贴板读权限在非 PC 设备可能不可用
   （Skip 而非 Fail）；六类插件同写 `module.json5`，权限声明与 bridgePlugins 注册可能
   互相覆盖，实现时需合并校验并在 p3 插件注册一致性检查中覆盖。
+- **验收记录 (2026-12-16)**:
+  - SC1 ✅ `file_dialog.rs` 公共类型 + `validate`（V1–V9，含 folder/save 与 allow_many
+    互斥）+ OHOS `show` 接 `plugin-files`；`file_upload.rs` 重组 cfg 组并走 OHOS 异步选择；
+    `protocol.rs` 用专用 `std::thread` + `futures::executor::block_on` 分发（绕开 tokio），
+    OHOS 侧 `append_ohos_file_entries` 逐项容错。非 OHOS 分支保持原 `?` 行为与 rfd。
+  - SC2 ✅ `clipboard.rs` 文本/HTML/PNG 读写 + clear 接 `plugin-clipboard`；读错误按
+    `read_error_degrades` 判定 `READ_PASTEBOARD`/授权缺失降级 `Ok(None)`；权限改由
+    `Dioxus.toml [ohos] permissions` 配置写入（默认仅 `INTERNET`，不再硬编码）。
+  - SC3 ✅ `url.rs`（open_url/reveal_in_dir，含 URL/reveal 校验）、`deep_link.rs`
+    （initial/latest URI）、`autostart.rs`（enable/disable/is_enabled）、`permission.rs`
+    （validate + request_permissions）均为 `#[cfg(target_env="ohos")]` 运行时 API；
+    `launch_ohos.rs` 共享 `OHOS_APP` 并幂等注册六个插件。
+  - SC4 ✅ UT：desktop 新增 23 个（file_dialog 15 / url 4 / clipboard 2 / permission 1 /
+    protocol 1）；CLI 新增模板/配置单测（`ohos_manifest.rs` 9、`manifest.rs` 配置解析、
+    `request.rs` 扩展三注册面一致性测试与 prune 用例）。宿主机 164 测试全绿
+    （CLI 125 / desktop 27 / runner 12）；`cargo check --all-targets` 与 host-check 矩阵通过。
+  - SC5 ✅ runner 新增 8 条：`files.options_validation` / `url.open_url_validation` /
+    `deep_link.initial_none`（auto，设备 pass）、`clipboard.write_read_text`
+    （side-effect；本机豁免运行因无读权限降级 Skip 并写明原因）；4 条 Manual
+    （`files.dialog_manual`、`clipboard.cross_app_paste`、`deep_link.launch_manual`、
+    `system.autostart_permission_manual`）。**设备执行豁免**：最终 `Dioxus.toml` 声明
+    `READ_PASTEBOARD` 后，固定调试签名 profile 的 `allowed-acls` 为空，安装报
+    `9568289 grant request permissions failed`；签名材料不可改，设备验证改用临时无
+    permissions 配置（保留 scheme）完成：**total=18 passed=10 failed=0 skipped=8**，
+    产物 `ohos-autotest/20261216-154750/`。补签含该 ACL 的调试 profile 后再执行带权限读回。
+  - SC6 ✅ `notes/manual-tests-ohos.md` 新增「五、Files / Clipboard」「六、System」章节、
+    9 列模板与统计表（合计 14 条用例）+ 9.2 豁免说明；`examples/08-apis/` 无改动。
+  - 覆盖率（`cargo llvm-cov`，宿主机 27+125 测试）：P4 新增/改动**生产行**中宿主机可插桩
+    232 行、命中 191 行 = **82.3%**；其中新模块 203 行命中 188 行 = **92.6%**
+    （file_dialog 89.4% / clipboard 95.5% / url 86.2% / permission 100% /
+    ohos_manifest 100%）。`#[cfg(target_env="ohos")]` 专属代码（autostart/deep_link/
+    launch_ohos 等）宿主机不编译，由设备 runner 用例覆盖。已识别未覆盖点：`protocol.rs`
+    `serialized_file_entry` 重构 20 行（原逻辑即无单测）、`request.rs` 模板填充 4 行
+    （仅真实 `dx build --platform ohos` 路径执行）、`file_dialog` 的 `as_str`/若干边界
+    分支 10 行。
+  - bot-gate：`dioxus-cli`/`dioxus-desktop` 的 clippy（`-D warnings`）与 test 步骤通过；
+    metric 步骤因仓库既有债务（BM004 复杂度 / BM003 文件大小 / BM001 函数大小 /
+    BM005 平均圈复杂度 / desktop BM002 unsafe）失败，记为既有债务豁免（`request.rs`
+    4341 行等，p4 未重构）。
 
 ### Phase 5: 菜单、托盘、全局快捷键
 
