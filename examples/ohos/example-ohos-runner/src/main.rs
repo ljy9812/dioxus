@@ -16,7 +16,13 @@ pub fn App() -> Element {
     let is_autostart = autostart.is_some();
     let autostart_filter = autostart.flatten();
 
-    let page = use_signal(|| if is_autostart { Page::Tests } else { Page::Home });
+    let page = use_signal(|| {
+        if is_autostart {
+            Page::Tests
+        } else {
+            Page::Home
+        }
+    });
     let running = use_signal(|| false);
     let results = use_signal(Vec::new);
     let summary = use_signal(|| None);

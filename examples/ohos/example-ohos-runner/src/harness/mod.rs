@@ -290,11 +290,7 @@ fn log_result(result: &TestResult) {
 mod tests {
     use super::*;
 
-    fn case(
-        id: &'static str,
-        category: Category,
-        manual_reason: Option<&'static str>,
-    ) -> TestCase {
+    fn case(id: &'static str, category: Category, manual_reason: Option<&'static str>) -> TestCase {
         TestCase {
             id,
             name: id,
@@ -307,7 +303,11 @@ mod tests {
 
     #[test]
     fn manual_skip_uses_case_reason() {
-        let case = case("menu.runtime", Category::Manual, Some("open the menu by hand"));
+        let case = case(
+            "menu.runtime",
+            Category::Manual,
+            Some("open the menu by hand"),
+        );
         assert_eq!(manual_skip_reason(&case), "open the menu by hand");
         assert!(matches!(
             manual_skip_outcome(&case),
@@ -370,5 +370,147 @@ mod tests {
                 duration_ms: 12,
             }
         );
+    }
+
+    #[test]
+    fn category_and_status_labels() {
+        assert_eq!(Category::Auto.label(), "auto");
+        assert_eq!(Category::SideEffect.label(), "side-effect");
+        assert_eq!(Category::Manual.label(), "manual");
+        assert_eq!(Status::Pass.label(), "pass");
+        assert_eq!(Status::Fail.label(), "fail");
+        assert_eq!(Status::Skip.label(), "skip");
+    }
+
+    fn pending_forever() -> TestFuture {
+        Box::pin(std::future::poll_fn(|_| {
+            std::task::Poll::<TestOutcome>::Pending
+        }))
+    }
+
+    fn case_with(
+        id: &'static str,
+        category: Category,
+        timeout: Duration,
+        run: fn() -> TestFuture,
+    ) -> TestCase {
+        TestCase {
+            id,
+            name: id,
+            category,
+            timeout,
+            run,
+            manual_reason: None,
+        }
+    }
+
+    /// End-to-end: selection, timeouts, manual skips, progress callbacks and
+    /// both report files, plus the writer's failure branches once the report
+    /// directory disappears mid-run.
+    #[test]
+    fn run_executes_cases_and_writes_reports() {
+        let base =
+            std::env::temp_dir().join(format!("example-ohos-runner-tests-{}", std::process::id()));
+        // First caller wins; only this test sets it.
+        set_base_path(&base);
+        let dir = base.join("ohos-autotest");
+        let _ = std::fs::remove_dir_all(&base);
+
+        let cases = [
+            case_with("auto.pass", Category::Auto, Duration::from_secs(1), || {
+                Box::pin(async { TestOutcome::Pass })
+            }),
+            case_with("auto.fail", Category::Auto, Duration::from_secs(1), || {
+                Box::pin(async { TestOutcome::Fail("boom".into()) })
+            }),
+            case_with(
+                "auto.slow",
+                Category::Auto,
+                Duration::from_millis(10),
+                pending_forever,
+            ),
+            TestCase {
+                manual_reason: Some("by hand"),
+                ..case_with(
+                    "manual.case",
+                    Category::Manual,
+                    Duration::from_secs(1),
+                    || Box::pin(async { panic!("manual cases must not be polled") }),
+                )
+            },
+            case_with("other.skip", Category::Auto, Duration::from_secs(1), || {
+                Box::pin(async { TestOutcome::Pass })
+            }),
+        ];
+
+        let mut progressed = Vec::new();
+        let summary = timeout::block_on(run(&cases, None, None, |result| progressed.push(result)));
+
+        assert_eq!(
+            summary,
+            TestSummary {
+                total: 5,
+                passed: 2,
+                failed: 2,
+                skipped: 1,
+                duration_ms: summary.duration_ms,
+            }
+        );
+        assert_eq!(progressed.len(), 5);
+        assert_eq!(report_dir(), dir);
+
+        // One NDJSON line per selected case; each is a standalone JSON object.
+        let ndjson = std::fs::read_to_string(dir.join("test-report.ndjson")).unwrap();
+        let lines: Vec<&str> = ndjson.lines().collect();
+        assert_eq!(lines.len(), 5);
+        assert!(lines
+            .iter()
+            .all(|line| serde_json::from_str::<serde_json::Value>(line).is_ok()));
+
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("test-report.json")).unwrap())
+                .unwrap();
+        assert_eq!(doc["total"], 5);
+        assert_eq!(doc["failed"], 2);
+        assert_eq!(doc["device"]["platform"], "desktop");
+        assert!(doc["timestamp_unix"].as_u64().unwrap() > 0);
+
+        // Manual-only run: never polled, one skip with the case reason. The
+        // NDJSON is truncated per run, the summary JSON overwritten.
+        let mut manual = Vec::new();
+        let summary = timeout::block_on(run(&cases, Some(Category::Manual), None, |result| {
+            manual.push(result)
+        }));
+        assert_eq!(summary.total, 1);
+        assert_eq!(summary.skipped, 1);
+        assert_eq!(manual[0].id, "manual.case");
+        assert_eq!(manual[0].error.as_deref(), Some("by hand"));
+
+        // Timeout path.
+        let mut slow = Vec::new();
+        let summary = timeout::block_on(run(&cases, None, Some("auto.slow"), |result| {
+            slow.push(result)
+        }));
+        assert_eq!(summary.failed, 1);
+        assert!(slow[0]
+            .error
+            .as_deref()
+            .is_some_and(|error| error.starts_with("timeout after")));
+        let ndjson = std::fs::read_to_string(dir.join("test-report.ndjson")).unwrap();
+        assert_eq!(ndjson.lines().count(), 1);
+
+        // Failure branches: delete the directory between start() and the
+        // appends; every write must warn instead of panicking.
+        let writer = report::ReportWriter::start();
+        std::fs::remove_dir_all(writer.dir()).unwrap();
+        let result = TestResult::new(
+            &case("io.fail", Category::Auto, None),
+            TestOutcome::Pass,
+            Duration::ZERO,
+        );
+        writer.append(&result);
+        writer.finish(&summary, &[result]);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

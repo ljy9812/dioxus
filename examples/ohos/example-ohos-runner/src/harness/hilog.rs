@@ -45,3 +45,15 @@ pub fn error(message: &str) {
     #[cfg(not(target_env = "ohos"))]
     println!("[runner:error] {message}");
 }
+
+#[cfg(test)]
+mod tests {
+    /// Host builds print instead of calling hilog; this only guards against a
+    /// panic on either path (on OHOS these run in ohos-autotest).
+    #[test]
+    fn log_levels_do_not_panic() {
+        super::info("info 100% literal");
+        super::warn("warn 100% literal");
+        super::error("error 100% literal");
+    }
+}
