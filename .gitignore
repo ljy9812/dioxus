@@ -41,3 +41,13 @@ tmp/
 
 # in debugging we frequently dump wasm to wat with `wasm-tools print`
 *.wat
+
+# RustBot project brain (generated index)
+/.botbrain/
+
+# Local OHOS cross-compile config with absolute SDK paths
+/.cargo/config.toml
+
+# Generated OHOS example artifacts
+/examples/ohos/hello-ohos/assets/large-8mb.bin
+/examples/ohos/hello-ohos/build-ohos.log
