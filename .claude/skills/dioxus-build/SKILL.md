@@ -17,8 +17,9 @@ description: 为 Dioxus OHOS 分支构建、部署与自动测试 OpenHarmony HA
 | `$REPO\deps-eulogize\tao`、`wry` | OHOS 适配的窗口/WebView |
 | `$REPO\deps-eulogize\openharmony-ability` | ArkTS 运行时 + Rust 插件 + `#[ability]` 宏 |
 | `$REPO\signing\example-ohos-runner` | runner 的 DevEco 调试签名材料（仓库副本）+ `signing-config.json5` |
-| `$REPO\scripts` | `env.ps1`、`host-check.ps1`、`ohos-autotest.ps1`、`run-ut-ohos.ps1`、`save-ohos-signing.ps1`、`ohos-signing.ps1` |
+| `$REPO\scripts` | `env.ps1`、`host-check.ps1`、`ohos-autotest.ps1`、`run-ut-ohos.ps1`、`coverage-ohos.ps1`、`save-ohos-signing.ps1`、`ohos-signing.ps1` |
 | `$REPO\notes\manual-tests-ohos.md` | 手动用例归档（runner `Category::Manual` 用例的人工步骤与执行记录） |
+| `$REPO\notes\ohos-native-build-guide.md` | 鸿蒙原生编译指导（编译链路、应用结构、dx/cargo 两种构建方式、签名与排错） |
 
 ## 一键自动测试（example-ohos-runner）
 
@@ -77,7 +78,11 @@ D:\xuqiu\dioxus-ohos\scripts\host-check.ps1 -SkipTarget   # 无 OHOS 目标时
 Set-Location D:\xuqiu\dioxus-ohos\dioxus
 cargo test -p example-ohos-runner --lib
 
-# 交叉编译单测并推到设备执行（--test-threads=1）
+# 覆盖率（harness 范围；views/examples/tests/main.rs 默认排除，-AllFiles 看全量）
+D:\xuqiu\dioxus-ohos\scripts\coverage-ohos.ps1
+D:\xuqiu\dioxus-ohos\scripts\coverage-ohos.ps1 -FailUnderLines 90
+
+# 交叉编译单测并推到设备执行（--test-threads=1，默认 --features mobile）
 D:\xuqiu\dioxus-ohos\scripts\run-ut-ohos.ps1 -Filter harness::tests
 D:\xuqiu\dioxus-ohos\scripts\run-ut-ohos.ps1 -Package example-ohos-runner -Device <序列号>
 ```

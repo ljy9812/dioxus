@@ -76,9 +76,9 @@
 
 | Phase | 名称 | change | 状态 | 依赖 | 验证方式 | Wave |
 |-------|------|--------|------|------|---------|------|
-| p1 | 基线固化与跨平台回归 | ohos-capability-completion-p1 | ○ 待设计 | — | host check 矩阵 + 设备 runner 回归 | W1 |
-| p2 | 测试与归档基础设施 | ohos-capability-completion-p2 | ○ 待设计 | p1 | host cargo test + 设备 UT 脚本 + 归档文件评审 | W2 |
-| p3 | ability 基线迁移与通知 | ohos-capability-completion-p3 | ○ 待设计 | p2 | main checkout 编译/冒烟门禁 + 设备 runner + 真机通知 | W3 |
+| p1 | 基线固化与跨平台回归 | ohos-capability-completion-p1 | ✅ 完成 2026-12-16 | — | host check 矩阵 + 设备 runner 回归 | W1 |
+| p2 | 测试与归档基础设施 | ohos-capability-completion-p2 | ✅ 完成 2026-12-16 | p1 | host cargo test + 设备 UT 脚本 + 归档文件评审 | W2 |
+| p3 | ability 基线迁移与通知 | ohos-capability-completion-p3 | ◐ 进行中 | p2 | main checkout 编译/冒烟门禁 + 设备 runner + 真机通知 | W3 |
 | p4 | 文件对话框、剪贴板与系统集成 | ohos-capability-completion-p4 | ○ 待设计 | p3 | host UT + runner auto/side-effect + manual | W4 |
 | p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ○ 待设计 | p3 | host UT + runner 钩子注入 + manual | W5 |
 | p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ○ 待设计 | p3 | host UT + runner side-effect + manual | W4 |
@@ -122,6 +122,17 @@ Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `l
 - **依赖**: 无
 - **关键风险**: 31 项改动混有个人配置，提交前逐文件分类；cfg 修复可能暴露新的宿主机
   编译错误。
+- **验收记录 (2026-12-16)**:
+  - SC1 ✅ 5 个主题提交入库（fbf918a41 gitignore / a92058f57 workspace+examples /
+    91a8b50cf 运行期接线 / bc62b2944 CLI+模板 / 21918d825 `.claude`+openspec），
+    工作树干净；`.cargo/config.toml`、`.botbrain/` 未入库。基线 tag `ohos-baseline-p1`。
+  - SC2 ✅ `dioxus/Cargo.toml` 恢复 desktop 默认特性；`desktop/Cargo.toml` 的
+    `any(not(android), not(ohos))` → `all(...)`；另修 tungstenite 在 OHOS 缺失导致
+    宿主检查失败（host 保留 native-tls，android/ohos 用 plain ws://）。
+  - SC3 ✅ `scripts/host-check.ps1` 六项全绿（runner 默认/mobile/desktop/autotest、
+    dioxus desktop facade、OHOS target）。
+  - SC4 ✅ 设备 runner 回归 exit 0（见 p2 验收记录，7 条用例）。
+  - SC5 ✅ `notes/ohos-example-patches.md` 就位。
 
 ### Phase 2: 测试与归档基础设施
 
@@ -155,6 +166,19 @@ Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `l
 - **依赖**: p1
 - **关键风险**: 设备端测试二进制依赖 OpenSSL 等动态库路径，需把缺失项随 `hdc file send`
   一并推送（Tauri 脚本未覆盖，属新增点）。
+- **验收记录 (2026-12-16)**:
+  - SC1–2 ✅ Manual 用例携带各自 `manual_reason`；`notes/manual-tests-ohos.md` 含 9 列模板、
+    T0/T1、module 章节（menu/tray）、统计表与执行记录。
+  - SC3 ✅ `scripts/run-ut-ohos.ps1` 真机实测：49 MB 测试二进制推送 `/data/local/tmp`
+    执行，9/9 通过；默认 `-Features mobile`（dx 构建同款）。
+  - SC4 ✅ `ohos-autotest.ps1` 第 10 步回收 faultlog；报告三通道（NDJSON/JSON/hilog）
+    已在设备验证（`ohos-autotest\20261216-095854`）。
+  - SC5 ✅ 宿主机 UT 12 个（harness/report/timeout/hilog），`cargo test -p
+    example-ohos-runner --lib` 全绿。
+  - SC6 ✅ `coverage-ohos.ps1 -FailUnderLines 90` 通过：harness 行覆盖
+    **432 行 / 覆盖 96.5%**（hilog 100%、mod 96.8%、report 94.8%、timeout 97.0%）。
+    注：cargo-llvm-cov 的 report 会自动忽略 `<workspace>\examples\`，脚本改用
+    `--no-report` + 直接调 llvm-profdata/llvm-cov。
 
 ### Phase 3: ability 基线迁移与通知
 
