@@ -1,0 +1,43 @@
+[package]
+name = "example-ohos-runner"
+version = "0.1.0"
+edition = "2021"
+publish = false
+# `src/main.rs` is compiled only as `#[path]` module of the lib; it is not a
+# binary target (same layout as hello-ohos, but checked on the host too).
+autobins = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = []
+# Enabled automatically by `dx build --platform ohos` when the package defines it.
+mobile = ["dioxus/mobile"]
+# Host-only: lets `cargo check --features desktop` exercise the window tests.
+desktop = ["dioxus/desktop"]
+# Compiles the automatic test start (DIOXUS_AUTOTEST) and future test hooks.
+# Release builds must stay without it.
+autotest = []
+
+[dependencies]
+dioxus = { workspace = true, features = ["launch"] }
+futures-timer = "3.0"
+futures-util = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+# Used by `08-apis/eval.rs`, which is mounted with `#[path]`.
+async-std = "1.13.1"
+
+[target.'cfg(target_env = "ohos")'.dependencies]
+openharmony-ability = { path = "../../../../deps-eulogize/openharmony-ability/crates/ability" }
+openharmony-ability-derive = { path = "../../../../deps-eulogize/openharmony-ability/crates/derive" }
+napi-ohos = "1.2"
+napi-derive-ohos = "1.2"
+# `#[ability]` expands to code that calls `log::info!`/`log::error!`
+log = "0.4"
+# Writes test results to hilog so they can be read with `hdc shell hilog`.
+ohos-hilog-binding = "0.2.6"
+
+[build-dependencies]
+napi-build-ohos = "1.2"
