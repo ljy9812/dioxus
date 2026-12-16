@@ -1,0 +1,351 @@
+# ohos-capability-completion roadmap
+
+> 状态：草案（2026-12-16），范围与通知基线已由用户确认，待 master 审计。
+> 基线：`dioxus` 分支 `spike/eulogize-stack`（HEAD `10377e504`，与本地 `ours/ohos/v0.7.11`
+> 同指向）；deps-eulogize 锁 tao `df31c27d8` / wry `a05828a46` / ability `396896d1`。
+> 依据：`notes/dioxus-ohos差距分析.md`（31 项）、2026-12-16 三份只读探查、Tauri OHOS
+> 分支的测试设施（`D:\xuqiu\pr-sync\tauri`）。
+
+## Why
+
+核心闭环（交叉编译 → 签名 HAP → 安装 → ArkWeb 渲染 → IPC → 资源 → 页面重载）已在真机
+跑通，但离“可交付的桌面能力”还有五类缺口：
+
+1. **工作区未提交**：约 30+ 项未提交改动（25 个已跟踪 M/D + 7 个未跟踪条目，含
+   `examples/ohos/`、`.claude/`、`openspec/`、`.openspec.yaml` 等；以 `git status`
+   逐文件清点为准）是当前唯一可运行状态，HEAD 本身不可运行；任何结论都只对工作区成立。
+2. **跨平台 cfg 回归**：`dioxus` facade 关闭 desktop 默认特性；`any(not(android), not(ohos))`
+   恒真把 native-tls 拉进 OHOS；openssl-vendored 引用不存在的 feature（工作区已删但未提交）。
+   会伤到 win/mac/Linux。
+3. **桌面能力只有底座**：dioxus-desktop 侧菜单/托盘/快捷键是 `()` 存根，文件框返回空
+   `vec![]`，剪贴板无原生抽象，通知/深链/权限/自启无 API；ability 插件侧大多已具备
+   （menu/statusbar/global-shortcut/files/clipboard/deep-link/url/autostart/permission），
+   唯一缺失是 notification。
+4. **测试与归档空白**：runner 的 Manual 用例被 harness 统一改写为通用 Skip（per-case
+   说明是死代码）；没有手动用例文本归档；设备端 UT 无脚本；faultlog 未纳入报告回收。
+5. **工程化空白**：dx init 无 OHOS scaffold、dx serve HMR 未真机验证、dx bundle 仅目录
+   透传、版本校验误报、release 体积与 TLS 未评估、无 CI/多设备矩阵。
+
+用户验收要求（2026-12-16 确认）：每个功能实现后必须有 UT 测试、example-ohos-runner
+自动测试与手动用例，手动用例以文本归档；参考 Tauri 项目的测试设施。
+
+## What
+
+按差距分析 31 项 + 决策点拆成 8 个 phase，覆盖除以下明确排除项外的全部内容：
+
+- **#27 Fullstack 服务端**：桌面形态只有客户端，不在本 roadmap（需独立部署方案）。
+- **#31 §4.4 渲染路线**（winit-ohos / arkit / NSH 原生渲染）：单独立项评估，不并入
+  能力补齐。
+
+每个 phase 的共同交付物（缺一不可，写入各自 Success Criteria）：
+
+1. 实现代码（OHOS 分支 + 非 OHOS 行为不变）；
+2. 宿主机 UT（`cargo test`，纯逻辑/映射/校验层）；
+3. example-ohos-runner 用例：能自动断言的一律 `Auto`/`SideEffect`，只能人看的标
+   `Manual` 并由 harness 显示真实原因；
+4. 手动用例追加到 `notes/manual-tests-ohos.md`（Tauri 9 列模板 + T0/T1 + 模块统计）；
+5. 设备回归通过（有设备时 `scripts/ohos-autotest.ps1` exit 0）。
+
+## 澄清决策
+
+| # | 决策 | 结论 | 背景 / 影响 |
+|---|---|---|---|
+| D1 | roadmap 范围 | **全量 8 个 phase** | 用户 2026-12-16 确认；覆盖 P0/P1/P2 全部差距，phase 可单独验收 |
+| D2 | 通知（#23） | **迁 ability 上游 main 并接入** | 用户确认。上游 main 有 notification 插件；先做 main 编译+设备冒烟对比门禁，再整体迁移，保留 Eulogize revision 回滚点 |
+| D3 | 菜单/托盘形态 | 运行时 API（`Menu::new` / `window.set_menu` / `menu.popup`），托盘映射 `plugin-statusbar`，不照搬桌面托盘模型 | 差距分析 §13 已定；扩展 `Config` 的路线不采用 |
+| D4 | 手动用例归档 | `notes/manual-tests-ohos.md`，照搬 Tauri 9 列模板（一级/二级/三级场景、用例名、T0/T1、预置条件、步骤、预期、备注）+ 每模块统计表 | 用户要求“手动用例需要文本归档”；所有 phase 的验收硬性项 |
+| D5 | UT 分层 | 宿主机 `cargo test`（纯逻辑）+ 设备端 `#[cfg(test)]`（照 Tauri `ohos-rust-ut` 的 hdc 执行脚本） | Phase 2 建基础设施，后续 phase 使用 |
+| D6 | 测试钩子形态 | 只在 `autotest` feature + `target_env="ohos"` 编译；`simulate_*` 注入真实事件同一入口；未实现必须 Skip；release 不含钩子 | 避免假 Pass 与发布泄漏 |
+| D7 | 事件/异步 | OHOS 启动路径无 tokio runtime，超时一律 `futures-timer` | 已知缺陷约束（tokio::time/spawn 会 panic） |
+| D8 | 三仓库版本 | tao/wry/ability 同组移动，禁止混用注册表版本；`DIOXUS_OHOS_ABILITY_SRC` 必须设置 | deps-eulogize 的 path 依赖链 |
+| D9 | 设备与 CI | 设备测试保持手动脚本（`ohos-autotest.ps1` / 新增 UT 脚本）；CI 只做宿主机矩阵，设备层作为 Gate 2 人工执行 | Tauri 同策略：OHOS 设备测试不进 CI |
+
+## Phase Details
+
+### 切割策略
+
+所选切割维度：**按依赖层 + 按风险隔离（组合）**。
+
+- 依赖层：p1（基线固化）→ p2（测试设施）→ p3（ability 基线迁移门禁）是所有后续
+  phase 的前置供料；p4–p7 各自在 `packages/desktop` 的不同能力模块（files/clipboard、
+  menu/tray/shortcut、window/input、CLI）上独立可验证；p8 依赖全部能力的发布数据。
+- 风险隔离：p3（ability 整体迁移）与 p8（rustls/LTO/多架构）单独成 phase，先行/后置
+  验证，避免把高风险改动混入能力实现。
+- 备选维度“按 crate”不选：dioxus 侧改动集中在 `packages/desktop` 一个 crate，按 crate
+  切会产生大量跨 phase 的 `lib.rs` 冲突；用能力模块作缝更干净。
+
+| Phase | 名称 | change | 状态 | 依赖 | 验证方式 | Wave |
+|-------|------|--------|------|------|---------|------|
+| p1 | 基线固化与跨平台回归 | ohos-capability-completion-p1 | ○ 待设计 | — | host check 矩阵 + 设备 runner 回归 | W1 |
+| p2 | 测试与归档基础设施 | ohos-capability-completion-p2 | ○ 待设计 | p1 | host cargo test + 设备 UT 脚本 + 归档文件评审 | W2 |
+| p3 | ability 基线迁移与通知 | ohos-capability-completion-p3 | ○ 待设计 | p2 | main checkout 编译/冒烟门禁 + 设备 runner + 真机通知 | W3 |
+| p4 | 文件对话框、剪贴板与系统集成 | ohos-capability-completion-p4 | ○ 待设计 | p3 | host UT + runner auto/side-effect + manual | W4 |
+| p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ○ 待设计 | p3 | host UT + runner 钩子注入 + manual | W5 |
+| p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ○ 待设计 | p3 | host UT + runner side-effect + manual | W4 |
+| p7 | dx 工具链与设备自动化 | ohos-capability-completion-p7 | ○ 待设计 | p2 | CLI 单测 + dx init 冒烟 + HMR 真机验证 | W5 |
+| p8 | 发布工程与上游化 | ohos-capability-completion-p8 | ○ 待设计 | p4,p5,p6,p7 | release 冒烟 + rustls 矩阵 + 体积对比 | W6 |
+
+Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `lib.rs`/`Cargo.toml` 的
+小冲突由 PM 合并）；p5 与 p7 同 Wave（desktop vs CLI，文件面基本不重叠）。Wave 间严格
+串行，merge + 门控通过才进下一 Wave；并行 subagent 上限 4。p7 最早可 W3，置于 W5 是
+与 p5 并行的排期选择。
+
+路径基准：`scripts/`、`notes/`、`signing/` 指工作区根 `D:\xuqiu\dioxus-ohos\` 下的目录；
+`packages/...`、`examples/ohos/...`、`openspec/...`、根 `Cargo.toml`、`.github/` 相对
+`dioxus` 仓库根（`D:\xuqiu\dioxus-ohos\dioxus\`）。
+
+### Phase 1: 基线固化与跨平台回归
+
+- **目标**: 把当前工作区变成可回退、可复现的 baseline，并修掉会伤到 win/mac/Linux 的
+  cfg 回归。
+- **范围**: 差距 #2（未提交运行期接线）、#28（四项 cfg 回归）、#6 的环境引导脚本化、
+  P0-1/P0-2。
+- **预估文件**: ~30 个既有未提交文件分组提交 + 新增
+  `scripts/host-check.ps1`、`notes/ohos-example-patches.md`；
+  `packages/dioxus/Cargo.toml`、根 `Cargo.toml`、`packages/desktop/Cargo.toml` 的
+  feature 修正。
+- **预估代码量**: ~200–400 行 Rust（cfg/feature 修正），其余为脚本（~150 行 PowerShell）
+  与文档；无新业务逻辑。低于 §3.1③ 的 <1000 行下限参考，但 HEAD 当前不可运行，属紧急
+  基线且必须最先独立验收/可回退，故单独成 phase。
+- **Success Criteria**:
+  1. 约 30+ 项未提交改动分组入库（以实现时 `git status` 逐文件清点为准确；运行期接线 /
+     CLI / desktop / examples / 测试载体 / 工具配置）；`.claude/`、`openspec/`、
+     `.openspec.yaml` 入库，`.cargo/config.toml`、`.botbrain/` 等个人路径/生成产物不入库。
+  2. `packages/dioxus/Cargo.toml:26` 恢复 desktop 默认特性，`packages/desktop/Cargo.toml:87`
+     `any(not(android), not(ohos))` → `all(...)`，`:61` 的 `all(linux, not(ohos))` 与
+     openssl-vendored 删除一并提交。
+  3. `scripts/host-check.ps1` 五组检查全绿：默认 / mobile / desktop / `--features autotest` /
+     `aarch64-unknown-linux-ohos --features mobile`。
+  4. 设备 runner 现有 6 条用例回归（4 auto pass / 2 manual skip），
+     `ohos-autotest.ps1` exit 0。
+  5. `notes/ohos-example-patches.md` 就位，记录 08-apis 的全部 OHOS 改动。
+- **依赖**: 无
+- **关键风险**: 31 项改动混有个人配置，提交前逐文件分类；cfg 修复可能暴露新的宿主机
+  编译错误。
+
+### Phase 2: 测试与归档基础设施
+
+- **目标**: 把“UT + runner 自动/手动 + 文本归档”固化成后续所有 phase 可复用的设施。
+- **范围**: 差距 #29 的脚本化部分；runner harness 修复；Tauri 测试设施移植。
+- **预估文件**: `examples/ohos/example-ohos-runner/src/harness/mod.rs`（+ report/timeout/
+  filter 单测）、`notes/manual-tests-ohos.md`、`scripts/run-ut-ohos.ps1`、
+  `scripts/ohos-autotest.ps1`（faultlog 回收）、`tests/harness_manual_reason.rs`（或
+  harness 内联用例）、`dioxus-build` skill 引用更新。
+- **预估代码量**: ~400–700 行 Rust（harness 修复 + 单测 + 新用例），~250–350 行
+  PowerShell（UT 脚本 + faultlog 回收）。低于 §3.1③ 的 <1000 行下限参考，但它是 p3–p7
+  全部复用的测试/归档设施，需独立门控（一条命令 UT + runner + 归档模板就位）后才供料，
+  故单独成 phase。
+- **Success Criteria**:
+  1. harness Manual 用例使用自带 reason，不再被统一改写为
+     `"manual test: verify by hand"`（去掉 `harness/mod.rs:219-221` 死代码）。
+  2. `notes/manual-tests-ohos.md` 含 Tauri 9 列模板、T0/T1 定义、模块章节、统计表，
+     并落档现有 `menu.runtime` / `tray.statusbar` 两条 manual 用例。
+  3. `scripts/run-ut-ohos.ps1` 可一条命令完成：`cargo test --target
+     aarch64-unknown-linux-ohos --lib --no-run` → 解析可执行文件 → `hdc file send` →
+     设备执行 `--test-threads=1` → 回收退出码；支持 `-Package` / `-Filter` / `-Device`。
+  4. `ohos-autotest.ps1` 失败时自动回收 faultlog（jscrash/cppcrash/appfreeze 最新文件）
+     到 `-OutDir`；报告 schema 固定为 NDJSON + JSON + hilog 三通道。
+  5. harness 宿主机单测覆盖 report（NDJSON 行/汇总）、timeout（futures-timer）、filter
+     （前缀匹配）；新增 `harness.manual_reason` 用例断言 Manual 输出携带自定义 reason。
+  6. 覆盖率可度量：`scripts/coverage-ohos.ps1` 一条命令输出 harness 范围的行覆盖
+     （`summary.txt` + `lcov.info`，默认排除只能在设备上跑的 `views/`、`examples/`、
+     `main.rs`）；新增 harness/纯逻辑代码行覆盖率 ≥ 90%，`-FailUnderLines 90` 可接 CI 门禁。
+     设备专属 `#[cfg(target_env = "ohos")]` 分支由 runner auto/side-effect 用例覆盖，
+     不计入宿主机覆盖率。
+- **依赖**: p1
+- **关键风险**: 设备端测试二进制依赖 OpenSSL 等动态库路径，需把缺失项随 `hdc file send`
+  一并推送（Tauri 脚本未覆盖，属新增点）。
+
+### Phase 3: ability 基线迁移与通知
+
+- **目标**: 把 ability 基线从 Eulogize `ohdev-git@396896d1` 迁到上游 main，打通
+  notification，并重新验证所有已注册插件（D2）。
+- **范围**: 差距 #5（vendoring 同 checkout）、#23（通知）、#31 中的 ability 基线部分。
+- **预估文件**: `deps-eulogize/openharmony-ability`（revision）、`packages/desktop/Cargo.toml`、
+  `packages/cli/src/build/request.rs`（vendoring 模块清单与 ArkTS 模板）、
+  `packages/desktop/src/lib.rs`（通知 API）、`notes/ability-baseline-migration.md`、
+  runner 新增 notification 用例 2–3 个。
+- **预估代码量**: ~800–1500 行 Rust（通知 API + 插件注册 + payload 校验 + 用例），
+  ArkTS 模板为配置性改动。
+- **Success Criteria**:
+  1. 门禁：独立 checkout 编译上游 main ability + 现有 dioxus，hello-ohos 设备冒烟
+     （启动 → ArkWeb 渲染 → eval → 资源）通过；插件工厂名/NAPI 版本/ArkTS 模板差异
+     有对比记录；回滚 tag 已打。
+  2. 迁移：`DIOXUS_OHOS_ABILITY_SRC` 指向新 revision；desktop 路径依赖、CLI vendoring
+     模块清单、ArkTS 模板（`build-profile.json5` 模块声明、`module.json5`、bridgePlugins
+     工厂列表）同步更新。
+  3. 通知：Rust/ArkTS 两侧插件注册成对完成；`#[cfg(target_env = "ohos")]` 通知 API
+     （show/close、标题/正文/图标）可用，权限按上游要求声明。
+  4. UT：通知 payload 校验、插件注册清单一致性检查（Rust 注册项 vs ArkTS 工厂数组）。
+  5. runner：`notification.show`（auto）、`notification.dismiss`（side-effect）；
+     真机显示/点击/清除写入 manual 归档。
+  6. p1/p2 的 runner 用例在新基线上全绿。
+- **依赖**: p2
+- **关键风险**: 上游 main 与 Eulogize 的插件协议/API 漂移；ArkTS 模板重写；
+  `Api11ArkTSCheck` 跳过 lint 的临时手段可能需重做；门禁失败时须回到 D2 复核。
+
+### Phase 4: 文件对话框、剪贴板与系统集成
+
+- **目标**: 消除 `get_file_event*` 空实现与“剪贴板只有 WebView 内可用”，并接入
+  deep-link / url / autostart / permission。
+- **范围**: 差距 #21、#22、#24（深链/自启/权限/单实例的插件部分）。
+- **预估文件**: `packages/desktop/src/file_upload.rs`、新增 clipboard 模块、
+  `packages/desktop/src/lib.rs`（open_url/reveal/deep-link/autostart/permission API）、
+  `packages/desktop/Cargo.toml`（ability 插件依赖）、CLI `module.json5` 模板、runner
+  用例 4–6 个、`notes/manual-tests-ohos.md` 增补。
+- **预估代码量**: ~1500–2500 行 Rust（六类能力插件接线 + 校验 + 用例，单类能力约
+  200–400 行），远低于单 phase 10000 行上限，无需再切。
+- **Success Criteria**:
+  1. `file_upload.rs` OHOS 分支调用 `plugin-files` `show_file_dialog`（open/save/folder、
+     filters、allow_many 与 folder 互斥校验），返回 URI 列表；非 OHOS 行为不变。
+  2. 剪贴板读写文本/HTML/图片、clear 映射 `plugin-clipboard`；`READ_PASTEBOARD` 缺失时
+     降级为空而不是报错；`module.json5` 的权限声明按配置开关写入（不硬编码影响所有应用）。
+  3. `open_url`/`reveal_in_dir`（plugin-url）、深链初始/最新 URI（plugin-deep-link）、
+     自启 enable/disable/is_enabled（plugin-autostart）、权限申请（plugin-permission）
+     均有运行时 API。
+  4. UT：`FileDialogOptions` 校验（folder 不接受 allowMany、pattern 非空）、URI→PathBuf、
+     剪贴板 payload 校验、URL 必须带 scheme。
+  5. runner：`files.options_validation`（auto）、`clipboard.write_read_text`（side-effect，
+     权限缺失 Skip）、`url.open_url_validation`（auto）、`deep_link.initial_none`（auto）。
+  6. manual：真实 open/save/folder 对话框、多选、跨应用粘贴、外部拉起深链、自启设置页
+     跳转，全部落档。
+- **依赖**: p3
+- **关键风险**: folder 选择仅 2in1 + FolderSelection；剪贴板读权限在非 PC 设备可能不可用
+  （Skip 而非 Fail）；六类插件同写 `module.json5`，权限声明与 bridgePlugins 注册可能
+  互相覆盖，实现时需合并校验并在 p3 插件注册一致性检查中覆盖。
+
+### Phase 5: 菜单、托盘、全局快捷键
+
+- **目标**: 把 `()` 存根换成运行时 API，事件走插件真实通道（D3）。
+- **范围**: 差距 #18、#19、#20。
+- **预估文件**: `packages/desktop/src/menubar.rs`、`trayicon.rs`、`shortcut.rs`（删除
+  `mobile_shortcut.rs` 的 OHOS 空实现）、`app.rs`（事件接线）、`lib.rs`、
+  `packages/desktop/Cargo.toml`、08-apis 三个 example 的 cfg 分支、runner 用例 4–6 个、
+  `notes/ohos-example-patches.md`。
+- **预估代码量**: ~1200–2000 行 Rust（菜单/托盘/快捷键三套运行时 API + 钩子 + 用例）。
+- **Success Criteria**:
+  1. 菜单：OHOS 分支实现 `Menu`（构建/设置/弹窗/可见性/预定义项），映射 `plugin-menu`
+     的 `MenuItemData`；`set-menubar` 在窗口已挂载 MenuBarComponent 时可用。
+  2. 托盘：映射 `plugin-statusbar`（add/remove/update_menu/update_icon、icon-click/
+     menu-click 事件），API 14+ 与 2in1 检查有明确错误。
+  3. 快捷键：映射 `plugin-global-shortcut`（1–2 个修饰键、仅 Pressed、错误码
+     801/4200002/4200003 转译为 dioxus 错误）。
+  4. `app.rs` 不再跳过 OHOS 的 menubar/tray/hotkey 事件；`()` 存根全部移除。
+  5. 测试钩子 `simulate_menu_click(item_id)` 经 `register_menu_event_sender` 同一通道注入；
+     `query_menu_items()` / `query_statusbar_items()` 可查询。
+  6. UT：菜单树→`MenuItemData` 转换（嵌套/勾选/加速键）、HotKey 修饰键校验、tray item
+     映射。runner：`menu.simulate_click`（auto）、`menu.visible`（side-effect）、
+     `shortcut.register`（auto，不支持时 Skip）、`tray.add`（side-effect）。manual：菜单栏
+     显示/点击、状态栏图标/菜单、系统级快捷键触发，全部落档。
+- **依赖**: p3
+- **关键风险**: 菜单需 ui-context 与窗口挂载时序；快捷键 4200002/4200003 受系统与其他
+  应用影响，自动用例只断言注册成功。
+
+### Phase 6: 窗口、多窗口与输入复验
+
+- **目标**: 补齐窗口运行时操作与多窗口 API，消掉“已实现未验证”清单（输入、devtools、
+  cookie、print/PDF、多窗口）。
+- **范围**: 差距 #8、#9、#16、#17、#25。
+- **预估文件**: `packages/desktop/src/webview.rs`（窗口操作映射）、`window.rs`/
+  `config.rs`（子窗口配置）、`app.rs`（NewWindow 路径）、`lib.rs`、08-apis 多窗口 example、
+  runner 用例 4–5 个、`notes/manual-tests-ohos.md` 增补。
+- **预估代码量**: ~800–1500 行 Rust（窗口操作 + 多窗口 + 钩子 + 用例）。
+- **Success Criteria**:
+  1. minimize/maximize/restore/show/hide/close 映射 `plugin-window`；`set_visible` 与无
+     装饰窗口标题行为按插件能力实现或明确返回不支持。
+  2. 多窗口/子窗口：`DesktopService::new_window` 的 OHOS 路径完善，子窗口配置映射；
+     “首个窗口必须 UIAbility”约束写入 API 文档。
+  3. 输入复验：点击/键盘/IME/拖拽按“能 eval 就 eval、原生就钩子、其余 manual”分流并
+     给出结论。
+  4. devtools/cookie/print/PDF 逐项设备验证，结果入档。
+  5. UT：窗口配置映射（child window、size/DPI 换算）、窗口状态枚举转换。
+  6. runner：`window.minimize_restore`/`window.visible`（side-effect）、`window.title`
+     回归、`eval.click_roundtrip`（auto，不依赖合成输入）。manual：中文 IME、devtools
+     开关、print/PDF、外部文件拖入、多窗口视觉，全部落档。
+- **依赖**: p3
+- **关键风险**: tao OHOS 空实现多（always_on_bottom、set_cursor_position、状态持久化），
+  只能标记不支持；子窗口 enableDrag 需 API 20+。
+
+### Phase 7: dx 工具链与设备自动化
+
+- **目标**: 补齐 CLI 缺口，设备验证 serve HMR，版本告警闭环。
+- **范围**: 差距 #3（签名/版本/bundle id 收尾）、#4（run/serve/new/init/bundle）、
+  #13/#14（HMR）、#29 的 CI 收尾。
+- **预估文件**: `packages/cli/src/init.rs`（或 create.rs 复用 scaffold）、`serve.rs`、
+  `bundle.rs`、`workspace.rs`（版本校验）、`.github/workflows/*`（host 矩阵）、
+  `scripts/ohos-autotest.ps1`（多设备）、CLI 单测若干。
+- **预估代码量**: ~600–1200 行 Rust（init/serve/bundle/版本校验 + 单测），CI 为 YAML。
+- **Success Criteria**:
+  1. `dx init` OHOS scaffold：复用 `dx new` 的 `adapt_ohos_scaffold`（`create.rs:247-252`），
+     生成工程可直接 `dx build --platform ohos`。
+  2. `dx serve` HMR 真机验证：WS 升级、文件监听、重建/重装/刷新全链路；`--hot-patch`
+     OHOS 分支实现或明确报“不支持”。
+  3. `dx bundle` OHOS 返回明确错误（HAP 由 dx build 产出）或定义 package type。
+  4. dx/dioxus 版本校验对齐（0.7.10 vs 0.7.11）或降级为书面豁免。
+  5. 设备自动化：`ohos-autotest.ps1 -Device` 多设备矩阵；签名复用已由
+     `signing/example-ohos-runner` 完成（2026-12-15），本 phase 只补 CI 接入与文档。
+  6. CI host 层（fmt/check/clippy/test 矩阵）可运行；设备层保持 Gate 2 人工脚本。
+  7. UT：CLI 模板生成快照、bundle id 推导、`merge_ohos_signing_configs` 单测、版本校验
+     分支；runner 部分以 HMR 手动脚本化流程与 `dx init` 冒烟归档。
+- **依赖**: p2
+- **关键风险**: HMR 依赖 bftp 推送与 WS 升级，可能暴露 wry/tao 层问题；CI 无设备。
+
+### Phase 8: 发布工程与上游化
+
+- **目标**: release 体积/TLS/多架构评估落地，补丁可重放。
+- **范围**: 差距 #1（dioxus 补丁栈整理为可自动重放的 patch 系列）、#15、#26、#30、
+  #31、#29 的收尾。
+- **预估文件**: `Cargo.toml`（release profile）、`packages/desktop/Cargo.toml`（rustls/
+  TLS feature）、`scripts/`（体积/补丁校验）、`patches/` 系列、
+  `notes/release-ohos.md`、`.github/workflows/*`。
+- **预估代码量**: ~300–800 行 Rust（TLS feature 调整 + 校验脚本），另有大量构建配置与
+  补丁文件；低于单 phase 下限参考，但因依赖全部能力与独立验收价值单独成 phase。
+- **Success Criteria**:
+  1. release profile：strip、LTO、`panic=abort` 组合评估，记录 HAP 体积基线（debug
+     33.5 MB / cdylib 67.7 MiB）。
+  2. rustls 替换 native-tls/openssl（含 hot reload 链路），去掉约 8 MB OpenSSL 与 ABI
+     风险；feature 矩阵验证通过。
+  3. 多架构：armv7 / x86_64 构建流水线（设备仅 arm64，其他架构做构建冒烟）。
+  4. `patches/`：dioxus 自身 OHOS 补丁栈（差距 #1）整理为 `git format-patch` 可自动重放
+     的系列 + 支持的上游版本矩阵；tao/wry/ability 上游化素材（cfg 用标准 target 判定）；
+     rwh_04/05 明确不支持并文档化。
+  5. release 钩子泄漏验证：不带 `autotest` 构建，扫描产物确保 `simulate_*`/`query_*`
+     不出现。
+  6. UT：rustls feature 矩阵 check、补丁清单校验脚本。runner：release HAP 安装 + T0
+     冒烟（不跑钩子）、体积/启动时间对比记录。manual：release 核心功能清单（启动、
+     渲染、输入、文件、剪贴板、菜单、托盘），全部落档。
+  7. 轻量性能基线（可选项，不做门控）：记录首帧渲染、IPC 往返、asset 批量加载的可对比
+     指标，供后续回归对比。
+- **依赖**: p4, p5, p6, p7
+- **关键风险**: rustls 与 wry 的 TLS 接口适配；LTO 编译时间；上游 rebase 工作量。
+
+## 跨 phase 架构约束
+
+1. **能力接线一律走 `#[cfg(target_env = "ohos")]` 分支调用 ability 插件**，不恢复
+   muda/rfd/global-hotkey 的 OHOS 分支；非 OHOS 桌面与移动端行为不得变化。
+2. **测试钩子**只在 `autotest` feature + ohos 下编译；`simulate_*` 必须注入真实事件
+   同一入口；未实现/平台不适用必须 `TestOutcome::Skip`，禁止假 Pass；release 不含钩子
+   （p8 验证）。
+3. **每个功能实现的验收 = 宿主机 UT + runner auto/side-effect 用例 + manual 用例文本
+   归档**（Tauri 9 列模板、T0/T1、模块统计）。只写代码不归档视为未完成。
+4. **无 tokio**：OHOS 启动路径与异步测试用 `futures-timer`。
+5. **三仓库同组**：tao/wry/ability revision 同步移动；ability 迁移保留回滚 tag；
+   `DIOXUS_OHOS_ABILITY_SRC` 必须指向同 checkout。
+6. **08-apis 只允许两类改动**（`pub fn app`、`#[cfg(target_env="ohos")]` 分支），逐条
+   记录 `notes/ohos-example-patches.md`。
+7. **报告 schema 稳定**：`test-report.ndjson`（增量）+ `test-report.json`（汇总）+ hilog
+   `DioxusRunner` 三通道，字段不破坏；失败自动回收 faultlog。
+8. **每个 phase merge 前门控**：宿主机 check 矩阵 + aarch64 `cargo check` + 设备 runner
+   （有设备时）；无设备时记录豁免。
+9. **版本告警不许静默**：dx/dioxus 版本不一致要么对齐、要么书面豁免并写明原因。
+10. **范围外**：Fullstack 服务端（#27）、原生渲染路线（§4.4）不进入本 roadmap。
+11. **Wave 纪律**：Wave 间串行，merge + 门控通过才进下一 Wave；同一 Wave 内并行
+    subagent 上限 4；`packages/desktop/src/lib.rs`、`Cargo.toml`、`app.rs` 为共享冲突面，
+    由 PM 统一合并。
+
+## 完成定义（整体）
+
+- 差距分析 31 项中除 #27 与渲染路线外全部关闭或标注“明确不支持 + 文档化”。
+- 每个能力都有：UT、runner 覆盖（auto/side-effect 或 Skip 理由）、manual 归档。
+- 新机器按 `dioxus-ohos-init` 技能可在一小时内从仓库走到真机自动测试通过。
+- 跨平台（win/mac/Linux）check 矩阵无回归；release 体积与 TLS 有数据结论。
