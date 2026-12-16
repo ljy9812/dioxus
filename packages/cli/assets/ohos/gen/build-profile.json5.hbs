@@ -36,6 +36,10 @@
           ]
         }
       ]
-    }
+    }{{#each ability_modules}},
+    {
+      "name": "{{name}}",
+      "srcPath": "./vendor/{{src_path}}"
+    }{{/each}}
   ]
 }

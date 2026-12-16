@@ -1,11 +1,37 @@
-import { NativeAbility } from '@ohos-rs/ability'
-import Want from '@ohos.app.ability.Want'
-import { AbilityConstant } from '@kit.AbilityKit';
+import { LazyPlugin, NativeAbility } from '@ohos-rs/ability'
+import window from '@ohos.window'
+import { AppControlPlugin } from '@ohos-rs/ability-plugin-app-control'
+import { ResourcePlugin } from '@ohos-rs/ability-plugin-resource'
+import { WebviewPlugin, WebviewUrlPlugin } from '@ohos-rs/ability-plugin-webview'
+import { WebviewCookiePlugin } from '@ohos-rs/ability-plugin-webview-cookie'
+import { WindowPlugin } from '@ohos-rs/ability-plugin-window'
+
+// Every DefaultXComponent in this ability needs its own native module.
+const MODULE_NAME = "{{module_name}}"
 
 export default class EntryAbility extends NativeAbility {
-  public moduleName: string = "{{module_name}}"
+  public moduleName: string[] = [MODULE_NAME]
+  // `NativeAbility.onWindowStageCreate` loads `loadWindowStageContent` (which
+  // mounts pages/Index, the DefaultXComponent host) only when this is true.
+  public defaultPage: boolean = true
+  // ArkTS counterparts of the Rust bridge plugins: wry registers the WebView
+  // bridge, dioxus registers the rawfile resource bridge, and tao registers the
+  // window/app-control bridges. Missing factories disable those plugins.
+  public bridgePlugins = [
+    new LazyPlugin(() => new WindowPlugin()),
+    new LazyPlugin(() => new AppControlPlugin()),
+    new LazyPlugin(() => new WebviewPlugin()),
+    new LazyPlugin(() => new WebviewUrlPlugin()),
+    new LazyPlugin(() => new WebviewCookiePlugin()),
+    new LazyPlugin(() => new ResourcePlugin()),
+  ]
 
-  async onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): Promise<void> {
-    await super.onCreate(want, launchParam);
+  protected override async loadWindowStageContent(windowStage: window.WindowStage): Promise<void> {
+    const mainWindow = windowStage.getMainWindowSync()
+    // The Dioxus WebView draws edge-to-edge; keep the page under the system bars.
+    // Best-effort: on PC free-window mode (102) awaiting this call leaves the
+    // later loadContent mount pending (SetUIContent timeout), so do not await.
+    mainWindow.setWindowLayoutFullScreen(true).catch(() => {})
+    await windowStage.loadContent("pages/Index")
   }
 }

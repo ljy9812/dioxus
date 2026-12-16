@@ -7,7 +7,9 @@ use std::{fs, path::Path};
 
 pub(crate) static DEFAULT_TEMPLATE: &str = "gh:dioxuslabs/dioxus-template";
 const OHOS_ABILITY_REPO: &str = "https://github.com/harmony-contrib/openharmony-ability.git";
-const OHOS_NAPI_VERSION: &str = "=1.1.6";
+// must match the napi version used by openharmony-ability itself, or the
+// scaffolded cdylib links a second, incompatible napi runtime
+const OHOS_NAPI_VERSION: &str = "1.2";
 const OHOS_README_SECTION: &str = r#"
 ## OpenHarmony
 
@@ -275,10 +277,7 @@ fn update_ohos_cargo_toml(path: &Path) -> Result<()> {
     upsert_inline_dep(
         ohos_dependencies,
         "openharmony-ability",
-        &[
-            ("git", toml_edit::Value::from(OHOS_ABILITY_REPO)),
-            ("features", array_value(["webview"])),
-        ],
+        &[("git", toml_edit::Value::from(OHOS_ABILITY_REPO))],
     );
     upsert_inline_dep(
         ohos_dependencies,
@@ -287,6 +286,8 @@ fn update_ohos_cargo_toml(path: &Path) -> Result<()> {
     );
     upsert_string_dep(ohos_dependencies, "napi-ohos", OHOS_NAPI_VERSION);
     upsert_string_dep(ohos_dependencies, "napi-derive-ohos", OHOS_NAPI_VERSION);
+    // `#[ability]` expands to code that calls `log::info!`/`log::error!`
+    upsert_string_dep(ohos_dependencies, "log", "0.4");
 
     let build_dependencies = ensure_table(&mut doc["build-dependencies"]);
     upsert_string_dep(build_dependencies, "napi-build-ohos", OHOS_NAPI_VERSION);
@@ -348,7 +349,7 @@ use openharmony_ability::OpenHarmonyApp;
 use openharmony_ability_derive::ability;
 
 #[cfg(target_env = "ohos")]
-#[ability(webview, protocol = "dioxus")]
+#[ability]
 fn openharmony(app: OpenHarmonyApp) {
     let event_loop = EventLoopBuilder::<UserWindowEvent>::with_user_event()
         .with_openharmony_app(app)

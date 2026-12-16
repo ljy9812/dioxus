@@ -100,13 +100,59 @@ impl OhosTools {
     }
 
     pub(crate) fn ohos_cc(&self, triple: &Triple) -> PathBuf {
-        self.llvm_bin()
-            .join(format!("{}-clang", triple.to_string()))
+        // The SDK's `<triple>-clang` driver is a POSIX shell script. It cannot be
+        // executed on Windows, so use the plain driver and pass `--target` via
+        // CFLAGS/CFLAGS_<triple> there.
+        if cfg!(windows) {
+            return self.llvm_bin().join("clang.exe");
+        }
+
+        self.llvm_bin().join(format!("{}-clang", triple.to_string()))
     }
 
     pub(crate) fn ohos_cxx(&self, triple: &Triple) -> PathBuf {
+        if cfg!(windows) {
+            return self.llvm_bin().join("clang++.exe");
+        }
+
         self.llvm_bin()
             .join(format!("{}-clang++", triple.to_string()))
+    }
+
+    /// The linker driver for the target.
+    ///
+    /// On Unix the SDK's target-prefixed `clang` wrapper bakes in
+    /// `--target`/`--sysroot`. On Windows those wrappers are shell scripts, so
+    /// generate an equivalent `.cmd` shim that forwards all arguments to
+    /// `clang.exe`.
+    pub(crate) fn ohos_linker(&self, triple: &Triple) -> Result<PathBuf> {
+        if !cfg!(windows) {
+            return Ok(self
+                .llvm_bin()
+                .join(format!("{}-clang", triple.to_string())));
+        }
+
+        let shim = crate::Workspace::dioxus_data_dir()
+            .join("ohos-toolchain")
+            .join(format!("{}-clang.cmd", triple));
+        let contents = format!(
+            "@echo off\r\n\"{}\" --target={} --sysroot=\"{}\" %*\r\n",
+            self.llvm_bin().join("clang.exe").display(),
+            Self::sysroot_target(triple),
+            self.sysroot().display(),
+        );
+
+        let current = std::fs::read_to_string(&shim).ok();
+        if current.as_deref() != Some(contents.as_str()) {
+            if let Some(parent) = shim.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("failed to create {}", parent.display()))?;
+            }
+            std::fs::write(&shim, contents)
+                .with_context(|| format!("failed to write {}", shim.display()))?;
+        }
+
+        Ok(shim)
     }
 
     /// Locate the `hdc` device bridge, preferring the copy bundled with the SDK.
@@ -140,12 +186,84 @@ impl OhosTools {
             )
     }
 
+    /// Probe the first connected OHOS device and map its CPU ABI to a Rust triple.
+    ///
+    /// Most Windows/Linux hosts are x86_64 while real OHOS devices are arm64, so
+    /// defaulting the target to the host architecture produces .so files the
+    /// device cannot load. Returns `None` when no device is connected.
+    pub(crate) fn autodetect_device_triple(&self) -> Option<Triple> {
+        // `HOS_HDC_SERVER_PORT`-style noise is harmless; any parse failure just
+        // falls back to the host architecture.
+        let hdc = self.hdc().ok()?;
+        let targets = std::process::Command::new(&hdc)
+            .args(["list", "targets"])
+            .output()
+            .ok()?;
+        let stdout = String::from_utf8_lossy(&targets.stdout);
+        let serial = stdout
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.eq_ignore_ascii_case("[empty]"))?;
+
+        let abi = std::process::Command::new(&hdc)
+            .args([
+                "-t",
+                serial,
+                "shell",
+                "param",
+                "get",
+                "const.product.cpu.abilist",
+            ])
+            .output()
+            .ok()?;
+        let abi = String::from_utf8_lossy(&abi.stdout).to_lowercase();
+
+        let triple = if abi.contains("arm64") {
+            "aarch64-unknown-linux-ohos"
+        } else if abi.contains("armeabi") {
+            "armv7-unknown-linux-ohos"
+        } else if abi.contains("x86_64") {
+            "x86_64-unknown-linux-ohos"
+        } else {
+            return None;
+        };
+
+        triple.parse().ok()
+    }
+
+    /// Serial of the first connected OHOS device, if any.
+    pub(crate) fn first_device_serial(&self) -> Option<String> {
+        let hdc = self.hdc().ok()?;
+        let targets = std::process::Command::new(&hdc)
+            .args(["list", "targets"])
+            .output()
+            .ok()?;
+        let stdout = String::from_utf8_lossy(&targets.stdout);
+        stdout
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && !line.eq_ignore_ascii_case("[empty]"))
+            .map(str::to_string)
+    }
+
     pub(crate) fn ar_path(&self) -> PathBuf {
-        self.llvm_bin().join("llvm-ar")
+        let name = if cfg!(windows) {
+            "llvm-ar.exe"
+        } else {
+            "llvm-ar"
+        };
+
+        self.llvm_bin().join(name)
     }
 
     pub(crate) fn ranlib(&self) -> PathBuf {
-        self.llvm_bin().join("llvm-ranlib")
+        let name = if cfg!(windows) {
+            "llvm-ranlib.exe"
+        } else {
+            "llvm-ranlib"
+        };
+
+        self.llvm_bin().join(name)
     }
 
     pub(crate) fn sysroot_target(triple: &Triple) -> &'static str {

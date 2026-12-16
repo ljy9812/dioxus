@@ -7,6 +7,7 @@
   "license": "",
   "dependencies": {
     "{{library_name}}": "file:./src/main/cpp/types/{{library_name}}",
-    "@ohos-rs/ability": "0.4.0-beta.5"
+    {{#each ability_deps}}"{{name}}": "{{spec}}",
+    {{/each}}
   }
 }

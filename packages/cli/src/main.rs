@@ -43,8 +43,22 @@ pub(crate) use tailwind::*;
 pub(crate) use wasm_bindgen::*;
 pub(crate) use workspace::*;
 
+fn main() -> ExitCode {
+    // `dx` is normally distributed as a release binary, but local debug builds
+    // use much larger stack frames. Loading the workspace builds a `globset`
+    // matcher from the ignore patterns and exhausts the 1 MiB Windows
+    // main-thread stack, so run the CLI on a generously sized thread.
+    std::thread::Builder::new()
+        .name("dx-main".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(async_main)
+        .expect("failed to spawn the dx main thread")
+        .join()
+        .expect("the dx main thread panicked")
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn async_main() -> ExitCode {
     // The CLI uses dx as a rustcwrapper in some instances (like binary patching)
     if rustcwrapper::is_wrapping_rustc() {
         return rustcwrapper::run_rustc();

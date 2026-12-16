@@ -197,6 +197,7 @@ impl Bundle {
             BundleFormat::Linux => vec![PackageType::AppImage],
             BundleFormat::Ios => vec![PackageType::Ipa],
             BundleFormat::Android => vec![PackageType::Aab],
+            BundleFormat::Ohos => Vec::new(),
         }
     }
 
@@ -246,7 +247,7 @@ impl Bundle {
                     matches!(package_type, PackageType::Apk | PackageType::Aab)
                 }
                 BundleFormat::Ios => matches!(package_type, PackageType::IosApp | PackageType::Ipa),
-                BundleFormat::Web | BundleFormat::Server => false,
+                BundleFormat::Web | BundleFormat::Server | BundleFormat::Ohos => false,
             }
         };
 
