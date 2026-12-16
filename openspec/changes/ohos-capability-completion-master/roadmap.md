@@ -1,8 +1,9 @@
 # ohos-capability-completion roadmap
 
-> 状态：草案（2026-12-16），范围与通知基线已由用户确认，待 master 审计。
-> 基线：`dioxus` 分支 `spike/eulogize-stack`（HEAD `10377e504`，与本地 `ours/ohos/v0.7.11`
-> 同指向）；deps-eulogize 锁 tao `df31c27d8` / wry `a05828a46` / ability `396896d1`。
+> 状态：执行中（2026-12-16）——P1–P3 已完成并留验收记录，P4–P8 待设计；范围与通知基线
+> 已由用户确认。
+> 基线（2026-12-16 起）：`dioxus` 分支 `gate/ability-main`；deps-tauri3 锁 tao `52d816ecb` /
+> wry `9c3e64ce5` / ability `c89f971ba`；Eulogize `ohdev-git` 与 richerfu 两个旧基线保留为回退点。
 > 依据：`notes/dioxus-ohos差距分析.md`（31 项）、2026-12-16 三份只读探查、Tauri OHOS
 > 分支的测试设施（`D:\xuqiu\pr-sync\tauri`）。
 
@@ -78,7 +79,7 @@
 |-------|------|--------|------|------|---------|------|
 | p1 | 基线固化与跨平台回归 | ohos-capability-completion-p1 | ✅ 完成 2026-12-16 | — | host check 矩阵 + 设备 runner 回归 | W1 |
 | p2 | 测试与归档基础设施 | ohos-capability-completion-p2 | ✅ 完成 2026-12-16 | p1 | host cargo test + 设备 UT 脚本 + 归档文件评审 | W2 |
-| p3 | ability 基线迁移与通知 | ohos-capability-completion-p3 | ◐ 进行中 | p2 | main checkout 编译/冒烟门禁 + 设备 runner + 真机通知 | W3 |
+| p3 | ability 基线迁移与通知 | ohos-capability-completion-p3 | ✅ 完成 2026-12-16 | p2 | main checkout 编译/冒烟门禁 + 设备 runner + 真机通知 | W3 |
 | p4 | 文件对话框、剪贴板与系统集成 | ohos-capability-completion-p4 | ○ 待设计 | p3 | host UT + runner auto/side-effect + manual | W4 |
 | p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ○ 待设计 | p3 | host UT + runner 钩子注入 + manual | W5 |
 | p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ○ 待设计 | p3 | host UT + runner side-effect + manual | W4 |
@@ -207,6 +208,28 @@ Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `l
 - **依赖**: p2
 - **关键风险**: 上游 main 与 Eulogize 的插件协议/API 漂移；ArkTS 模板重写；
   `Api11ArkTSCheck` 跳过 lint 的临时手段可能需重做；门禁失败时须回到 D2 复核。
+- **验收记录 (2026-12-16)**:
+  - SC1 ⚠️ 偏差闭环：按 D2 先用上游 main ability（beta.6）独立门禁，tao/wry fork 依赖的
+    62 个窗口生命周期 API 在 main 中已删除，门禁失败（证据 `notes/gate-beta6-errors.txt`）；
+    复核后改用 **Tauri 3.0 栈**（tao `52d816ecb` / wry `9c3e64ce5` / ability `c89f971ba`，
+    即 main beta.6 的后继）：同栈 `dx build` + runner 设备冒烟（启动 → ArkWeb 渲染 →
+    eval → 资源）通过；旧基线保留为回退点。
+  - SC2 ✅ `DIOXUS_OHOS_ABILITY_SRC` 指向 `deps-tauri3/openharmony-ability`；vendor 改为
+    “合并已知包 + 删除清单外旧包”（保留各模块 `oh_modules/`）；`build-profile.json5`
+    声明 `native_ability` + 5 个插件源模块，entry 用 `file:../vendor/...`；`bridgePlugins`
+    含 `WebviewSyncPlugin`（wry 的同步 `ohos.webview-sync`）与 `NotificationPlugin({scheme:"dioxus"})`。
+  - SC3 ✅ 通知桥两侧成对注册：Rust `packages/desktop/src/notification.rs`
+    （`show`/`dismiss`/`dismiss_all`/`set_badge`/`parse_response`）+ ArkTS
+    `@ohos-rs/ability-plugin-notification`；dismiss 按幂等语义捕获 `1600007`。
+  - SC4 ✅ UT：通知 payload 校验单测；CLI 模板一致性断言
+    `every_bridge_factory_is_registered`（含 WebviewSync）、
+    `every_vendored_package_is_imported_by_the_entry_ability`、
+    `prune_drops_stale_vendor_packages_only`；`cargo test -p dioxus-cli` 相关用例全绿。
+  - SC5 ⚠️ 偏差：`notification.show` 首次展示会弹系统授权对话框，**按 Manual 归档**而非
+    auto（`notes/manual-tests-ohos.md` 四）；自动化改为 `notification.parse_response`
+    （auto）与 `notification.dismiss`（side-effect）。真机全量 **total=10 passed=7
+    failed=0 skipped=3**，exit 0，产物 `ohos-autotest/p3-beta8-full/`。
+  - SC6 ✅ p1/p2 runner 用例在新基线全绿；tag `ohos-baseline-p3`。
 
 ### Phase 4: 文件对话框、剪贴板与系统集成
 

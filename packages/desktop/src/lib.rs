@@ -21,6 +21,7 @@ mod hooks;
 mod ipc;
 mod menubar;
 mod mobile;
+pub mod notification;
 mod protocol;
 mod query;
 mod shortcut;

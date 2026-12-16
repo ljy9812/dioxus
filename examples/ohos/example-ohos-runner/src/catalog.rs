@@ -48,6 +48,12 @@ pub const EXAMPLES: &[ExampleEntry] = &[
         group: "08-apis",
         note: "JS ↔ Rust 双向通道",
     },
+    ExampleEntry {
+        id: "notification",
+        title: "Notification",
+        group: "08-apis",
+        note: "系统通知 / 角标（ohos.notification）",
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static ExampleEntry> {

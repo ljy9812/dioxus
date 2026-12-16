@@ -5,16 +5,14 @@ const MODULE_NAME = "{{module_name}}"
 @Entry
 @Component
 struct Index {
-  // NativeAbility publishes its bridge session id to AppStorage during
-  // onCreate, before this page loads; DefaultXComponent refuses to render
-  // until it receives one.
-  @StorageProp("bridgeSessionId") bridgeSessionId: string = ""
-
+  // DefaultXComponent reads the bridge session id NativeAbility publishes to
+  // AppStorage during onCreate (it declares @StorageProp("bridgeSessionId")
+  // itself, so callers must not pass it).
   build() {
     Column() {
       // Mounts the Rust XComponent surface and the component root that native
       // WebView frame nodes are appended to. Must cover the whole page.
-      DefaultXComponent({ moduleName: MODULE_NAME, bridgeSessionId: this.bridgeSessionId })
+      DefaultXComponent({ moduleName: MODULE_NAME })
         .width('100%')
         .height('100%')
     }

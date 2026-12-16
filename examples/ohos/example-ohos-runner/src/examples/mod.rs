@@ -33,6 +33,10 @@ pub mod drag_and_drop;
 #[path = "../../../../08-apis/eval.rs"]
 pub mod eval;
 
+#[allow(dead_code)]
+#[path = "../../../../08-apis/notification.rs"]
+pub mod notification;
+
 macro_rules! example_view {
     ($name:ident, $module:ident) => {
         #[component]
@@ -48,3 +52,4 @@ example_view!(ScrollToTopExample, scroll_to_top);
 example_view!(ScrollToOffsetExample, scroll_to_offset);
 example_view!(DragAndDropExample, drag_and_drop);
 example_view!(EvalExample, eval);
+example_view!(NotificationExample, notification);

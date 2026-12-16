@@ -62,8 +62,11 @@ signal-hook = "0.3.18"
 wry = { workspace = true, features = ["os-webview", "protocol", "linux-body"] }
 
 [target.'cfg(target_env = "ohos")'.dependencies]
-openharmony-ability = { path = "../../../deps-eulogize/openharmony-ability/crates/ability" }
-openharmony-ability-plugin-resource = { path = "../../../deps-eulogize/openharmony-ability/crates/plugin-resource" }
+openharmony-ability = { path = "../../../deps-tauri3/openharmony-ability/crates/ability" }
+openharmony-ability-plugin-app-control = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-app-control" }
+openharmony-ability-plugin-notification = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-notification" }
+openharmony-ability-plugin-resource = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-resource" }
+openharmony-ability-plugin-window = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-window" }
 
 [target.'cfg(all(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"), not(target_env = "ohos")))'.dependencies]
 global-hotkey = "0.7.0"

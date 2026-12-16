@@ -29,6 +29,7 @@ pub fn ExamplePage(id: &'static str) -> Element {
                 "scroll_to_offset" => rsx! { examples::ScrollToOffsetExample {} },
                 "drag_and_drop" => rsx! { examples::DragAndDropExample {} },
                 "eval" => rsx! { examples::EvalExample {} },
+                "notification" => rsx! { examples::NotificationExample {} },
                 _ => rsx! { p { "该 example 尚未挂载。" } },
             }}
         }

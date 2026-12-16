@@ -14,8 +14,8 @@ description: 为 Dioxus OHOS 分支构建、部署与自动测试 OpenHarmony HA
 | 目录 | 内容 |
 |---|---|
 | `$DIOXUS` | dioxus workspace（含 `packages/cli`、`examples/ohos/hello-ohos`、`examples/ohos/example-ohos-runner`） |
-| `$REPO\deps-eulogize\tao`、`wry` | OHOS 适配的窗口/WebView |
-| `$REPO\deps-eulogize\openharmony-ability` | ArkTS 运行时 + Rust 插件 + `#[ability]` 宏 |
+| `$REPO\deps-tauri3\tao`、`wry` | OHOS 适配的窗口/WebView |
+| `$REPO\deps-tauri3\openharmony-ability` | ArkTS 运行时 + Rust 插件 + `#[ability]` 宏 |
 | `$REPO\signing\example-ohos-runner` | runner 的 DevEco 调试签名材料（仓库副本）+ `signing-config.json5` |
 | `$REPO\scripts` | `env.ps1`、`host-check.ps1`、`ohos-autotest.ps1`、`run-ut-ohos.ps1`、`coverage-ohos.ps1`、`save-ohos-signing.ps1`、`ohos-signing.ps1` |
 | `$REPO\notes\manual-tests-ohos.md` | 手动用例归档（runner `Category::Manual` 用例的人工步骤与执行记录） |
@@ -36,7 +36,7 @@ D:\xuqiu\dioxus-ohos\scripts\ohos-autotest.ps1 -NoBuild -KeepApp
 
 脚本流程（对应 `notes/example-ohos-runner-design.md` §9）：
 
-1. dot-source `scripts\env.ps1`，设置 `DIOXUS_OHOS_ABILITY_SRC=$REPO\deps-eulogize\openharmony-ability`
+1. dot-source `scripts\env.ps1`，设置 `DIOXUS_OHOS_ABILITY_SRC=$REPO\deps-tauri3\openharmony-ability`
 2. 构建前把 `$REPO\signing\example-ohos-runner\signing-config.json5` 写入生成工程的
    `build-profile.json5`（`scripts\ohos-signing.ps1`），随后
    `DIOXUS_AUTOTEST=1`（有 `-Filter` 时另设 `DIOXUS_AUTOTEST_FILTER=<前缀>`）后
@@ -98,7 +98,7 @@ D:\xuqiu\dioxus-ohos\scripts\run-ut-ohos.ps1 -Package example-ohos-runner -Devic
 
 ```powershell
 . D:\xuqiu\dioxus-ohos\scripts\env.ps1
-$env:DIOXUS_OHOS_ABILITY_SRC = "D:\xuqiu\dioxus-ohos\deps-eulogize\openharmony-ability"
+$env:DIOXUS_OHOS_ABILITY_SRC = "D:\xuqiu\dioxus-ohos\deps-tauri3\openharmony-ability"
 Set-Location D:\xuqiu\dioxus-ohos\dioxus
 .\target\debug\dx.exe build --platform ohos --package example-ohos-runner
 .\target\debug\dx.exe build --platform ohos --package hello-ohos
@@ -145,13 +145,13 @@ runner 的 DevEco 调试签名材料已导出到 `$REPO\signing\example-ohos-run
 ## 构建前置条件与环境
 
 首次搭建新机器或构建失败需要体检环境时，先用同目录的 `dioxus-ohos-init` 技能
-（检查 Rust target、SDK/DevEco、deps-eulogize revision、dx、签名材料、设备与全链路）。
+（检查 Rust target、SDK/DevEco、deps-tauri3 revision、dx、签名材料、设备与全链路）。
 
 `scripts\env.ps1` 设置 `OHOS_SDK_NATIVE` / `DEVECO_SDK_HOME` / clang 交叉工具链 /
 PATH（hvigor、ohpm、hdc）；非默认安装路径可复制 `scripts\env.local.ps1.example`
 为 `scripts\env.local.ps1` 覆盖。两个额外要求：
 
-1. `DIOXUS_OHOS_ABILITY_SRC` 必须指向本地 `deps-eulogize\openharmony-ability`。
+1. `DIOXUS_OHOS_ABILITY_SRC` 必须指向本地 `deps-tauri3\openharmony-ability`。
    否则 dx 在生成的 `entry/oh-package.json5` 写注册表版本，ohpm 拉
    `@ohos-rs/ability-plugin-webview-cookie@1.0.0-beta.5` 404（该版本未发布）。
    设置后 dx 把 `native_ability/` 与各 `plugins/` vendor 进生成工程，改用 `file:` 依赖。

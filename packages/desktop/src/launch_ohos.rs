@@ -51,8 +51,34 @@ fn setup_ohos_runtime(desktop_config: &Config) {
         ohos_app.registered_plugin::<wry::WebviewBridgePlugin>(),
         std::result::Result::Ok(None)
     ) {
-        if let Err(err) = ohos_app.register_plugin(wry::WebviewBridgePlugin) {
+        if let Err(err) = ohos_app.register_plugin(wry::WebviewBridgePlugin::new()) {
             tracing::error!("failed to register the OHOS webview bridge plugin: {err}");
+        }
+    }
+
+    // tao routes OHOS window operations through this plugin; the ArkTS
+    // counterpart (`WindowPlugin`) is in the EntryAbility template.
+    if matches!(
+        ohos_app.registered_plugin::<openharmony_ability_plugin_window::WindowBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) = ohos_app
+            .register_plugin(openharmony_ability_plugin_window::WindowBridgePlugin)
+        {
+            tracing::error!("failed to register the OHOS window bridge plugin: {err}");
+        }
+    }
+
+    // tao's exit chain and lifecycle events route through this plugin.
+    if matches!(
+        ohos_app.registered_plugin::<openharmony_ability_plugin_app_control::AppControlBridgePlugin>(
+        ),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) =
+            ohos_app.register_plugin(openharmony_ability_plugin_app_control::AppControlBridgePlugin)
+        {
+            tracing::error!("failed to register the OHOS app-control bridge plugin: {err}");
         }
     }
 
@@ -65,6 +91,23 @@ fn setup_ohos_runtime(desktop_config: &Config) {
             tracing::error!("failed to register the OHOS resource bridge plugin: {err}");
         }
     }
+
+    // System notifications (`crate::notification`); the ArkTS counterpart
+    // (`NotificationPlugin`) is in the EntryAbility template.
+    if matches!(
+        ohos_app.registered_plugin::<openharmony_ability_plugin_notification::NotificationBridgePlugin>(
+        ),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) = ohos_app
+            .register_plugin(openharmony_ability_plugin_notification::NotificationBridgePlugin)
+        {
+            tracing::error!("failed to register the OHOS notification bridge plugin: {err}");
+        }
+    }
+
+    #[cfg(target_env = "ohos")]
+    crate::notification::init(&ohos_app);
     dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(move || {
         ohos_app.resource_manager()
     }));

@@ -4,6 +4,7 @@
 
 pub mod core;
 pub mod harness;
+pub mod notification;
 pub mod window;
 
 use std::time::Duration;
@@ -51,6 +52,42 @@ pub fn all() -> Vec<TestCase> {
             timeout: Duration::from_secs(10),
             run: window::inner_size,
             manual_reason: None,
+        },
+        TestCase {
+            id: "notification.parse_response",
+            name: "notification response URI round trip",
+            category: Category::Auto,
+            timeout: Duration::from_secs(10),
+            run: notification::parse_response,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "notification.dismiss",
+            name: "notification dismiss / dismiss-all",
+            category: Category::SideEffect,
+            timeout: Duration::from_secs(10),
+            run: notification::dismiss,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "notification.show",
+            name: "notification publish runs unobstructed",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: || {
+                Box::pin(async {
+                    crate::harness::TestOutcome::Skip(
+                        "manual: needs the user to grant notification permission and confirm \
+                         the entry in the notification center"
+                            .to_string(),
+                    )
+                })
+            },
+            manual_reason: Some(
+                "manual: open the Notification example, allow notifications, tap Show, then \
+                 verify the entry in the notification center and that tapping it brings the \
+                 app forward (response URI)",
+            ),
         },
         TestCase {
             id: "menu.runtime",

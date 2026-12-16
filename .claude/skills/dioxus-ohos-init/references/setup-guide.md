@@ -88,39 +88,44 @@ rustflags = [
 
 （`armv7-...`、`x86_64-...` 同理，见 `$REPO\notes\ohos-setup.md`。）
 
-## 3. deps-eulogize 关联仓库
+## 3. deps-tauri3 关联仓库
 
-三个仓库通过 path 依赖成组引用（tao/wry 内部也引用 ability），**revision 必须匹配**：
+三个仓库通过 path 依赖成组引用（tao/wry 内部也引用 ability），**revision 必须匹配**。
+当前基线取自开发机上的 Tauri 3.0 工作树 `D:\xuqiu\tauri-3.0`（分支均为 `ohdev`），
+复制到仓库 `deps-tauri3/` 后作为 path 依赖使用：
 
 | 仓库 | 远端 | 分支 | 钉住 HEAD | crate 版本 |
 |---|---|---|---|---|
-| tao | https://github.com/Eulogizethesun/tao.git | `ohdev-git` | `df31c27d8` | 0.35.0 |
-| wry | https://github.com/Eulogizethesun/wry.git | `ohdev-git` | `a05828a46` | 0.55.0 |
-| openharmony-ability | https://github.com/Eulogizethesun/openharmony-ability.git | `ohdev-git` | `396896d1` | Rust crates 1.0.0-beta.0 / ArkTS `native_ability` 1.0.0-beta.3 |
+| tao | https://github.com/ljy9812/tao.git | `ohdev` | `52d816ecb` | 0.35.0 |
+| wry | https://github.com/ljy9812/wry.git | `ohdev` | `9c3e64ce5` | 0.55.0 |
+| openharmony-ability | harmony-contrib 镜像（开发机为本地镜像） | `ohdev` | `c89f971ba` | Rust crates 1.0.0-beta.6 / ArkTS 包 1.0.0-beta.8 |
 
-> 版本错位是预期：Rust crate 标 beta.0、ArkTS 核心包标 beta.3。关键是两侧都来自
+> 版本错位是预期：Rust crate 标 beta.6、ArkTS 包标 beta.8。关键是两侧都来自
 > **同一个 checkout**（`DIOXUS_OHOS_ABILITY_SRC`），不要混注册表版本。
+>
+> 该栈是 P3 门禁后的结论：上游 main beta.6 删除了 tao/wry fork 依赖的窗口生命周期
+> API（62 个编译错误，见 `notes/gate-beta6-errors.txt`），而 Tauri 3.0 的 tao/wry
+> 正是该 fork 跟到上游 main/beta.8 的适配结果。旧 Eulogizethesun 栈仍在
+> `deps-eulogize/` 作为回退点。
 
-克隆：
+取法（已复制到仓库时跳过）：
 
 ```powershell
 Set-Location D:\xuqiu\dioxus-ohos
-New-Item -ItemType Directory -Force deps-eulogize | Out-Null
-git clone -b ohdev-git https://github.com/Eulogizethesun/tao.git deps-eulogize\tao
-git clone -b ohdev-git https://github.com/Eulogizethesun/wry.git deps-eulogize\wry
-git clone -b ohdev-git https://github.com/Eulogizethesun/openharmony-ability.git deps-eulogize\openharmony-ability
-git -C deps-eulogize\tao fetch origin
-git -C deps-eulogize\wry fetch origin
-git -C deps-eulogize\openharmony-ability fetch origin
-git -C deps-eulogize\tao checkout df31c27d8
-git -C deps-eulogize\wry checkout a05828a46
-git -C deps-eulogize\openharmony-ability checkout 396896d1
+# 开发机：D:\xuqiu\tauri-3.0 已按上表 checkout；新机器从团队共享位置取同样 revision
+# 复制时排除 .git / target* / demo/ 等大目录，只保留三棵源码树
+New-Item -ItemType Directory -Force deps-tauri3 | Out-Null
+robocopy D:\xuqiu\tauri-3.0\tao               deps-tauri3\tao               /E /XD .git target target-* demo
+robocopy D:\xuqiu\tauri-3.0\wry               deps-tauri3\wry               /E /XD .git target target-*
+robocopy D:\xuqiu\tauri-3.0\openharmony-ability deps-tauri3\openharmony-ability /E /XD .git target target-* demo
 ```
 
 说明：
 
-- 当前开发机的 ability `origin` 是本地镜像（`file:///D:/...`），新机器可用 GitHub
-  远端；若钉住的 commit 不在远端历史里，向团队确认 fork/镜像来源。
+- 本地副本已包含 dioxus 需要的唯一改动：`deps-tauri3/tao/src/platform/ohos.rs`
+  给 `EventLoopExtOpenHarmony` 补了 `openharmony_app()` 访问器（重新复制后要补回）。
+- `openharmony-ability` 在开发机的 `origin` 是本地镜像，新机器需从团队确认远端；
+  tao/wry 用 `ljy9812` 的 GitHub 远端。
 - dioxus 仓库本身（`$DIOXUS`）的 origin 是 `DioxusLabs/dioxus`，OHOS 适配提交是
   本地提交（当前分支 `spike/eulogize-stack`，与本地 `ours/ohos/v0.7.11` 同指向）。
   **没有可直接克隆的公开远端**，新机器需从团队共享位置获取整个 checkout。
@@ -149,7 +154,7 @@ HarmonyOS 设备只接受华为签发的调试证书，且证书按 **bundleName
 
 ```powershell
 . D:\xuqiu\dioxus-ohos\scripts\env.ps1
-$env:DIOXUS_OHOS_ABILITY_SRC = "D:\xuqiu\dioxus-ohos\deps-eulogize\openharmony-ability"
+$env:DIOXUS_OHOS_ABILITY_SRC = "D:\xuqiu\dioxus-ohos\deps-tauri3\openharmony-ability"
 Set-Location D:\xuqiu\dioxus-ohos\dioxus
 .\target\debug\dx.exe build --platform ohos --package example-ohos-runner
 ```
@@ -178,7 +183,7 @@ D:\xuqiu\dioxus-ohos\scripts\save-ohos-signing.ps1
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| `ohpm ERROR 00617101 ... @ohos-rs/ability-plugin-webview-cookie@1.0.0-beta.5 NOTFOUND` | 未设 `DIOXUS_OHOS_ABILITY_SRC`（指向 `deps-eulogize\openharmony-ability`） |
+| `ohpm ERROR 00617101 ... @ohos-rs/ability-plugin-… NOTFOUND` | 依赖未安装：确认 `DIOXUS_OHOS_ABILITY_SRC` 指向 `deps-tauri3\openharmony-ability`；dx 在 entry 清单变化时会自动重装，仍失败则删生成工程的 `oh_modules` 重建 |
 | hvigor `00303312 Cannot find the corresponding SDK version` | `DEVECO_SDK_HOME` 指错；应指向 `DevEco Studio\sdk` |
 | hvigor `00303074 bundleName ... does not match` | `signingConfigs` 属于别的 bundle；为目标 bundle 重新生成 |
 | `SignHap ENOENT stat ...\material`（00308018） | 签名目录缺 `material\`，或它不在 `.p12` 同目录 |
@@ -186,8 +191,8 @@ D:\xuqiu\dioxus-ohos\scripts\save-ohos-signing.ps1
 | `ERROR dx and dioxus versions are incompatible` | dx 0.7.11 / dioxus 0.7.10，仅日志，不阻断；需要时对齐版本 |
 | `error: main function not found` / `cannot find views in crate` | `src/main.rs` 被当 bin；Cargo.toml 设 `autobins = false` |
 | `hdc list targets` 为空 | 开发者模式/USB 调试/授权/驱动问题，见 §4 |
-| 改了 vendor 的 ArkTS 依赖但构建仍用旧包 | dx 在 `oh_modules` 存在时跳过 `ohpm install`；删生成工程的 `oh_modules` 与 `oh-package-lock.json5` 后重建 |
-| 窗口空白 / `SetUIContent timeout` | 历史问题（`defaultPage`、`bridgeSessionId`）已在模板修复；若复现对照 `$REPO\notes\ohos-setup.md` “Local changes” |
+| 改了 vendor 的 ArkTS 依赖但构建仍用旧包 | dx 按 entry `oh-package.json5` 的变化自动重装（清 `oh_modules` + lockfile）；仍有问题则手动删除生成工程的 `oh_modules` 与 `oh-package-lock.json5` 后重建 |
+| 窗口空白 / `SetUIContent timeout` | 先看 hilog 是否有 `no matching ArkTS factory`：beta.8 版 wry 还注册 `ohos.webview-sync`，模板须包含 `new LazyPlugin(() => new WebviewSyncPlugin())`。其余历史问题（`defaultPage`、`bridgeSessionId`）已在模板修复；若复现对照 `$REPO\notes\ohos-setup.md` “Local changes” |
 
 ## 6. arkts-helper MCP（可选）
 

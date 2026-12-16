@@ -2365,7 +2365,34 @@ impl BuildRequest {
             let ohpm = tools.ohpm()?;
             let hvigorw = tools.hvigorw()?;
 
-            if !self.root_dir().join("oh_modules").exists() {
+            // `ohpm install` only has to re-run when the generated dependency
+            // set changed; `oh_modules` existing is not enough, because the
+            // registry/vendored package list changes between baselines and a
+            // stale install then fails the ArkTS compile ("Cannot find module
+            // '@ohos-rs/ability-plugin-…'"). The last installed manifest is
+            // kept in `oh_modules` for the comparison.
+            let oh_modules = self.root_dir().join("oh_modules");
+            let entry_manifest = self.root_dir().join("entry").join("oh-package.json5");
+            let manifest_stamp = oh_modules.join(".dioxus-entry-package.json5");
+            let manifest = std::fs::read_to_string(&entry_manifest).unwrap_or_default();
+            let install_up_to_date = oh_modules.exists()
+                && std::fs::read_to_string(&manifest_stamp)
+                    .map(|installed| installed == manifest)
+                    .unwrap_or(false);
+            if !install_up_to_date {
+                if oh_modules.exists() {
+                    std::fs::remove_dir_all(&oh_modules).with_context(|| {
+                        format!("failed to reset stale {}", oh_modules.display())
+                    })?;
+                }
+                // The lockfile was computed for the previous dependency set.
+                for lock in [
+                    self.root_dir().join("oh-package-lock.json5"),
+                    self.root_dir().join("entry").join("oh-package-lock.json5"),
+                ] {
+                    let _ = std::fs::remove_file(lock);
+                }
+
                 let output = Command::new(&ohpm)
                     .arg("install")
                     .current_dir(self.root_dir())
@@ -2380,6 +2407,10 @@ impl BuildRequest {
                         String::from_utf8_lossy(&output.stderr)
                     );
                 }
+
+                // Best effort: a missing stamp only costs one extra install.
+                let _ = std::fs::create_dir_all(&oh_modules);
+                let _ = std::fs::write(&manifest_stamp, &manifest);
             }
 
             let build_mode = if self.release { "release" } else { "debug" };
@@ -3965,7 +3996,7 @@ struct OhosAbilityModule {
 
 /// Version of the published `@ohos-rs/ability` packages used when no local
 /// ability checkout is configured.
-const OHOS_ABILITY_REGISTRY_VERSION: &str = "1.0.0-beta.5";
+const OHOS_ABILITY_REGISTRY_VERSION: &str = "1.0.0-beta.8";
 
 /// The ArkTS packages the generated ability needs: (path relative to the
 /// ability repository root, package name, hvigor module name).
@@ -3977,6 +4008,11 @@ const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
         "plugin_app_control",
     ),
     (
+        "plugins/notification",
+        "@ohos-rs/ability-plugin-notification",
+        "plugin_notification",
+    ),
+    (
         "plugins/resource",
         "@ohos-rs/ability-plugin-resource",
         "plugin_resource",
@@ -3985,11 +4021,6 @@ const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
         "plugins/webview",
         "@ohos-rs/ability-plugin-webview",
         "plugin_webview",
-    ),
-    (
-        "plugins/webview-cookie",
-        "@ohos-rs/ability-plugin-webview-cookie",
-        "plugin_webview_cookie",
     ),
     (
         "plugins/window",
@@ -4028,6 +4059,17 @@ impl BuildRequest {
             source.display()
         );
 
+        // Drop packages from a previous checkout so the vendored set mirrors
+        // DIOXUS_OHOS_ABILITY_SRC exactly (stale modules would otherwise stay
+        // declared in build-profile.json5 from the previous generation).
+        // Known packages are merged in place instead of replaced: each source
+        // module owns an `ohpm`-installed `oh_modules/` inside `vendor/`, and
+        // wiping the tree would leave their `@ohos-rs/ability` import
+        // unresolved while the manifest stamp still reports the install as
+        // up to date.
+        let vendor_root = root.join("vendor");
+        prune_ohos_vendor(&vendor_root)?;
+
         let mut deps = Vec::new();
         let mut modules = Vec::new();
         for (relative, name, module) in OHOS_ABILITY_PACKAGES {
@@ -4036,6 +4078,7 @@ impl BuildRequest {
             copy_ohos_package_dir(&src, &dst)?;
             ensure_ohos_har_hvigorfile(&dst)?;
             skip_arkts_api11_check(&dst)?;
+            rewrite_ohos_workspace_spec(&dst)?;
             deps.push(OhosAbilityDep {
                 name,
                 spec: format!("file:../vendor/{relative}"),
@@ -4047,6 +4090,26 @@ impl BuildRequest {
         }
         Ok((deps, modules))
     }
+}
+
+/// Upstream plugin packages declare their `@ohos-rs/ability` dependency as
+/// `workspace:*` (an ohpm-workspace protocol older checkouts resolve via
+/// `file:` specs). The generated project has no workspace, so rewrite it to
+/// the sibling path inside `vendor/`.
+fn rewrite_ohos_workspace_spec(module_dir: &Path) -> Result<()> {
+    let manifest = module_dir.join("oh-package.json5");
+    let Ok(source) = std::fs::read_to_string(&manifest) else {
+        return Ok(());
+    };
+    if !source.contains("workspace:") {
+        return Ok(());
+    }
+    let rewritten = source.replace(
+        "\"@ohos-rs/ability\": \"workspace:*\"",
+        "\"@ohos-rs/ability\": \"file:../../native_ability\"",
+    );
+    std::fs::write(&manifest, rewritten)
+        .with_context(|| format!("failed to rewrite {}", manifest.display()))
 }
 
 /// Hvigor requires a `hvigorfile.ts` in every source module. Some upstream
@@ -4099,6 +4162,49 @@ fn skip_arkts_api11_check(module_dir: &Path) -> Result<()> {
 
 /// Recursively copy one ArkTS package directory, skipping build outputs and
 /// installed dependencies so the vendored copy stays deterministic.
+/// Removes vendored ability packages that are no longer part of
+/// `OHOS_ABILITY_PACKAGES` (e.g. `plugins/webview-cookie` from an older
+/// checkout). Everything else is left untouched so each module keeps its
+/// `oh_modules/`.
+fn prune_ohos_vendor(vendor_root: &Path) -> Result<()> {
+    fn remove(path: &Path) -> Result<()> {
+        let result = if path.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        };
+        result.with_context(|| format!("failed to remove stale vendor entry {}", path.display()))
+    }
+
+    if !vendor_root.is_dir() {
+        return Ok(());
+    }
+
+    for entry in std::fs::read_dir(vendor_root)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name != "native_ability" && name != "plugins" {
+            remove(&entry.path())?;
+        }
+    }
+
+    let plugins_root = vendor_root.join("plugins");
+    if plugins_root.is_dir() {
+        for entry in std::fs::read_dir(&plugins_root)? {
+            let entry = entry?;
+            let relative = format!("plugins/{}", entry.file_name().to_string_lossy());
+            if !OHOS_ABILITY_PACKAGES
+                .iter()
+                .any(|(known, _, _)| *known == relative)
+            {
+                remove(&entry.path())?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
 fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
     fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dst)?;
@@ -4128,4 +4234,108 @@ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
             dst.display()
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENTRY_ABILITY_TEMPLATE: &str = include_str!(
+        "../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs"
+    );
+
+    /// Every vendored ArkTS package must appear in the EntryAbility template:
+    /// vendoring a package the template never imports silently disables that
+    /// bridge at runtime.
+    #[test]
+    fn every_vendored_package_is_imported_by_the_entry_ability() {
+        for (_, package, _) in OHOS_ABILITY_PACKAGES {
+            assert!(
+                ENTRY_ABILITY_TEMPLATE.contains(&format!("from '{package}'")),
+                "EntryAbility.ets.hbs does not import {package}"
+            );
+        }
+    }
+
+    /// The Rust side registers the matching `*BridgePlugin`s; each needs the
+    /// ArkTS factory to exist in the template's `bridgePlugins` list.
+    #[test]
+    fn every_bridge_factory_is_registered() {
+        for factory in [
+            "new WindowPlugin()",
+            "new AppControlPlugin()",
+            "new WebviewPlugin()",
+            // wry's `set_ohos_app` registers the sync webview bridge too.
+            "new WebviewSyncPlugin()",
+            "new ResourcePlugin()",
+            "new NotificationPlugin(",
+        ] {
+            assert!(
+                ENTRY_ABILITY_TEMPLATE.contains(factory),
+                "EntryAbility.ets.hbs does not register {factory}"
+            );
+        }
+    }
+
+    /// `notification::parse_response` on the Rust side and the
+    /// `notification.parse_response` runner test both use the `dioxus` scheme.
+    #[test]
+    fn notification_scheme_matches_the_rust_side() {
+        assert!(ENTRY_ABILITY_TEMPLATE.contains(r#"scheme: "dioxus""#));
+    }
+
+    /// Stale vendored packages (e.g. `plugins/webview-cookie` from an older
+    /// checkout) are dropped, while known modules and the `ohpm`-installed
+    /// `oh_modules/` inside them survive the re-vendor pass.
+    #[test]
+    fn prune_drops_stale_vendor_packages_only() {
+        let dir =
+            std::env::temp_dir().join(format!("dx-ohos-vendor-prune-{}", std::process::id()));
+        let vendor = dir.join("vendor");
+        let _ = std::fs::remove_dir_all(&dir);
+        let known = vendor.join("plugins").join("webview");
+        std::fs::create_dir_all(known.join("oh_modules").join("@ohos-rs")).unwrap();
+        let stale = vendor.join("plugins").join("webview-cookie");
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::create_dir_all(vendor.join("native_ability")).unwrap();
+        std::fs::create_dir_all(vendor.join("legacy")).unwrap();
+
+        prune_ohos_vendor(&vendor).unwrap();
+
+        assert!(known.join("oh_modules").join("@ohos-rs").is_dir());
+        assert!(!stale.exists());
+        assert!(!vendor.join("legacy").exists());
+        assert!(vendor.join("native_ability").is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream plugin manifests declare `workspace:*`; the vendored copy must
+    /// resolve `@ohos-rs/ability` to its sibling in `vendor/`.
+    #[test]
+    fn workspace_specs_are_rewritten_for_vendored_plugins() {
+        let dir = std::env::temp_dir().join(format!("dx-ohos-workspace-{}", std::process::id()));
+        let manifest = dir.join("oh-package.json5");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        std::fs::write(
+            &manifest,
+            "{\n  \"dependencies\": {\n    \"@ohos-rs/ability\": \"workspace:*\",\n  },\n}\n",
+        )
+        .unwrap();
+        rewrite_ohos_workspace_spec(&dir).unwrap();
+        let rewritten = std::fs::read_to_string(&manifest).unwrap();
+        assert!(rewritten.contains("\"@ohos-rs/ability\": \"file:../../native_ability\""));
+        assert!(!rewritten.contains("workspace:"));
+
+        let plain = "{\n  \"dependencies\": {\n    \"@ohos-rs/ability\": \"file:../../native_ability\",\n  },\n}\n";
+        std::fs::write(&manifest, plain).unwrap();
+        rewrite_ohos_workspace_spec(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), plain);
+
+        // Missing manifest: nothing to rewrite, not an error.
+        std::fs::remove_file(&manifest).unwrap();
+        rewrite_ohos_workspace_spec(&dir).unwrap();
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
