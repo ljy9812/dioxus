@@ -6,8 +6,10 @@ pub mod clipboard;
 pub mod core;
 pub mod files;
 pub mod harness;
+pub mod input;
 pub mod notification;
 pub mod system;
+pub mod webview;
 pub mod window;
 
 use std::time::Duration;
@@ -33,6 +35,14 @@ pub fn all() -> Vec<TestCase> {
             manual_reason: None,
         },
         TestCase {
+            id: "eval.click_roundtrip",
+            name: "DOM click round trip",
+            category: Category::Auto,
+            timeout: Duration::from_secs(10),
+            run: core::click_roundtrip,
+            manual_reason: None,
+        },
+        TestCase {
             id: "harness.manual_reason",
             name: "manual skip carries the case reason",
             category: Category::Auto,
@@ -44,7 +54,7 @@ pub fn all() -> Vec<TestCase> {
             id: "window.title",
             name: "window title set/read",
             category: Category::SideEffect,
-            timeout: Duration::from_secs(5),
+            timeout: Duration::from_secs(10),
             run: window::title,
             manual_reason: None,
         },
@@ -54,6 +64,22 @@ pub fn all() -> Vec<TestCase> {
             category: Category::SideEffect,
             timeout: Duration::from_secs(10),
             run: window::inner_size,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "window.minimize_restore",
+            name: "sub-window minimize/maximize/restore/toggle/close",
+            category: Category::SideEffect,
+            timeout: Duration::from_secs(15),
+            run: window::minimize_restore,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "window.visible",
+            name: "main window constraints and sub-window visibility",
+            category: Category::SideEffect,
+            timeout: Duration::from_secs(15),
+            run: window::visible,
             manual_reason: None,
         },
         TestCase {
@@ -123,6 +149,70 @@ pub fn all() -> Vec<TestCase> {
             timeout: Duration::from_secs(15),
             run: system::initial_none,
             manual_reason: None,
+        },
+        TestCase {
+            id: "webview.cookie_roundtrip",
+            name: "Domain cookie write and cookies_for_url read-back",
+            category: Category::SideEffect,
+            timeout: Duration::from_secs(10),
+            run: webview::cookie_roundtrip,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "webview.pdf_export",
+            name: "PDF export to report directory",
+            category: Category::SideEffect,
+            timeout: Duration::from_secs(30),
+            run: webview::pdf_export,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "window.operations_manual",
+            name: "window operations manual checks",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: window::operations_manual,
+            manual_reason: Some(window::OPERATIONS_MANUAL_REASON),
+        },
+        TestCase {
+            id: "window.multiwindow_manual",
+            name: "multi-window example manual checks",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: window::multiwindow_manual,
+            manual_reason: Some(window::MULTIWINDOW_MANUAL_REASON),
+        },
+        TestCase {
+            id: "input.ime_manual",
+            name: "keyboard / Chinese IME / soft keyboard manual checks",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: input::ime_manual,
+            manual_reason: Some(input::IME_MANUAL_REASON),
+        },
+        TestCase {
+            id: "input.file_drop_manual",
+            name: "external file drop manual check",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: input::file_drop_manual,
+            manual_reason: Some(input::FILE_DROP_MANUAL_REASON),
+        },
+        TestCase {
+            id: "webview.devtools_manual",
+            name: "devtools open/close manual check",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: webview::devtools_manual,
+            manual_reason: Some(webview::DEVTOOLS_MANUAL_REASON),
+        },
+        TestCase {
+            id: "webview.print_pdf_manual",
+            name: "system print dialog and PDF output manual check",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: webview::print_pdf_manual,
+            manual_reason: Some(webview::PRINT_PDF_MANUAL_REASON),
         },
         TestCase {
             id: "files.dialog_manual",

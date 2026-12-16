@@ -54,6 +54,13 @@ pub const EXAMPLES: &[ExampleEntry] = &[
         group: "08-apis",
         note: "系统通知 / 角标（ohos.notification）",
     },
+    #[cfg(any(target_env = "ohos", feature = "desktop"))]
+    ExampleEntry {
+        id: "multiwindow",
+        title: "Multiwindow",
+        group: "08-apis",
+        note: "多窗口 / 子窗口（new_window）",
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static ExampleEntry> {

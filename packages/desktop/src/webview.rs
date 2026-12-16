@@ -201,6 +201,12 @@ pub(crate) struct WebviewInstance {
     pub desktop_context: DesktopContext,
     pub waker: Waker,
 
+    /// Visibility to apply once the WebView reports it has initialized.
+    /// Tracked per window on OHOS so a hidden SubWindow is not shown by the
+    /// main window's visibility state.
+    #[cfg(target_env = "ohos")]
+    pub(crate) visibility_after_init: bool,
+
     // Wry assumes the webcontext is alive for the lifetime of the webview.
     // We need to keep the webcontext alive, otherwise the webview will crash
     _web_context: WebContext,
@@ -213,12 +219,67 @@ pub(crate) struct WebviewInstance {
     _menu: Option<DioxusMenu>,
 }
 
+/// Normalizes a non-root OHOS child window configuration before building:
+/// label, kind, physical size/position, defaults and validation. Returns the
+/// requested visibility so it can be enforced after tao creates the window.
+#[cfg(target_env = "ohos")]
+fn normalize_ohos_child_config(cfg: &mut Config, shared: &SharedContext) -> Result<bool, String> {
+    use crate::window_ops::{map_child_window_config, to_ohos_window_kind};
+    use tao::dpi::{PhysicalPosition, PhysicalSize};
+    use tao::platform::ohos::WindowBuilderExtOpenHarmony;
+
+    let attrs = cfg.window.window.clone();
+    let scale = shared
+        .target
+        .primary_monitor()
+        .map(|monitor| monitor.scale_factor())
+        .unwrap_or(1.0);
+    let mapped = map_child_window_config(&attrs, scale, cfg.ohos_window_label.as_deref())?;
+
+    let mut builder = cfg.window.clone();
+    builder = builder
+        .with_label(&mapped.name)
+        .with_inner_size(PhysicalSize::new(mapped.width, mapped.height))
+        .with_position(PhysicalPosition::new(mapped.x, mapped.y))
+        .with_visible(mapped.visible)
+        .with_maximized(mapped.maximized)
+        .with_resizable(mapped.resizable)
+        .with_decorations(mapped.decorations)
+        .with_transparent(mapped.transparent);
+    if let Some(fullscreen) = attrs.fullscreen.clone() {
+        builder = builder.with_fullscreen(Some(fullscreen));
+    }
+    if let Some(kind) = cfg.ohos_window_kind {
+        builder = builder.with_window_kind(to_ohos_window_kind(kind));
+    }
+    cfg.window = builder;
+    Ok(mapped.visible)
+}
+
 impl WebviewInstance {
-    pub(crate) fn new(
+    pub(crate) fn new(cfg: Config, dom: VirtualDom, shared: Rc<SharedContext>) -> WebviewInstance {
+        Self::try_new(cfg, dom, shared, true)
+            // PANIC-SAFETY: the root window creation path keeps the original
+            // fail-fast contract; non-root windows use `try_create_window`.
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    fn try_new(
         mut cfg: Config,
         mut dom: VirtualDom,
         shared: Rc<SharedContext>,
-    ) -> WebviewInstance {
+        #[cfg_attr(not(target_env = "ohos"), allow(unused_variables))] is_root: bool,
+    ) -> Result<WebviewInstance, String> {
+        // On OHOS non-root windows normalize the child window configuration
+        // before building; the root window keeps tao's UIAbility defaults and
+        // its creation-time visibility.
+        #[cfg(target_env = "ohos")]
+        let mut visibility_after_init = if is_root {
+            cfg.window.window.visible
+        } else {
+            normalize_ohos_child_config(&mut cfg, &shared)?
+        };
+
         let mut window = cfg.window.clone();
 
         // tao makes small windows for some reason, make them bigger on desktop
@@ -237,10 +298,24 @@ impl WebviewInstance {
             window = window.with_window_icon(crate::default_icon().ok());
         }
 
-        let window = Arc::new(window.build(&shared.target).unwrap_or_else(|err| {
-            let err_msg = format!("failed to build window: {err:?}");
-            panic!("{err_msg}");
-        }));
+        let window = Arc::new(
+            window
+                .build(&shared.target)
+                .map_err(|err| format!("failed to build window: {err:?}"))?,
+        );
+
+        // tao ignores the creation-time `visible` attribute on OHOS. A
+        // non-root sub-window requested as hidden must be explicitly hidden
+        // right after build so WebView initialization cannot reveal it.
+        #[cfg(target_env = "ohos")]
+        if !is_root && !visibility_after_init {
+            if let Err(error) =
+                crate::window_ops::perform(&window, crate::window_ops::WindowOp::Hide)
+            {
+                tracing::debug!("could not hide OHOS sub-window at creation: {error}");
+            }
+        }
+
         if let Some(on_build) = cfg.on_window.as_mut() {
             on_build(window.clone(), &mut dom);
         }
@@ -424,6 +499,11 @@ impl WebviewInstance {
         }
 
         if !cfg.disable_file_drop_handler {
+            #[cfg(target_env = "ohos")]
+            {
+                use wry::WebViewBuilderExtOhos as _;
+                webview = webview.with_drag_drop_overlay(true);
+            }
             webview = webview.with_drag_drop_handler(file_drop_handler);
         }
 
@@ -521,10 +601,7 @@ impl WebviewInstance {
             let vbox = window.default_vbox().unwrap();
             webview.build_gtk(vbox)
         };
-        let webview = webview.unwrap_or_else(|err| {
-            let err_msg = format!("failed to build webview: {err:?}");
-            panic!("{err_msg}");
-        });
+        let webview = webview.map_err(|err| format!("failed to build webview: {err:?}"))?;
 
         let desktop_context = Rc::from(DesktopService::new(
             webview,
@@ -548,14 +625,16 @@ impl WebviewInstance {
         // Request an initial redraw
         desktop_context.window.request_redraw();
 
-        WebviewInstance {
+        Ok(WebviewInstance {
             dom,
             edits,
             waker: tao_waker(shared.proxy.clone(), desktop_context.window.id()),
             desktop_context,
+            #[cfg(target_env = "ohos")]
+            visibility_after_init,
             _menu: menu,
             _web_context: web_context,
-        }
+        })
     }
 
     pub fn poll_vdom(&mut self) {
@@ -680,6 +759,7 @@ impl PendingWebview {
         (webview, pending)
     }
 
+    #[cfg(not(target_env = "ohos"))]
     pub(crate) fn create_window(self, shared: &Rc<SharedContext>) -> WebviewInstance {
         let window = WebviewInstance::new(self.cfg, self.dom, shared.clone());
 
@@ -689,5 +769,27 @@ impl PendingWebview {
         _ = self.sender.send(cx);
 
         window
+    }
+
+    #[cfg(target_env = "ohos")]
+    pub(crate) fn try_create_window(
+        self,
+        shared: &Rc<SharedContext>,
+    ) -> Result<WebviewInstance, String> {
+        let Self { dom, cfg, sender } = self;
+        let window = match WebviewInstance::try_new(cfg, dom, shared.clone(), false) {
+            Ok(window) => window,
+            Err(error) => {
+                drop(sender);
+                return Err(error);
+            }
+        };
+
+        let cx = window
+            .dom
+            .in_scope(ScopeId::ROOT, consume_context::<Rc<DesktopService>>);
+        _ = sender.send(cx);
+
+        Ok(window)
     }
 }

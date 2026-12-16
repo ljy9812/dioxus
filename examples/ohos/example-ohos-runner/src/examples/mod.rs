@@ -37,6 +37,14 @@ pub mod eval;
 #[path = "../../../../08-apis/notification.rs"]
 pub mod notification;
 
+// Multiwindow uses `dioxus::desktop::window()` on non-OHOS targets, and the
+// desktop re-export is only available when the desktop feature is enabled.
+// Host `mobile`/default checks therefore mount it only when the path resolves.
+#[cfg(any(target_env = "ohos", feature = "desktop"))]
+#[allow(dead_code)]
+#[path = "../../../../08-apis/multiwindow.rs"]
+pub mod multiwindow;
+
 macro_rules! example_view {
     ($name:ident, $module:ident) => {
         #[component]
@@ -53,3 +61,5 @@ example_view!(ScrollToOffsetExample, scroll_to_offset);
 example_view!(DragAndDropExample, drag_and_drop);
 example_view!(EvalExample, eval);
 example_view!(NotificationExample, notification);
+#[cfg(any(target_env = "ohos", feature = "desktop"))]
+example_view!(MultiwindowExample, multiwindow);

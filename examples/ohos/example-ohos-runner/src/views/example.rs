@@ -30,6 +30,8 @@ pub fn ExamplePage(id: &'static str) -> Element {
                 "drag_and_drop" => rsx! { examples::DragAndDropExample {} },
                 "eval" => rsx! { examples::EvalExample {} },
                 "notification" => rsx! { examples::NotificationExample {} },
+                #[cfg(any(target_env = "ohos", feature = "desktop"))]
+                "multiwindow" => rsx! { examples::MultiwindowExample {} },
                 _ => rsx! { p { "该 example 尚未挂载。" } },
             }}
         }

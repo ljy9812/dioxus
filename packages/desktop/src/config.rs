@@ -25,6 +25,14 @@ type CustomEventHandler = Box<
 type NavigationHandler = Box<dyn Fn(&str) -> bool + 'static>;
 
 /// The closing behaviour of specific application window.
+///
+/// # OpenHarmony
+///
+/// On OpenHarmony the main `UIAbility` window cannot be hidden at the window
+/// level: [`WindowCloseBehaviour::WindowHides`] hides a `SubWindow` instead,
+/// while for the main window it only logs a warning and leaves the window
+/// visible. [`WindowCloseBehaviour::WindowCloses`] exits the application when
+/// the main window is closed and destroys a `SubWindow` when it is closed.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum WindowCloseBehaviour {
@@ -75,6 +83,12 @@ pub struct Config {
     pub(crate) additional_windows_args: Option<String>,
     pub(crate) tray_icon_show_window_on_click: bool,
     pub(crate) navigation_handler: Option<NavigationHandler>,
+    /// Window label for OHOS windows created with `new_window`.
+    #[cfg(target_env = "ohos")]
+    pub(crate) ohos_window_label: Option<String>,
+    /// Explicit OHOS window kind for windows created with `new_window`.
+    #[cfg(target_env = "ohos")]
+    pub(crate) ohos_window_kind: Option<crate::window_ops::WindowKind>,
 
     #[allow(clippy::type_complexity)]
     pub(crate) on_window: Option<Box<dyn FnMut(Arc<Window>, &mut VirtualDom) + 'static>>,
@@ -96,14 +110,21 @@ impl Config {
     /// Initializes a new `WindowBuilder` with default values.
     #[inline]
     pub fn new() -> Self {
+        #[allow(unused_mut)]
         let mut window: WindowBuilder = WindowBuilder::new()
             .with_title(dioxus_cli_config::app_title().unwrap_or_else(|| "Dioxus App".to_string()));
 
-        // During development we want the window to be on top so we can see it while we work
-        let always_on_top = dioxus_cli_config::always_on_top().unwrap_or(true);
+        // During development we want the window to be on top so we can see it while we work.
+        // On OHOS `always_on_top` maps to `set_window_topmost`, which needs
+        // `WINDOW_TOPMOST` and fails for sub-windows, so debug builds do not
+        // enable it by default there.
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let always_on_top = dioxus_cli_config::always_on_top().unwrap_or(true);
 
-        if cfg!(debug_assertions) {
-            window = window.with_always_on_top(always_on_top);
+            if cfg!(debug_assertions) {
+                window = window.with_always_on_top(always_on_top);
+            }
         }
 
         Self {
@@ -130,7 +151,53 @@ impl Config {
             additional_windows_args: None,
             tray_icon_show_window_on_click: true,
             navigation_handler: None,
+            #[cfg(target_env = "ohos")]
+            ohos_window_label: None,
+            #[cfg(target_env = "ohos")]
+            ohos_window_kind: None,
         }
+    }
+
+    /// Configures the OpenHarmony window label used as the OS-level window name
+    /// for a window created with [`crate::DesktopService::new_window`].
+    ///
+    /// On OpenHarmony the first window must be a `UIAbility` window; subsequent
+    /// windows created with `new_window` default to `SubWindow` unless a kind is
+    /// set explicitly with [`Config::with_ohos_window_kind`]. Explicitly
+    /// creating a `UIAbility` child window requires a desktop form device, a
+    /// non-empty label/title, and the app's `module_name`. A label that is
+    /// empty or whitespace-only is rejected and makes
+    /// `PendingDesktopContext::try_resolve()` return `Err(Canceled)`.
+    #[cfg(target_env = "ohos")]
+    pub fn with_ohos_window_label(mut self, label: impl Into<String>) -> Self {
+        self.ohos_window_label = Some(label.into());
+        self
+    }
+
+    /// Configures the OpenHarmony window kind for a window created with
+    /// [`crate::DesktopService::new_window`].
+    ///
+    /// The first window must be `UIAbility`; explicitly requesting
+    /// `SubWindow` for the first window fails during creation. Later
+    /// `new_window` calls default to `SubWindow` when no kind is configured.
+    /// Explicitly requesting `UIAbility` requires a desktop form device, a
+    /// non-empty label/title, and the app's `module_name`.
+    #[cfg(target_env = "ohos")]
+    pub fn with_ohos_window_kind(mut self, kind: crate::window_ops::WindowKind) -> Self {
+        self.ohos_window_kind = Some(kind);
+        self
+    }
+
+    /// Returns the OpenHarmony window label configured on this `Config`, if any.
+    #[cfg(target_env = "ohos")]
+    pub fn ohos_window_label(&self) -> Option<&str> {
+        self.ohos_window_label.as_deref()
+    }
+
+    /// Returns the OpenHarmony window kind configured on this `Config`, if any.
+    #[cfg(target_env = "ohos")]
+    pub fn ohos_window_kind(&self) -> Option<crate::window_ops::WindowKind> {
+        self.ohos_window_kind
     }
 
     /// set the directory from which assets will be searched in release mode

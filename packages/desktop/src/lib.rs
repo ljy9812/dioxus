@@ -41,6 +41,8 @@ mod shortcut;
 pub mod url;
 mod waker;
 mod webview;
+/// OHOS window operation mapping and window state conversion.
+pub mod window_ops;
 
 // mobile shortcut is only supported on mobile platforms
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
@@ -84,4 +86,9 @@ pub use event_handlers::WryEventHandler;
 pub use hooks::*;
 pub use ipc::UserWindowEvent;
 pub use shortcut::{HotKeyState, ShortcutHandle, ShortcutRegistryError};
+pub use window_ops::{
+    background_color_argb, feature_support, operation_support, restore_action, state_from_flags,
+    title_support, FeatureSupport, RestoreAction, WindowFeature, WindowKind, WindowOp,
+    WindowOpError, WindowOpSupport, WindowState,
+};
 pub use wry::RequestAsyncResponder;

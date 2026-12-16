@@ -10,9 +10,27 @@ fn main() {
     dioxus::launch(app);
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     let onclick = move |_| {
-        dioxus::desktop::window().new_window(VirtualDom::new(popup), Default::default());
+        #[cfg(target_env = "ohos")]
+        let window = dioxus::mobile::window();
+        #[cfg(not(target_env = "ohos"))]
+        let window = dioxus::desktop::window();
+        // OpenHarmony allows only one sub-window per OS-level window name; give
+        // each window a distinct label so repeated clicks create new windows.
+        #[cfg(target_env = "ohos")]
+        let cfg = {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(1);
+            let label = format!(
+                "multiwindow-{}",
+                NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
+            );
+            dioxus::mobile::Config::new().with_ohos_window_label(label)
+        };
+        #[cfg(not(target_env = "ohos"))]
+        let cfg = Default::default();
+        window.new_window(VirtualDom::new(popup), cfg);
     };
 
     rsx! {

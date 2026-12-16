@@ -7,6 +7,8 @@ use crate::views::{Page, RunnerState};
 pub fn TestsPage() -> Element {
     let mut state = use_context::<RunnerState>();
     let running = (state.running)();
+    let mut clicked = use_signal(|| 0u32);
+    let click_count = clicked();
 
     rsx! {
         div { style: "padding: 16px; font-family: sans-serif;",
@@ -16,6 +18,15 @@ pub fn TestsPage() -> Element {
             }
             h1 { "Tests" }
             p { "顺序执行；Manual 项不执行，记为 skip。" }
+
+            div { style: "display: flex; gap: 8px; align-items: center; margin: 8px 0;",
+                button {
+                    id: "runner-click-target",
+                    onclick: move |_| clicked += 1,
+                    "runner click"
+                }
+                span { id: "runner-click-state", "{click_count}" }
+            }
 
             div { style: "display: flex; gap: 8px; margin: 12px 0;",
                 button {

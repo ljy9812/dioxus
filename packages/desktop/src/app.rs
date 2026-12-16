@@ -209,7 +209,18 @@ impl App {
 
     pub fn handle_new_window(&mut self) {
         for pending_webview in self.shared.pending_webviews.borrow_mut().drain(..) {
+            #[cfg(not(target_env = "ohos"))]
             let window = pending_webview.create_window(&self.shared);
+
+            #[cfg(target_env = "ohos")]
+            let window = match pending_webview.try_create_window(&self.shared) {
+                Ok(window) => window,
+                Err(err) => {
+                    tracing::error!("failed to create new window: {err}");
+                    continue;
+                }
+            };
+
             let id = window.desktop_context.window.id();
             self.webviews.insert(id, window);
             _ = self.shared.proxy.send_event(UserWindowEvent::Poll(id));
@@ -225,19 +236,61 @@ impl App {
         match window.desktop_context.close_behaviour.get() {
             // If the window is just set to hide when closed, we can just hide it
             WindowCloseBehaviour::WindowHides => {
+                #[cfg(not(target_env = "ohos"))]
                 window.desktop_context.window.set_visible(false);
+
+                #[cfg(target_env = "ohos")]
+                {
+                    use crate::window_ops::{kind_of, perform, WindowKind, WindowOp};
+
+                    let tao_window = &window.desktop_context.window;
+                    match kind_of(tao_window) {
+                        WindowKind::SubWindow => {
+                            if let Err(error) = perform(tao_window, WindowOp::Hide) {
+                                tracing::warn!(
+                                    "failed to hide OHOS sub-window on close request: {error}"
+                                );
+                            }
+                        }
+                        WindowKind::UiAbility => {
+                            tracing::warn!(
+                                "WindowHides is not supported for the main UIAbility window"
+                            );
+                        }
+                    }
+                }
             }
 
             // If the window is set to close, we can remove it from the list of webviews
             // If the app is set to exit when the last window closes, we should also exit the app
             WindowCloseBehaviour::WindowCloses => {
-                #[cfg(debug_assertions)]
+                #[cfg(all(debug_assertions, not(target_env = "ohos")))]
                 self.persist_window_state();
 
-                self.webviews.remove(&id);
+                #[cfg(not(target_env = "ohos"))]
+                {
+                    self.webviews.remove(&id);
 
-                if self.exit_on_last_window_close && self.webviews.is_empty() {
-                    self.control_flow = ControlFlow::Exit
+                    if self.exit_on_last_window_close && self.webviews.is_empty() {
+                        self.control_flow = ControlFlow::Exit
+                    }
+                }
+
+                #[cfg(target_env = "ohos")]
+                {
+                    use tao::platform::ohos::WindowExtOpenHarmony as _;
+
+                    let is_main = window.desktop_context.window.window_id() == Some(0);
+                    if !is_main {
+                        window.desktop_context.window.close();
+                    }
+                    self.webviews.remove(&id);
+
+                    if is_main {
+                        self.control_flow = ControlFlow::Exit;
+                    } else if self.exit_on_last_window_close && self.webviews.is_empty() {
+                        self.control_flow = ControlFlow::Exit
+                    }
                 }
             }
         };
@@ -280,14 +333,22 @@ impl App {
             .expect("Config should be set before initialization");
 
         self.is_visible_before_start = cfg.window.window.visible;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(not(target_os = "linux"), target_env = "ohos"))]
         {
             cfg.window = cfg.window.with_visible(false);
         }
         let explicit_window_size = cfg.window.window.inner_size;
         let explicit_window_position = cfg.window.window.position;
 
-        let webview = WebviewInstance::new(cfg, virtual_dom, self.shared.clone());
+        #[cfg_attr(not(target_env = "ohos"), allow(unused_mut))]
+        let mut webview = WebviewInstance::new(cfg, virtual_dom, self.shared.clone());
+
+        // The root window is created hidden and made visible once the WebView
+        // reports initialization, matching `is_visible_before_start`.
+        #[cfg(target_env = "ohos")]
+        {
+            webview.visibility_after_init = self.is_visible_before_start;
+        }
 
         // And then attempt to resume from state
         self.resume_from_state(&webview, explicit_window_size, explicit_window_position);
@@ -312,7 +373,15 @@ impl App {
     ///
     /// Let's rebuild it and then start polling it
     pub fn handle_initialize_msg(&mut self, id: WindowId) {
+        #[cfg(not(target_env = "ohos"))]
         let view = self.webviews.get_mut(&id).unwrap();
+        // On OHOS a SubWindow can be closed before its WebView reports
+        // initialization; ignore the stale IPC instead of panicking.
+        #[cfg(target_env = "ohos")]
+        let Some(view) = self.webviews.get_mut(&id) else {
+            tracing::debug!("ignoring initialize for closed OHOS window {id:?}");
+            return;
+        };
 
         view.edits
             .wry_queue
@@ -325,6 +394,16 @@ impl App {
             view.desktop_context
                 .window
                 .set_visible(self.is_visible_before_start);
+        }
+
+        // On OHOS each window tracks its own initial visibility: the root
+        // window follows `is_visible_before_start`, while a SubWindow created
+        // with `visible = false` stays hidden.
+        #[cfg(target_env = "ohos")]
+        {
+            view.desktop_context
+                .window
+                .set_visible(view.visibility_after_init);
         }
 
         _ = self.shared.proxy.send_event(UserWindowEvent::Poll(id));
@@ -511,12 +590,14 @@ impl App {
     /// This will attempt to save the window position, size, and monitor into the environment before
     /// closing. This way, when the app is restarted, it can attempt to restore the window to the same
     /// position and size it was in before, making a better DX.
+    ///
+    /// Disabled on OpenHarmony (window state persistence is not supported there).
+    #[cfg(all(debug_assertions, not(target_env = "ohos")))]
     pub(crate) fn handle_loop_destroyed(&self) {
-        #[cfg(debug_assertions)]
         self.persist_window_state();
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, not(target_env = "ohos")))]
     fn persist_window_state(&self) {
         if let Some(webview) = self.webviews.values().next() {
             let window = &webview.desktop_context.window;

@@ -1,0 +1,696 @@
+//! OHOS window operation mapping and window state conversion.
+//!
+//! The pure types and conversion functions compile on every platform so they
+//! can be unit tested on the host. The runtime glue (`kind_of`, `state_of`,
+//! `perform`, `set_title`) is only compiled for OpenHarmony and drives the
+//! tao window API and `WindowExtOpenHarmony`.
+
+use std::fmt;
+
+use tao::window::WindowAttributes;
+
+/// The OpenHarmony window kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowKind {
+    /// A window backed by a UIAbility container (the first window must be this kind).
+    UiAbility,
+    /// A sub-window created inside the existing UIAbility container.
+    SubWindow,
+}
+
+impl WindowKind {
+    /// Returns the stable label of this window kind (`UIAbility` or `SubWindow`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WindowKind::UiAbility => "UIAbility",
+            WindowKind::SubWindow => "SubWindow",
+        }
+    }
+}
+
+/// The resolved state of an OpenHarmony window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowState {
+    /// Neither minimized, maximized nor fullscreen.
+    Normal,
+    /// Minimized (and not fullscreen).
+    Minimized,
+    /// Maximized (and not minimized or fullscreen).
+    Maximized,
+    /// Fullscreen (takes priority over minimized and maximized).
+    Fullscreen,
+}
+
+/// The action required to restore a window from the given state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreAction {
+    /// Nothing to restore.
+    None,
+    /// Clear the minimized flag.
+    RestoreMinimized,
+    /// Clear the maximized flag.
+    RestoreMaximized,
+    /// Exit fullscreen.
+    ExitFullscreen,
+}
+
+/// An OpenHarmony window operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowOp {
+    /// Minimize the window.
+    Minimize,
+    /// Maximize the window.
+    Maximize,
+    /// Restore the window from its current state.
+    Restore,
+    /// Show the window.
+    Show,
+    /// Hide the window.
+    Hide,
+    /// Toggle the maximized state.
+    ToggleMaximized,
+    /// Close the window.
+    Close,
+}
+
+/// Whether a window operation is supported for a given window kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowOpSupport {
+    /// The operation is supported.
+    Supported,
+    /// The operation is not supported, with a fixed reason string.
+    Unsupported(&'static str),
+}
+
+/// An error returned when a window operation cannot be performed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowOpError {
+    /// The operation is not supported for the given window kind.
+    Unsupported {
+        /// The rejected operation.
+        op: WindowOp,
+        /// The window kind the operation was attempted on.
+        kind: WindowKind,
+        /// The fixed reason why the operation is unsupported.
+        reason: &'static str,
+    },
+    /// Setting the window title is not supported (for example, undecorated windows).
+    UnsupportedTitle(&'static str),
+    /// Closing the main window must go through the app close event path.
+    MainWindowCloseRequiresAppEvent,
+}
+
+impl fmt::Display for WindowOpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WindowOpError::Unsupported { op, kind, reason } => {
+                write!(
+                    f,
+                    "unsupported window operation {op:?} on {kind:?}: {reason}"
+                )
+            }
+            WindowOpError::UnsupportedTitle(reason) => {
+                write!(f, "window title operation is unsupported: {reason}")
+            }
+            WindowOpError::MainWindowCloseRequiresAppEvent => {
+                write!(
+                    f,
+                    "main window close must be routed through the app close event path"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for WindowOpError {}
+
+/// An OpenHarmony window feature that is explicitly unsupported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowFeature {
+    /// Keeping the window always on bottom.
+    AlwaysOnBottom,
+    /// Setting the cursor position.
+    SetCursorPosition,
+    /// Persisting and restoring window state across runs.
+    StatePersistence,
+}
+
+/// The support status of a window feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureSupport {
+    /// The feature is not supported, with a fixed reason string.
+    Unsupported(&'static str),
+}
+
+/// Resolves the window state from the minimized, maximized and fullscreen flags.
+///
+/// Priority: `Fullscreen > Minimized > Maximized > Normal`.
+pub fn state_from_flags(minimized: bool, maximized: bool, fullscreen: bool) -> WindowState {
+    if fullscreen {
+        WindowState::Fullscreen
+    } else if minimized {
+        WindowState::Minimized
+    } else if maximized {
+        WindowState::Maximized
+    } else {
+        WindowState::Normal
+    }
+}
+
+/// Returns the restore action for the given window state.
+pub fn restore_action(state: WindowState) -> RestoreAction {
+    match state {
+        WindowState::Normal => RestoreAction::None,
+        WindowState::Minimized => RestoreAction::RestoreMinimized,
+        WindowState::Maximized => RestoreAction::RestoreMaximized,
+        WindowState::Fullscreen => RestoreAction::ExitFullscreen,
+    }
+}
+
+/// Returns whether `op` is supported for a window of the given `kind`.
+pub fn operation_support(kind: WindowKind, op: WindowOp) -> WindowOpSupport {
+    match (kind, op) {
+        (WindowKind::UiAbility, WindowOp::Hide) => {
+            WindowOpSupport::Unsupported("the main UIAbility window has no window-level hide API")
+        }
+        _ => WindowOpSupport::Supported,
+    }
+}
+
+/// Returns whether setting the window title is supported.
+pub fn title_support(decorated: bool) -> WindowOpSupport {
+    if decorated {
+        WindowOpSupport::Supported
+    } else {
+        WindowOpSupport::Unsupported("window title is not displayed when decorations are disabled")
+    }
+}
+
+/// Returns whether the given window feature is supported on OHOS.
+pub fn feature_support(feature: WindowFeature) -> FeatureSupport {
+    match feature {
+        WindowFeature::AlwaysOnBottom => {
+            FeatureSupport::Unsupported("always_on_bottom is a no-op on OHOS")
+        }
+        WindowFeature::SetCursorPosition => {
+            FeatureSupport::Unsupported("set_cursor_position is not supported on OHOS")
+        }
+        WindowFeature::StatePersistence => {
+            FeatureSupport::Unsupported("window state persistence is disabled on OHOS")
+        }
+    }
+}
+
+/// Maps a transparent flag and optional RGBA color to the OHOS ARGB color.
+///
+/// Transparent windows always map to `Some(0x00000000)`; otherwise the color is
+/// packed as `0xAARRGGBB`. Mirrors tao's `rgba_to_ohos_color` rule.
+pub fn background_color_argb(transparent: bool, bg: Option<(u8, u8, u8, u8)>) -> Option<u32> {
+    if transparent {
+        Some(0x0000_0000)
+    } else {
+        bg.map(|(r, g, b, a)| {
+            ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+        })
+    }
+}
+
+/// The normalized configuration used to create an OHOS sub-window.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SubWindowConfig {
+    pub name: String,
+    pub width: i32,
+    pub height: i32,
+    pub x: i32,
+    pub y: i32,
+    pub decorations: bool,
+    pub transparent: bool,
+    pub background_color: Option<u32>,
+    pub resizable: bool,
+    pub visible: bool,
+    pub maximized: bool,
+    pub fullscreen: bool,
+}
+
+/// Maps tao window attributes to the normalized OHOS sub-window configuration.
+///
+/// Only used for non-root windows. Validation order and error messages are
+/// fixed: scale factor, window name, dimensions.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn map_child_window_config(
+    attrs: &WindowAttributes,
+    scale_factor: f64,
+    label: Option<&str>,
+) -> Result<SubWindowConfig, String> {
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        return Err("scale factor must be positive and finite".to_string());
+    }
+
+    let name = match label {
+        Some(label) => {
+            let trimmed = label.trim();
+            if trimmed.is_empty() {
+                return Err("window name must not be empty".to_string());
+            }
+            trimmed.to_string()
+        }
+        None => {
+            let trimmed = attrs.title.trim();
+            if trimmed.is_empty() {
+                return Err("window name must not be empty".to_string());
+            }
+            trimmed.to_string()
+        }
+    };
+
+    let (width, height) = match attrs.inner_size.as_ref() {
+        Some(size) => {
+            let physical = size.to_physical::<i32>(scale_factor);
+            (physical.width, physical.height)
+        }
+        None => (800, 600),
+    };
+    if width <= 0 || height <= 0 {
+        return Err("window width and height must be positive".to_string());
+    }
+
+    let (x, y) = match attrs.position.as_ref() {
+        Some(position) => {
+            let physical = position.to_physical::<i32>(scale_factor);
+            (physical.x, physical.y)
+        }
+        None => (100, 100),
+    };
+
+    Ok(SubWindowConfig {
+        name,
+        width,
+        height,
+        x,
+        y,
+        decorations: attrs.decorations,
+        transparent: attrs.transparent,
+        background_color: background_color_argb(attrs.transparent, attrs.background_color),
+        resizable: attrs.resizable,
+        visible: attrs.visible,
+        maximized: attrs.maximized,
+        fullscreen: attrs.fullscreen.is_some(),
+    })
+}
+
+/// Returns the kind of an OpenHarmony window.
+#[cfg(target_env = "ohos")]
+pub fn kind_of(window: &tao::window::Window) -> WindowKind {
+    use tao::platform::ohos::{OHOSWindowKind, WindowExtOpenHarmony as _};
+    match window.window_kind() {
+        OHOSWindowKind::UIAbility => WindowKind::UiAbility,
+        OHOSWindowKind::SubWindow => WindowKind::SubWindow,
+    }
+}
+
+/// Returns the resolved state of an OpenHarmony window.
+#[cfg(target_env = "ohos")]
+pub fn state_of(window: &tao::window::Window) -> WindowState {
+    state_from_flags(
+        window.is_minimized(),
+        window.is_maximized(),
+        window.fullscreen().is_some(),
+    )
+}
+
+/// Performs a window operation on an OpenHarmony window.
+#[cfg(target_env = "ohos")]
+pub fn perform(window: &tao::window::Window, op: WindowOp) -> Result<(), WindowOpError> {
+    use tao::platform::ohos::WindowExtOpenHarmony as _;
+
+    let kind = kind_of(window);
+    if let WindowOpSupport::Unsupported(reason) = operation_support(kind, op) {
+        return Err(WindowOpError::Unsupported { op, kind, reason });
+    }
+
+    match op {
+        WindowOp::Minimize => window.set_minimized(true),
+        WindowOp::Maximize => window.set_maximized(true),
+        WindowOp::Restore => match restore_action(state_of(window)) {
+            RestoreAction::RestoreMinimized => window.set_minimized(false),
+            RestoreAction::RestoreMaximized => window.set_maximized(false),
+            RestoreAction::ExitFullscreen => window.set_fullscreen(None),
+            RestoreAction::None => {}
+        },
+        WindowOp::Show => window.set_visible(true),
+        WindowOp::Hide => window.set_visible(false),
+        WindowOp::ToggleMaximized => window.set_maximized(!window.is_maximized()),
+        WindowOp::Close => {
+            if window.window_id() == Some(0) {
+                return Err(WindowOpError::MainWindowCloseRequiresAppEvent);
+            }
+            window.close();
+        }
+    }
+    Ok(())
+}
+
+/// Sets the title of an OpenHarmony window, rejecting undecorated windows.
+#[cfg(target_env = "ohos")]
+pub fn set_title(window: &tao::window::Window, title: &str) -> Result<(), WindowOpError> {
+    match title_support(window.is_decorated()) {
+        WindowOpSupport::Supported => {
+            window.set_title(title);
+            Ok(())
+        }
+        WindowOpSupport::Unsupported(reason) => Err(WindowOpError::UnsupportedTitle(reason)),
+    }
+}
+
+/// Converts a [`WindowKind`] into the tao OpenHarmony window kind.
+#[cfg(target_env = "ohos")]
+pub(crate) fn to_ohos_window_kind(kind: WindowKind) -> tao::platform::ohos::OHOSWindowKind {
+    match kind {
+        WindowKind::UiAbility => tao::platform::ohos::OHOSWindowKind::UIAbility,
+        WindowKind::SubWindow => tao::platform::ohos::OHOSWindowKind::SubWindow,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+    use tao::window::{Fullscreen, WindowBuilder};
+
+    fn attrs() -> tao::window::WindowAttributes {
+        WindowBuilder::new()
+            .with_title("t")
+            .with_inner_size(LogicalSize::new(100.0, 100.0))
+            .with_position(LogicalPosition::new(10.0, 20.0))
+            .window
+    }
+
+    #[test]
+    fn window_kind_labels_are_stable() {
+        assert_eq!(WindowKind::UiAbility.as_str(), "UIAbility");
+        assert_eq!(WindowKind::SubWindow.as_str(), "SubWindow");
+    }
+
+    #[test]
+    fn window_op_error_display_is_stable() {
+        let unsupported = WindowOpError::Unsupported {
+            op: WindowOp::Hide,
+            kind: WindowKind::UiAbility,
+            reason: "the main UIAbility window has no window-level hide API",
+        };
+        assert_eq!(
+            unsupported.to_string(),
+            "unsupported window operation Hide on UiAbility: the main UIAbility window has no \
+             window-level hide API"
+        );
+
+        let title = WindowOpError::UnsupportedTitle(
+            "window title is not displayed when decorations are disabled",
+        );
+        assert_eq!(
+            title.to_string(),
+            "window title operation is unsupported: window title is not displayed when \
+             decorations are disabled"
+        );
+
+        let close = WindowOpError::MainWindowCloseRequiresAppEvent;
+        assert_eq!(
+            close.to_string(),
+            "main window close must be routed through the app close event path"
+        );
+
+        let as_error: &dyn std::error::Error = &close;
+        assert_eq!(as_error.to_string(), close.to_string());
+    }
+
+    #[test]
+    fn state_from_flags_covers_all_combinations() {
+        let cases = [
+            ((false, false, false), WindowState::Normal),
+            ((false, true, false), WindowState::Maximized),
+            ((true, false, false), WindowState::Minimized),
+            ((true, true, false), WindowState::Minimized),
+            ((false, false, true), WindowState::Fullscreen),
+            ((false, true, true), WindowState::Fullscreen),
+            ((true, false, true), WindowState::Fullscreen),
+            ((true, true, true), WindowState::Fullscreen),
+        ];
+        for ((minimized, maximized, fullscreen), expected) in cases {
+            assert_eq!(
+                state_from_flags(minimized, maximized, fullscreen),
+                expected,
+                "flags=({minimized},{maximized},{fullscreen})"
+            );
+        }
+    }
+
+    #[test]
+    fn restore_action_maps_every_state() {
+        assert_eq!(restore_action(WindowState::Normal), RestoreAction::None);
+        assert_eq!(
+            restore_action(WindowState::Minimized),
+            RestoreAction::RestoreMinimized
+        );
+        assert_eq!(
+            restore_action(WindowState::Maximized),
+            RestoreAction::RestoreMaximized
+        );
+        assert_eq!(
+            restore_action(WindowState::Fullscreen),
+            RestoreAction::ExitFullscreen
+        );
+    }
+
+    #[test]
+    fn operation_support_matrix_is_exact() {
+        let ops = [
+            WindowOp::Minimize,
+            WindowOp::Maximize,
+            WindowOp::Restore,
+            WindowOp::Show,
+            WindowOp::Hide,
+            WindowOp::ToggleMaximized,
+            WindowOp::Close,
+        ];
+        for op in ops {
+            assert_eq!(
+                operation_support(WindowKind::SubWindow, op),
+                WindowOpSupport::Supported,
+                "SubWindow op={op:?}"
+            );
+
+            let expected_ui = if op == WindowOp::Hide {
+                WindowOpSupport::Unsupported(
+                    "the main UIAbility window has no window-level hide API",
+                )
+            } else {
+                WindowOpSupport::Supported
+            };
+            assert_eq!(
+                operation_support(WindowKind::UiAbility, op),
+                expected_ui,
+                "UiAbility op={op:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn title_support_requires_decorations() {
+        assert_eq!(title_support(true), WindowOpSupport::Supported);
+        assert_eq!(
+            title_support(false),
+            WindowOpSupport::Unsupported(
+                "window title is not displayed when decorations are disabled"
+            )
+        );
+    }
+
+    #[test]
+    fn feature_support_marks_noop_apis_unsupported() {
+        assert_eq!(
+            feature_support(WindowFeature::AlwaysOnBottom),
+            FeatureSupport::Unsupported("always_on_bottom is a no-op on OHOS")
+        );
+        assert_eq!(
+            feature_support(WindowFeature::SetCursorPosition),
+            FeatureSupport::Unsupported("set_cursor_position is not supported on OHOS")
+        );
+        assert_eq!(
+            feature_support(WindowFeature::StatePersistence),
+            FeatureSupport::Unsupported("window state persistence is disabled on OHOS")
+        );
+    }
+
+    #[test]
+    fn child_window_config_maps_logical_size_at_scale() {
+        let attrs = WindowBuilder::new()
+            .with_title("logical")
+            .with_inner_size(LogicalSize::new(320.0, 240.0))
+            .with_position(LogicalPosition::new(10.0, 20.0))
+            .window;
+        let mapped = map_child_window_config(&attrs, 2.0, Some("logical")).unwrap();
+        assert_eq!((mapped.width, mapped.height), (640, 480));
+        assert_eq!((mapped.x, mapped.y), (20, 40));
+
+        let attrs = WindowBuilder::new()
+            .with_title("logical")
+            .with_inner_size(LogicalSize::new(200.0, 100.0))
+            .with_position(LogicalPosition::new(10.0, 20.0))
+            .window;
+        let mapped = map_child_window_config(&attrs, 1.5, Some("logical")).unwrap();
+        assert_eq!((mapped.width, mapped.height), (300, 150));
+    }
+
+    #[test]
+    fn child_window_config_keeps_physical_size() {
+        let attrs = WindowBuilder::new()
+            .with_title("physical")
+            .with_inner_size(PhysicalSize::new(1280u32, 720u32))
+            .with_position(PhysicalPosition::new(30i32, 40i32))
+            .window;
+        let mapped = map_child_window_config(&attrs, 2.0, Some("physical")).unwrap();
+        assert_eq!((mapped.width, mapped.height), (1280, 720));
+        assert_eq!((mapped.x, mapped.y), (30, 40));
+    }
+
+    #[test]
+    fn child_window_config_defaults_match_tao() {
+        let attrs = WindowBuilder::new().with_title("defaults").window;
+        let mapped = map_child_window_config(&attrs, 1.0, Some("defaults")).unwrap();
+        assert_eq!((mapped.width, mapped.height), (800, 600));
+        assert_eq!((mapped.x, mapped.y), (100, 100));
+        assert!(!mapped.fullscreen);
+    }
+
+    #[test]
+    fn child_window_config_uses_label_then_title() {
+        let attrs = WindowBuilder::new().with_title("T").window;
+        let mapped = map_child_window_config(&attrs, 1.0, Some(" popup ")).unwrap();
+        assert_eq!(mapped.name, "popup");
+
+        let attrs = WindowBuilder::new().with_title(" My Window ").window;
+        let mapped = map_child_window_config(&attrs, 1.0, None).unwrap();
+        assert_eq!(mapped.name, "My Window");
+    }
+
+    #[test]
+    fn child_window_config_rejects_empty_name() {
+        let attrs = WindowBuilder::new().with_title("T").window;
+        assert_eq!(
+            map_child_window_config(&attrs, 1.0, Some("   ")).unwrap_err(),
+            "window name must not be empty"
+        );
+
+        let attrs = WindowBuilder::new().with_title("   ").window;
+        assert_eq!(
+            map_child_window_config(&attrs, 1.0, None).unwrap_err(),
+            "window name must not be empty"
+        );
+    }
+
+    #[test]
+    fn child_window_config_rejects_non_positive_dimensions() {
+        for size in [
+            LogicalSize::new(0.0, 100.0),
+            LogicalSize::new(100.0, 0.0),
+            LogicalSize::new(-10.0, 100.0),
+            LogicalSize::new(100.0, -1.0),
+        ] {
+            let attrs = WindowBuilder::new()
+                .with_title("bad-size")
+                .with_inner_size(size)
+                .window;
+            assert_eq!(
+                map_child_window_config(&attrs, 1.0, Some("bad-size")).unwrap_err(),
+                "window width and height must be positive",
+                "size={size:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn child_window_config_rejects_invalid_scale() {
+        let attrs = attrs();
+        for scale in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0] {
+            assert_eq!(
+                map_child_window_config(&attrs, scale, Some("scale")).unwrap_err(),
+                "scale factor must be positive and finite",
+                "scale={scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn child_window_config_maps_background_color_and_transparency() {
+        assert_eq!(
+            background_color_argb(true, Some((255, 128, 0, 200))),
+            Some(0x00000000)
+        );
+        assert_eq!(background_color_argb(true, None), Some(0x00000000));
+        assert_eq!(
+            background_color_argb(false, Some((255, 128, 0, 200))),
+            Some(0xC8FF8000)
+        );
+        assert_eq!(background_color_argb(false, None), None);
+
+        let attrs = WindowBuilder::new()
+            .with_title("transparent")
+            .with_transparent(true)
+            .with_background_color((255, 128, 0, 200))
+            .window;
+        let mapped = map_child_window_config(&attrs, 1.0, Some("transparent")).unwrap();
+        assert!(mapped.transparent);
+        assert_eq!(mapped.background_color, Some(0x00000000));
+
+        let attrs = WindowBuilder::new()
+            .with_title("opaque")
+            .with_transparent(false)
+            .with_background_color((255, 128, 0, 200))
+            .window;
+        let mapped = map_child_window_config(&attrs, 1.0, Some("opaque")).unwrap();
+        assert!(!mapped.transparent);
+        assert_eq!(mapped.background_color, Some(0xC8FF8000));
+
+        let attrs = WindowBuilder::new().with_title("none").window;
+        let mapped = map_child_window_config(&attrs, 1.0, Some("none")).unwrap();
+        assert!(!mapped.transparent);
+        assert_eq!(mapped.background_color, None);
+    }
+
+    #[test]
+    fn child_window_config_preserves_flags() {
+        let attrs = WindowBuilder::new()
+            .with_title("flags")
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_resizable(false)
+            .with_visible(false)
+            .with_maximized(true)
+            .with_fullscreen(Some(Fullscreen::Borderless(None)))
+            .window;
+        let mapped = map_child_window_config(&attrs, 1.0, Some("flags")).unwrap();
+        assert!(!mapped.decorations);
+        assert!(mapped.transparent);
+        assert!(!mapped.resizable);
+        assert!(!mapped.visible);
+        assert!(mapped.maximized);
+        assert!(mapped.fullscreen);
+
+        let attrs = WindowBuilder::new()
+            .with_title("flags-default")
+            .with_decorations(true)
+            .with_transparent(false)
+            .with_resizable(true)
+            .with_visible(true)
+            .with_maximized(false)
+            .window;
+        let mapped = map_child_window_config(&attrs, 1.0, Some("flags-default")).unwrap();
+        assert!(mapped.decorations);
+        assert!(!mapped.transparent);
+        assert!(mapped.resizable);
+        assert!(mapped.visible);
+        assert!(!mapped.maximized);
+        assert!(!mapped.fullscreen);
+    }
+}

@@ -82,7 +82,7 @@
 | p3 | ability 基线迁移与通知 | ohos-capability-completion-p3 | ✅ 完成 2026-12-16 | p2 | main checkout 编译/冒烟门禁 + 设备 runner + 真机通知 | W3 |
 | p4 | 文件对话框、剪贴板与系统集成 | ohos-capability-completion-p4 | ✅ 完成 2026-12-16 | p3 | host UT + runner auto/side-effect + manual | W4 |
 | p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ○ 待设计 | p3 | host UT + runner 钩子注入 + manual | W5 |
-| p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ○ 待设计 | p3 | host UT + runner side-effect + manual | W4 |
+| p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ✅ 完成 2026-12-16 | p3 | host UT + runner side-effect + manual | W4 |
 | p7 | dx 工具链与设备自动化 | ohos-capability-completion-p7 | ○ 待设计 | p2 | CLI 单测 + dx init 冒烟 + HMR 真机验证 | W5 |
 | p8 | 发布工程与上游化 | ohos-capability-completion-p8 | ○ 待设计 | p4,p5,p6,p7 | release 冒烟 + rustls 矩阵 + 体积对比 | W6 |
 
@@ -351,6 +351,62 @@ Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `l
 - **依赖**: p3
 - **关键风险**: tao OHOS 空实现多（always_on_bottom、set_cursor_position、状态持久化），
   只能标记不支持；子窗口 enableDrag 需 API 20+。
+- **验收记录 (2026-12-16)**:
+  - SC1 ✅ 新增 `packages/desktop/src/window_ops.rs`：`WindowKind`/`WindowState`/`RestoreAction`/
+    `WindowOp`/`WindowOpSupport`/`WindowOpError`/`WindowFeature` 纯逻辑 + OHOS 运行时
+    `kind_of`/`state_of`/`perform`/`set_title`/`to_ohos_window_kind`（`#[cfg(target_env="ohos")]`）。
+    minimize/maximize/restore/show/hide/toggle/close 映射 tao `WindowExtOpenHarmony`；
+    `always_on_bottom`/`set_cursor_position`/窗口状态持久化显式标记 `Unsupported` 并在 app.rs
+    关闭 OHOS 持久化写入与 debug `always_on_top`；主窗 `Hide` 返回不支持并仅告警；
+    无装饰窗口 `set_title` 返回 `UnsupportedTitle`；主窗关闭走应用退出、子窗走
+    hide/destroy 路径。
+  - SC2 ✅ `Config` 增加 OHOS 专用 `with_ohos_window_label`/`with_ohos_window_kind`
+    （`#[cfg(target_env="ohos")]`）；`webview.rs` 新增可失败 `try_new(..., is_root)` +
+    `normalize_ohos_child_config`（label/kind/物理尺寸与位置/可见性/装饰/透明/maximized +
+    校验）与 `PendingWebview::try_create_window`，`app.rs` OHOS 路径不因建窗失败崩溃
+    （log + continue）；每窗 `visibility_after_init` 保证隐藏子窗 initialize 后仍隐藏；
+    `desktop_context.rs` 文档写明「首窗必须 UIAbility」、子窗默认 SubWindow、状态持久化禁用、
+    主窗不可窗口级隐藏、无装饰窗无标题、cookie delete 为 no-op。
+  - SC3 ✅ 输入复验分流结论：`eval.click_roundtrip`（auto，经 DOM 真实点击入口，不依赖合成
+    输入）设备通过；物理键鼠输入以 `uitest uiInput inputText` 注入验证（`ab` 输入与
+    `input: "a"/"ab"` 日志）；`webview.rs` 在非禁用分支为 OHOS 启用
+    `with_drag_drop_overlay(true)`（源检查断言仅 enabled 分支接线）；中文 IME 组合/软键盘/
+    `set_ime_position`/外部 OS 拖拽/滚轮/真物理键盘在 `manual-tests-ohos.md` §七 明确记录
+    未验证或形态豁免，未伪造 PASS。未新增合成输入测试钩子。
+  - SC4 ✅ devtools/cookie/print/PDF 设备验证入档：`webview.cookie_roundtrip`（Domain cookie
+    写入 + `cookies_for_url` 读回）与 `webview.pdf_export`（产物 `webview-export.pdf`
+    89655 字节、`%PDF-1.4`，pypdf 可打开并提取页面文本）通过；`webview.devtools_manual`
+    部分 PASS/平台差异豁免（OHOS wry 映射 ArkWeb `setWebDebuggingAccess`，`is_devtools_open`
+    true/false 已验证，无独立 UI，完整 CDP 为 non-goal）；`webview.print_pdf_manual`
+    记为 FAIL/权限豁免：HAP 按 non-goal 未声明 `ohos.permission.PRINT`，hilog 记录
+    `WebviewPrint: printPdf: PRINT permission denied`，证据 `ohos-autotest/20261216-p6e/
+    print-permission.hilog.txt`，后续需声明权限并更新签名 profile 复验。
+  - SC5 ✅ UT：desktop 新增 16 个 `window_ops` 测试（状态真值表、restore 动作、支持矩阵、
+    标题/特性支持、背景色、错误 Display、子窗配置映射与 NaN/±∞/0/负 scale/空 name 边界），
+    desktop 共 43；宿主机 184 测试全绿（CLI 125 / desktop 43 / runner 16，其中 runner 新增
+    4 条源检查断言 OHOS cfg gating）；`cargo check --all-targets` 与 host-check 矩阵通过。
+  - SC6 ✅ runner 新增 11 条（共 29）：auto `eval.click_roundtrip`；side-effect
+    `window.minimize_restore`、`window.visible`、`webview.cookie_roundtrip`、
+    `webview.pdf_export`；`window.title` 回归（超时放宽 10s，含 OHOS `set_title`）；
+    manual 6 条（`window.operations_manual`、`window.multiwindow_manual`、`input.ime_manual`、
+    `input.file_drop_manual`、`webview.devtools_manual`、`webview.print_pdf_manual`）。
+    设备 `3QC0124C11000038`（API 26）：**total=29 passed=15 failed=0 skipped=14**，产物
+    `ohos-autotest/20261216-p6e/`（13 条 Manual 预期 Skip，`clipboard.write_read_text`
+    沿用 §9.2 临时无 permissions 豁免降级 Skip）；p6d/p6e 手动执行最小化/恢复/最大化/
+    恢复/主窗关闭/Hide 不支持/子窗创建拖动缩放关闭/两子窗独立计数/devtools 开关/PDF
+    产物校验，逐行记录于 `notes/manual-tests-ohos.md` §七（共 15 行，T0=6/T1=9，统计
+    14/15/29）。
+  - `examples/08-apis/multiwindow.rs` 改 `pub fn app` + OHOS cfg 分支（`mobile::window()`
+    与递增 `with_ohos_window_label("multiwindow-N")` 规避 OHOS 同名子窗唯一约束），已挂入
+    runner 并记录于 `notes/ohos-example-patches.md`；三注册面与 Cargo 依赖无改动。
+  - 覆盖率（`cargo llvm-cov -p dioxus-desktop --lib`，43 测试）：P6 新增/改动**生产行**
+    中宿主机可插桩 169 行、命中 102 行 = **60.4%**；新纯逻辑模块 `window_ops.rs`
+    宿主机可插桩 102 行命中 102 行 = **100%**（其余 272 行为 `cfg(ohos)` 运行时胶水，
+    宿主机不编译，由设备 runner 覆盖）；未命中的 67 行为 `app.rs` 38（事件循环/窗口生命周期）、
+    `config.rs` 8（`Config::new` 默认分支）、`webview.rs` 21（建窗路径重构）——均需真实
+    窗口/设备，宿主机无 UT 构造 `App`/`WebviewInstance`。`launch_ohos.rs` 在宿主机不编译。
+  - bot-gate（developer 报告）：`dioxus-desktop` clippy `-D warnings` 与 test 通过；
+    metric 仍报 p4 既有基线 BM002/BM004 债务（无 P6 新增），按 p4 先例豁免。
 
 ### Phase 7: dx 工具链与设备自动化
 

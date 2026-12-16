@@ -57,6 +57,10 @@ pub type WeakDesktopContext = Weak<DesktopService>;
 /// ```
 pub struct DesktopService {
     /// The wry/tao proxy to the current window
+    ///
+    /// On OHOS, `WebView::delete_cookie` is a documented no-op: the underlying
+    /// OpenHarmony cookie store exposes no per-cookie deletion, so removing a
+    /// cookie requires clearing the store or overwriting it with a new value.
     pub webview: WebView,
 
     /// The tao window itself
@@ -111,6 +115,18 @@ impl DesktopService {
     /// to control other windows from the current window once the new window is created.
     ///
     /// Be careful to not create a cycle of windows, or you might leak memory.
+    ///
+    /// # OpenHarmony
+    ///
+    /// The first window must be a `UIAbility` window. Later windows created with
+    /// `new_window` default to `SubWindow`; explicitly creating a `UIAbility`
+    /// child window requires a desktop form device, a non-empty label/title and
+    /// the app's `module_name`. Invalid configuration or window/webview build
+    /// failure does not crash the app: `PendingDesktopContext::try_resolve()`
+    /// returns `Err(Canceled)` (while `IntoFuture`/`resolve()` panic instead).
+    /// On OpenHarmony window state persistence is disabled, the main window
+    /// cannot be hidden at the window level, and undecorated windows do not
+    /// display a title.
     ///
     /// # Example
     ///
@@ -179,6 +195,12 @@ impl DesktopService {
     }
 
     /// Close this window
+    ///
+    /// # OpenHarmony
+    ///
+    /// Closing the main `UIAbility` window exits the application; closing a
+    /// `SubWindow` calls the OS destroy-window path. Window state persistence
+    /// is disabled on OpenHarmony.
     pub fn close(&self) {
         let _ = self
             .shared
@@ -187,6 +209,12 @@ impl DesktopService {
     }
 
     /// Close a particular window, given its ID
+    ///
+    /// # OpenHarmony
+    ///
+    /// Closing the main `UIAbility` window exits the application; closing a
+    /// `SubWindow` destroys that window. Window state persistence is disabled
+    /// on OpenHarmony.
     pub fn close_window(&self, id: WindowId) {
         let _ = self
             .shared

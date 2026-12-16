@@ -37,10 +37,73 @@ mod ohos_panel {
     #[cfg(feature = "mobile")]
     use dioxus::mobile as platform;
 
+    use platform::window_ops::{self, WindowOp};
+
+    fn window_op(log: Signal<String>, op: WindowOp, label: &str) {
+        let context = platform::window();
+        let window: &platform::tao::window::Window = &context.window;
+        let line = match window_ops::perform(window, op) {
+            Ok(()) => format!(
+                "{label}: ok (kind={:?}, state={:?}, visible={})",
+                window_ops::kind_of(window),
+                window_ops::state_of(window),
+                window.is_visible()
+            ),
+            Err(error) => format!("{label}: {error}"),
+        };
+        append(log, line);
+    }
+
     fn append(mut log: Signal<String>, line: impl std::fmt::Display) {
         let mut text = log.write();
         text.push_str(&line.to_string());
         text.push('\n');
+    }
+
+    #[cfg(debug_assertions)]
+    fn devtools_controls(log: Signal<String>) -> Element {
+        rsx! {
+            button {
+                onclick: move |_| {
+                    let context = platform::window();
+                    context.webview.open_devtools();
+                    append(
+                        log,
+                        format!(
+                            "devtools open: is_devtools_open={}",
+                            context.webview.is_devtools_open()
+                        ),
+                    );
+                },
+                "devtools 打开"
+            }
+            button {
+                onclick: move |_| {
+                    let context = platform::window();
+                    context.webview.close_devtools();
+                    append(
+                        log,
+                        format!(
+                            "devtools close: is_devtools_open={}",
+                            context.webview.is_devtools_open()
+                        ),
+                    );
+                },
+                "devtools 关闭"
+            }
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn devtools_controls(log: Signal<String>) -> Element {
+        rsx! {
+            button {
+                onclick: move |_| {
+                    append(log, "devtools 在 release 构建中禁用");
+                },
+                "devtools（release 禁用）"
+            }
+        }
     }
 
     fn dialog(
@@ -295,6 +358,63 @@ mod ohos_panel {
                     });
                 },
                 "查询自启状态"
+            }
+
+            h2 { "窗口" }
+            button {
+                onclick: move |_| window_op(log, WindowOp::Minimize, "minimize"),
+                "窗口最小化"
+            }
+            button {
+                onclick: move |_| window_op(log, WindowOp::Maximize, "maximize"),
+                "窗口最大化"
+            }
+            button {
+                onclick: move |_| window_op(log, WindowOp::Restore, "restore"),
+                "恢复"
+            }
+            button {
+                onclick: move |_| window_op(log, WindowOp::Hide, "hide"),
+                "尝试隐藏主窗"
+            }
+            button {
+                onclick: move |_| {
+                    let context = platform::window();
+                    let window: &platform::tao::window::Window = &context.window;
+                    append(
+                        log,
+                        format!(
+                            "status: kind={:?} state={:?} visible={} minimized={} maximized={} title={:?}",
+                            window_ops::kind_of(window),
+                            window_ops::state_of(window),
+                            window.is_visible(),
+                            window.is_minimized(),
+                            window.is_maximized(),
+                            window.title()
+                        ),
+                    );
+                },
+                "状态刷新"
+            }
+
+            h2 { "WebView" }
+            button {
+                onclick: move |_| {
+                    let result = platform::window().webview.print();
+                    let line = match result {
+                        Ok(()) => "print: ok".to_string(),
+                        Err(error) => format!("print error: {error}"),
+                    };
+                    append(log, line);
+                },
+                "print"
+            }
+            {devtools_controls(log)}
+
+            h2 { "输入（IME）" }
+            input {
+                id: "manual-ime-input",
+                oninput: move |event| append(log, format!("input: {:?}", event.value())),
             }
         }
     }
