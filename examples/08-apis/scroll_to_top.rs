@@ -11,7 +11,7 @@ fn main() {
     dioxus::launch(app);
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     let mut header_element = use_signal(|| None);
 
     rsx! {

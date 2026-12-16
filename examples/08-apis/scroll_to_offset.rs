@@ -12,7 +12,7 @@ fn main() {
     dioxus::launch(app);
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     rsx! {
         ScrollToCoordinates {}
         ScrollToCoordinates {}

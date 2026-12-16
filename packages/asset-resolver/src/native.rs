@@ -273,6 +273,53 @@ pub fn get_mime_from_ext(ext: Option<&str>) -> &'static str {
 }
 
 #[cfg(target_env = "ohos")]
+mod ohos_resource {
+    use std::sync::{Mutex, OnceLock};
+
+    use openharmony_ability_plugin_resource::ResourceManager;
+
+    /// Supplies the resource manager registered on the current `OpenHarmonyApp`.
+    ///
+    /// The runtime layer installs this during OHOS app setup (see
+    /// `dioxus-desktop`'s `launch_ohos`); it is a closure instead of a value so
+    /// it can be queried lazily — the ArkTS wrapper pushes the manager through
+    /// the `ohos.resource` plugin only after the Ability is installed.
+    pub type ResourceManagerProvider = Box<dyn Fn() -> Option<ResourceManager> + Send + Sync>;
+
+    static PROVIDER: OnceLock<ResourceManagerProvider> = OnceLock::new();
+
+    /// `NativeResourceManager` is not thread-safe, so all reads are serialized.
+    static READ_LOCK: Mutex<()> = Mutex::new(());
+
+    pub fn set_provider(provider: ResourceManagerProvider) {
+        let _ = PROVIDER.set(provider);
+    }
+
+    pub fn read_rawfile(normalized: &str) -> Option<Vec<u8>> {
+        let provider = PROVIDER.get()?;
+        let manager = provider()?;
+        let _guard = READ_LOCK.lock().ok()?;
+        let raw_dir = manager.open_dir("", true).ok()?;
+        let raw_path = [normalized.to_string(), format!("assets/{normalized}")]
+            .into_iter()
+            .find(|candidate| raw_dir.files.contains_key(candidate))?;
+
+        let raw_file = raw_dir.open_file64(raw_path);
+        let file_size = raw_file.file_size();
+        (file_size >= 0).then(|| raw_file.read(file_size))
+    }
+}
+
+/// Installs the runtime hook used to read `rawfile` assets from the HarmonyOS module.
+///
+/// Must be called once by the OHOS runtime layer before any asset is resolved;
+/// later calls are ignored.
+#[cfg(target_env = "ohos")]
+pub fn set_ohos_resource_manager_provider(provider: ohos_resource::ResourceManagerProvider) {
+    ohos_resource::set_provider(provider);
+}
+
+#[cfg(target_env = "ohos")]
 fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
     let normalized = percent_encoding::percent_decode_str(filepath)
         .decode_utf8()
@@ -297,15 +344,7 @@ fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
         }
     }
 
-    let resource_manager = openharmony_ability::resource_manager()?;
-    let raw_dir = resource_manager.open_dir("", true).ok()?;
-    let raw_path = [normalized.to_string(), format!("assets/{normalized}")]
-        .into_iter()
-        .find(|candidate| raw_dir.files.contains_key(candidate))?;
-
-    let raw_file = raw_dir.open_file64(raw_path);
-    let file_size = raw_file.file_size();
-    (file_size >= 0).then(|| raw_file.read(file_size))
+    ohos_resource::read_rawfile(normalized)
 }
 
 #[cfg(target_os = "android")]

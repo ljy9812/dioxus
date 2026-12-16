@@ -10,7 +10,7 @@ fn main() {
     dioxus::launch(app);
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     // Create a future that will resolve once the javascript has been successfully executed.
     let future = use_resource(move || async move {
         // Wait a little bit just to give the appearance of a loading screen

@@ -30,12 +30,55 @@ fn load_debug_env_file() {
     }
 }
 
+/// Registers the bridge plugins the runtime layer owns and installs the rawfile
+/// asset reader. Must run on the NAPI main thread before the event loop starts.
+#[cfg(target_env = "ohos")]
+fn setup_ohos_runtime(desktop_config: &Config) {
+    use openharmony_ability_plugin_resource::{ResourceBridgePlugin, ResourceExt};
+    use tao::platform::ohos::EventLoopExtOpenHarmony;
+
+    let Some(event_loop) = desktop_config.event_loop.as_ref() else {
+        return;
+    };
+    let ohos_app = event_loop.openharmony_app().clone();
+
+    // wry stores the app handle for main-thread detection and sandbox paths.
+    wry::set_ohos_app(ohos_app.clone());
+
+    // `WebviewClient::create` routes through this plugin; without it, webview
+    // creation fails with "not installed for '<module>'".
+    if matches!(
+        ohos_app.registered_plugin::<wry::WebviewBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) = ohos_app.register_plugin(wry::WebviewBridgePlugin) {
+            tracing::error!("failed to register the OHOS webview bridge plugin: {err}");
+        }
+    }
+
+    // Serves bundled rawfile assets (`rawfile/assets/...`) at runtime.
+    if matches!(
+        ohos_app.registered_plugin::<ResourceBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) = ohos_app.register_plugin(ResourceBridgePlugin::new()) {
+            tracing::error!("failed to register the OHOS resource bridge plugin: {err}");
+        }
+    }
+    dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(move || {
+        ohos_app.resource_manager()
+    }));
+}
+
 /// Launch the WebView and run the event loop, with configuration and root props.
 ///
 /// This will block the main thread, and *must* be spawned on the main thread. This function does not assume any runtime
 /// and is equivalent to calling launch_with_props with the tokio feature disabled.
 pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) -> () {
     load_debug_env_file();
+
+    #[cfg(target_env = "ohos")]
+    setup_ohos_runtime(&desktop_config);
 
     let mut custom_event_handler = desktop_config.custom_event_handler.take();
     let (event_loop, app) = App::new(desktop_config, virtual_dom);

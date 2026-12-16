@@ -6,7 +6,7 @@ fn main() {
     dioxus::launch(app);
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     let mut count = use_signal(|| 0);
 
     rsx! {

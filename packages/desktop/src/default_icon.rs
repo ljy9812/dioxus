@@ -22,7 +22,10 @@ pub trait DioxusIconTrait {
         Self: Sized;
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos", target_os = "windows"),
+    not(target_env = "ohos")
+))]
 use crate::trayicon::DioxusTrayIcon;
 
 fn load_image_from_memory(value: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
@@ -39,7 +42,10 @@ fn load_image_from_path<P: AsRef<Path>>(path: P) -> Result<(Vec<u8>, u32, u32)> 
     Ok((rgba.to_vec(), width, height))
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos", target_os = "windows"),
+    not(target_env = "ohos")
+))]
 impl DioxusIconTrait for DioxusTrayIcon {
     fn get_icon() -> Result<Self>
     where
@@ -78,10 +84,10 @@ impl DioxusIconTrait for DioxusTrayIcon {
     }
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 use crate::menubar::DioxusMenuIcon;
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 impl DioxusIconTrait for DioxusMenuIcon {
     fn get_icon() -> Result<Self>
     where

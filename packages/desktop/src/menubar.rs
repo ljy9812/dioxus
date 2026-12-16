@@ -5,9 +5,9 @@ pub type DioxusMenu = muda::Menu;
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub type DioxusMenu = ();
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 pub type DioxusMenuIcon = muda::Icon;
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub type DioxusMenuIcon = ();
 
 /// Initializes the menu bar for the window.

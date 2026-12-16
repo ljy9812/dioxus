@@ -404,6 +404,18 @@ impl WebviewInstance {
             webview = webview.with_https_scheme(true);
         };
 
+        // On OHOS the webview is created through the ability bridge; the builder
+        // requires the target window id and the event loop's bridge runtime.
+        #[cfg(target_env = "ohos")]
+        {
+            use tao::platform::ohos::WindowExtOpenHarmony as _;
+            use wry::WebViewBuilderExtOhos as _;
+
+            webview = webview
+                .with_window_id(window.window_id().unwrap_or(0))
+                .with_bridge_runtime(window.bridge_runtime());
+        }
+
         // Disable the webview default shortcuts to disable the reload shortcut
         #[cfg(target_os = "windows")]
         {

@@ -9,7 +9,7 @@ fn main() {
     dioxus::launch(app);
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     let mut values = use_signal(Vec::new);
     let mut submitted_values = use_signal(Vec::new);
 

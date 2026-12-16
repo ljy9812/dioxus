@@ -21,7 +21,7 @@ struct Item {
     contents: String,
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     let mut items = use_signal(initial_kanban_data);
 
     rsx! {
