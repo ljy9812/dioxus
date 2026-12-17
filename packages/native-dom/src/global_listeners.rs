@@ -47,11 +47,13 @@ impl NativeGlobalListeners {
         options: &GlobalListenerOptions,
         callback: GlobalEventCallback,
     ) -> Option<GlobalListenerRegistration> {
-        // TODO: window `resize` needs a viewport resize event from blitz. `DomEventKind::Resize`
-        // is the element resize observer's event.
-        let kind = DomEventKind::from_str(name)
-            .ok()
-            .filter(|kind| *kind != DomEventKind::Resize)?;
+        // Blitz's `resize` is the element resize observer's event. The window's is
+        // `windowresize`.
+        let kind = match (target, name) {
+            (EventTargetKind::Window, "resize") => DomEventKind::WindowResize,
+            (_, "resize" | "windowresize") => return None,
+            _ => DomEventKind::from_str(name).ok()?,
+        };
         let id = self.next_id.replace(self.next_id.get() + 1);
         self.listeners.borrow_mut().push(Rc::new(GlobalListener {
             id,
