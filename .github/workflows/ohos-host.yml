@@ -1,0 +1,125 @@
+name: OHOS Host CI
+
+on:
+  push:
+    branches:
+      - main
+      - "gate/**"
+      - "ours/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ohos-host-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: "OHOS host | ${{ matrix.check }}"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [fmt, check, clippy, test]
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          path: ws/dioxus
+
+      - name: Materialize sibling deps
+        shell: bash
+        env:
+          OHOS_DEPS_REPO: ${{ vars.OHOS_DEPS_REPO }}
+          OHOS_DEPS_REF: ${{ vars.OHOS_DEPS_REF }}
+          OHOS_DEPS_ARCHIVE_URL: ${{ vars.OHOS_DEPS_ARCHIVE_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p ws
+          if [ -n "${OHOS_DEPS_REPO:-}" ]; then
+            git clone --depth 1 "$OHOS_DEPS_REPO" ws/deps-tauri3
+            if [ -n "${OHOS_DEPS_REF:-}" ]; then
+              git -C ws/deps-tauri3 fetch --depth 1 origin "$OHOS_DEPS_REF"
+              git -C ws/deps-tauri3 checkout --detach FETCH_HEAD
+            fi
+          elif [ -n "${OHOS_DEPS_ARCHIVE_URL:-}" ]; then
+            archive="$RUNNER_TEMP/ohos-deps.tar.gz"
+            curl -fsSL "$OHOS_DEPS_ARCHIVE_URL" -o "$archive"
+            mkdir -p ws/deps-tauri3
+            tar -xzf "$archive" -C ws/deps-tauri3
+          else
+            echo "::error::OHOS sibling deps are missing: set repository variable OHOS_DEPS_REPO (with optional OHOS_DEPS_REF) or OHOS_DEPS_ARCHIVE_URL pointing at a pinned deps-tauri3 snapshot"
+            exit 1
+          fi
+
+          missing=0
+          for f in \
+            tao/Cargo.toml \
+            wry/Cargo.toml \
+            openharmony-ability/crates/ability/Cargo.toml \
+            openharmony-ability/crates/derive/Cargo.toml
+          do
+            if [ ! -f "ws/deps-tauri3/$f" ]; then
+              echo "::error::missing ws/deps-tauri3/$f"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Install Linux dependencies
+        uses: awalsh128/cache-apt-pkgs-action@latest
+        with:
+          packages: libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev libudev-dev libayatana-appindicator3-dev libxdo-dev libglib2.0-dev
+          version: ohos-host-1.0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.94.0
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ws/dioxus -> target
+          key: ohos-host-${{ matrix.check }}
+          cache-all-crates: "true"
+          cache-workspace-crates: "true"
+
+      - name: Run matrix check
+        working-directory: ws/dioxus
+        shell: bash
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          set -euo pipefail
+          case "$CHECK" in
+            fmt)
+              cargo fmt --all -- --check
+              ;;
+            check)
+              cargo check -p dioxus-cli --bin dx
+              cargo check -p example-ohos-runner
+              cargo check -p example-ohos-runner --features mobile
+              cargo check -p example-ohos-runner --features desktop
+              cargo check -p example-ohos-runner --features autotest
+              cargo check -p dioxus --features desktop
+              ;;
+            clippy)
+              cargo clippy -p dioxus-cli --all-targets -- -D warnings
+              cargo clippy -p example-ohos-runner --features "mobile autotest" -- -D warnings
+              ;;
+            test)
+              cargo test -p dioxus-cli --bin dx
+              cargo test -p dioxus-desktop --lib
+              ;;
+            *)
+              echo "::error::Unknown matrix check: $CHECK"
+              exit 1
+              ;;
+          esac

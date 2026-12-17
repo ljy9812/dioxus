@@ -1,7 +1,6 @@
 # ohos-capability-completion roadmap
 
-> 状态：执行中（2026-12-17）——P1–P6 已完成并留验收记录；W5 进行中（p5 已完成，p7 设计完成、待实现）；
-> W6/p8 待 W5 完成后启动。范围与通知基线已由用户确认。
+> 状态：执行中（2026-12-17）——P1–P7 已完成并留验收记录；W5 完成；W6/p8 待设计。范围与通知基线已由用户确认。
 > 基线（2026-12-17 起）：`dioxus` 分支 `gate/ability-main`；deps-tauri3 锁 tao `ff4bd4ea` /
 > wry `22b3af7` / ability `a91be16b`（richerfu 重构线 #164，见 `notes/ohos-setup.md`）；适配提交
 > `6664fa131`；旧快照备份在 `target/deps-tauri3-prev`。
@@ -84,7 +83,7 @@
 | p4 | 文件对话框、剪贴板与系统集成 | ohos-capability-completion-p4 | ✅ 完成 2026-12-16 | p3 | host UT + runner auto/side-effect + manual | W4 |
 | p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ✅ 完成 2026-12-17 | p3 | host UT + runner 钩子注入 + manual | W5 |
 | p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ✅ 完成 2026-12-16 | p3 | host UT + runner side-effect + manual | W4 |
-| p7 | dx 工具链与设备自动化 | ohos-capability-completion-p7 | ✓ 设计完成 | p2 | CLI 单测 + dx init 冒烟 + HMR 真机验证 | W5 |
+| p7 | dx 工具链与设备自动化 | ohos-capability-completion-p7 | ✅ 完成 2026-12-17 | p2 | CLI 单测 + dx init 冒烟 + HMR 真机验证 | W5 |
 | p8 | 发布工程与上游化 | ohos-capability-completion-p8 | ○ 待设计 | p4,p5,p6,p7 | release 冒烟 + rustls 矩阵 + 体积对比 | W6 |
 
 Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `lib.rs`/`Cargo.toml` 的
@@ -495,6 +494,67 @@ Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `l
      分支；runner 部分以 HMR 手动脚本化流程与 `dx init` 冒烟归档。
 - **依赖**: p2
 - **关键风险**: HMR 依赖 bftp 推送与 WS 升级，可能暴露 wry/tao 层问题；CI 无设备。
+- **验收记录 (2026-12-17)**:
+  - SC1 ✅ `create.rs` 新增 `check_init_path`（`INIT_ALLOWED_VCS_ENTRIES`，拒绝已存在文件与
+    含非 VCS 条目目录、列出排序后冲突条目、无 `--force`）、`resolve_dioxus_path`（dunce
+    canonicalize + `package.name == "dioxus"` 校验）、`find_sibling_ability_crates`、
+    `toml_path_string`、`rewrite_dioxus_dependency`、`adapt_ohos_scaffold_with_options`
+    （`--dioxus-path` 本地 fork 依赖接线，保留 features/default-features；sibling
+    `deps-tauri3/openharmony-ability/crates/{ability,derive}` 存在时用 path 否则 git 回退）；
+    `Init`/`Create` 新增 `--dioxus-path`，`post_create` 传播 `adapt_ohos_scaffold` 错误；
+    `scripts/ohos-init-smoke.ps1` 生成最小模板 + `dx init --yes --vcs none` + 冲突复跑拒绝
+    + `dx build --platform ohos` 产物断言；真机冒烟 `result=passed`、`hapBuilt=true`
+    （`ohos-autotest\20261217-init-smoke-final3\`，HAP 为 `entry-default-unsigned.hap`）。
+  - SC2 ✅ `serve/runner.rs` 新增 `HOTPATCH_UNSUPPORTED_OHOS` / `validate_hotpatch_support`
+    （`AppServer::new` 与 `HotpatchTip::run` 调用），`dx serve --platform ohos --hot-patch`
+    与 `dx tools hotpatch` 均在构建前退出 1 并输出固定文案；`build/builder.rs` 新增
+    `ohos_force_stop_args`/`ohos_launched_log`/`ohos_launch_failed_log`，`open_ohos` 安装前
+    `hdc shell aa force-stop <bundle>`（容忍失败），serve 新连接日志
+    `Devtools client connected`；`scripts/ohos-serve-hmr-smoke.ps1` 真机通过：
+    `rsxHotReload=true`（`Hotreloading:` + `home.rs`，launch/connect 计数不增）、
+    `fullRebuild=true`（`launchedCount=2`/`connectedCount=2`，各 +1），产物
+    `ohos-autotest\20261217-hmr-smoke-p7b\`；`visualRsx`/`visualRebuild` 保持
+    `pending-manual`（未做人工目视，未声明人工 PASS）；release 构建 HMR 限制已写入 notes。
+  - SC3 ✅ `cli/bundle.rs` 新增 `BUNDLE_UNSUPPORTED_OHOS` / `ensure_bundle_supported`，
+    `Bundle::bundle` 在 `into_targets` 后、`AppBuilder::started` 前拒绝 OHOS，错误含
+    `dx bundle`、`does not support OpenHarmony`、`dx build --platform ohos`、
+    `entry-default-signed.hap`；`--package-types` 不改变结论；真机 CLI 运行退出 1 且无
+    bundle 输出目录（`ohos-autotest\20261217-cli-bundle.log`）。
+  - SC4 ✅ `workspace.rs` 新增纯函数 `dioxus_version_is_compatible` /
+    `dioxus_versions_are_compatible`（同 major.minor、`dioxus <= dx`、pre 一致、空列表兼容），
+    `check_dioxus_version_against_cli` 改用 helper 且保留 `tracing::error!` 不静默；上游
+    0.7.10/0.7.11 保持不变，策略与取舍写入 `notes/dioxus-ohos-implementation.md`；init/HMR/
+    autotest 日志均无不兼容告警。
+  - SC5 ✅ `scripts/ohos-autotest.ps1`：`-Device [string[]]`（多值/逗号分隔）+ `-AllDevices`，
+    `Get-ConnectedDevices`/`Resolve-TargetDevices`/`Get-DeviceDirName`/`Invoke-DeviceRun`
+    （显式 `hdc -t <serial>`、install 重试、`result` 分类 `passed|timeout|failed`）、单设备
+    平铺布局保留、多设备 `<OutDir>\<serial>\` + 顶层 `summary.json`（`devices[]`），任一失败
+    exit 1 且跑完其余设备；签名材料只读复用 `signing/example-ohos-runner` 未修改；单设备
+    回归真机 `devices[0].result=passed`、`total=34/passed=19/failed=0/skipped=15`、`exitCode=0`
+    （`ohos-autotest\20261217-autotest-p7d\`，运行期临时移除 `READ_PASTEBOARD` 后还原）；
+    多设备矩阵因仅一台设备在线按 Gate 2 豁免记录；Gate 2 无 hosted device job 已写入 notes。
+  - SC6 ✅ 新增 `.github/workflows/ohos-host.yml`（`ubuntu-latest`，`fmt|check|clippy|test`
+    矩阵，`ws/dioxus` + `ws/deps-tauri3` companion 物化、缺失 `::error::` 快失败，rust 1.94.0
+    与 upstream `main.yml` 一致，无 `hdc`/SDK/设备步骤）；`main.yml`/`merge.yml`/`publish.yml`
+    未修改；YAML 解析通过，矩阵命令的本地等价命令通过（clippy `-D warnings`、CLI/desktop/
+    runner 测试）；远程 Actions 未运行，首次运行待 maintainer push 并配置
+    `OHOS_DEPS_REPO`/`OHOS_DEPS_REF` 或 `OHOS_DEPS_ARCHIVE_URL`。
+  - SC7 ✅ 新增 UT：`cli::create::tests`（scaffold 快照/幂等/缺 `App` `compile_error!`/
+    `check_init_path` 各分支/`--dioxus-path` 各分支/sibling ability path vs git 回退）、
+    `workspace.rs` 版本兼容 8 例、`bundle.rs` 4 例、`serve/runner.rs` 4 例、
+    `build/builder.rs` 2 例、`build/request.rs` `valid_bundle_identifier`/
+    `resolve_bundle_identifier` 9 例 + 既有 `merge_ohos_signing_configs` 用例；manual 归档
+    `notes/manual-tests-ohos.md` 新增“九、Toolchain”6 行（T0=3/T1=3），统计更新为 18/18/36，
+    执行记录追加 p7 行，init 冒烟与 HMR 流程已归档。
+  - 门控（PM 复核）：`scripts\host-check.ps1` PASS；host 测试 CLI 170 + desktop 77 + runner
+    21 = 268 通过 / 0 失败；`openspec validate ohos-capability-completion-p7 --strict` 通过；
+    tasks.md 43/43 `[x]`；增量 UT 覆盖率（CLI LCOV，新增生产行 198 行中 139 行命中）
+    **70.2%**（create.rs 80.8%、workspace.rs 100%、request.rs 84.6%、bundle.rs 69.2%、
+    runner.rs 60.0%；builder.rs 39.4% 的未命中为真机 hdc `open_ohos` 路径，init.rs
+    `Init::init` 6 行与 hotpatch/serve 日志 2 行为网络/IO 入口行）。已知偏差：bot-gate
+    metric 阶段 15 条既有基线债务（BM001/BM003/BM004/BM005，与既有 finding 集合同类，无
+    p7 新增类型）按既有豁免记录；本地 rustfmt 1.95 与 pinned 1.94.0 的无关基线格式差异；
+    HMR 目视与多设备矩阵待人工/硬件复验。
 
 ### Phase 8: 发布工程与上游化
 

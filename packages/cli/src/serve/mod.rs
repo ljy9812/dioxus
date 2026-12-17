@@ -108,6 +108,8 @@ pub(crate) async fn serve_all(args: ServeArgs, tracer: &TraceController) -> Resu
                 aslr_reference,
                 pid,
             } => {
+                tracing::info!("Devtools client connected: id={}, pid={:?}", id.0, pid);
+
                 devserver
                     .send_hotreload(builder.applied_hot_reload_changes(BuildId::PRIMARY))
                     .await;

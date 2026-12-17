@@ -32,6 +32,17 @@ pub struct Bundle {
     pub(crate) args: CommandWithPlatformOverrides<BuildArgs>,
 }
 
+const BUNDLE_UNSUPPORTED_OHOS: &str =
+    "`dx bundle` does not support OpenHarmony. HAP is built by `dx build --platform ohos`; \
+the signed artifact is target/dx/<app>/debug/ohos/entry/build/default/outputs/default/entry-default-signed.hap.";
+
+fn ensure_bundle_supported(bundle: BundleFormat) -> Result<()> {
+    if bundle == BundleFormat::Ohos {
+        anyhow::bail!(BUNDLE_UNSUPPORTED_OHOS);
+    }
+    Ok(())
+}
+
 impl Bundle {
     // todo: make sure to run pre-render static routes! we removed this from the other bundling step
     pub(crate) async fn bundle(mut self) -> Result<StructuredOutput> {
@@ -39,6 +50,11 @@ impl Bundle {
 
         self.force_ios_bundle_device_target_if_needed()?;
         let BuildTargets { client, server } = self.args.into_targets().await?;
+
+        ensure_bundle_supported(client.bundle)?;
+        if let Some(server) = server.as_ref() {
+            ensure_bundle_supported(server.bundle)?;
+        }
 
         let client_artifacts =
             AppBuilder::started(&client, BuildMode::Base { run: false }, BuildId::PRIMARY)?
@@ -224,6 +240,10 @@ impl Bundle {
             return Ok(());
         };
 
+        if bundle == BundleFormat::Ohos {
+            anyhow::bail!("Package types are not supported for bundle format '{bundle}'.");
+        }
+
         let is_package_supported = |package_type: &PackageType| -> bool {
             match bundle {
                 BundleFormat::MacOS => matches!(
@@ -263,7 +283,7 @@ impl Bundle {
 
 #[cfg(test)]
 mod tests {
-    use super::Bundle;
+    use super::{ensure_bundle_supported, Bundle, BUNDLE_UNSUPPORTED_OHOS};
     use crate::{
         cli::CommandWithPlatformOverrides, BuildArgs, BundleFormat, PackageType, Platform,
     };
@@ -358,5 +378,63 @@ mod tests {
             bundle.args.shared.build_arguments.target,
             Some("aarch64-apple-ios".parse().unwrap())
         );
+    }
+
+    /// UT: `dx bundle` rejects OpenHarmony and points at `dx build`.
+    #[test]
+    fn ensure_bundle_supported_rejects_ohos_with_build_guidance() {
+        let err = ensure_bundle_supported(BundleFormat::Ohos)
+            .expect_err("OHOS bundle must be rejected")
+            .to_string();
+        assert!(err.contains("dx build --platform ohos"), "{err}");
+        assert!(err.contains("entry-default-signed.hap"), "{err}");
+    }
+
+    /// UT: all non-OHOS bundle formats remain accepted.
+    #[test]
+    fn ensure_bundle_supported_accepts_other_formats() {
+        for bundle_format in [
+            BundleFormat::Web,
+            BundleFormat::Server,
+            BundleFormat::MacOS,
+            BundleFormat::Windows,
+            BundleFormat::Linux,
+            BundleFormat::Ios,
+            BundleFormat::Android,
+        ] {
+            assert!(
+                ensure_bundle_supported(bundle_format).is_ok(),
+                "{bundle_format:?} should stay supported"
+            );
+        }
+    }
+
+    /// UT: the OHOS bundle error mentions every guidance token.
+    #[test]
+    fn ensure_bundle_supported_error_mentions_all_guidance_tokens() {
+        let err = ensure_bundle_supported(BundleFormat::Ohos)
+            .expect_err("OHOS bundle must be rejected")
+            .to_string();
+        for token in [
+            "`dx bundle`",
+            "does not support OpenHarmony",
+            "dx build --platform ohos",
+            "entry-default-signed.hap",
+        ] {
+            assert!(err.contains(token), "missing token {token:?} in: {err}");
+        }
+        assert_eq!(err, BUNDLE_UNSUPPORTED_OHOS);
+    }
+
+    /// UT: OHOS has no bundle package types and every package type is rejected.
+    #[test]
+    fn ohos_has_no_bundle_package_types() {
+        assert!(Bundle::default_package_types(BundleFormat::Ohos).is_empty());
+        assert!(Bundle::validate_package_types_for_bundle(BundleFormat::Ohos, Some(&[])).is_err());
+        assert!(Bundle::validate_package_types_for_bundle(
+            BundleFormat::Ohos,
+            Some(&[PackageType::Apk])
+        )
+        .is_err());
     }
 }

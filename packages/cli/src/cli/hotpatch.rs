@@ -49,6 +49,8 @@ impl HotpatchTip {
             &targets.client
         };
 
+        crate::serve::validate_hotpatch_support(request.bundle, true)?;
+
         let mut serialized_artifacts = String::new();
         std::io::stdin()
             .lock()

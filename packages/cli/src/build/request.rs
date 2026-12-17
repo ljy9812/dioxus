@@ -354,6 +354,45 @@ pub struct BuildArtifacts {
     pub(crate) build_id: BuildId,
 }
 
+/// Validate a bundle identifier override: it must contain at least one `.`
+/// and must not start or end with `.`, nor contain `..`.
+fn valid_bundle_identifier(identifier: &str) -> bool {
+    identifier.contains('.')
+        && !identifier.starts_with('.')
+        && !identifier.ends_with('.')
+        && !identifier.contains("..")
+}
+
+/// Resolve the bundle identifier from an optional user override and the
+/// platform-specific default.
+fn resolve_bundle_identifier(
+    override_id: Option<&str>,
+    bundle: BundleFormat,
+    executable_name: &str,
+) -> String {
+    use convert_case::{Case, Casing};
+
+    if let Some(identifier) = override_id {
+        if valid_bundle_identifier(identifier) {
+            return identifier.to_string();
+        }
+        tracing::error!(
+            "Invalid bundle identifier: {identifier:?}. Must contain at least one '.' and not start/end with '.'. E.g. `com.example.app`"
+        );
+    }
+
+    if matches!(bundle, BundleFormat::Ohos) {
+        // HarmonyOS bundle names are lower-case package identifiers; the
+        // generic PascalCase default can fail bundle validation and signing.
+        format!(
+            "com.example.{}",
+            executable_name.replace('-', "_").to_lowercase()
+        )
+    } else {
+        format!("com.example.{}", executable_name.to_case(Case::Pascal))
+    }
+}
+
 impl BuildRequest {
     /// Create a new build request.
     ///
@@ -3508,30 +3547,12 @@ impl BuildRequest {
     pub(crate) fn bundle_identifier(&self) -> String {
         use crate::config::BundlePlatform;
 
-        // Check platform-specific identifier override first, then fall back to base bundle
         let platform: BundlePlatform = self.bundle.into();
-        if let Some(identifier) = self.config.resolved_identifier(platform) {
-            let identifier = identifier.to_string();
-            if identifier.contains('.')
-                && !identifier.starts_with('.')
-                && !identifier.ends_with('.')
-                && !identifier.contains("..")
-            {
-                return identifier;
-            } else {
-                tracing::error!(
-                    "Invalid bundle identifier: {identifier:?}. Must contain at least one '.' and not start/end with '.'. E.g. `com.example.app`"
-                );
-            }
-        }
-
-        if matches!(self.bundle, BundleFormat::Ohos) {
-            // HarmonyOS bundle names are lower-case package identifiers; the
-            // generic PascalCase default can fail bundle validation and signing.
-            return format!("com.example.{}", self.ohos_module_name().to_lowercase());
-        }
-
-        format!("com.example.{}", self.bundled_app_name())
+        resolve_bundle_identifier(
+            self.config.resolved_identifier(platform),
+            self.bundle,
+            self.executable_name(),
+        )
     }
 
     /// The item that we'll try to run directly if we need to.
@@ -4525,5 +4546,148 @@ mod tests {
         rewrite_ohos_workspace_spec(&dir).unwrap();
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const MERGE_RENDERED: &str = "// header\n{\n  \"app\": {\n    \"signingConfigs\": [],\n    \"products\": []\n  }\n}\n// footer\n";
+
+    fn merge_with_previous(previous: Option<&str>, rendered: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let previous_path = dir.path().join("build-profile.json5");
+        if let Some(previous) = previous {
+            std::fs::write(&previous_path, previous).unwrap();
+        }
+        BuildRequest::merge_ohos_signing_configs(rendered, &previous_path)
+    }
+
+    /// UT: OHOS default bundle id is lower-case and underscores dashes.
+    #[test]
+    fn bundle_identifier_default_ohos_is_lowercase_underscored() {
+        assert_eq!(
+            resolve_bundle_identifier(None, BundleFormat::Ohos, "example-ohos-runner"),
+            "com.example.example_ohos_runner"
+        );
+    }
+
+    /// UT: non-OHOS default bundle id keeps PascalCase.
+    #[test]
+    fn bundle_identifier_default_non_ohos_is_pascal_case() {
+        assert_eq!(
+            resolve_bundle_identifier(None, BundleFormat::Linux, "my-app"),
+            "com.example.MyApp"
+        );
+    }
+
+    /// UT: a valid override is returned verbatim for every bundle format.
+    #[test]
+    fn bundle_identifier_prefers_valid_override() {
+        for bundle in [
+            BundleFormat::Ohos,
+            BundleFormat::Linux,
+            BundleFormat::Web,
+            BundleFormat::Windows,
+            BundleFormat::MacOS,
+            BundleFormat::Android,
+            BundleFormat::Ios,
+        ] {
+            assert_eq!(
+                resolve_bundle_identifier(Some("com.acme.app"), bundle, "my-app"),
+                "com.acme.app",
+                "{bundle:?}"
+            );
+        }
+    }
+
+    /// UT: invalid overrides are logged and fall back to the defaults.
+    #[test]
+    fn bundle_identifier_ignores_invalid_override() {
+        for invalid in [".a", "a.", "nodot", "a..b"] {
+            assert!(!valid_bundle_identifier(invalid), "{invalid}");
+            assert_eq!(
+                resolve_bundle_identifier(Some(invalid), BundleFormat::Ohos, "my-app"),
+                "com.example.my_app",
+                "{invalid}"
+            );
+            assert_eq!(
+                resolve_bundle_identifier(Some(invalid), BundleFormat::Linux, "my-app"),
+                "com.example.MyApp",
+                "{invalid}"
+            );
+        }
+        assert!(valid_bundle_identifier("com.acme.app"));
+        assert!(valid_bundle_identifier("a.b"));
+    }
+
+    /// UT: missing previous build-profile keeps the rendered text.
+    #[test]
+    fn merge_signing_configs_keeps_rendered_when_previous_missing() {
+        let rendered = "{\n  \"signingConfigs\": [{\"name\": \"rendered\"}]\n}\n";
+        assert_eq!(merge_with_previous(None, rendered), rendered);
+    }
+
+    /// UT: an empty previous signingConfigs array does not overwrite rendered.
+    #[test]
+    fn merge_signing_configs_keeps_rendered_when_previous_empty_array() {
+        let previous = "{\n  \"signingConfigs\": [],\n  \"products\": []\n}\n";
+        let rendered =
+            "{\n  \"signingConfigs\": [{\"name\": \"rendered\"}],\n  \"products\": []\n}\n";
+        assert_eq!(merge_with_previous(Some(previous), rendered), rendered);
+    }
+
+    /// UT: a non-empty previous array replaces the rendered span while
+    /// preserving surrounding text byte-for-byte.
+    #[test]
+    fn merge_signing_configs_replaces_rendered_array() {
+        let previous_array = "[{\"name\": \"previous\", \"storeFile\": \"a.p12\"}]";
+        let previous = format!(
+            "{{\n  \"app\": {{\n    \"signingConfigs\": {previous_array},\n    \"products\": []\n  }}\n}}\n"
+        );
+        let merged = merge_with_previous(Some(&previous), MERGE_RENDERED);
+        let expected = MERGE_RENDERED.replace(
+            "\"signingConfigs\": []",
+            &format!("\"signingConfigs\": {previous_array}"),
+        );
+        assert_eq!(merged, expected);
+        assert!(merged.starts_with("// header\n"));
+        assert!(merged.ends_with("// footer\n"));
+    }
+
+    /// UT: bracket balancing skips escaped quotes and strings containing `]`
+    /// inside nested objects.
+    #[test]
+    fn merge_signing_configs_handles_escaped_strings_and_nested_brackets() {
+        let previous = r#"{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "default",
+        "material": {
+          "certpath": "C:\\sign\\a]b\\app.cer",
+          "storePassword": "pa\"ss]word"
+        }
+      }
+    ],
+    "products": []
+  }
+}
+"#;
+        let merged = merge_with_previous(Some(previous), MERGE_RENDERED);
+        assert!(merged.contains(r#""storePassword": "pa\"ss]word""#));
+        assert!(merged.contains(r#""certpath": "C:\\sign\\a]b\\app.cer""#));
+        assert!(!merged.contains("\"signingConfigs\": []"));
+        assert!(merged.contains("// footer\n"));
+    }
+
+    /// UT: both previous and rendered must contain signingConfigs.
+    #[test]
+    fn merge_signing_configs_requires_field_in_both() {
+        let rendered = "// rendered\n{\n  \"products\": []\n}\n";
+        let previous = "{\n  \"signingConfigs\": [{\"name\": \"previous\"}]\n}\n";
+        assert_eq!(merge_with_previous(Some(previous), rendered), rendered);
+
+        let previous_no_field = "{\n  \"products\": []\n}\n";
+        assert_eq!(
+            merge_with_previous(Some(previous_no_field), MERGE_RENDERED),
+            MERGE_RENDERED
+        );
     }
 }

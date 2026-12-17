@@ -48,14 +48,28 @@ pub struct Init {
     /// Options: `git`, `none`.
     #[arg(long, value_parser)]
     pub vcs: Option<Vcs>,
+
+    /// Path to a local `dioxus` crate (must be a Cargo package named `dioxus`).
+    /// Rewrites the generated project's dioxus dependency to a path dependency.
+    #[clap(long)]
+    pub dioxus_path: Option<PathBuf>,
 }
 
 impl Init {
     pub async fn init(mut self) -> Result<StructuredOutput> {
+        let ohos_options = create::OhosScaffoldOptions {
+            dioxus_path: match self.dioxus_path.as_deref() {
+                Some(path) => Some(create::resolve_dioxus_path(path)?),
+                None => None,
+            },
+        };
+
         // Project name defaults to directory name.
         if self.name.is_none() {
             self.name = Some(create::name_from_path(&self.path)?);
         }
+
+        create::check_init_path(&self.path)?;
 
         // Perform a connectivity check so we just don't it around doing nothing if there's a network error
         if self.template.is_none() {
@@ -87,8 +101,40 @@ impl Init {
         };
 
         let path = cargo_generate::generate(args)?;
-        _ = create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git));
+        create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?;
         Ok(StructuredOutput::Success)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// UT source review: `Init::init` validates the path before creating the
+    /// destination directory and propagates `post_create` errors.
+    #[test]
+    fn init_validates_path_before_creating_directory() {
+        let source = include_str!("init.rs");
+        let resolve_idx = source
+            .find("create::resolve_dioxus_path(path)?")
+            .expect("Init::init must validate --dioxus-path");
+        let check_idx = source
+            .find("create::check_init_path(&self.path)?")
+            .expect("Init::init must call check_init_path");
+        let create_idx = source
+            .find("std::fs::create_dir_all(&self.path)?")
+            .expect("Init::init must create the directory");
+        let generate_idx = source
+            .find("cargo_generate::generate(args)?")
+            .expect("Init::init must call cargo_generate::generate");
+        let post_idx = source
+            .find("create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?")
+            .expect("Init::init must propagate post_create errors");
+
+        assert!(resolve_idx < check_idx);
+        assert!(check_idx < create_idx);
+        assert!(create_idx < generate_idx);
+        assert!(generate_idx < post_idx);
+        let discarded = format!("_ = {}", "create::post_create");
+        assert!(!source.contains(&discarded));
     }
 }
 

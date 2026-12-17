@@ -24,6 +24,19 @@ pub struct Workspace {
     pub(crate) ohos_tools: Option<Arc<OhosTools>>,
 }
 
+/// A workspace `dioxus` version is compatible with the CLI when they share the
+/// same major/minor line, the CLI is at least as new as `dioxus`, and both
+/// carry the same prerelease tag.
+pub(crate) fn dioxus_version_is_compatible(dx: &Version, dioxus: &Version) -> bool {
+    dx.major == dioxus.major && dx.minor == dioxus.minor && dioxus <= dx && dioxus.pre == dx.pre
+}
+
+pub(crate) fn dioxus_versions_are_compatible(dx: &Version, dioxus: &[Version]) -> bool {
+    dioxus
+        .iter()
+        .all(|version| dioxus_version_is_compatible(dx, version))
+}
+
 impl Workspace {
     /// Load the workspace from the current directory. This is cached and will only be loaded once.
     pub async fn current() -> Result<Arc<Workspace>> {
@@ -196,14 +209,8 @@ impl Workspace {
             return;
         }
 
-        let min = dioxus_versions.iter().min().unwrap();
-        let max = dioxus_versions.iter().max().unwrap();
-
-        // If the minimum dioxus version is greater than the current cli version, warn the user
-        if min > &dx_semver
-            || max < &dx_semver
-            || dioxus_versions.iter().any(|f| f.pre != dx_semver.pre)
-        {
+        // If any dioxus version is incompatible with the current cli version, warn the user
+        if !dioxus_versions_are_compatible(&dx_semver, &dioxus_versions) {
             tracing::error!(
                 r#"🚫dx and dioxus versions are incompatible!
                   • dx version: {dx_semver}
@@ -661,5 +668,134 @@ impl std::fmt::Debug for Workspace {
             .field("sysroot", &self.sysroot)
             .field("wasm_opt", &self.wasm_opt)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version(value: &str) -> Version {
+        Version::parse(value).expect("test version must be valid semver")
+    }
+
+    /// UT: a CLI patch ahead of the workspace dioxus version is compatible.
+    #[test]
+    fn dioxus_version_compat_accepts_cli_patch_ahead() {
+        assert!(dioxus_version_is_compatible(
+            &version("0.7.11"),
+            &version("0.7.10")
+        ));
+        assert!(dioxus_versions_are_compatible(
+            &version("0.7.11"),
+            &[version("0.7.10")]
+        ));
+    }
+
+    /// UT: identical versions are compatible.
+    #[test]
+    fn dioxus_version_compat_accepts_exact() {
+        assert!(dioxus_version_is_compatible(
+            &version("0.7.11"),
+            &version("0.7.11")
+        ));
+    }
+
+    /// UT: a dioxus version newer than the CLI is incompatible.
+    #[test]
+    fn dioxus_version_compat_rejects_newer_dioxus() {
+        assert!(!dioxus_version_is_compatible(
+            &version("0.7.11"),
+            &version("0.7.12")
+        ));
+        assert!(!dioxus_versions_are_compatible(
+            &version("0.7.11"),
+            &[version("0.7.12")]
+        ));
+    }
+
+    /// UT: different major or minor versions are incompatible.
+    #[test]
+    fn dioxus_version_compat_rejects_major_minor_mismatch() {
+        assert!(!dioxus_version_is_compatible(
+            &version("0.7.11"),
+            &version("0.6.99")
+        ));
+        assert!(!dioxus_version_is_compatible(
+            &version("0.7.11"),
+            &version("0.8.0")
+        ));
+        assert!(!dioxus_version_is_compatible(
+            &version("0.7.11"),
+            &version("1.7.0")
+        ));
+    }
+
+    /// UT: prerelease tags must match exactly.
+    #[test]
+    fn dioxus_version_compat_requires_matching_prerelease() {
+        assert!(!dioxus_version_is_compatible(
+            &version("0.7.11"),
+            &version("0.7.11-beta.1")
+        ));
+        assert!(!dioxus_version_is_compatible(
+            &version("0.7.11-beta.1"),
+            &version("0.7.11-beta.2")
+        ));
+        assert!(dioxus_version_is_compatible(
+            &version("0.7.11-beta.1"),
+            &version("0.7.11-beta.1")
+        ));
+    }
+
+    /// UT: prerelease mismatch wins even when the dioxus patch is older.
+    #[test]
+    fn dioxus_version_compat_rejects_older_minor_prerelease_handling() {
+        assert!(!dioxus_version_is_compatible(
+            &version("0.7.11"),
+            &version("0.7.10-beta.1")
+        ));
+    }
+
+    /// UT: every dioxus version in the workspace must be compatible.
+    #[test]
+    fn dioxus_versions_compat_rejects_any_incompatible() {
+        assert!(!dioxus_versions_are_compatible(
+            &version("0.7.11"),
+            &[version("0.7.10"), version("0.7.12")]
+        ));
+        assert!(dioxus_versions_are_compatible(
+            &version("0.7.11"),
+            &[version("0.7.10"), version("0.7.11")]
+        ));
+    }
+
+    /// UT: an empty dioxus version list is compatible.
+    #[test]
+    fn dioxus_versions_compat_empty_is_ok() {
+        assert!(dioxus_versions_are_compatible(&version("0.7.11"), &[]));
+    }
+
+    /// UT source review: the CLI version check delegates to the helper and
+    /// keeps the non-silent error message.
+    #[test]
+    fn check_dioxus_version_against_cli_uses_helper() {
+        let source = include_str!("workspace.rs");
+        let start = source
+            .find("pub fn check_dioxus_version_against_cli")
+            .expect("missing check_dioxus_version_against_cli");
+        let end = source[start..]
+            .find("/// Get all the versions of dioxus")
+            .map(|offset| start + offset)
+            .unwrap_or(source.len());
+        let body = &source[start..end];
+
+        assert!(body.contains("dioxus_versions_are_compatible"));
+        assert!(body.contains("tracing::error!"));
+        assert!(body.contains("dx and dioxus versions are incompatible!"));
+        assert!(body.contains("dx version: {dx_semver}"));
+        assert!(body.contains("dioxus versions: [{}]"));
+        assert!(!body.contains("let min ="));
+        assert!(!body.contains("let max ="));
     }
 }

@@ -29,6 +29,23 @@ use super::{BuildContext, BuildId, BuildMode, HotpatchModuleCache};
 
 const OHOS_BFTPD_PORT: u16 = 9021;
 
+fn ohos_force_stop_args(application_id: &str) -> Vec<String> {
+    vec![
+        "shell".to_string(),
+        "aa".to_string(),
+        "force-stop".to_string(),
+        application_id.to_string(),
+    ]
+}
+
+fn ohos_launched_log(application_id: &str) -> String {
+    format!("OpenHarmony app launched: {application_id}")
+}
+
+fn ohos_launch_failed_log(application_id: &str, error: &str) -> String {
+    format!("Failed to launch OpenHarmony app ({application_id}): {error}")
+}
+
 /// The component of the serve engine that watches ongoing builds and manages their state, open handle,
 /// and progress.
 ///
@@ -1775,96 +1792,131 @@ impl AppBuilder {
         let hdc = self.build.workspace.ohos_tools()?.hdc()?;
 
         let task = tokio::task::spawn(async move {
-            let port = devserver_socket.port();
+            let result: Result<()> = async {
+                let port = devserver_socket.port();
 
-            if let Err(err) = Command::new(&hdc)
-                .arg("rport")
-                .arg(format!("tcp:{port}"))
-                .arg(format!("tcp:{port}"))
-                .output()
-                .await
-            {
-                tracing::error!("Failed to reverse-forward OpenHarmony port {port}: {err}");
-            }
+                if let Err(err) = Command::new(&hdc)
+                    .arg("rport")
+                    .arg(format!("tcp:{port}"))
+                    .arg(format!("tcp:{port}"))
+                    .output()
+                    .await
+                {
+                    tracing::error!("Failed to reverse-forward OpenHarmony port {port}: {err}");
+                }
 
-            let remote_cache = dioxus_cli_config::ohos_session_cache_dir();
-            _ = std::fs::create_dir_all(&session_cache);
-            let env_file = session_cache.join(".env");
-            _ = std::fs::write(
-                &env_file,
-                envs.iter()
-                    .map(|(key, value)| format!("{key}={value}"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-
-            let mkdir = Command::new(&hdc)
-                .arg("shell")
-                .arg("mkdir")
-                .arg("-p")
-                .arg(&remote_cache)
-                .output()
-                .await
-                .context("Failed to create OpenHarmony session cache directory")?;
-            if !mkdir.status.success() {
-                bail!(
-                    "Failed to create OpenHarmony session cache directory: {}{}",
-                    String::from_utf8_lossy(&mkdir.stdout),
-                    String::from_utf8_lossy(&mkdir.stderr)
+                let remote_cache = dioxus_cli_config::ohos_session_cache_dir();
+                _ = std::fs::create_dir_all(&session_cache);
+                let env_file = session_cache.join(".env");
+                _ = std::fs::write(
+                    &env_file,
+                    envs.iter()
+                        .map(|(key, value)| format!("{key}={value}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
                 );
-            }
 
-            let push = Command::new(&hdc)
-                .arg("file")
-                .arg("send")
-                .arg(&env_file)
-                .arg(remote_cache.join(".env"))
-                .output()
-                .await
-                .context("Failed to push OpenHarmony env file")?;
-            if !push.status.success() {
-                bail!(
-                    "Failed to push OpenHarmony env file: {}{}",
-                    String::from_utf8_lossy(&push.stdout),
-                    String::from_utf8_lossy(&push.stderr)
-                );
-            }
+                let mkdir = Command::new(&hdc)
+                    .arg("shell")
+                    .arg("mkdir")
+                    .arg("-p")
+                    .arg(&remote_cache)
+                    .output()
+                    .await
+                    .context("Failed to create OpenHarmony session cache directory")?;
+                if !mkdir.status.success() {
+                    bail!(
+                        "Failed to create OpenHarmony session cache directory: {}{}",
+                        String::from_utf8_lossy(&mkdir.stdout),
+                        String::from_utf8_lossy(&mkdir.stderr)
+                    );
+                }
 
-            let install = Command::new(&hdc)
-                .arg("install")
-                .arg("-r")
-                .arg(&hap_path)
-                .output()
-                .await
-                .context("Failed to install OpenHarmony hap")?;
-            if !install.status.success() {
-                bail!(
-                    "Failed to install OpenHarmony hap: {}{}",
-                    String::from_utf8_lossy(&install.stdout),
-                    String::from_utf8_lossy(&install.stderr)
-                );
-            }
+                let push = Command::new(&hdc)
+                    .arg("file")
+                    .arg("send")
+                    .arg(&env_file)
+                    .arg(remote_cache.join(".env"))
+                    .output()
+                    .await
+                    .context("Failed to push OpenHarmony env file")?;
+                if !push.status.success() {
+                    bail!(
+                        "Failed to push OpenHarmony env file: {}{}",
+                        String::from_utf8_lossy(&push.stdout),
+                        String::from_utf8_lossy(&push.stderr)
+                    );
+                }
 
-            let launch = Command::new(&hdc)
-                .arg("shell")
-                .arg("aa")
-                .arg("start")
-                .arg("-a")
-                .arg("EntryAbility")
-                .arg("-b")
-                .arg(&application_id)
-                .output()
-                .await
-                .context("Failed to start OpenHarmony ability")?;
-            if !launch.status.success() {
-                bail!(
-                    "Failed to start OpenHarmony ability: {}{}",
-                    String::from_utf8_lossy(&launch.stdout),
-                    String::from_utf8_lossy(&launch.stderr)
-                );
-            }
+                // Stop any previous instance before installing. A missing
+                // process is normal, so failures are logged only at debug.
+                match Command::new(&hdc)
+                    .args(ohos_force_stop_args(&application_id))
+                    .output()
+                    .await
+                {
+                    Ok(output) if output.status.success() => {}
+                    Ok(output) => tracing::debug!(
+                        "OpenHarmony force-stop did not succeed for {application_id}: {}{}",
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr)
+                    ),
+                    Err(err) => tracing::debug!(
+                        "Failed to run OpenHarmony force-stop for {application_id}: {err}"
+                    ),
+                }
 
-            Ok::<(), Error>(())
+                let install = Command::new(&hdc)
+                    .arg("install")
+                    .arg("-r")
+                    .arg(&hap_path)
+                    .output()
+                    .await
+                    .context("Failed to install OpenHarmony hap")?;
+                if !install.status.success() {
+                    bail!(
+                        "Failed to install OpenHarmony hap: {}{}",
+                        String::from_utf8_lossy(&install.stdout),
+                        String::from_utf8_lossy(&install.stderr)
+                    );
+                }
+
+                let launch = Command::new(&hdc)
+                    .arg("shell")
+                    .arg("aa")
+                    .arg("start")
+                    .arg("-a")
+                    .arg("EntryAbility")
+                    .arg("-b")
+                    .arg(&application_id)
+                    .output()
+                    .await
+                    .context("Failed to start OpenHarmony ability")?;
+                if !launch.status.success() {
+                    bail!(
+                        "Failed to start OpenHarmony ability: {}{}",
+                        String::from_utf8_lossy(&launch.stdout),
+                        String::from_utf8_lossy(&launch.stderr)
+                    );
+                }
+
+                Ok(())
+            }
+            .await;
+
+            match result {
+                Ok(()) => {
+                    tracing::info!("{}", ohos_launched_log(&application_id));
+                    Ok(())
+                }
+                Err(err) => {
+                    tracing::error!(
+                        "{}",
+                        ohos_launch_failed_log(&application_id, &err.to_string())
+                    );
+                    Err(err)
+                }
+            }
         });
 
         self.spawn_handle = Some(task);
@@ -2503,5 +2555,39 @@ impl AppBuilder {
         drop(_child);
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT: the pre-install force-stop command targets the bundle on the
+    /// implicit hdc device (no `-t`).
+    #[test]
+    fn ohos_force_stop_args_target_bundle() {
+        assert_eq!(
+            ohos_force_stop_args("com.example.app"),
+            vec!["shell", "aa", "force-stop", "com.example.app"]
+        );
+        assert!(!ohos_force_stop_args("com.example.app")
+            .iter()
+            .any(|arg| arg == "-t"));
+    }
+
+    /// UT: OHOS launch success/failure log strings stay stable for scripts.
+    #[test]
+    fn ohos_launch_log_messages_are_stable() {
+        assert_eq!(
+            ohos_launched_log("com.example.app"),
+            "OpenHarmony app launched: com.example.app"
+        );
+        let failed = ohos_launch_failed_log("com.example.app", "boom");
+        assert_eq!(
+            failed,
+            "Failed to launch OpenHarmony app (com.example.app): boom"
+        );
+        assert!(failed.contains("Failed to launch OpenHarmony app"));
+        assert!(failed.contains("boom"));
     }
 }

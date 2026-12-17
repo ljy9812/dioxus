@@ -31,6 +31,17 @@ use std::{
 use syn::spanned::Spanned;
 use tokio::process::Command;
 
+pub(crate) const HOTPATCH_UNSUPPORTED_OHOS: &str =
+    "Hot-patching (--hot-patch) is not supported for the OpenHarmony target. \
+Remove --hot-patch; dx serve --platform ohos uses full rebuilds with hot reload.";
+
+pub(crate) fn validate_hotpatch_support(bundle: BundleFormat, enabled: bool) -> Result<()> {
+    if enabled && bundle == BundleFormat::Ohos {
+        anyhow::bail!(HOTPATCH_UNSUPPORTED_OHOS);
+    }
+    Ok(())
+}
+
 /// This is the primary "state" object that holds the builds and handles for the running apps.
 ///
 /// It also holds the watcher which is used to watch for changes in the filesystem and trigger rebuilds,
@@ -169,6 +180,11 @@ impl AppServer {
 
         let watch_fs = args.watch.unwrap_or(true);
         let use_hotpatch_engine = args.hot_patch;
+
+        validate_hotpatch_support(client.bundle, use_hotpatch_engine)?;
+        if let Some(server) = server.as_ref() {
+            validate_hotpatch_support(server.bundle, use_hotpatch_engine)?;
+        }
 
         let client = AppBuilder::new(&client)?;
         let server = server.map(|server| AppBuilder::new(&server)).transpose()?;
@@ -1479,5 +1495,60 @@ fn format_duration_ms(d: Duration) -> String {
     } else {
         let secs = total_ms as f64 / 1000.0;
         format!("{secs:.2}s")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT: --hot-patch is rejected on OpenHarmony when enabled.
+    #[test]
+    fn validate_hotpatch_support_rejects_ohos_when_enabled() {
+        let err = validate_hotpatch_support(BundleFormat::Ohos, true)
+            .expect_err("OHOS hotpatch must be rejected");
+        assert_eq!(err.to_string(), HOTPATCH_UNSUPPORTED_OHOS);
+        assert!(err
+            .to_string()
+            .contains("Hot-patching (--hot-patch) is not supported for the OpenHarmony target"));
+    }
+
+    /// UT: disabling hotpatch keeps OHOS accepted.
+    #[test]
+    fn validate_hotpatch_support_allows_ohos_when_disabled() {
+        assert!(validate_hotpatch_support(BundleFormat::Ohos, false).is_ok());
+    }
+
+    /// UT: all non-OHOS bundle formats keep working with hotpatch enabled.
+    #[test]
+    fn validate_hotpatch_support_allows_other_formats() {
+        for bundle in [
+            BundleFormat::Web,
+            BundleFormat::MacOS,
+            BundleFormat::Windows,
+            BundleFormat::Linux,
+            BundleFormat::Server,
+            BundleFormat::Ios,
+            BundleFormat::Android,
+        ] {
+            assert!(
+                validate_hotpatch_support(bundle, true).is_ok(),
+                "{bundle:?} should allow hotpatch"
+            );
+        }
+    }
+
+    /// UT: the rejection error string is exact.
+    #[test]
+    fn validate_hotpatch_support_error_is_exact() {
+        let err = validate_hotpatch_support(BundleFormat::Ohos, true)
+            .expect_err("OHOS hotpatch must be rejected")
+            .to_string();
+        assert_eq!(err, HOTPATCH_UNSUPPORTED_OHOS);
+        assert_eq!(
+            HOTPATCH_UNSUPPORTED_OHOS,
+            "Hot-patching (--hot-patch) is not supported for the OpenHarmony target. \
+Remove --hot-patch; dx serve --platform ohos uses full rebuilds with hot reload."
+        );
     }
 }
