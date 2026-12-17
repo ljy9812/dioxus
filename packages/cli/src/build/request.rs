@@ -3997,64 +3997,82 @@ struct OhosAbilityModule {
     src_path: &'static str,
 }
 
-/// Version of the published `@ohos-rs/ability` packages used when no local
-/// ability checkout is configured.
-const OHOS_ABILITY_REGISTRY_VERSION: &str = "1.0.0-beta.8";
-
 /// The ArkTS packages the generated ability needs: (path relative to the
-/// ability repository root, package name, hvigor module name).
-pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
-    ("native_ability", "@ohos-rs/ability", "native_ability"),
+/// ability repository root, package name, hvigor module name, published
+/// version). Versions mirror the matching `oh-package.json5` manifests in
+/// openharmony-ability (webview ships beta.11 while the rest are beta.10).
+pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str, &str)] = &[
+    (
+        "native_ability",
+        "@ohos-rs/ability",
+        "native_ability",
+        "1.0.0-beta.10",
+    ),
     (
         "plugins/app-control",
         "@ohos-rs/ability-plugin-app-control",
         "plugin_app_control",
+        "1.0.0-beta.10",
     ),
     (
         "plugins/autostart",
         "@ohos-rs/ability-plugin-autostart",
         "plugin_autostart",
+        "1.0.0-beta.10",
     ),
     (
         "plugins/clipboard",
         "@ohos-rs/ability-plugin-clipboard",
         "plugin_clipboard",
+        "1.0.0-beta.10",
     ),
     (
         "plugins/deep-link",
         "@ohos-rs/ability-plugin-deep-link",
         "plugin_deep_link",
+        "1.0.0-beta.10",
     ),
     (
         "plugins/files",
         "@ohos-rs/ability-plugin-files",
         "plugin_files",
+        "1.0.0-beta.10",
     ),
     (
         "plugins/notification",
         "@ohos-rs/ability-plugin-notification",
         "plugin_notification",
+        "1.0.0-beta.10",
     ),
     (
         "plugins/permission",
         "@ohos-rs/ability-plugin-permission",
         "plugin_permission",
+        "1.0.0-beta.10",
     ),
     (
         "plugins/resource",
         "@ohos-rs/ability-plugin-resource",
         "plugin_resource",
+        "1.0.0-beta.10",
     ),
-    ("plugins/url", "@ohos-rs/ability-plugin-url", "plugin_url"),
+    (
+        "plugins/url",
+        "@ohos-rs/ability-plugin-url",
+        "plugin_url",
+        "1.0.0-beta.10",
+    ),
     (
         "plugins/webview",
         "@ohos-rs/ability-plugin-webview",
         "plugin_webview",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/window",
         "@ohos-rs/ability-plugin-window",
         "plugin_window",
+        "1.0.0-beta.10",
     ),
 ];
 
@@ -4101,9 +4119,9 @@ impl BuildRequest {
             return Ok((
                 OHOS_ABILITY_PACKAGES
                     .iter()
-                    .map(|(_, name, _)| OhosAbilityDep {
+                    .map(|(_, name, _, version)| OhosAbilityDep {
                         name,
-                        spec: OHOS_ABILITY_REGISTRY_VERSION.to_string(),
+                        spec: (*version).to_string(),
                     })
                     .collect(),
                 Vec::new(),
@@ -4129,7 +4147,7 @@ impl BuildRequest {
 
         let mut deps = Vec::new();
         let mut modules = Vec::new();
-        for (relative, name, module) in OHOS_ABILITY_PACKAGES {
+        for (relative, name, module, _) in OHOS_ABILITY_PACKAGES {
             let src = source.join(relative);
             let dst = root.join("vendor").join(relative);
             copy_ohos_package_dir(&src, &dst)?;
@@ -4252,7 +4270,7 @@ fn prune_ohos_vendor(vendor_root: &Path) -> Result<()> {
             let relative = format!("plugins/{}", entry.file_name().to_string_lossy());
             if !OHOS_ABILITY_PACKAGES
                 .iter()
-                .any(|(known, _, _)| *known == relative)
+                .any(|(known, _, _, _)| *known == relative)
             {
                 remove(&entry.path())?;
             }
@@ -4305,7 +4323,7 @@ mod tests {
     /// bridge at runtime.
     #[test]
     fn every_vendored_package_is_imported_by_the_entry_ability() {
-        for (_, package, _) in OHOS_ABILITY_PACKAGES {
+        for (_, package, _, _) in OHOS_ABILITY_PACKAGES {
             assert!(
                 ENTRY_ABILITY_TEMPLATE.contains(&format!("from '{package}'")),
                 "EntryAbility.ets.hbs does not import {package}"
@@ -4334,8 +4352,14 @@ mod tests {
     /// would make the generated `build-profile.json5` ambiguous.
     #[test]
     fn ohos_ability_package_names_are_unique() {
-        let packages: HashSet<&str> = OHOS_ABILITY_PACKAGES.iter().map(|(_, p, _)| *p).collect();
-        let modules: HashSet<&str> = OHOS_ABILITY_PACKAGES.iter().map(|(_, _, m)| *m).collect();
+        let packages: HashSet<&str> = OHOS_ABILITY_PACKAGES
+            .iter()
+            .map(|(_, p, _, _)| *p)
+            .collect();
+        let modules: HashSet<&str> = OHOS_ABILITY_PACKAGES
+            .iter()
+            .map(|(_, _, m, _)| *m)
+            .collect();
         assert_eq!(packages.len(), OHOS_ABILITY_PACKAGES.len());
         assert_eq!(modules.len(), OHOS_ABILITY_PACKAGES.len());
     }

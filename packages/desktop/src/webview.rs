@@ -239,13 +239,18 @@ fn normalize_ohos_child_config(cfg: &mut Config, shared: &SharedContext) -> Resu
     let mut builder = cfg.window.clone();
     builder = builder
         .with_label(&mapped.name)
-        .with_inner_size(PhysicalSize::new(mapped.width, mapped.height))
-        .with_position(PhysicalPosition::new(mapped.x, mapped.y))
         .with_visible(mapped.visible)
         .with_maximized(mapped.maximized)
         .with_resizable(mapped.resizable)
         .with_decorations(mapped.decorations)
         .with_transparent(mapped.transparent);
+    // Unspecified size/position stay unset so the system chooses them (#164).
+    if let (Some(width), Some(height)) = (mapped.width, mapped.height) {
+        builder = builder.with_inner_size(PhysicalSize::new(width, height));
+    }
+    if let (Some(x), Some(y)) = (mapped.x, mapped.y) {
+        builder = builder.with_position(PhysicalPosition::new(x, y));
+    }
     if let Some(fullscreen) = attrs.fullscreen.clone() {
         builder = builder.with_fullscreen(Some(fullscreen));
     }

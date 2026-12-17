@@ -47,6 +47,7 @@ pub use imp::*;
 #[cfg(target_env = "ohos")]
 mod imp {
     use super::{validate_reveal_path, validate_url};
+    use openharmony_ability_plugin_files::FilesExt;
     use openharmony_ability_plugin_url::UrlExt;
 
     fn app() -> anyhow::Result<&'static openharmony_ability::OpenHarmonyApp> {

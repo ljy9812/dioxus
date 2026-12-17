@@ -220,10 +220,12 @@ pub fn background_color_argb(transparent: bool, bg: Option<(u8, u8, u8, u8)>) ->
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SubWindowConfig {
     pub name: String,
-    pub width: i32,
-    pub height: i32,
-    pub x: i32,
-    pub y: i32,
+    /// Physical width/height, or `None` to keep system sizing (#164).
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    /// Physical x/y, or `None` for system placement (#164).
+    pub x: Option<i32>,
+    pub y: Option<i32>,
     pub decorations: bool,
     pub transparent: bool,
     pub background_color: Option<u32>,
@@ -267,20 +269,23 @@ pub(crate) fn map_child_window_config(
     let (width, height) = match attrs.inner_size.as_ref() {
         Some(size) => {
             let physical = size.to_physical::<i32>(scale_factor);
-            (physical.width, physical.height)
+            (Some(physical.width), Some(physical.height))
         }
-        None => (800, 600),
+        // Omitted size/position stay unset so the system chooses them (#164).
+        None => (None, None),
     };
-    if width <= 0 || height <= 0 {
-        return Err("window width and height must be positive".to_string());
+    if let (Some(width), Some(height)) = (width, height) {
+        if width <= 0 || height <= 0 {
+            return Err("window width and height must be positive".to_string());
+        }
     }
 
     let (x, y) = match attrs.position.as_ref() {
         Some(position) => {
             let physical = position.to_physical::<i32>(scale_factor);
-            (physical.x, physical.y)
+            (Some(physical.x), Some(physical.y))
         }
-        None => (100, 100),
+        None => (None, None),
     };
 
     Ok(SubWindowConfig {
@@ -530,8 +535,8 @@ mod tests {
             .with_position(LogicalPosition::new(10.0, 20.0))
             .window;
         let mapped = map_child_window_config(&attrs, 2.0, Some("logical")).unwrap();
-        assert_eq!((mapped.width, mapped.height), (640, 480));
-        assert_eq!((mapped.x, mapped.y), (20, 40));
+        assert_eq!((mapped.width, mapped.height), (Some(640), Some(480)));
+        assert_eq!((mapped.x, mapped.y), (Some(20), Some(40)));
 
         let attrs = WindowBuilder::new()
             .with_title("logical")
@@ -539,7 +544,7 @@ mod tests {
             .with_position(LogicalPosition::new(10.0, 20.0))
             .window;
         let mapped = map_child_window_config(&attrs, 1.5, Some("logical")).unwrap();
-        assert_eq!((mapped.width, mapped.height), (300, 150));
+        assert_eq!((mapped.width, mapped.height), (Some(300), Some(150)));
     }
 
     #[test]
@@ -550,16 +555,17 @@ mod tests {
             .with_position(PhysicalPosition::new(30i32, 40i32))
             .window;
         let mapped = map_child_window_config(&attrs, 2.0, Some("physical")).unwrap();
-        assert_eq!((mapped.width, mapped.height), (1280, 720));
-        assert_eq!((mapped.x, mapped.y), (30, 40));
+        assert_eq!((mapped.width, mapped.height), (Some(1280), Some(720)));
+        assert_eq!((mapped.x, mapped.y), (Some(30), Some(40)));
     }
 
     #[test]
-    fn child_window_config_defaults_match_tao() {
+    fn child_window_config_leaves_unset_bounds_to_the_system() {
         let attrs = WindowBuilder::new().with_title("defaults").window;
         let mapped = map_child_window_config(&attrs, 1.0, Some("defaults")).unwrap();
-        assert_eq!((mapped.width, mapped.height), (800, 600));
-        assert_eq!((mapped.x, mapped.y), (100, 100));
+        // Unspecified axes stay `None` so the OS picks size/placement (#164).
+        assert_eq!((mapped.width, mapped.height), (None, None));
+        assert_eq!((mapped.x, mapped.y), (None, None));
         assert!(!mapped.fullscreen);
     }
 

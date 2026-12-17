@@ -254,7 +254,7 @@ mod tests {
         let source = std::path::PathBuf::from(source);
 
         let mut checked = 0usize;
-        for (relative, package, _) in super::super::request::OHOS_ABILITY_PACKAGES {
+        for (relative, package, _, _) in super::super::request::OHOS_ABILITY_PACKAGES {
             if !relative.starts_with("plugins/") {
                 continue;
             }

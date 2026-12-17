@@ -17,8 +17,8 @@ const MODULE_NAME = "{{module_name}}"
 
 export default class EntryAbility extends NativeAbility {
   public moduleName: string[] = [MODULE_NAME]
-  // `NativeAbility.onWindowStageCreate` loads `loadWindowStageContent` (which
-  // mounts pages/Index, the DefaultXComponent host) only when this is true.
+  // `NativeAbility.loadWindowStageContent` only mounts its default MainPage
+  // (route "NativeAbility", the DefaultXComponent host) when this is true.
   public defaultPage: boolean = true
   // ArkTS counterparts of the Rust bridge plugins: wry registers the WebView
   // bridge, dioxus registers the rawfile resource and notification bridges,
@@ -49,10 +49,14 @@ export default class EntryAbility extends NativeAbility {
 
   protected override async loadWindowStageContent(windowStage: window.WindowStage): Promise<void> {
     const mainWindow = windowStage.getMainWindowSync()
-    // The Dioxus WebView draws edge-to-edge; keep the page under the system bars.
+    // The Dioxus WebView draws edge-to-edge; keep it under the system bars.
     // Best-effort: on PC free-window mode (102) awaiting this call leaves the
-    // later loadContent mount pending (SetUIContent timeout), so do not await.
+    // later content mount pending (SetUIContent timeout), so do not await.
     mainWindow.setWindowLayoutFullScreen(true).catch(() => {})
-    await windowStage.loadContent("pages/Index")
+    // Let NativeAbility mount its default MainPage (route "NativeAbility").
+    // MainPage owns the DefaultXComponent host, safe-area expansion, IME
+    // pre-key dispatch, cursor feed and the menu/navigation slot hosts; the
+    // module list in LocalStorage resolves the native module to render.
+    await super.loadWindowStageContent(windowStage)
   }
 }

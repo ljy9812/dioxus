@@ -90,8 +90,8 @@ fn setup_ohos_runtime(desktop_config: &Config) {
             .registered_plugin::<openharmony_ability_plugin_app_control::AppControlBridgePlugin>(),
         std::result::Result::Ok(None)
     ) {
-        if let Err(err) =
-            ohos_app.register_plugin(openharmony_ability_plugin_app_control::AppControlBridgePlugin)
+        if let Err(err) = ohos_app
+            .register_plugin(openharmony_ability_plugin_app_control::AppControlBridgePlugin::new())
         {
             tracing::error!("failed to register the OHOS app-control bridge plugin: {err}");
         }

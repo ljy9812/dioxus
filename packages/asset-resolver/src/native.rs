@@ -299,14 +299,18 @@ mod ohos_resource {
         let provider = PROVIDER.get()?;
         let manager = provider()?;
         let _guard = READ_LOCK.lock().ok()?;
-        let raw_dir = manager.open_dir("", true).ok()?;
-        let raw_path = [normalized.to_string(), format!("assets/{normalized}")]
-            .into_iter()
-            .find(|candidate| raw_dir.files.contains_key(candidate))?;
+        // `openharmony_ability_plugin_resource::ResourceManager` synchronizes access
+        // to the native manager internally; `with` exposes the binding manager.
+        manager.with(|manager| {
+            let raw_dir = manager.open_dir("", true).ok()?;
+            let raw_path = [normalized.to_string(), format!("assets/{normalized}")]
+                .into_iter()
+                .find(|candidate| raw_dir.files.contains_key(candidate))?;
 
-        let raw_file = raw_dir.open_file64(raw_path);
-        let file_size = raw_file.file_size();
-        (file_size >= 0).then(|| raw_file.read(file_size))
+            let raw_file = raw_dir.open_file64(raw_path);
+            let file_size = raw_file.file_size();
+            (file_size >= 0).then(|| raw_file.read(file_size))
+        })
     }
 }
 
