@@ -1,9 +1,10 @@
 # ohos-capability-completion roadmap
 
-> 状态：执行中（2026-12-16）——P1–P3 已完成并留验收记录，P4–P8 待设计；范围与通知基线
-> 已由用户确认。
-> 基线（2026-12-16 起）：`dioxus` 分支 `gate/ability-main`；deps-tauri3 锁 tao `52d816ecb` /
-> wry `9c3e64ce5` / ability `c89f971ba`；Eulogize `ohdev-git` 与 richerfu 两个旧基线保留为回退点。
+> 状态：执行中（2026-12-17）——P1–P4、P6 已完成并留验收记录；W5 进行中（p5 设计完成，
+> p7 待设计）；W6/p8 待 W5 完成后启动。范围与通知基线已由用户确认。
+> 基线（2026-12-17 起）：`dioxus` 分支 `gate/ability-main`；deps-tauri3 锁 tao `ff4bd4ea` /
+> wry `22b3af7` / ability `a91be16b`（richerfu 重构线 #164，见 `notes/ohos-setup.md`）；适配提交
+> `6664fa131`；旧快照备份在 `target/deps-tauri3-prev`。
 > 依据：`notes/dioxus-ohos差距分析.md`（31 项）、2026-12-16 三份只读探查、Tauri OHOS
 > 分支的测试设施（`D:\xuqiu\pr-sync\tauri`）。
 
@@ -81,7 +82,7 @@
 | p2 | 测试与归档基础设施 | ohos-capability-completion-p2 | ✅ 完成 2026-12-16 | p1 | host cargo test + 设备 UT 脚本 + 归档文件评审 | W2 |
 | p3 | ability 基线迁移与通知 | ohos-capability-completion-p3 | ✅ 完成 2026-12-16 | p2 | main checkout 编译/冒烟门禁 + 设备 runner + 真机通知 | W3 |
 | p4 | 文件对话框、剪贴板与系统集成 | ohos-capability-completion-p4 | ✅ 完成 2026-12-16 | p3 | host UT + runner auto/side-effect + manual | W4 |
-| p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ○ 待设计 | p3 | host UT + runner 钩子注入 + manual | W5 |
+| p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ✓ 设计完成 | p3 | host UT + runner 钩子注入 + manual | W5 |
 | p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ✅ 完成 2026-12-16 | p3 | host UT + runner side-effect + manual | W4 |
 | p7 | dx 工具链与设备自动化 | ohos-capability-completion-p7 | ○ 待设计 | p2 | CLI 单测 + dx init 冒烟 + HMR 真机验证 | W5 |
 | p8 | 发布工程与上游化 | ohos-capability-completion-p8 | ○ 待设计 | p4,p5,p6,p7 | release 冒烟 + rustls 矩阵 + 体积对比 | W6 |
@@ -304,18 +305,23 @@ Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `l
 
 - **目标**: 把 `()` 存根换成运行时 API，事件走插件真实通道（D3）。
 - **范围**: 差距 #18、#19、#20。
-- **预估文件**: `packages/desktop/src/menubar.rs`、`trayicon.rs`、`shortcut.rs`（删除
-  `mobile_shortcut.rs` 的 OHOS 空实现）、`app.rs`（事件接线）、`lib.rs`、
-  `packages/desktop/Cargo.toml`、08-apis 三个 example 的 cfg 分支、runner 用例 4–6 个、
-  `notes/ohos-example-patches.md`。
+- **预估文件**: `packages/desktop/src/accelerator.rs`、`menu_model.rs`（新增纯逻辑）、
+  `menubar.rs`、`trayicon.rs`、`shortcut.rs`（删除 `mobile_shortcut.rs` 的 OHOS 空实现）、
+  `app.rs`/`ipc.rs`/`hooks.rs`/`launch_ohos.rs`/`config.rs`/`webview.rs`（事件与菜单接线）、
+  `lib.rs`、`packages/desktop/Cargo.toml`、`packages/cli/src/build/{request.rs,ohos_manifest.rs}`
+  与 `packages/cli/assets/ohos/gen/.../EntryAbility.ets.hbs`（menu/statusbar 三注册面）、
+  08-apis 三个 example 的 cfg 分支、runner 用例与 Manual 面板、
+  `notes/manual-tests-ohos.md`、`notes/ohos-example-patches.md`、`notes/ohos-setup.md`。
 - **预估代码量**: ~1200–2000 行 Rust（菜单/托盘/快捷键三套运行时 API + 钩子 + 用例）。
 - **Success Criteria**:
   1. 菜单：OHOS 分支实现 `Menu`（构建/设置/弹窗/可见性/预定义项），映射 `plugin-menu`
      的 `MenuItemData`；`set-menubar` 在窗口已挂载 MenuBarComponent 时可用。
   2. 托盘：映射 `plugin-statusbar`（add/remove/update_menu/update_icon、icon-click/
      menu-click 事件），API 14+ 与 2in1 检查有明确错误。
-  3. 快捷键：映射 `plugin-global-shortcut`（1–2 个修饰键、仅 Pressed、错误码
-     801/4200002/4200003 转译为 dioxus 错误）。
+  3. 快捷键：上游 #140 已移除 `plugin-global-shortcut`，改为基于
+     `ohos-multi-modal-input-binding`（0.1.3，`api-14`）的 `HotkeySpec`/`HotkeyMonitor`/
+     `system_hotkeys()` 实现 1–2 个修饰键、仅 Pressed 的全局快捷键；错误码 801/4200002/
+     4200003/401 转译为 dioxus 稳定错误（设计 D2/D3 已裁决）。
   4. `app.rs` 不再跳过 OHOS 的 menubar/tray/hotkey 事件；`()` 存根全部移除。
   5. 测试钩子 `simulate_menu_click(item_id)` 经 `register_menu_event_sender` 同一通道注入；
      `query_menu_items()` / `query_statusbar_items()` 可查询。
@@ -325,7 +331,8 @@ Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `l
      显示/点击、状态栏图标/菜单、系统级快捷键触发，全部落档。
 - **依赖**: p3
 - **关键风险**: 菜单需 ui-context 与窗口挂载时序；快捷键 4200002/4200003 受系统与其他
-  应用影响，自动用例只断言注册成功。
+  应用影响，自动用例只断言注册成功；InputKit `api-14` 为直接符号引用，低于 API 14 的设备
+  可能加载失败（目标设备 API 26）。
 
 ### Phase 6: 窗口、多窗口与输入复验
 
