@@ -1,6 +1,6 @@
 # ohos-capability-completion roadmap
 
-> 状态：执行中（2026-12-17）——P1–P6 已完成并留验收记录；W5 进行中（p5 已完成，p7 待设计）；
+> 状态：执行中（2026-12-17）——P1–P6 已完成并留验收记录；W5 进行中（p5 已完成，p7 设计完成、待实现）；
 > W6/p8 待 W5 完成后启动。范围与通知基线已由用户确认。
 > 基线（2026-12-17 起）：`dioxus` 分支 `gate/ability-main`；deps-tauri3 锁 tao `ff4bd4ea` /
 > wry `22b3af7` / ability `a91be16b`（richerfu 重构线 #164，见 `notes/ohos-setup.md`）；适配提交
@@ -84,7 +84,7 @@
 | p4 | 文件对话框、剪贴板与系统集成 | ohos-capability-completion-p4 | ✅ 完成 2026-12-16 | p3 | host UT + runner auto/side-effect + manual | W4 |
 | p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ✅ 完成 2026-12-17 | p3 | host UT + runner 钩子注入 + manual | W5 |
 | p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ✅ 完成 2026-12-16 | p3 | host UT + runner side-effect + manual | W4 |
-| p7 | dx 工具链与设备自动化 | ohos-capability-completion-p7 | ○ 待设计 | p2 | CLI 单测 + dx init 冒烟 + HMR 真机验证 | W5 |
+| p7 | dx 工具链与设备自动化 | ohos-capability-completion-p7 | ✓ 设计完成 | p2 | CLI 单测 + dx init 冒烟 + HMR 真机验证 | W5 |
 | p8 | 发布工程与上游化 | ohos-capability-completion-p8 | ○ 待设计 | p4,p5,p6,p7 | release 冒烟 + rustls 矩阵 + 体积对比 | W6 |
 
 Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `lib.rs`/`Cargo.toml` 的
