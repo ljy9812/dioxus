@@ -119,6 +119,8 @@ server = [
 
 # This feature just disables the no-renderer-enabled warning
 third-party-renderer = []
+# OHOS autotest-only hooks forwarded to the desktop/mobile renderer.
+autotest = ["dioxus-desktop?/autotest"]
 
 [dev-dependencies]
 futures-util = { workspace = true }

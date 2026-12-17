@@ -103,6 +103,42 @@ pub fn use_tray_icon_event_handler(
     })
 }
 
+/// Register an event handler that runs when an OHOS menu click or open event is processed.
+#[cfg(target_env = "ohos")]
+pub fn use_menu_event_handler(
+    mut handler: impl FnMut(&crate::menubar::MenuEvent) + 'static,
+) -> WryEventHandler {
+    use_wry_event_handler(move |event, _| {
+        if let Event::UserEvent(UserWindowEvent::OhosMenuEvent(event)) = event {
+            handler(event);
+        }
+    })
+}
+
+/// Register an event handler that runs when an OHOS status bar icon event is processed.
+#[cfg(target_env = "ohos")]
+pub fn use_tray_icon_event_handler(
+    mut handler: impl FnMut(&crate::trayicon::TrayIconEvent) + 'static,
+) -> WryEventHandler {
+    use_wry_event_handler(move |event, _| {
+        if let Event::UserEvent(UserWindowEvent::OhosTrayIconEvent(event)) = event {
+            handler(event);
+        }
+    })
+}
+
+/// Register an event handler that runs when an OHOS status bar menu event is processed.
+#[cfg(target_env = "ohos")]
+pub fn use_tray_menu_event_handler(
+    mut handler: impl FnMut(&crate::trayicon::TrayMenuEvent) + 'static,
+) -> WryEventHandler {
+    use_wry_event_handler(move |event, _| {
+        if let Event::UserEvent(UserWindowEvent::OhosTrayMenuEvent(event)) = event {
+            handler(event);
+        }
+    })
+}
+
 /// Provide a callback to handle asset loading yourself.
 ///
 /// The callback takes a path as requested by the web view, and it should return `Some(response)`

@@ -5,6 +5,9 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![allow(unexpected_cfgs)]
 
+/// Pure accelerator parsing, OHOS keycode mapping and InputKit error classification.
+#[cfg(any(target_env = "ohos", test))]
+mod accelerator;
 mod android_sync_lock;
 mod app;
 mod assets;
@@ -29,6 +32,13 @@ pub mod file_dialog;
 mod file_upload;
 mod hooks;
 mod ipc;
+/// Pure OHOS menu model, plugin wire conversion and error classification.
+#[cfg(any(target_env = "ohos", test))]
+mod menu_model;
+/// OHOS menu runtime and menu model.
+#[cfg(target_env = "ohos")]
+pub mod menubar;
+#[cfg(not(target_env = "ohos"))]
 mod menubar;
 mod mobile;
 pub mod notification;
@@ -45,7 +55,7 @@ mod webview;
 pub mod window_ops;
 
 // mobile shortcut is only supported on mobile platforms
-#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 mod mobile_shortcut;
 
 /// The main entrypoint for this crate
@@ -74,6 +84,9 @@ pub use muda;
     not(target_env = "ohos")
 ))]
 pub mod trayicon;
+/// OHOS status bar tray icon runtime.
+#[cfg(target_env = "ohos")]
+pub mod trayicon;
 
 // Public exports
 pub use assets::AssetRequest;
@@ -86,6 +99,16 @@ pub use event_handlers::WryEventHandler;
 pub use hooks::*;
 pub use ipc::UserWindowEvent;
 pub use shortcut::{HotKeyState, ShortcutHandle, ShortcutRegistryError};
+
+/// OHOS accelerator types.
+#[cfg(target_env = "ohos")]
+pub use accelerator::{
+    Accelerator, AcceleratorError, AcceleratorKey, AcceleratorModifiers, Code, HotkeySpecData,
+    ShortcutFailure,
+};
+/// OHOS global shortcut types.
+#[cfg(target_env = "ohos")]
+pub use shortcut::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKey, HotkeyError};
 pub use window_ops::{
     background_color_argb, feature_support, operation_support, restore_action, state_from_flags,
     title_support, FeatureSupport, RestoreAction, WindowFeature, WindowKind, WindowOp,

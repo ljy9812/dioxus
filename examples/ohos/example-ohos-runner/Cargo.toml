@@ -18,7 +18,7 @@ mobile = ["dioxus/mobile"]
 desktop = ["dioxus/desktop"]
 # Compiles the automatic test start (DIOXUS_AUTOTEST) and future test hooks.
 # Release builds must stay without it.
-autotest = []
+autotest = ["dioxus/autotest"]
 
 [dependencies]
 dioxus = { workspace = true, features = ["launch"] }

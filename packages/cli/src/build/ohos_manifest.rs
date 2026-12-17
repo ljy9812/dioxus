@@ -276,6 +276,6 @@ mod tests {
                 manifest.display()
             );
         }
-        assert_eq!(checked, 11, "expected 11 vendored plugin HARs");
+        assert_eq!(checked, 13, "expected 13 vendored plugin HARs");
     }
 }

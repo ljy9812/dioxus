@@ -32,6 +32,12 @@ pub fn ExamplePage(id: &'static str) -> Element {
                 "notification" => rsx! { examples::NotificationExample {} },
                 #[cfg(any(target_env = "ohos", feature = "desktop"))]
                 "multiwindow" => rsx! { examples::MultiwindowExample {} },
+                #[cfg(any(target_env = "ohos", feature = "desktop"))]
+                "custom_menu" => rsx! { examples::CustomMenuExample {} },
+                #[cfg(any(target_env = "ohos", feature = "desktop"))]
+                "shortcut" => rsx! { examples::ShortcutExample {} },
+                #[cfg(any(target_env = "ohos", feature = "desktop"))]
+                "multiwindow_with_tray_icon" => rsx! { examples::MultiwindowWithTrayIconExample {} },
                 _ => rsx! { p { "该 example 尚未挂载。" } },
             }}
         }

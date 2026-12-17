@@ -77,7 +77,7 @@ OHOS 全局快捷键改用 Rust crate `ohos-multi-modal-input-binding` 0.1.3（`
     `@ohos-rs/ability-plugin-menu` 的 `workspace:*` 为 `file:../menu`；
     `packages/desktop/Cargo.toml` OHOS target 增加两个插件 crate、
     `ohos-multi-modal-input-binding = { version = "0.1.3", features = ["api-14"] }` 与
-    `crossbeam-channel = "0.15"`；更新 CLI 守卫测试（vendored 插件数 13、依赖列表等）。
+    `crossbeam-channel = "0.5"`；更新 CLI 守卫测试（vendored 插件数 13、依赖列表等）。
 - **runner、examples、文档**
   - runner 新增 `tests/menu.rs`/`tests/tray.rs`/`tests/shortcut.rs`，注册
     `menu.simulate_click`（Auto）、`menu.visible`（SideEffect）、`shortcut.register`（Auto，

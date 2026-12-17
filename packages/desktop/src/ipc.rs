@@ -31,6 +31,22 @@ pub enum UserWindowEvent {
     ))]
     TrayMenuEvent(tray_icon::menu::MenuEvent),
 
+    /// An OHOS menu click or open event.
+    #[cfg(target_env = "ohos")]
+    OhosMenuEvent(crate::menubar::MenuEvent),
+
+    /// An OHOS status bar icon click event.
+    #[cfg(target_env = "ohos")]
+    OhosTrayIconEvent(crate::trayicon::TrayIconEvent),
+
+    /// An OHOS status bar menu click event.
+    #[cfg(target_env = "ohos")]
+    OhosTrayMenuEvent(crate::trayicon::TrayMenuEvent),
+
+    /// An OHOS global hotkey event.
+    #[cfg(target_env = "ohos")]
+    OhosHotKey(crate::shortcut::GlobalHotKeyEvent),
+
     /// Poll the virtualdom
     Poll(WindowId),
 

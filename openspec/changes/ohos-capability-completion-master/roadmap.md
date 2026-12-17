@@ -1,7 +1,7 @@
 # ohos-capability-completion roadmap
 
-> 状态：执行中（2026-12-17）——P1–P4、P6 已完成并留验收记录；W5 进行中（p5 设计完成，
-> p7 待设计）；W6/p8 待 W5 完成后启动。范围与通知基线已由用户确认。
+> 状态：执行中（2026-12-17）——P1–P6 已完成并留验收记录；W5 进行中（p5 已完成，p7 待设计）；
+> W6/p8 待 W5 完成后启动。范围与通知基线已由用户确认。
 > 基线（2026-12-17 起）：`dioxus` 分支 `gate/ability-main`；deps-tauri3 锁 tao `ff4bd4ea` /
 > wry `22b3af7` / ability `a91be16b`（richerfu 重构线 #164，见 `notes/ohos-setup.md`）；适配提交
 > `6664fa131`；旧快照备份在 `target/deps-tauri3-prev`。
@@ -82,7 +82,7 @@
 | p2 | 测试与归档基础设施 | ohos-capability-completion-p2 | ✅ 完成 2026-12-16 | p1 | host cargo test + 设备 UT 脚本 + 归档文件评审 | W2 |
 | p3 | ability 基线迁移与通知 | ohos-capability-completion-p3 | ✅ 完成 2026-12-16 | p2 | main checkout 编译/冒烟门禁 + 设备 runner + 真机通知 | W3 |
 | p4 | 文件对话框、剪贴板与系统集成 | ohos-capability-completion-p4 | ✅ 完成 2026-12-16 | p3 | host UT + runner auto/side-effect + manual | W4 |
-| p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ✓ 设计完成 | p3 | host UT + runner 钩子注入 + manual | W5 |
+| p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ✅ 完成 2026-12-17 | p3 | host UT + runner 钩子注入 + manual | W5 |
 | p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ✅ 完成 2026-12-16 | p3 | host UT + runner side-effect + manual | W4 |
 | p7 | dx 工具链与设备自动化 | ohos-capability-completion-p7 | ○ 待设计 | p2 | CLI 单测 + dx init 冒烟 + HMR 真机验证 | W5 |
 | p8 | 发布工程与上游化 | ohos-capability-completion-p8 | ○ 待设计 | p4,p5,p6,p7 | release 冒烟 + rustls 矩阵 + 体积对比 | W6 |
@@ -333,6 +333,63 @@ Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `l
 - **关键风险**: 菜单需 ui-context 与窗口挂载时序；快捷键 4200002/4200003 受系统与其他
   应用影响，自动用例只断言注册成功；InputKit `api-14` 为直接符号引用，低于 API 14 的设备
   可能加载失败（目标设备 API 26）。
+- **验收记录 (2026-12-17)**:
+  - SC1 ✅ 新增纯逻辑 `menu_model.rs`（`Menu`/`MenuItem`/`CheckMenuItem`/`Submenu`/
+    `PredefinedMenuItem`/`PredefinedType`(22 值)/`AboutMetadata`/`default_menu`/
+    `window_key`/`classify_menu_error`/`MenuEvent`，preorder 合成 id、`MenuItemData` 转换，
+    OHOS `to_plugin_menu_item`）；`menubar.rs` OHOS 分支实现 `init`/
+    `register_menu_event_sender`（click/open sender + `crossbeam_channel::select!` 线程）/
+    `set_menubar`/`popup_menu`（坐标 finite 校验）/`set_menubar_visible`/`menubar_visible`/
+    `execute_predefined`/`default_menu_bar`/`init_menu_bar`（std 线程 + futures executor，
+    无 tokio）；`config.rs`/`webview.rs` 菜单分支纳入 OHOS 并调用 `init_menu_bar`；`lib.rs`
+    OHOS `pub mod menubar` 并导出模型类型。
+  - SC2 ✅ `trayicon.rs` OHOS 分支实现 `TrayIconImage`/`TrayQuickOperation`/`TrayMenuAction`/
+    `TrayMenuItemOptions`/`TraySubMenuItem`/`TrayMenuItem`/`TrayItem` 校验与映射、
+    `init`（`StatusBarClient::new` + `subscribe_events` 线程转发）/`add`/`remove`/
+    `update_icon`/`update_menu`/`update_tips`/`execute_predefined`，`classify_statusbar_error`
+    覆盖 API<14/能力不支持/ownership/session 等 ArkTS 错误，`TrayAddPayload` 映射
+    `StatusBarAddRequest`（API 26 设备契约：white/black 图标必填；空 abilityName 走 legacy
+    无 QuickOperation 点击路径，已写入 design D10–D12 与 notes）。
+  - SC3 ✅ `accelerator.rs` 纯逻辑（`Accelerator` 解析/规范顺序/别名/固定错误文案、
+    OHOS keycode 全表含 `Backspace→2055`/`Del→2071`、pre_keys 顺序、`HotkeySpecData`、
+    `HotKey::id` 公式、801/4200002/4200003/401 与 `CommonError` 转译、`ShortcutFailure`）；
+    `shortcut.rs` OHOS 分支基于 `ohos-multi-modal-input-binding 0.1.3`（`api-14`）实现
+    `HotKey`/`HotKeyState`/`HotkeyError`/`GlobalHotKeyManager::{new,register(by value),
+    unregister,unregister_all}`/`GlobalHotKeyEvent`/`set_event_handler`（仅 Pressed），
+    `ShortcutRegistry::{Unsupported,Conflict}` 映射；`mobile_shortcut.rs` 仅 ios/android。
+  - SC4 ✅ 删除 OHOS `()` 存根；`ipc.rs` 新增 4 个 OHOS 事件变体；`launch_ohos.rs`
+    `setup_ohos_runtime` 幂等注册 `MenuBridgePlugin`→`StatusBarBridgePlugin` 并初始化
+    menubar/trayicon，分发 OHOS 变体；`app.rs` 新增 `handle_ohos_menu_event`（内置
+    float-top/devtools）、`handle_ohos_tray_icon_event`（左键显示/聚焦）、
+    `handle_ohos_tray_menu_event`、`handle_ohos_hotkey`；`hooks.rs` OHOS 菜单/托盘 hooks
+    与桌面互斥。
+  - SC5 ✅ `simulate_menu_click`/`query_menu_items`/`query_statusbar_items` 仅
+    `cfg(all(feature = "autotest", target_env = "ohos"))`，事件经 `MENU_CLICK_SENDER`
+    同一通道注入；三注册面同步：`OHOS_ABILITY_PACKAGES`/vendor（menu/statusbar beta.10，
+    workspace spec 重写含 menu），`EntryAbility.ets.hbs` 注册 `MenuPlugin`、
+    `StatusbarPlugin`，`packages/desktop/Cargo.toml` 增加两插件 +
+    `ohos-multi-modal-input-binding 0.1.3 (api-14)` + `crossbeam-channel`；desktop  facade
+    Cargo 暴露。
+  - SC6 ✅ 宿主机测试全绿：223 = CLI 125 / desktop 77 / runner 21（P6 基线 184，新增 39）；
+    `cargo check --all-targets` 通过；`scripts/host-check.ps1` PASS（含 aarch64 OHOS target
+    check）；bot-gate report.json passed（clippy -D warnings 通过；metric 阶段 11 条
+    非阻塞既有 BM002 unsafe 警告）。增量覆盖率（host-instrumented added production
+    lines）：1000 行中 834 命中 = **83.4%**；新纯逻辑 `accelerator.rs` 204/195 = 95.6%、
+    `menu_model.rs` 358/346 = 96.6%、`trayicon.rs` 213/205 = 96.2%、`shortcut.rs`
+    224/88 = 39.3%（其余为 OHOS-only cfg 行，宿主机不编译）；`app.rs`/`hooks.rs`/`ipc.rs`/
+    `launch_ohos.rs`/`lib.rs`/`menubar.rs`/`webview.rs`/`request.rs` 新增行 0 行在宿主机
+    插桩（全是 `#[cfg(target_env="ohos")]` 运行时接线，未计为宿主机覆盖）。
+  - 真机 `3QC0124C11000038`（API 26，产物 `ohos-autotest\20261217-p5e\`）：runner
+    `total=34 passed=19 failed=0 skipped=15` —— 新增 4 条自动/副作用用例
+    `menu.simulate_click`、`menu.visible`、`shortcut.register`、`tray.add` 通过，既有 15 条
+    通过；14 条 Manual（含 `menu.runtime`、`tray.statusbar`、`shortcut.manual`）预期 Skip；
+    `clipboard.write_read_text` 因临时去 `READ_PASTEBOARD` 权限安装（签名 profile
+    `9568289` 既有豁免，`Dioxus.toml` 已恢复）降级 Skip。
+  - Manual 面板人工交互项（菜单栏显示/隐藏/弹窗、状态栏图标/菜单、系统级快捷键前台/失焦
+    触发）已归档到 `notes/manual-tests-ohos.md` §七/§八，待在真机上人工逐项点击复核
+    （本轮未伪造 PASS）。
+  - 已知偏差：SC3 按上游 #140 重构改用 `ohos-multi-modal-input-binding`（已在设计 D2/D3
+    与 roadmap 同步）；设计 D11 表有少量计划测试名与实际 UT 名未一一对应（审计 minor）。
 
 ### Phase 6: 窗口、多窗口与输入复验
 

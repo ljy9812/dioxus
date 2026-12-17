@@ -5,9 +5,11 @@ import { AutostartPlugin } from '@ohos-rs/ability-plugin-autostart'
 import { ClipboardPlugin } from '@ohos-rs/ability-plugin-clipboard'
 import { DeepLinkPlugin } from '@ohos-rs/ability-plugin-deep-link'
 import { FilesPlugin } from '@ohos-rs/ability-plugin-files'
+import { MenuPlugin } from '@ohos-rs/ability-plugin-menu'
 import { NotificationPlugin } from '@ohos-rs/ability-plugin-notification'
 import { PermissionPlugin } from '@ohos-rs/ability-plugin-permission'
 import { ResourcePlugin } from '@ohos-rs/ability-plugin-resource'
+import { StatusbarPlugin } from '@ohos-rs/ability-plugin-statusbar'
 import { UrlPlugin } from '@ohos-rs/ability-plugin-url'
 import { WebviewPlugin, WebviewSyncPlugin } from '@ohos-rs/ability-plugin-webview'
 import { WindowPlugin } from '@ohos-rs/ability-plugin-window'
@@ -45,6 +47,10 @@ export default class EntryAbility extends NativeAbility {
     new LazyPlugin(() => new DeepLinkPlugin()),
     new LazyPlugin(() => new AutostartPlugin()),
     new LazyPlugin(() => new PermissionPlugin()),
+    // P5 capabilities: menu bar/context menu and status bar tray. The status
+    // bar plugin builds on the menu plugin, so MenuPlugin is listed first.
+    new LazyPlugin(() => new MenuPlugin()),
+    new LazyPlugin(() => new StatusbarPlugin()),
   ]
 
   protected override async loadWindowStageContent(windowStage: window.WindowStage): Promise<void> {

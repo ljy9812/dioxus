@@ -279,7 +279,7 @@ impl WebviewInstance {
         // before building; the root window keeps tao's UIAbility defaults and
         // its creation-time visibility.
         #[cfg(target_env = "ohos")]
-        let mut visibility_after_init = if is_root {
+        let visibility_after_init = if is_root {
             cfg.window.window.visible
         } else {
             normalize_ohos_child_config(&mut cfg, &shared)?
@@ -558,11 +558,7 @@ impl WebviewInstance {
             webview = webview.with_devtools(true);
         }
 
-        let menu = if cfg!(not(any(
-            target_os = "android",
-            target_os = "ios",
-            target_env = "ohos"
-        ))) {
+        let menu = if cfg!(not(any(target_os = "android", target_os = "ios"))) {
             let menu_option = cfg.menu.into();
             if let Some(menu) = &menu_option {
                 crate::menubar::init_menu_bar(menu, &window);

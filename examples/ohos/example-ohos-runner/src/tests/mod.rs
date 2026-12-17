@@ -7,8 +7,11 @@ pub mod core;
 pub mod files;
 pub mod harness;
 pub mod input;
+pub mod menu;
 pub mod notification;
+pub mod shortcut;
 pub mod system;
+pub mod tray;
 pub mod webview;
 pub mod window;
 
@@ -298,7 +301,7 @@ pub fn all() -> Vec<TestCase> {
                 })
             },
             manual_reason: Some(
-                "manual: verify the menu bar renders and click events reach the app (p5)",
+                "manual: verify the menu bar renders and click events reach the app (p5 wired)",
             ),
         },
         TestCase {
@@ -314,8 +317,200 @@ pub fn all() -> Vec<TestCase> {
                 })
             },
             manual_reason: Some(
-                "manual: verify the status bar icon/menu shows and reacts to clicks (p5)",
+                "manual: verify the status bar icon/menu shows and reacts to clicks (p5 wired)",
             ),
         },
+        TestCase {
+            id: "menu.simulate_click",
+            name: "menu click event round trip through test hook",
+            category: Category::Auto,
+            timeout: Duration::from_secs(10),
+            run: menu::simulate_click,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "menu.visible",
+            name: "menu bar visibility toggle and popup position validation",
+            category: Category::SideEffect,
+            timeout: Duration::from_secs(10),
+            run: menu::visible,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "shortcut.register",
+            name: "global shortcut register and remove",
+            category: Category::Auto,
+            timeout: Duration::from_secs(10),
+            run: shortcut::register,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "tray.add",
+            name: "status bar tray add/query/remove",
+            category: Category::SideEffect,
+            timeout: Duration::from_secs(10),
+            run: tray::add,
+            manual_reason: None,
+        },
+        TestCase {
+            id: "shortcut.manual",
+            name: "global shortcut manual key-press check",
+            category: Category::Manual,
+            timeout: Duration::from_secs(5),
+            run: shortcut::manual,
+            manual_reason: Some(shortcut::SHORTCUT_MANUAL_REASON),
+        },
     ]
+}
+
+#[cfg(test)]
+mod registration_checks {
+    use super::all;
+    use crate::harness::Category;
+
+    /// UT for runner case registration.
+    /// # Brief: the runner exposes exactly 34 unique case ids.
+    #[test]
+    fn ut_runner_has_34_unique_cases() {
+        let cases = all();
+        assert_eq!(cases.len(), 34);
+        let mut ids: Vec<_> = cases.iter().map(|case| case.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 34, "runner case ids must be unique");
+    }
+
+    /// UT for manual runner cases.
+    /// # Brief: all 14 manual cases carry a non-empty manual reason.
+    #[test]
+    fn ut_manual_cases_have_reasons() {
+        let cases = all();
+        let manual: Vec<_> = cases
+            .iter()
+            .filter(|case| case.category == Category::Manual)
+            .collect();
+        assert_eq!(manual.len(), 14);
+        for case in manual {
+            assert!(
+                case.manual_reason.is_some(),
+                "manual case {} must carry a reason",
+                case.id
+            );
+        }
+    }
+
+    /// UT for p5 case registration.
+    /// # Brief: the five new cases have the expected category, timeout and reason.
+    #[test]
+    fn ut_p5_cases_are_registered_with_expected_shape() {
+        let cases = all();
+        let find = |id: &str| {
+            cases
+                .iter()
+                .find(|case| case.id == id)
+                .unwrap_or_else(|| panic!("missing runner case {id}"))
+        };
+
+        let simulate = find("menu.simulate_click");
+        assert_eq!(simulate.category, Category::Auto);
+        assert_eq!(simulate.timeout, std::time::Duration::from_secs(10));
+
+        let visible = find("menu.visible");
+        assert_eq!(visible.category, Category::SideEffect);
+        assert_eq!(visible.timeout, std::time::Duration::from_secs(10));
+
+        let register = find("shortcut.register");
+        assert_eq!(register.category, Category::Auto);
+        assert_eq!(register.timeout, std::time::Duration::from_secs(10));
+
+        let add = find("tray.add");
+        assert_eq!(add.category, Category::SideEffect);
+        assert_eq!(add.timeout, std::time::Duration::from_secs(10));
+
+        let manual = find("shortcut.manual");
+        assert_eq!(manual.category, Category::Manual);
+        assert_eq!(manual.timeout, std::time::Duration::from_secs(5));
+        assert_eq!(
+            manual.manual_reason,
+            Some(super::shortcut::SHORTCUT_MANUAL_REASON)
+        );
+    }
+
+    /// UT for p5 example adaptation and mounting.
+    /// # Brief: the three examples expose pub app with OHOS cfg and are mounted.
+    #[test]
+    fn ut_p5_examples_are_adapted_and_mounted() {
+        for (source, name) in [
+            (
+                include_str!("../../../../../examples/08-apis/custom_menu.rs"),
+                "custom_menu",
+            ),
+            (
+                include_str!("../../../../../examples/08-apis/shortcut.rs"),
+                "shortcut",
+            ),
+            (
+                include_str!("../../../../../examples/08-apis/multiwindow_with_tray_icon.rs"),
+                "multiwindow_with_tray_icon",
+            ),
+        ] {
+            assert!(
+                source.contains("pub fn app"),
+                "{name} must expose pub fn app"
+            );
+            assert!(
+                source.contains("#[cfg(target_env = \"ohos\")]"),
+                "{name} must have an OHOS branch"
+            );
+        }
+
+        let mounts = include_str!("../examples/mod.rs");
+        let views = include_str!("../views/example.rs");
+        let catalog = include_str!("../catalog.rs");
+        for id in ["custom_menu", "shortcut", "multiwindow_with_tray_icon"] {
+            assert!(mounts.contains(id), "examples/mod.rs must mount {id}");
+            assert!(
+                views.contains(&format!("\"{id}\"")),
+                "views/example.rs must match {id}"
+            );
+            assert!(
+                catalog.contains(&format!("id: \"{id}\"")),
+                "catalog must list {id}"
+            );
+        }
+    }
+
+    /// UT for non-OHOS runner behaviour of p5 cases.
+    /// # Brief: the four new auto/side-effect cases skip and manual case stays skip.
+    #[test]
+    fn ut_non_ohos_host_runs_skip_new_cases() {
+        let cases = all();
+        for id in [
+            "menu.simulate_click",
+            "menu.visible",
+            "shortcut.register",
+            "tray.add",
+        ] {
+            let case = cases
+                .iter()
+                .find(|case| case.id == id)
+                .unwrap_or_else(|| panic!("missing runner case {id}"));
+            let outcome = crate::harness::timeout::block_on((case.run)());
+            match outcome {
+                crate::harness::TestOutcome::Skip(reason) => {
+                    assert!(!reason.is_empty(), "{id} skip reason must be non-empty");
+                }
+                other => panic!("{id} should skip on host, got {other:?}"),
+            }
+        }
+        let manual = cases
+            .iter()
+            .find(|case| case.id == "shortcut.manual")
+            .expect("shortcut.manual case");
+        let outcome = crate::harness::timeout::block_on((manual.run)());
+        assert!(matches!(
+            outcome,
+            crate::harness::TestOutcome::Skip(reason) if reason == super::shortcut::SHORTCUT_MANUAL_REASON
+        ));
+    }
 }

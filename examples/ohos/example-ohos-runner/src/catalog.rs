@@ -61,6 +61,27 @@ pub const EXAMPLES: &[ExampleEntry] = &[
         group: "08-apis",
         note: "多窗口 / 子窗口（new_window）",
     },
+    #[cfg(any(target_env = "ohos", feature = "desktop"))]
+    ExampleEntry {
+        id: "custom_menu",
+        title: "Custom menu",
+        group: "08-apis",
+        note: "自定义菜单栏（menubar）",
+    },
+    #[cfg(any(target_env = "ohos", feature = "desktop"))]
+    ExampleEntry {
+        id: "shortcut",
+        title: "Global shortcut",
+        group: "08-apis",
+        note: "全局快捷键（ctrl+s）",
+    },
+    #[cfg(any(target_env = "ohos", feature = "desktop"))]
+    ExampleEntry {
+        id: "multiwindow_with_tray_icon",
+        title: "Multiwindow with tray icon",
+        group: "08-apis",
+        note: "多窗口 + 状态栏托盘",
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static ExampleEntry> {

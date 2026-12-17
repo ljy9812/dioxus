@@ -4039,6 +4039,12 @@ pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str, &str)] = &[
         "1.0.0-beta.10",
     ),
     (
+        "plugins/menu",
+        "@ohos-rs/ability-plugin-menu",
+        "plugin_menu",
+        "1.0.0-beta.10",
+    ),
+    (
         "plugins/notification",
         "@ohos-rs/ability-plugin-notification",
         "plugin_notification",
@@ -4054,6 +4060,12 @@ pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str, &str)] = &[
         "plugins/resource",
         "@ohos-rs/ability-plugin-resource",
         "plugin_resource",
+        "1.0.0-beta.10",
+    ),
+    (
+        "plugins/statusbar",
+        "@ohos-rs/ability-plugin-statusbar",
+        "plugin_statusbar",
         "1.0.0-beta.10",
     ),
     (
@@ -4094,7 +4106,9 @@ const OHOS_PLUGIN_FACTORIES: &[(&str, &str)] = &[
         "new NotificationPlugin(",
     ),
     ("@ohos-rs/ability-plugin-files", "new FilesPlugin()"),
+    ("@ohos-rs/ability-plugin-menu", "new MenuPlugin()"),
     ("@ohos-rs/ability-plugin-clipboard", "new ClipboardPlugin()"),
+    ("@ohos-rs/ability-plugin-statusbar", "new StatusbarPlugin()"),
     ("@ohos-rs/ability-plugin-url", "new UrlPlugin()"),
     ("@ohos-rs/ability-plugin-deep-link", "new DeepLinkPlugin()"),
     ("@ohos-rs/ability-plugin-autostart", "new AutostartPlugin()"),
@@ -4179,10 +4193,15 @@ fn rewrite_ohos_workspace_spec(module_dir: &Path) -> Result<()> {
     if !source.contains("workspace:") {
         return Ok(());
     }
-    let rewritten = source.replace(
-        "\"@ohos-rs/ability\": \"workspace:*\"",
-        "\"@ohos-rs/ability\": \"file:../../native_ability\"",
-    );
+    let rewritten = source
+        .replace(
+            "\"@ohos-rs/ability-plugin-menu\": \"workspace:*\"",
+            "\"@ohos-rs/ability-plugin-menu\": \"file:../menu\"",
+        )
+        .replace(
+            "\"@ohos-rs/ability\": \"workspace:*\"",
+            "\"@ohos-rs/ability\": \"file:../../native_ability\"",
+        );
     std::fs::write(&manifest, rewritten)
         .with_context(|| format!("failed to rewrite {}", manifest.display()))
 }
@@ -4387,12 +4406,42 @@ mod tests {
             "openharmony-ability-plugin-deep-link",
             "openharmony-ability-plugin-autostart",
             "openharmony-ability-plugin-permission",
+            "openharmony-ability-plugin-menu",
+            "openharmony-ability-plugin-statusbar",
         ] {
             assert!(
                 section.contains(crate_name),
                 "desktop OHOS dependencies are missing {crate_name}"
             );
         }
+        assert!(
+            section.contains("ohos-multi-modal-input-binding"),
+            "desktop OHOS dependencies are missing ohos-multi-modal-input-binding"
+        );
+        let binding_line = section
+            .lines()
+            .find(|line| line.contains("ohos-multi-modal-input-binding"))
+            .expect("ohos-multi-modal-input-binding entry");
+        assert!(
+            binding_line.contains("version = \"0.1.3\""),
+            "ohos-multi-modal-input-binding must be pinned to 0.1.3"
+        );
+        assert!(
+            binding_line.contains("features = [\"api-14\"]"),
+            "ohos-multi-modal-input-binding must enable the api-14 feature"
+        );
+        let crossbeam_line = section
+            .lines()
+            .find(|line| line.contains("crossbeam-channel"))
+            .expect("crossbeam-channel entry");
+        assert!(
+            crossbeam_line.contains("0.5"),
+            "crossbeam-channel must use the 0.5 line"
+        );
+        assert!(
+            section.contains("crossbeam-channel"),
+            "desktop OHOS dependencies are missing crossbeam-channel"
+        );
         assert!(
             section.contains("futures = { workspace = true }"),
             "desktop OHOS dependencies are missing futures"
@@ -4458,6 +4507,18 @@ mod tests {
         std::fs::write(&manifest, plain).unwrap();
         rewrite_ohos_workspace_spec(&dir).unwrap();
         assert_eq!(std::fs::read_to_string(&manifest).unwrap(), plain);
+
+        // The statusbar plugin also depends on the menu plugin via workspace spec.
+        std::fs::write(
+            &manifest,
+            "{\n  \"dependencies\": {\n    \"@ohos-rs/ability\": \"workspace:*\",\n    \"@ohos-rs/ability-plugin-menu\": \"workspace:*\",\n  },\n}\n",
+        )
+        .unwrap();
+        rewrite_ohos_workspace_spec(&dir).unwrap();
+        let rewritten = std::fs::read_to_string(&manifest).unwrap();
+        assert!(rewritten.contains("\"@ohos-rs/ability\": \"file:../../native_ability\""));
+        assert!(rewritten.contains("\"@ohos-rs/ability-plugin-menu\": \"file:../menu\""));
+        assert!(!rewritten.contains("workspace:"));
 
         // Missing manifest: nothing to rewrite, not an error.
         std::fs::remove_file(&manifest).unwrap();

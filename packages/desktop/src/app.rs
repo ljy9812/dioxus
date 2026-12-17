@@ -94,6 +94,10 @@ impl App {
         ))]
         app.set_global_hotkey_handler();
 
+        // Wire up the OHOS global hotkey handler
+        #[cfg(target_env = "ohos")]
+        app.set_ohos_global_hotkey_handler(app.shared.proxy.clone());
+
         // Wire up the menubar receiver - this way any component can key into the menubar actions
         #[cfg(all(
             any(target_os = "windows", target_os = "linux", target_os = "macos"),
@@ -138,6 +142,60 @@ impl App {
     ))]
     pub fn handle_global_hotkey(&self, event: global_hotkey::GlobalHotKeyEvent) {
         self.shared.shortcut_manager.call_handlers(event);
+    }
+
+    #[cfg(target_env = "ohos")]
+    pub fn handle_ohos_hotkey(&self, event: crate::shortcut::GlobalHotKeyEvent) {
+        self.shared.shortcut_manager.call_handlers(event);
+    }
+
+    #[cfg(target_env = "ohos")]
+    pub fn handle_ohos_menu_event(&mut self, event: crate::menubar::MenuEvent) {
+        match event {
+            crate::menubar::MenuEvent::ItemClick { menu_id, .. } => match menu_id.as_str() {
+                "dioxus-float-top" => {
+                    for webview in self.webviews.values() {
+                        webview
+                            .desktop_context
+                            .window
+                            .set_always_on_top(self.float_all);
+                    }
+                    self.float_all = !self.float_all;
+                }
+                "dioxus-toggle-dev-tools" => {
+                    self.show_devtools = !self.show_devtools;
+                    for webview in self.webviews.values() {
+                        let wv = &webview.desktop_context.webview;
+                        if self.show_devtools {
+                            wv.open_devtools();
+                        } else {
+                            wv.close_devtools();
+                        }
+                    }
+                }
+                _ => (),
+            },
+            crate::menubar::MenuEvent::WillOpen { window_id } => {
+                tracing::debug!("OHOS menu will open for window {window_id}");
+            }
+        }
+    }
+
+    #[cfg(target_env = "ohos")]
+    pub fn handle_ohos_tray_icon_event(&mut self, event: crate::trayicon::TrayIconEvent) {
+        if matches!(event, crate::trayicon::TrayIconEvent::LeftClick)
+            && self.tray_icon_show_window_on_click
+        {
+            for webview in self.webviews.values() {
+                webview.desktop_context.window.set_visible(true);
+                webview.desktop_context.window.set_focus();
+            }
+        }
+    }
+
+    #[cfg(target_env = "ohos")]
+    pub fn handle_ohos_tray_menu_event(&mut self, event: crate::trayicon::TrayMenuEvent) {
+        let _ = event;
     }
 
     #[cfg(all(
@@ -544,6 +602,13 @@ impl App {
         }));
     }
 
+    #[cfg(target_env = "ohos")]
+    fn set_ohos_global_hotkey_handler(&self, receiver: EventLoopProxy<UserWindowEvent>) {
+        crate::shortcut::GlobalHotKeyEvent::set_event_handler(Some(Box::new(move |event| {
+            _ = receiver.send_event(UserWindowEvent::OhosHotKey(event));
+        })));
+    }
+
     #[cfg(all(
         any(target_os = "windows", target_os = "linux", target_os = "macos"),
         not(target_env = "ohos")
@@ -699,7 +764,13 @@ impl App {
 
     /// Wire up a receiver to sigkill that lets us preserve the window state
     /// Whenever sigkill is sent, we shut down the app and save the window state
-    #[cfg(debug_assertions)]
+    /// OHOS launch has no signal-hook dependency, so the desktop preserve-state
+    /// trap is skipped on that target.
+    #[cfg(all(
+        debug_assertions,
+        any(target_os = "windows", target_os = "linux", target_os = "macos"),
+        not(target_env = "ohos")
+    ))]
     fn connect_preserve_window_state_handler(&self) {
         // TODO: make this work on windows
         #[cfg(unix)]

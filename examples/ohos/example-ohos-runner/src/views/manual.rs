@@ -132,6 +132,219 @@ mod ohos_panel {
         });
     }
 
+    fn menu_fixture() -> platform::menubar::Menu {
+        let mut menu = platform::menubar::Menu::new();
+        menu.append(platform::menubar::MenuItem::with_id(
+            "runner-manual-menu",
+            "Runner Manual",
+            true,
+            None,
+        ));
+        menu
+    }
+
+    fn tray_icon_fixture() -> platform::trayicon::TrayIconImage {
+        // The platform StatusBarIcon requires both white and black PixelMaps
+        // (a missing variant fails addToStatusBar with 401).
+        platform::trayicon::TrayIconImage::new(2)
+            .with_white(vec![0xFF; 16])
+            .with_black(vec![0x00; 16])
+    }
+
+    fn tray_item_fixture() -> platform::trayicon::TrayItem {
+        // Empty ability name: no QuickOperation panel (legacy contract), so
+        // clicks fire statusBarIconClick instead of referencing the main
+        // UIAbility singleton (which the platform rejects with 401).
+        let quick_operation = platform::trayicon::TrayQuickOperation {
+            ability_name: String::new(),
+            ..platform::trayicon::TrayQuickOperation::default()
+        };
+        platform::trayicon::TrayItem::new(tray_icon_fixture())
+            .with_quick_operation(quick_operation)
+            .with_hover_tips("runner manual tray")
+            .with_menu_groups(tray_menu_groups())
+    }
+
+    fn tray_menu_groups() -> Vec<Vec<platform::trayicon::TrayMenuItem>> {
+        vec![vec![platform::trayicon::TrayMenuItem {
+            title: "打开主窗".to_string(),
+            menu_code: Some("runner-open".to_string()),
+            action: None,
+            submenu: None,
+            options: None,
+        }]]
+    }
+
+    fn p5_controls(log: Signal<String>) -> Element {
+        let mut shortcut_handle = use_signal(|| None::<platform::ShortcutHandle>);
+
+        let _ = platform::use_menu_event_handler(move |event| {
+            append(log, format!("menu event: {event:?}"));
+        });
+        let _ = platform::use_tray_icon_event_handler(move |event| {
+            append(log, format!("tray icon event: {event:?}"));
+        });
+        let _ = platform::use_tray_menu_event_handler(move |event| {
+            append(log, format!("tray menu event: {event:?}"));
+        });
+
+        rsx! {
+            h2 { "菜单（plugin-menu）" }
+            button {
+                onclick: move |_| {
+                    spawn(async move {
+                        let window = platform::window();
+                        let menu = menu_fixture();
+                        let line = match platform::menubar::set_menubar(&menu, &window).await {
+                            Ok(()) => "menu apply ok".to_string(),
+                            Err(error) => format!("menu apply error: {error}"),
+                        };
+                        append(log, line);
+                    });
+                },
+                "应用自定义菜单"
+            }
+            button {
+                onclick: move |_| {
+                    spawn(async move {
+                        let window = platform::window();
+                        let line = match platform::menubar::set_menubar_visible(false, &window).await {
+                            Ok(()) => "menu hide ok".to_string(),
+                            Err(error) => format!("menu hide error: {error}"),
+                        };
+                        append(log, line);
+                    });
+                },
+                "隐藏菜单栏"
+            }
+            button {
+                onclick: move |_| {
+                    spawn(async move {
+                        let window = platform::window();
+                        let line = match platform::menubar::set_menubar_visible(true, &window).await {
+                            Ok(()) => "menu show ok".to_string(),
+                            Err(error) => format!("menu show error: {error}"),
+                        };
+                        append(log, line);
+                    });
+                },
+                "显示菜单栏"
+            }
+            button {
+                onclick: move |_| {
+                    spawn(async move {
+                        let window = platform::window();
+                        let menu = menu_fixture();
+                        let line = match platform::menubar::popup_menu(&menu, &window, 10.0, 10.0).await {
+                            Ok(()) => "menu popup ok".to_string(),
+                            Err(error) => format!("menu popup error: {error}"),
+                        };
+                        append(log, line);
+                    });
+                },
+                "弹窗 (10,10)"
+            }
+
+            h2 { "托盘（plugin-statusbar）" }
+            button {
+                onclick: move |_| {
+                    spawn(async move {
+                        let line = match platform::trayicon::add(tray_item_fixture()).await {
+                            Ok(()) => "tray add ok (item kept)".to_string(),
+                            Err(error) => format!("tray add error: {error}"),
+                        };
+                        append(log, line);
+                    });
+                },
+                "添加托盘（保留）"
+            }
+            button {
+                onclick: move |_| {
+                    spawn(async move {
+                        let line = match platform::trayicon::remove().await {
+                            Ok(()) => "tray remove ok".to_string(),
+                            Err(error) => format!("tray remove error: {error}"),
+                        };
+                        append(log, line);
+                    });
+                },
+                "移除托盘"
+            }
+            button {
+                onclick: move |_| {
+                    spawn(async move {
+                        let line = match platform::trayicon::update_menu(tray_menu_groups()).await {
+                            Ok(()) => "tray update_menu ok".to_string(),
+                            Err(error) => format!("tray update_menu error: {error}"),
+                        };
+                        append(log, line);
+                    });
+                },
+                "更新托盘菜单"
+            }
+            button {
+                onclick: move |_| {
+                    spawn(async move {
+                        let line = match platform::trayicon::update_tips("runner manual tray").await {
+                            Ok(()) => "tray update_tips ok".to_string(),
+                            Err(error) => format!("tray update_tips error: {error}"),
+                        };
+                        append(log, line);
+                    });
+                },
+                "更新托盘提示"
+            }
+            button {
+                onclick: move |_| {
+                    spawn(async move {
+                        let line = match platform::trayicon::update_icon(tray_icon_fixture()).await {
+                            Ok(()) => "tray update_icon ok".to_string(),
+                            Err(error) => format!("tray update_icon error: {error}"),
+                        };
+                        append(log, line);
+                    });
+                },
+                "更新托盘图标"
+            }
+
+            h2 { "全局快捷键" }
+            button {
+                onclick: move |_| {
+                    let hotkey = match "ctrl+shift+f12".parse::<platform::HotKey>() {
+                        Ok(hotkey) => hotkey,
+                        Err(error) => {
+                            append(log, format!("shortcut parse error: {error}"));
+                            return;
+                        }
+                    };
+                    match platform::window().create_shortcut(hotkey, move |state| {
+                        append(log, format!("shortcut ctrl+shift+f12: {state:?}"));
+                    }) {
+                        Ok(handle) => {
+                            append(log, format!("shortcut register ok: {handle:?}"));
+                            shortcut_handle.set(Some(handle));
+                        }
+                        Err(error) => append(log, format!("shortcut register error: {error}")),
+                    }
+                },
+                "注册 ctrl+shift+f12"
+            }
+            button {
+                onclick: move |_| {
+                    let existing = shortcut_handle.write().take();
+                    match existing {
+                        Some(handle) => {
+                            handle.remove();
+                            append(log, "shortcut removed");
+                        }
+                        None => append(log, "shortcut: none registered"),
+                    }
+                },
+                "移除快捷键"
+            }
+        }
+    }
+
     pub fn controls(log: Signal<String>) -> Element {
         use platform::file_dialog::{FileDialogOptions, FileDialogType};
 
@@ -410,6 +623,8 @@ mod ohos_panel {
                 "print"
             }
             {devtools_controls(log)}
+
+            {p5_controls(log)}
 
             h2 { "输入（IME）" }
             input {

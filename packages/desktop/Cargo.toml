@@ -69,10 +69,14 @@ openharmony-ability-plugin-clipboard = { path = "../../../deps-tauri3/openharmon
 openharmony-ability-plugin-deep-link = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-deep-link" }
 openharmony-ability-plugin-files = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-files" }
 openharmony-ability-plugin-notification = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-notification" }
+openharmony-ability-plugin-menu = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-menu" }
 openharmony-ability-plugin-permission = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-permission" }
 openharmony-ability-plugin-resource = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-resource" }
+openharmony-ability-plugin-statusbar = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-statusbar" }
 openharmony-ability-plugin-url = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-url" }
 openharmony-ability-plugin-window = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-window" }
+ohos-multi-modal-input-binding = { version = "0.1.3", features = ["api-14"] }
+crossbeam-channel = "0.5"
 futures = { workspace = true }
 
 [target.'cfg(all(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"), not(target_env = "ohos")))'.dependencies]
@@ -118,6 +122,9 @@ fullscreen = ["wry/fullscreen"]
 devtools = ["wry/devtools", "dep:dioxus-devtools", "dioxus-signals"]
 transparent = ["wry/transparent"]
 gnu = []
+# OHOS autotest-only hooks (`simulate_menu_click`, `query_menu_items`,
+# `query_statusbar_items`). Never enabled in release builds.
+autotest = []
 
 [package.metadata.docs.rs]
 features = ["tokio_runtime", "devtools"]

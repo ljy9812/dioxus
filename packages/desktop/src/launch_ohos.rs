@@ -191,6 +191,37 @@ fn setup_ohos_runtime(desktop_config: &Config) {
         }
     }
 
+    // P5 capability plugins. The menu bridge is registered before the status
+    // bar bridge; both ArkTS factories live in the EntryAbility template.
+    if matches!(
+        ohos_app.registered_plugin::<openharmony_ability_plugin_menu::MenuBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) =
+            ohos_app.register_plugin(openharmony_ability_plugin_menu::MenuBridgePlugin::new())
+        {
+            tracing::error!("failed to register the OHOS menu bridge plugin: {err}");
+        }
+    }
+
+    if matches!(
+        ohos_app.registered_plugin::<openharmony_ability_plugin_statusbar::StatusBarBridgePlugin>(),
+        std::result::Result::Ok(None)
+    ) {
+        if let Err(err) = ohos_app
+            .register_plugin(openharmony_ability_plugin_statusbar::StatusBarBridgePlugin::new())
+        {
+            tracing::error!("failed to register the OHOS status bar bridge plugin: {err}");
+        }
+    }
+
+    // Menu and status bar clients resolve the shared bridge plugins above and
+    // forward native events to the event loop. Failures are logged so the app
+    // still starts.
+    let proxy = event_loop.create_proxy();
+    crate::menubar::init(&ohos_app, proxy.clone());
+    crate::trayicon::init(&ohos_app, proxy);
+
     #[cfg(target_env = "ohos")]
     crate::notification::init(&ohos_app);
     dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(move || {
@@ -260,6 +291,18 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                     not(target_env = "ohos")
                 ))]
                 UserWindowEvent::TrayIconEvent(evnt) => app.handle_tray_icon_event(evnt),
+
+                #[cfg(target_env = "ohos")]
+                UserWindowEvent::OhosMenuEvent(evnt) => app.handle_ohos_menu_event(evnt),
+
+                #[cfg(target_env = "ohos")]
+                UserWindowEvent::OhosTrayIconEvent(evnt) => app.handle_ohos_tray_icon_event(evnt),
+
+                #[cfg(target_env = "ohos")]
+                UserWindowEvent::OhosTrayMenuEvent(evnt) => app.handle_ohos_tray_menu_event(evnt),
+
+                #[cfg(target_env = "ohos")]
+                UserWindowEvent::OhosHotKey(evnt) => app.handle_ohos_hotkey(evnt),
 
                 #[cfg(all(feature = "devtools", debug_assertions))]
                 UserWindowEvent::HotReloadEvent(msg) => app.handle_hot_reload_msg(msg),

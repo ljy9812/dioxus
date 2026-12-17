@@ -45,6 +45,21 @@ pub mod notification;
 #[path = "../../../../08-apis/multiwindow.rs"]
 pub mod multiwindow;
 
+#[cfg(any(target_env = "ohos", feature = "desktop"))]
+#[allow(dead_code)]
+#[path = "../../../../08-apis/custom_menu.rs"]
+pub mod custom_menu;
+
+#[cfg(any(target_env = "ohos", feature = "desktop"))]
+#[allow(dead_code)]
+#[path = "../../../../08-apis/shortcut.rs"]
+pub mod shortcut;
+
+#[cfg(any(target_env = "ohos", feature = "desktop"))]
+#[allow(dead_code)]
+#[path = "../../../../08-apis/multiwindow_with_tray_icon.rs"]
+pub mod multiwindow_with_tray_icon;
+
 macro_rules! example_view {
     ($name:ident, $module:ident) => {
         #[component]
@@ -63,3 +78,9 @@ example_view!(EvalExample, eval);
 example_view!(NotificationExample, notification);
 #[cfg(any(target_env = "ohos", feature = "desktop"))]
 example_view!(MultiwindowExample, multiwindow);
+#[cfg(any(target_env = "ohos", feature = "desktop"))]
+example_view!(CustomMenuExample, custom_menu);
+#[cfg(any(target_env = "ohos", feature = "desktop"))]
+example_view!(ShortcutExample, shortcut);
+#[cfg(any(target_env = "ohos", feature = "desktop"))]
+example_view!(MultiwindowWithTrayIconExample, multiwindow_with_tray_icon);

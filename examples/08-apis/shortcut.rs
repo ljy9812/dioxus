@@ -5,14 +5,25 @@
 //!
 //! These are *global* shortcuts, so they will work even if your app is not in focus.
 
-use dioxus::desktop::{HotKeyState, use_global_shortcut};
 use dioxus::prelude::*;
 
+#[cfg(not(target_env = "ohos"))]
+use dioxus::desktop::{HotKeyState, use_global_shortcut};
+
+#[cfg(target_env = "ohos")]
+use dioxus::mobile::{HotKeyState, use_global_shortcut};
+
+#[cfg(not(target_env = "ohos"))]
 fn main() {
     dioxus::LaunchBuilder::desktop().launch(app);
 }
 
-fn app() -> Element {
+#[cfg(target_env = "ohos")]
+fn main() {
+    dioxus::LaunchBuilder::mobile().launch(app);
+}
+
+pub fn app() -> Element {
     let mut toggled = use_signal(|| false);
 
     _ = use_global_shortcut("ctrl+s", move |state| {

@@ -1,12 +1,20 @@
 use tao::window::Window;
 
+#[cfg(target_env = "ohos")]
+pub use crate::menu_model::*;
+
 #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 pub type DioxusMenu = muda::Menu;
-#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+/// Menu type for iOS/Android where no native menu bar exists.
+#[cfg(any(target_os = "ios", target_os = "android"))]
 pub type DioxusMenu = ();
+/// OHOS menu model type.
+#[cfg(target_env = "ohos")]
+pub type DioxusMenu = crate::menu_model::Menu;
 
 #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 pub type DioxusMenuIcon = muda::Icon;
+/// Menu icon type for iOS/Android/OHOS where menu icons are unsupported.
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub type DioxusMenuIcon = ();
 
@@ -16,6 +24,10 @@ pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) {
     #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
     {
         desktop_platforms::init_menu_bar(menu, window);
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        ohos_platforms::init_menu_bar(menu, window);
     }
 }
 
@@ -29,6 +41,10 @@ pub fn default_menu_bar() -> DioxusMenu {
     #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
     {
         desktop_platforms::default_menu_bar()
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        crate::menu_model::default_menu(cfg!(debug_assertions))
     }
 }
 
@@ -131,5 +147,292 @@ mod desktop_platforms {
         }
 
         menu
+    }
+}
+
+#[cfg(target_env = "ohos")]
+mod ohos_platforms {
+    use super::{
+        classify_menu_error, window_key, Menu, MenuError, MenuEvent, MenuItemData, PredefinedType,
+    };
+    use crate::ipc::UserWindowEvent;
+    use openharmony_ability::OpenHarmonyApp;
+    use openharmony_ability_plugin_menu::{
+        MenuClickEvent, MenuClient, MenuOpenEvent, MenuPopupRequest, MenuPredefinedRequest,
+        MenuSetMenubarRequest, MenuSetVisibleRequest,
+    };
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use tao::event_loop::EventLoopProxy;
+    use tao::platform::ohos::WindowExtOpenHarmony;
+    use tao::window::Window;
+
+    static CLIENT: OnceLock<MenuClient> = OnceLock::new();
+    static SNAPSHOT: Mutex<Option<HashMap<String, Vec<MenuItemData>>>> = Mutex::new(None);
+    static MENU_CLICK_SENDER: OnceLock<crossbeam_channel::Sender<MenuClickEvent>> = OnceLock::new();
+
+    pub(crate) fn init(app: &OpenHarmonyApp, proxy: EventLoopProxy<UserWindowEvent>) {
+        let client = match MenuClient::new(app) {
+            Ok(client) => client,
+            Err(err) => {
+                tracing::error!("failed to create the OHOS menu client: {err}");
+                return;
+            }
+        };
+        if let Err(err) = register_menu_event_sender(&client, proxy) {
+            tracing::error!("failed to register the OHOS menu event sender: {err}");
+            return;
+        }
+        if CLIENT.set(client).is_err() {
+            tracing::debug!("OHOS menu client was already initialized");
+        }
+    }
+
+    fn client() -> Result<&'static MenuClient, MenuError> {
+        CLIENT.get().ok_or(MenuError::BridgeUnavailable)
+    }
+
+    fn map_plugin_error(err: impl std::fmt::Display) -> MenuError {
+        classify_menu_error(&err.to_string())
+    }
+
+    fn window_key_for(window: &Window) -> Result<String, MenuError> {
+        window_key(window.window_id())
+    }
+
+    /// Registers the plugin click/open senders and starts the forwarding thread.
+    pub fn register_menu_event_sender(
+        client: &MenuClient,
+        proxy: EventLoopProxy<UserWindowEvent>,
+    ) -> Result<(), MenuError> {
+        if MENU_CLICK_SENDER.get().is_some() {
+            return Ok(());
+        }
+        let (click_tx, click_rx) = crossbeam_channel::unbounded::<MenuClickEvent>();
+        let (open_tx, open_rx) = crossbeam_channel::unbounded::<MenuOpenEvent>();
+        if let Err(err) = client.set_click_sender(Some(click_tx.clone())) {
+            return Err(map_plugin_error(err));
+        }
+        if let Err(err) = client.set_open_sender(Some(open_tx)) {
+            let _ = client.set_click_sender(None);
+            return Err(map_plugin_error(err));
+        }
+
+        let spawn_result = std::thread::Builder::new()
+            .name("dioxus-menu-events".to_string())
+            .spawn(move || loop {
+                let event = crossbeam_channel::select! {
+                    recv(click_rx) -> event => match event {
+                        Ok(click) => MenuEvent::ItemClick {
+                            menu_id: click.menu_id,
+                            window_id: click.window_id,
+                        },
+                        Err(_) => break,
+                    },
+                    recv(open_rx) -> event => match event {
+                        Ok(open) => MenuEvent::WillOpen {
+                            window_id: open.window_id,
+                        },
+                        Err(_) => break,
+                    },
+                };
+                if proxy
+                    .send_event(UserWindowEvent::OhosMenuEvent(event))
+                    .is_err()
+                {
+                    break;
+                }
+            });
+        if let Err(err) = spawn_result {
+            let _ = client.set_click_sender(None);
+            let _ = client.set_open_sender(None);
+            tracing::error!("failed to spawn the OHOS menu event thread: {err}");
+            return Err(MenuError::BridgeUnavailable);
+        }
+        let _ = MENU_CLICK_SENDER.set(click_tx);
+        Ok(())
+    }
+
+    /// Sets the menu bar for a window using the tao window id.
+    pub async fn set_menubar(menu: &Menu, window: &Window) -> Result<(), MenuError> {
+        let key = window_key_for(window)?;
+        set_menubar_key(menu.clone(), key).await
+    }
+
+    async fn set_menubar_key(menu: Menu, key: String) -> Result<(), MenuError> {
+        let client = client()?;
+        let items = menu.to_menu_item_data();
+        let request = MenuSetMenubarRequest {
+            items: items
+                .iter()
+                .map(crate::menu_model::to_plugin_menu_item)
+                .collect(),
+            window_id: key.clone(),
+        };
+        client
+            .set_menubar(request)
+            .await
+            .map_err(map_plugin_error)?;
+        let mut guard = SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get_or_insert_with(HashMap::new).insert(key, items);
+        Ok(())
+    }
+
+    /// Pops up a context menu at the given coordinates.
+    pub async fn popup_menu(menu: &Menu, window: &Window, x: f64, y: f64) -> Result<(), MenuError> {
+        if !x.is_finite() || !y.is_finite() {
+            return Err(MenuError::InvalidPosition);
+        }
+        let key = window_key_for(window)?;
+        let client = client()?;
+        let request = MenuPopupRequest {
+            items: menu
+                .to_menu_item_data()
+                .iter()
+                .map(crate::menu_model::to_plugin_menu_item)
+                .collect(),
+            x: Some(x),
+            y: Some(y),
+            window_id: key,
+        };
+        client.popup(request).await.map_err(map_plugin_error)
+    }
+
+    /// Sets the menu bar visibility for a window.
+    pub async fn set_menubar_visible(visible: bool, window: &Window) -> Result<(), MenuError> {
+        let key = window_key_for(window)?;
+        let client = client()?;
+        let request = MenuSetVisibleRequest {
+            visible,
+            window_id: key,
+        };
+        client
+            .set_menubar_visible(request)
+            .await
+            .map_err(map_plugin_error)
+    }
+
+    /// Returns whether the menu bar is visible for the window.
+    pub fn menubar_visible(window: &Window) -> Result<bool, MenuError> {
+        let key = window_key_for(window)?;
+        let client = client()?;
+        Ok(client.is_menubar_visible(&key))
+    }
+
+    /// Executes a predefined menu action on the window.
+    pub async fn execute_predefined(
+        kind: PredefinedType,
+        window: &Window,
+    ) -> Result<(), MenuError> {
+        let key = window_key_for(window)?;
+        let client = client()?;
+        let request = MenuPredefinedRequest {
+            action: kind.as_str().to_string(),
+            window_id: Some(key),
+        };
+        client
+            .execute_predefined(request)
+            .await
+            .map_err(map_plugin_error)
+    }
+
+    /// Initializes the menu bar from a worker thread without blocking the caller.
+    pub fn init_menu_bar(menu: &Menu, window: &Window) {
+        let Ok(key) = window_key_for(window) else {
+            tracing::warn!("cannot initialize the OHOS menu bar: window id unavailable");
+            return;
+        };
+        let menu = menu.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name("dioxus-menu-init".to_string())
+            .spawn(move || {
+                if let Err(err) = futures::executor::block_on(set_menubar_key(menu, key)) {
+                    tracing::error!("failed to set the OHOS menu bar: {err}");
+                }
+            });
+        if let Err(err) = spawn_result {
+            tracing::error!("failed to spawn the OHOS menu init thread: {err}");
+        }
+    }
+
+    /// Injects a synthetic menu click into the registered sender (autotest only).
+    #[cfg(all(feature = "autotest", target_env = "ohos"))]
+    pub fn simulate_menu_click(item_id: &str) -> Result<(), String> {
+        let sender = MENU_CLICK_SENDER.get().ok_or_else(|| {
+            crate::menu_model::simulate_click_error(false, false)
+                .unwrap_or("menu event sender is not registered")
+                .to_string()
+        })?;
+        let event = MenuClickEvent {
+            menu_id: item_id.to_owned(),
+            window_id: Some("main".into()),
+        };
+        sender.send(event).map_err(|_| {
+            crate::menu_model::simulate_click_error(true, true)
+                .unwrap_or("menu event sender is disconnected")
+                .to_string()
+        })
+    }
+
+    /// Returns the current main-window menu items snapshot (autotest only).
+    #[cfg(all(feature = "autotest", target_env = "ohos"))]
+    pub fn query_menu_items() -> Result<Vec<MenuItemData>, String> {
+        client().map_err(|err| err.to_string())?;
+        let guard = SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(guard
+            .as_ref()
+            .and_then(|snapshot| snapshot.get("main").cloned())
+            .unwrap_or_default())
+    }
+}
+
+#[cfg(target_env = "ohos")]
+pub use ohos_platforms::{
+    execute_predefined, menubar_visible, popup_menu, register_menu_event_sender, set_menubar,
+    set_menubar_visible,
+};
+#[cfg(all(feature = "autotest", target_env = "ohos"))]
+pub use ohos_platforms::{query_menu_items, simulate_menu_click};
+
+#[cfg(target_env = "ohos")]
+pub(crate) use ohos_platforms::init;
+
+#[cfg(test)]
+mod tests {
+    use crate::menu_model::{
+        menu_event_from_click, menu_event_from_open, simulate_click_error, MenuEvent,
+    };
+
+    /// UT for menu sender error strings and pure click/open event conversion.
+    /// # Brief: simulate click errors are exact and click/open events map to MenuEvent.
+    #[test]
+    fn ut_menu_sender_error_strings_and_event_conversion() {
+        // Simulate click sender errors are fixed strings.
+        assert_eq!(
+            simulate_click_error(false, false),
+            Some("menu event sender is not registered")
+        );
+        assert_eq!(
+            simulate_click_error(true, true),
+            Some("menu event sender is disconnected")
+        );
+        assert_eq!(simulate_click_error(true, false), None);
+
+        // Click and open events forward to the corresponding MenuEvent variants.
+        let click = menu_event_from_click("item-id".to_string(), Some("main".to_string()));
+        assert_eq!(
+            click,
+            MenuEvent::ItemClick {
+                menu_id: "item-id".to_string(),
+                window_id: Some("main".to_string()),
+            }
+        );
+        let open = menu_event_from_open("main".to_string());
+        assert_eq!(
+            open,
+            MenuEvent::WillOpen {
+                window_id: "main".to_string(),
+            }
+        );
     }
 }

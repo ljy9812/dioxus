@@ -3555,6 +3555,7 @@ dependencies = [
  "bytes",
  "cocoa",
  "core-foundation 0.10.1",
+ "crossbeam-channel",
  "dioxus",
  "dioxus-asset-resolver",
  "dioxus-cli-config",
@@ -3586,15 +3587,18 @@ dependencies = [
  "ndk-sys 0.6.0+11769913",
  "objc",
  "objc_id",
+ "ohos-multi-modal-input-binding",
  "openharmony-ability",
  "openharmony-ability-plugin-app-control",
  "openharmony-ability-plugin-autostart",
  "openharmony-ability-plugin-clipboard",
  "openharmony-ability-plugin-deep-link",
  "openharmony-ability-plugin-files",
+ "openharmony-ability-plugin-menu",
  "openharmony-ability-plugin-notification",
  "openharmony-ability-plugin-permission",
  "openharmony-ability-plugin-resource",
+ "openharmony-ability-plugin-statusbar",
  "openharmony-ability-plugin-url",
  "openharmony-ability-plugin-window",
  "percent-encoding",
@@ -9853,6 +9857,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cf38704ff06be3ca77de9595511c6462dc3c4f3cc02ebe0c0b5fa10aecc3357"
 
 [[package]]
+name = "ohos-multi-modal-input-binding"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02d92b10493ffced7de98b4d689b72232b900aa674b0627dce4e729c9c19ca0e"
+dependencies = [
+ "ohos-enum-derive",
+ "ohos-image-native-binding",
+ "ohos-multi-modal-input-sys",
+]
+
+[[package]]
 name = "ohos-multi-modal-input-sys"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10137,6 +10152,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "openharmony-ability-plugin-menu"
+version = "1.0.0-beta.8"
+dependencies = [
+ "crossbeam-channel",
+ "napi-derive-ohos",
+ "napi-ohos",
+ "openharmony-ability",
+]
+
+[[package]]
 name = "openharmony-ability-plugin-notification"
 version = "1.0.0-beta.10"
 dependencies = [
@@ -10162,6 +10187,17 @@ dependencies = [
  "napi-ohos",
  "ohos-resource-manager-binding",
  "openharmony-ability",
+]
+
+[[package]]
+name = "openharmony-ability-plugin-statusbar"
+version = "1.0.0-beta.8"
+dependencies = [
+ "crossbeam-channel",
+ "napi-derive-ohos",
+ "napi-ohos",
+ "openharmony-ability",
+ "openharmony-ability-plugin-menu",
 ]
 
 [[package]]
