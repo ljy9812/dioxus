@@ -342,7 +342,7 @@ form_urlencoded = "1.2.1"
 winnow = "0.7.14"
 
 # desktop
-# OHOS stack: Tauri 3.0 checkouts (tao/wry/openharmony-ability, beta.8; see deps-tauri3/).
+# OHOS stack: Tauri 3.0 checkouts (tao/wry/openharmony-ability; see deps-tauri3/).
 wry = { path = "../deps-tauri3/wry", default-features = false }
 tao = { path = "../deps-tauri3/tao", features = ["rwh_06"] }
 

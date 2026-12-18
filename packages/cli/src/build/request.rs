@@ -4021,91 +4021,91 @@ struct OhosAbilityModule {
 /// The ArkTS packages the generated ability needs: (path relative to the
 /// ability repository root, package name, hvigor module name, published
 /// version). Versions mirror the matching `oh-package.json5` manifests in
-/// openharmony-ability (webview ships beta.11 while the rest are beta.10).
+/// openharmony-ability (webview ships beta.12 while the rest are beta.11).
 pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str, &str)] = &[
     (
         "native_ability",
         "@ohos-rs/ability",
         "native_ability",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/app-control",
         "@ohos-rs/ability-plugin-app-control",
         "plugin_app_control",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/autostart",
         "@ohos-rs/ability-plugin-autostart",
         "plugin_autostart",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/clipboard",
         "@ohos-rs/ability-plugin-clipboard",
         "plugin_clipboard",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/deep-link",
         "@ohos-rs/ability-plugin-deep-link",
         "plugin_deep_link",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/files",
         "@ohos-rs/ability-plugin-files",
         "plugin_files",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/menu",
         "@ohos-rs/ability-plugin-menu",
         "plugin_menu",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/notification",
         "@ohos-rs/ability-plugin-notification",
         "plugin_notification",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/permission",
         "@ohos-rs/ability-plugin-permission",
         "plugin_permission",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/resource",
         "@ohos-rs/ability-plugin-resource",
         "plugin_resource",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/statusbar",
         "@ohos-rs/ability-plugin-statusbar",
         "plugin_statusbar",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/url",
         "@ohos-rs/ability-plugin-url",
         "plugin_url",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
     (
         "plugins/webview",
         "@ohos-rs/ability-plugin-webview",
         "plugin_webview",
-        "1.0.0-beta.11",
+        "1.0.0-beta.12",
     ),
     (
         "plugins/window",
         "@ohos-rs/ability-plugin-window",
         "plugin_window",
-        "1.0.0-beta.10",
+        "1.0.0-beta.11",
     ),
 ];
 
@@ -4388,10 +4388,15 @@ mod tests {
         }
     }
 
-    /// Package names and hvigor module names must each be unique; a duplicate
-    /// would make the generated `build-profile.json5` ambiguous.
+    /// Package names, hvigor module names and relative source paths must each
+    /// be unique; a duplicate would make the generated `build-profile.json5`
+    /// ambiguous.
     #[test]
     fn ohos_ability_package_names_are_unique() {
+        let paths: HashSet<&str> = OHOS_ABILITY_PACKAGES
+            .iter()
+            .map(|(relative, _, _, _)| *relative)
+            .collect();
         let packages: HashSet<&str> = OHOS_ABILITY_PACKAGES
             .iter()
             .map(|(_, p, _, _)| *p)
@@ -4400,8 +4405,90 @@ mod tests {
             .iter()
             .map(|(_, _, m, _)| *m)
             .collect();
+        assert_eq!(paths.len(), OHOS_ABILITY_PACKAGES.len());
         assert_eq!(packages.len(), OHOS_ABILITY_PACKAGES.len());
         assert_eq!(modules.len(), OHOS_ABILITY_PACKAGES.len());
+        assert_eq!(
+            OHOS_ABILITY_PACKAGES.len(),
+            14,
+            "expected native_ability plus 13 plugins"
+        );
+    }
+
+    /// The published versions used without a local ability checkout must stay
+    /// pinned to the current openharmony-ability release: webview ships
+    /// beta.12, every other package beta.11.
+    #[test]
+    fn ohos_ability_package_versions_match_the_release_pin() {
+        for (relative, package, _, version) in OHOS_ABILITY_PACKAGES {
+            let expected = if *relative == "plugins/webview" {
+                "1.0.0-beta.12"
+            } else {
+                "1.0.0-beta.11"
+            };
+            assert_eq!(
+                *version, expected,
+                "{package} ({relative}) must be pinned to {expected}"
+            );
+        }
+    }
+
+    /// Resolve the ability checkout for host tests: `DIOXUS_OHOS_ABILITY_SRC`
+    /// when set, otherwise the sibling `deps-tauri3/openharmony-ability`
+    /// snapshot used by the workspace. Returns `None` when neither exists
+    /// (e.g. Linux CI without the dependency archive).
+    fn ohos_ability_source_for_test() -> Option<PathBuf> {
+        if let Some(source) = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC") {
+            return Some(PathBuf::from(source));
+        }
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for ancestor in manifest_dir.ancestors() {
+            let candidate = ancestor.join("deps-tauri3").join("openharmony-ability");
+            if candidate
+                .join("native_ability")
+                .join("oh-package.json5")
+                .is_file()
+            {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    /// Every pinned version in `OHOS_ABILITY_PACKAGES` must match the
+    /// `version` field of its vendored `oh-package.json5`. When no ability
+    /// checkout can be resolved the guard prints and returns instead of
+    /// failing the host suite.
+    #[test]
+    fn ohos_ability_package_versions_match_vendored_manifests() {
+        let Some(source) = ohos_ability_source_for_test() else {
+            eprintln!(
+                "skipping ohos_ability_package_versions_match_vendored_manifests: \
+                 no ability checkout (DIOXUS_OHOS_ABILITY_SRC or sibling deps-tauri3)"
+            );
+            return;
+        };
+        for (relative, package, _, version) in OHOS_ABILITY_PACKAGES {
+            let manifest = source.join(relative).join("oh-package.json5");
+            let contents = std::fs::read_to_string(&manifest).unwrap_or_else(|error| {
+                panic!(
+                    "failed to read {} for {package}: {error}",
+                    manifest.display()
+                )
+            });
+            let parsed: serde_json::Value = serde_json5::from_str(&contents)
+                .unwrap_or_else(|error| panic!("failed to parse {}: {error}", manifest.display()));
+            let manifest_version = parsed
+                .get("version")
+                .and_then(|value| value.as_str())
+                .unwrap_or_else(|| panic!("{} has no string `version`", manifest.display()));
+            assert_eq!(
+                manifest_version,
+                *version,
+                "{package} ({relative}) version drift: table has {version}, {} has {manifest_version}",
+                manifest.display()
+            );
+        }
     }
 
     /// Every ArkTS plugin that ships a Rust bridge must be a path dependency of
