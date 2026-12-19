@@ -12,6 +12,11 @@ use syn::{
     ForeignItem, ForeignItemFn, Ident, ItemForeignMod, LitStr, Pat, ReturnType, Type,
 };
 
+mod ohos;
+#[cfg(test)]
+#[path = "ffi/ohos/tests.rs"]
+mod ohos_tests;
+
 /// The foreign ABI being targeted
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ForeignAbi {
@@ -19,6 +24,8 @@ pub enum ForeignAbi {
     Swift,
     /// Kotlin (Android)
     Kotlin,
+    /// ArkTS (OpenHarmony)
+    ArkTs,
 }
 
 /// A foreign type declaration (`type Foo;`)
@@ -285,10 +292,14 @@ impl FfiBridgeParser {
             Some(name) => match name.value().as_str() {
                 "Swift" => ForeignAbi::Swift,
                 "Kotlin" => ForeignAbi::Kotlin,
+                "ArkTS" => ForeignAbi::ArkTs,
                 other => {
                     return Err(syn::Error::new(
                         name.span(),
-                        format!("Unsupported ABI: {}. Expected 'Swift' or 'Kotlin'", other),
+                        format!(
+                            "Unsupported ABI: {}. Expected 'Swift', 'Kotlin', or 'ArkTS'",
+                            other
+                        ),
                     ))
                 }
             },
@@ -335,6 +346,10 @@ impl FfiBridgeParser {
         match self.abi {
             ForeignAbi::Kotlin => self.generate_android(),
             ForeignAbi::Swift => self.generate_ios(),
+            ForeignAbi::ArkTs => match ohos::generate_ohos(self) {
+                Ok(tokens) => tokens,
+                Err(err) => err.to_compile_error(),
+            },
         }
     }
 

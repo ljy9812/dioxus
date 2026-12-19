@@ -225,12 +225,13 @@ pub fn css_module(input: TokenStream, item: TokenStream) -> TokenStream {
     tokens.into()
 }
 
-/// Generate FFI bindings between Rust and native platforms (Swift/Kotlin)
+/// Generate FFI bindings between Rust and native platforms (Swift/Kotlin/ArkTS)
 ///
-/// This attribute macro parses an `extern "Swift"` or `extern "Kotlin"` block and generates:
+/// This attribute macro parses an `extern "Swift"`, `extern "Kotlin"` or `extern "ArkTS"` block and
+/// generates:
 /// 1. Opaque type wrappers for foreign types
-/// 2. Function implementations with direct JNI/ObjC bindings
-/// 3. Linker metadata for the CLI to compile the native source
+/// 2. Function implementations with direct JNI/ObjC/async plugin bindings
+/// 3. Linker metadata for the CLI to compile or copy the native source
 ///
 /// # Syntax
 ///
@@ -246,6 +247,12 @@ pub fn css_module(input: TokenStream, item: TokenStream) -> TokenStream {
 ///     pub type GeolocationPlugin;
 ///     pub fn get_position(this: &GeolocationPlugin, high_accuracy: bool) -> Option<String>;
 /// }
+///
+/// #[manganis::ffi("/src/ohos")]
+/// extern "ArkTS" {
+///     pub type Echo;
+///     pub fn echo(this: &Echo, message: &str) -> String;
+/// }
 /// ```
 ///
 /// # Path Parameter
@@ -253,6 +260,22 @@ pub fn css_module(input: TokenStream, item: TokenStream) -> TokenStream {
 /// The path in the attribute specifies the native source folder relative to `CARGO_MANIFEST_DIR`:
 /// - For Swift: A SwiftPM package folder containing `Package.swift`
 /// - For Kotlin: A Gradle project folder containing `build.gradle.kts`
+/// - For ArkTS: A folder containing `Index.ets`; the folder is copied into the generated
+///   OpenHarmony project's FFI plugins directory
+///
+/// For ArkTS the generated metadata expands to an absolute path using
+/// `concat!(env!("CARGO_MANIFEST_DIR"), "/", "<source_path>")`.
+///
+/// # OpenHarmony (ArkTS) Rules
+///
+/// - The plugin name is derived from the first `pub type` declaration, lowercased, and must match
+///   `[a-z][a-z0-9_]*` (defaults to `plugin` when no type is declared).
+/// - Methods with `this: &TypeName` become `async fn` methods on the generated type; functions
+///   without a receiver become top-level `async fn`s.
+/// - Arguments accept `String` and `&str`; return types accept `String` and `()`.
+/// - Generated ArkTS methods are `async` and MUST be `.await`ed. Do not synchronously wait for them
+///   on the N-API main thread, because the OpenHarmony bridge callback runs on that thread.
+/// - Generated code is gated by `#[cfg(target_env = "ohos")]`; on other targets it is a no-op.
 ///
 /// # Type Declarations
 ///

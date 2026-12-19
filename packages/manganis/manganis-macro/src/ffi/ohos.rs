@@ -1,0 +1,284 @@
+//! ArkTS (`extern "ArkTS"`) code generation for the `#[manganis::ffi]` macro.
+
+use super::{FfiBridgeParser, ForeignFunctionDecl, ForeignType, ForeignTypeDecl};
+use proc_macro2::{Span, TokenStream as TokenStream2};
+use quote::quote;
+use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+#[cfg(test)]
+use super::FfiAttribute;
+#[cfg(test)]
+use syn::parse::{Parse, ParseStream};
+#[cfg(test)]
+use syn::spanned::Spanned;
+#[cfg(test)]
+use syn::{ItemForeignMod, Meta};
+
+fn is_valid_plugin_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    match bytes.next() {
+        Some(first) if first.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn plugin_name_for(types: &[ForeignTypeDecl]) -> syn::Result<String> {
+    let Some(first) = types.first() else {
+        return Ok("plugin".to_string());
+    };
+    let lower = first.name.to_string().to_lowercase();
+    if !is_valid_plugin_name(&lower) {
+        return Err(syn::Error::new(
+            first.name.span(),
+            format!("Invalid ArkTS plugin name: {lower}"),
+        ));
+    }
+    Ok(lower)
+}
+
+fn validate_function(
+    func: &ForeignFunctionDecl,
+    declared_types: &HashSet<String>,
+) -> syn::Result<()> {
+    if let Some(receiver) = &func.receiver {
+        let receiver_name = receiver.to_string();
+        if !declared_types.contains(&receiver_name) {
+            return Err(syn::Error::new(
+                receiver.span(),
+                format!("Unknown receiver type: {receiver_name}"),
+            ));
+        }
+    }
+    for arg in &func.args {
+        match &arg.ty {
+            ForeignType::String | ForeignType::StrRef => {}
+            other => {
+                return Err(syn::Error::new(
+                    arg.name.span(),
+                    format!("Unsupported ArkTS argument type: {}", other.to_rust_type()),
+                ))
+            }
+        }
+    }
+    match &func.return_type {
+        ForeignType::String | ForeignType::Unit => Ok(()),
+        other => Err(syn::Error::new(
+            func.name.span(),
+            format!("Unsupported ArkTS return type: {}", other.to_rust_type()),
+        )),
+    }
+}
+
+fn argument_type_tokens(ty: &ForeignType) -> TokenStream2 {
+    match ty {
+        ForeignType::String => quote! { String },
+        ForeignType::StrRef => quote! { &str },
+        _ => quote! { () },
+    }
+}
+
+fn return_type_tokens(ty: &ForeignType) -> TokenStream2 {
+    match ty {
+        ForeignType::String => quote! { String },
+        ForeignType::Unit => quote! { () },
+        _ => quote! { () },
+    }
+}
+
+fn generate_function(
+    plugin_name: &str,
+    func: &ForeignFunctionDecl,
+    is_method: bool,
+) -> TokenStream2 {
+    let name = &func.name;
+    let plugin_lit = syn::LitStr::new(plugin_name, Span::call_site());
+    let method_lit = syn::LitStr::new(&name.to_string(), Span::call_site());
+
+    let mut params = Vec::new();
+    if is_method {
+        params.push(quote! { &self });
+    }
+    for arg in &func.args {
+        let arg_name = &arg.name;
+        let arg_ty = argument_type_tokens(&arg.ty);
+        params.push(quote! { #arg_name: #arg_ty });
+    }
+
+    let arg_exprs = func.args.iter().map(|arg| {
+        let arg_name = &arg.name;
+        quote! { #arg_name.to_string() }
+    });
+    let args_init = quote! {
+        let args: Vec<String> = vec![#(#arg_exprs),*];
+    };
+
+    let ret_ty = return_type_tokens(&func.return_type);
+    let body = match &func.return_type {
+        ForeignType::Unit => quote! {
+            invoke_plugin_method(#plugin_lit, #method_lit, &args).await?;
+            Ok(())
+        },
+        _ => quote! {
+            invoke_plugin_method(#plugin_lit, #method_lit, &args).await
+        },
+    };
+
+    quote! {
+        pub async fn #name(#(#params),*) -> Result<#ret_ty, String> {
+            #args_init
+            #body
+        }
+    }
+}
+
+fn generate_metadata(parser: &FfiBridgeParser, plugin_name: &str) -> TokenStream2 {
+    let source_path_lit = syn::LitStr::new(&parser.source_path, Span::call_site());
+    let plugin_name_lit = syn::LitStr::new(plugin_name, Span::call_site());
+
+    let mut hash = DefaultHasher::new();
+    parser.source_path.hash(&mut hash);
+    plugin_name.hash(&mut hash);
+    let plugin_hash = format!("{:016x}", hash.finish());
+
+    let link_section = crate::linker::generate_link_section_inner(
+        quote! { __OHOS_PLUGIN_METADATA },
+        &plugin_hash,
+        "__ASSETS__",
+        quote! { manganis::ohos::metadata::serialize_ohos_plugin_metadata },
+        quote! { manganis::macro_helpers::copy_bytes },
+        quote! { manganis::ohos::metadata::OhosPluginMetadataBuffer },
+    );
+
+    quote! {
+        const __OHOS_PLUGIN_METADATA: manganis::ohos::OhosPluginMetadata =
+            manganis::ohos::OhosPluginMetadata::new(
+                #plugin_name_lit,
+                concat!(env!("CARGO_MANIFEST_DIR"), "/", #source_path_lit)
+            );
+
+        #link_section
+    }
+}
+
+/// Validate an ArkTS parser result and generate the OHOS-gated code.
+pub(crate) fn generate_ohos(parser: &FfiBridgeParser) -> syn::Result<TokenStream2> {
+    let plugin_name = plugin_name_for(&parser.types)?;
+    let declared_types: HashSet<String> = parser
+        .types
+        .iter()
+        .map(|ty| ty.name.to_string())
+        .collect();
+    for func in &parser.functions {
+        validate_function(func, &declared_types)?;
+    }
+
+    let mut methods: Vec<Vec<TokenStream2>> = vec![Vec::new(); parser.types.len()];
+    let mut top_level = Vec::new();
+    for func in &parser.functions {
+        if let Some(receiver) = &func.receiver {
+            if let Some(index) = parser
+                .types
+                .iter()
+                .position(|ty| ty.name == *receiver)
+            {
+                methods[index].push(generate_function(&plugin_name, func, true));
+            }
+        } else {
+            top_level.push(generate_function(&plugin_name, func, false));
+        }
+    }
+
+    let mut type_items = Vec::new();
+    for (index, ty) in parser.types.iter().enumerate() {
+        let name = &ty.name;
+        let type_methods = &methods[index];
+        type_items.push(quote! {
+            pub struct #name;
+
+            impl #name {
+                pub fn new() -> Result<Self, String> {
+                    manganis::ohos::ensure_available()?;
+                    Ok(Self)
+                }
+
+                #(#type_methods)*
+            }
+        });
+    }
+
+    let metadata = generate_metadata(parser, &plugin_name);
+    let module_body = quote! {
+        #![allow(unused_imports, dead_code, non_snake_case)]
+        use manganis::ohos::invoke_plugin_method;
+
+        #(#type_items)*
+
+        #(#top_level)*
+
+        #metadata
+    };
+
+    Ok(quote! {
+        #[cfg(target_env = "ohos")]
+        mod __ffi_ohos {
+            #module_body
+        }
+
+        #[cfg(target_env = "ohos")]
+        pub use __ffi_ohos::*;
+    })
+}
+
+#[cfg(test)]
+struct ArktsInput {
+    attr: FfiAttribute,
+    item: ItemForeignMod,
+}
+
+#[cfg(test)]
+impl Parse for ArktsInput {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let attrs = input.call(syn::Attribute::parse_outer)?;
+        let ffi_attr = attrs
+            .into_iter()
+            .rev()
+            .find(|attr| {
+                attr.path()
+                    .segments
+                    .last()
+                    .map(|segment| segment.ident == "ffi")
+                    .unwrap_or(false)
+            })
+            .ok_or_else(|| {
+                syn::Error::new(
+                    Span::call_site(),
+                    "missing #[manganis::ffi(\"...\")] attribute",
+                )
+            })?;
+        let Meta::List(list) = ffi_attr.meta else {
+            return Err(syn::Error::new(
+                ffi_attr.span(),
+                "expected #[manganis::ffi(\"...\")]",
+            ));
+        };
+        let attr = syn::parse2::<FfiAttribute>(list.tokens)?;
+        let item: ItemForeignMod = input.parse()?;
+        Ok(Self { attr, item })
+    }
+}
+
+/// Internal helper used by tests to parse a full attribute + ArkTS block and generate code.
+#[cfg(test)]
+pub(crate) fn parse_arkts_and_generate(tokens: TokenStream2) -> syn::Result<TokenStream2> {
+    let input = syn::parse2::<ArktsInput>(tokens)?;
+    let parser = FfiBridgeParser::parse_with_attr(input.attr, input.item)?;
+    if parser.abi != super::ForeignAbi::ArkTs {
+        return Err(syn::Error::new(
+            Span::call_site(),
+            "Expected 'ArkTS' ABI",
+        ));
+    }
+    generate_ohos(&parser)
+}

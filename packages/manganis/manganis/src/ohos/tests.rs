@@ -1,4 +1,5 @@
 use super::*;
+use manganis_core::OhosPluginMetadata;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;

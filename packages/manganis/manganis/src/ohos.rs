@@ -6,7 +6,6 @@
 //! returned future on the N-API main thread, because the bridge callback is
 //! delivered through that same main thread and waiting there would deadlock.
 
-use manganis_core::OhosPluginMetadata;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
