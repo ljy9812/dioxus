@@ -49,12 +49,10 @@ pub(crate) fn resolve_native_asset_path(path: &str) -> Result<PathBuf, AssetPath
 fn resolve_asset_path_from_filesystem(path: &str) -> Option<PathBuf> {
     // If the user provided a custom asset handler, then call it and return the response if the request was handled.
     // The path is the first part of the URI, so we need to trim the leading slash.
-    let mut uri_path = PathBuf::from(
-        percent_encoding::percent_decode_str(path)
-            .decode_utf8()
-            .expect("expected URL to be UTF-8 encoded")
-            .as_ref(),
-    );
+    let decoded = percent_encoding::percent_decode_str(path)
+        .decode_utf8()
+        .ok()?;
+    let mut uri_path = PathBuf::from(decoded.as_ref());
 
     // If the asset doesn't exist, or starts with `/assets/`, then we'll try to serve out of the bundle
     // This lets us handle both absolute and relative paths without being too "special"
@@ -63,8 +61,11 @@ fn resolve_asset_path_from_filesystem(path: &str) -> Option<PathBuf> {
     //
     // If there's no asset root, we use the cargo manifest dir as the root, or the current dir
     if !uri_path.exists() || uri_path.starts_with("/assets/") {
-        let bundle_root = get_asset_root();
-        let relative_path = uri_path.strip_prefix("/").unwrap();
+        let bundle_root = get_asset_root()?;
+        let relative_path = uri_path
+            .strip_prefix("/")
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|_| uri_path.clone());
         uri_path = bundle_root.join(relative_path);
     }
 
@@ -175,17 +176,13 @@ pub fn serve_asset(path: &str) -> Result<Response<Vec<u8>>, AssetServeError> {
 /// - [x] Linux (deb)
 /// - [x] Android (returns current exe.)
 #[allow(unreachable_code)]
-fn get_asset_root() -> PathBuf {
-    let cur_exe = std::env::current_exe().unwrap();
+fn get_asset_root() -> Option<PathBuf> {
+    let cur_exe = std::env::current_exe().ok()?;
 
     // In macOS bundles, the assets are in the `Resources` directory
-    if cfg!(target_os = "macos") {
-        return cur_exe
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("Resources");
+    #[cfg(target_os = "macos")]
+    {
+        return Some(cur_exe.parent()?.parent()?.join("Resources"));
     }
 
     // In linux bundles, the assets are placed in the lib/$product_name directory
@@ -194,7 +191,8 @@ fn get_asset_root() -> PathBuf {
     // lib/
     //   $product_name/
     //     assets/
-    if cfg!(target_os = "linux") {
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    {
         if let Some(lib_dir) = cur_exe
             .parent()
             .and_then(|parent| parent.parent())
@@ -204,7 +202,7 @@ fn get_asset_root() -> PathBuf {
             if let Some(product_name) = dioxus_cli_config::product_name() {
                 let path = lib_dir.join(&product_name);
                 if path.exists() {
-                    return path;
+                    return Some(path);
                 }
             }
 
@@ -214,7 +212,7 @@ fn get_asset_root() -> PathBuf {
                 for entry in entries.flatten() {
                     let path = entry.path();
                     if path.is_dir() && path.join("assets").is_dir() {
-                        return path;
+                        return Some(path);
                     }
                 }
             }
@@ -225,7 +223,7 @@ fn get_asset_root() -> PathBuf {
     // app.(exe/appimage)
     //   main.exe
     //   assets/
-    cur_exe.parent().unwrap().to_path_buf()
+    cur_exe.parent().map(Path::to_path_buf)
 }
 
 /// Get the mime type from a path-like string
@@ -274,7 +272,7 @@ pub fn get_mime_from_ext(ext: Option<&str>) -> &'static str {
 
 #[cfg(target_env = "ohos")]
 mod ohos_resource {
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Mutex, RwLock};
 
     use openharmony_ability_plugin_resource::ResourceManager;
 
@@ -283,21 +281,28 @@ mod ohos_resource {
     /// The runtime layer installs this during OHOS app setup (see
     /// `dioxus-desktop`'s `launch_ohos`); it is a closure instead of a value so
     /// it can be queried lazily — the ArkTS wrapper pushes the manager through
-    /// the `ohos.resource` plugin only after the Ability is installed.
+    /// the `ohos.resource` plugin only after the Ability is installed. A later
+    /// `set_provider` call replaces the previous provider.
     pub type ResourceManagerProvider = Box<dyn Fn() -> Option<ResourceManager> + Send + Sync>;
 
-    static PROVIDER: OnceLock<ResourceManagerProvider> = OnceLock::new();
+    static PROVIDER: RwLock<Option<ResourceManagerProvider>> = RwLock::new(None);
 
     /// `NativeResourceManager` is not thread-safe, so all reads are serialized.
     static READ_LOCK: Mutex<()> = Mutex::new(());
 
     pub fn set_provider(provider: ResourceManagerProvider) {
-        let _ = PROVIDER.set(provider);
+        let mut guard = PROVIDER.write().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(provider);
     }
 
     pub fn read_rawfile(normalized: &str) -> Option<Vec<u8>> {
-        let provider = PROVIDER.get()?;
-        let manager = provider()?;
+        // Take the manager under the provider lock, then release the provider
+        // lock before acquiring the serialized read lock.
+        let manager = {
+            let guard = PROVIDER.read().ok()?;
+            let provider = guard.as_ref()?;
+            provider()?
+        };
         let _guard = READ_LOCK.lock().ok()?;
         // `openharmony_ability_plugin_resource::ResourceManager` synchronizes access
         // to the native manager internally; `with` exposes the binding manager.
@@ -316,8 +321,8 @@ mod ohos_resource {
 
 /// Installs the runtime hook used to read `rawfile` assets from the HarmonyOS module.
 ///
-/// Must be called once by the OHOS runtime layer before any asset is resolved;
-/// later calls are ignored.
+/// Must be called by the OHOS runtime layer before any asset is resolved;
+/// each call replaces the previously installed provider.
 #[cfg(target_env = "ohos")]
 pub fn set_ohos_resource_manager_provider(provider: ohos_resource::ResourceManagerProvider) {
     ohos_resource::set_provider(provider);
@@ -349,6 +354,25 @@ fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
     }
 
     ohos_resource::read_rawfile(normalized)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT for invalid percent-encoded UTF-8 in the filesystem path resolver.
+    /// # Brief: invalid encoding resolves to `None` without panicking.
+    #[test]
+    fn resolve_path_invalid_percent_utf8_returns_none() {
+        assert_eq!(resolve_asset_path_from_filesystem("%FF"), None);
+    }
+
+    /// UT for the asset root discovery helper.
+    /// # Brief: returns the executable parent without panicking.
+    #[test]
+    fn get_asset_root_is_available() {
+        assert!(get_asset_root().is_some());
+    }
 }
 
 #[cfg(target_os = "android")]

@@ -38,6 +38,8 @@ pub mod native;
 #[cfg(feature = "web")]
 mod web;
 
+mod util;
+
 /// An error that can occur when resolving an asset to a path. Not all platforms can represent assets as paths,
 /// an error may mean that the asset doesn't exist or it cannot be represented as a path.
 #[non_exhaustive]
@@ -187,10 +189,7 @@ pub async fn read_asset_bytes(asset: impl ToString) -> Result<Vec<u8>, AssetReso
         .map_err(AssetResolveError::Web);
 
     #[cfg(feature = "native")]
-    return tokio::task::spawn_blocking(move || native::resolve_native_asset(&path))
-        .await
-        .map_err(|err| AssetResolveError::Native(NativeAssetResolveError::JoinError(err)))
-        .and_then(|result| result.map_err(AssetResolveError::Native));
+    return native::resolve_native_asset(&path).map_err(AssetResolveError::Native);
 
     Err(AssetResolveError::UnsupportedPlatform)
 }
@@ -202,11 +201,6 @@ pub enum NativeAssetResolveError {
     /// An I/O error occurred while reading the asset from the filesystem.
     #[error("Failed to read asset: {0}")]
     IoError(#[from] std::io::Error),
-
-    /// The asset resolver failed to complete and could not be joined.
-    #[cfg(feature = "native")]
-    #[error("Asset resolver join failed: {0}")]
-    JoinError(tokio::task::JoinError),
 }
 
 /// An error that occurs when resolving an asset on the web.
@@ -236,3 +230,45 @@ impl std::fmt::Display for WebAssetResolveError {
 }
 
 impl std::error::Error for WebAssetResolveError {}
+
+#[cfg(all(test, feature = "native"))]
+mod tests {
+    use super::*;
+
+    fn unique_temp_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "dioxus_asset_{label}_{}_{:?}.bin",
+            std::process::id(),
+            std::thread::current().id()
+        ))
+    }
+
+    /// UT for reading an existing native asset file without a tokio runtime.
+    /// # Brief: block_on drives `read_asset_bytes` and returns the file bytes.
+    #[test]
+    fn read_asset_bytes_reads_temp_file_without_tokio_runtime() {
+        let path = unique_temp_path("read");
+        let contents = b"asset-bytes-without-tokio";
+        std::fs::write(&path, contents).expect("write temp asset");
+        let result = futures::executor::block_on(read_asset_bytes(path.to_string_lossy()));
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(result.expect("asset read succeeds"), contents);
+    }
+
+    /// UT for a missing native asset path.
+    /// # Brief: returns `Native(IoError(NotFound))` rather than a join error.
+    #[test]
+    fn read_asset_bytes_missing_returns_io_not_found() {
+        let path = unique_temp_path("missing");
+        let result = futures::executor::block_on(read_asset_bytes(path.to_string_lossy()));
+        let not_found = matches!(
+            &result,
+            Err(AssetResolveError::Native(NativeAssetResolveError::IoError(error)))
+                if error.kind() == std::io::ErrorKind::NotFound
+        );
+        assert!(
+            not_found,
+            "expected native IoError(NotFound), got {result:?}"
+        );
+    }
+}
