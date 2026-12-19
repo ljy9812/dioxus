@@ -10,6 +10,13 @@ use std::path::{Path, PathBuf};
 
 use super::ohos::ohos_hdc_target_args;
 
+/// Absolute sandbox path where a staged hot-patch artifact is stored on device.
+// Consumed by the OHOS hot-patch staging path (builder/serve).
+#[allow(dead_code)]
+pub(crate) fn ohos_staged_patch_target(name: &str) -> String {
+    format!("/data/storage/el2/base/files/dx/{name}")
+}
+
 /// Arguments for stopping an OpenHarmony application.
 pub(crate) fn ohos_force_stop_args(application_id: &str) -> Vec<String> {
     vec![

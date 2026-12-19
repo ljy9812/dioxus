@@ -36,6 +36,34 @@ use target_lexicon::{Architecture, OperatingSystem};
 use tokio::process::Command;
 use uuid::Uuid;
 
+/// Linker arguments that export the OHOS anchor symbol in thin builds.
+pub(crate) fn thin_gnu_export_args(is_ohos: bool) -> Vec<String> {
+    if is_ohos {
+        vec!["-Wl,--export-dynamic-symbol,__dioxus_subsecond_anchor".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Linker arguments that export the subsecond sentinel symbols in fat builds.
+pub(crate) fn fat_link_export_args(flavor: &LinkerFlavor, is_ohos: bool) -> Vec<String> {
+    match flavor {
+        LinkerFlavor::Gnu => {
+            let mut args = vec!["-Wl,--export-dynamic-symbol,main".to_string()];
+            if is_ohos {
+                args.push("-Wl,--export-dynamic-symbol,__dioxus_subsecond_anchor".to_string());
+            }
+            args
+        }
+        LinkerFlavor::Darwin => vec!["-Wl,-exported_symbol,_main".to_string()],
+        LinkerFlavor::Msvc => vec![
+            "/HIGHENTROPYVA:NO".to_string(),
+            "/EXPORT:main".to_string(),
+        ],
+        LinkerFlavor::WasmLld | LinkerFlavor::Unsupported => Vec::new(),
+    }
+}
+
 impl BuildRequest {
     /// We're going to create a DAG of modified crates, replay their rustc commands directly, and then
     /// manually link at the end.
@@ -222,8 +250,7 @@ impl BuildRequest {
                 &object_files,
                 &self.triple,
                 *aslr_reference,
-            )
-            .expect("failed to resolve patch symbols");
+            )?;
 
             // Currently we're dropping stub.o in the exe dir, but should probably just move to a tempfile?
             let patch_file = self.main_exe()?.with_file_name("stub.o");
@@ -464,6 +491,9 @@ impl BuildRequest {
                         out_args.push(arg.to_string());
                     }
                 }
+
+                let is_ohos = self.triple.environment == target_lexicon::Environment::Ohos;
+                out_args.extend(thin_gnu_export_args(is_ohos));
             }
 
             LinkerFlavor::Msvc => {
@@ -992,23 +1022,8 @@ impl BuildRequest {
         }
 
         // Add custom args to the linkers
-        match self.linker_flavor() {
-            LinkerFlavor::Gnu => {
-                // Export `main` so subsecond can use it for a reference point
-                args.push("-Wl,--export-dynamic-symbol,main".to_string());
-            }
-            LinkerFlavor::Darwin => {
-                args.push("-Wl,-exported_symbol,_main".to_string());
-            }
-            LinkerFlavor::Msvc => {
-                // Prevent alsr from overflowing 32 bits
-                args.push("/HIGHENTROPYVA:NO".to_string());
-
-                // Export `main` so subsecond can use it for a reference point
-                args.push("/EXPORT:main".to_string());
-            }
-            LinkerFlavor::WasmLld | LinkerFlavor::Unsupported => {}
-        }
+        let is_ohos = self.triple.environment == target_lexicon::Environment::Ohos;
+        args.extend(fat_link_export_args(&self.linker_flavor(), is_ohos));
 
         // We also need to remove the `-o` flag since we want the linker output to end up in the
         // rust exe location, not in the deps dir as it normally would.
@@ -1408,5 +1423,44 @@ impl BuildRequest {
             self.profile,
             &scope_hash[..16]
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ohos_thin_link_export_args() {
+        assert_eq!(
+            thin_gnu_export_args(true),
+            vec!["-Wl,--export-dynamic-symbol,__dioxus_subsecond_anchor".to_string()]
+        );
+        assert!(thin_gnu_export_args(false).is_empty());
+    }
+
+    #[test]
+    fn ohos_fat_link_export_args_matrix() {
+        assert_eq!(
+            fat_link_export_args(&LinkerFlavor::Gnu, true),
+            vec![
+                "-Wl,--export-dynamic-symbol,main".to_string(),
+                "-Wl,--export-dynamic-symbol,__dioxus_subsecond_anchor".to_string(),
+            ]
+        );
+        assert_eq!(
+            fat_link_export_args(&LinkerFlavor::Gnu, false),
+            vec!["-Wl,--export-dynamic-symbol,main".to_string()]
+        );
+        assert_eq!(
+            fat_link_export_args(&LinkerFlavor::Darwin, true),
+            vec!["-Wl,-exported_symbol,_main".to_string()]
+        );
+        assert_eq!(
+            fat_link_export_args(&LinkerFlavor::Msvc, false),
+            vec!["/HIGHENTROPYVA:NO".to_string(), "/EXPORT:main".to_string()]
+        );
+        assert!(fat_link_export_args(&LinkerFlavor::WasmLld, true).is_empty());
+        assert!(fat_link_export_args(&LinkerFlavor::Unsupported, true).is_empty());
     }
 }
