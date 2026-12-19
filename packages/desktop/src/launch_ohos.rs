@@ -199,6 +199,17 @@ fn setup_ohos_runtime(desktop_config: &mut Config) {
         "status-bar"
     );
 
+    // `#[manganis::ffi]` ArkTS plugin calls route through `ohos.ffi`.
+    ensure_bridge_plugin!(
+        ohos_app,
+        crate::ffi_ohos::ManganisFfiBridgePlugin,
+        crate::ffi_ohos::ManganisFfiBridgePlugin,
+        "ffi"
+    );
+
+    // Refresh the global FFI invoker whenever a new Ability session runs.
+    crate::ffi_ohos::install_ohos_ffi_invoker(ohos_app.clone());
+
     // Menu and status bar clients resolve the shared bridge plugins above and
     // forward native events to the event loop. Failures are logged so the app
     // still starts.

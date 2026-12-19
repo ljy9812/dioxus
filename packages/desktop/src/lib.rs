@@ -27,6 +27,7 @@ mod edits;
 mod element;
 mod event_handlers;
 mod events;
+mod ffi_ohos;
 /// System file dialog options, validation and URI conversion.
 pub mod file_dialog;
 mod file_upload;
