@@ -58,12 +58,12 @@
 
 ## 8. 补丁生成与全量验证
 
-- [ ] 8.1 After all code changes are committed (commit by PM/implementation flow), generate patch series and manifest from the committed source; command fails on dirty includedPaths — anchor: scripts/ohos/generate-patches.ps1::Invoke-PatchGeneration
-- [ ] 8.2 Add manifest contract UT after manifest exists and run it — anchor: packages/cli/src/build/ohos.rs::ohos_patch_manifest_contract
-- [ ] 8.3 Run manifest/freshness/replay validation and fix any stale series — anchor: scripts/ohos/validate-patches.ps1::Invoke-PatchValidation
+- [x] 8.1 After all code changes are committed (commit by PM/implementation flow), generate patch series and manifest from the committed source; command fails on dirty includedPaths — anchor: scripts/ohos/generate-patches.ps1::Invoke-PatchGeneration
+- [x] 8.2 Add manifest contract UT after manifest exists and run it — anchor: packages/cli/src/build/ohos.rs::ohos_patch_manifest_contract
+- [x] 8.3 Run manifest/freshness/replay validation and fix any stale series — anchor: scripts/ohos/validate-patches.ps1::Invoke-PatchValidation
 - [x] 8.4 Run release build artifact hook scan and record evidence — anchor: scripts/ohos/scan-release-hooks.ps1::Invoke-HookScan
 - [x] 8.5 Run static TLS matrix + hook static scan + contract UTs; record results — anchor: scripts/ohos/check-tls-matrix.ps1::Invoke-TlsMatrix
 - [x] 8.6 Run fmt/check/clippy/test locally (1.94.0 parity; Skip path visible) and record — anchor: packages/cli/src/build/ohos.rs::ohos_harness_skip_reason_missing_sdk_is_reported
 - [x] 8.7 Run multiarch build-only on local/optional self-hosted and record — anchor: scripts/ohos/build-multiarch.ps1::Invoke-ArchBuild
 - [x] 8.8 Run local release-smoke and perf-baseline; update manual execution record and release notes — anchor: scripts/ohos/release-smoke.ps1::Invoke-ReleaseInstallSmoke
-- [ ] 8.9 Request PM fork push/rerun and record actual four-job result only after the run — anchor: ../notes/ohos-setup.md
+- [x] 8.9 Request PM fork push/rerun and record actual four-job result only after the run — anchor: ../notes/ohos-setup.md

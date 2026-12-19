@@ -1,6 +1,6 @@
 # ohos-capability-completion roadmap
 
-> 状态：执行中（2026-12-18）——P1–P7 已完成并留验收记录；W5 完成；W6/p8 设计完成待实现。范围与通知基线已由用户确认。
+> 状态：已完成（2026-12-19）——P1–P8 全部完成并留验收记录；W6/p8 已交付并复跑 fork CI。范围与通知基线已由用户确认。
 > 基线（2026-12-17 起）：`dioxus` 分支 `gate/ability-main`；deps-tauri3 锁 tao `ff4bd4ea` /
 > wry `22b3af7` / ability `d723ff89`（2026-12-18 由 `a91be16b` rebase，见 `notes/ohos-setup.md`）；适配提交
 > `6664fa131`；旧快照备份在 `target/deps-tauri3-prev`。
@@ -84,7 +84,7 @@
 | p5 | 菜单、托盘、全局快捷键 | ohos-capability-completion-p5 | ✅ 完成 2026-12-17 | p3 | host UT + runner 钩子注入 + manual | W5 |
 | p6 | 窗口、多窗口与输入复验 | ohos-capability-completion-p6 | ✅ 完成 2026-12-16 | p3 | host UT + runner side-effect + manual | W4 |
 | p7 | dx 工具链与设备自动化 | ohos-capability-completion-p7 | ✅ 完成 2026-12-17 | p2 | CLI 单测 + dx init 冒烟 + HMR 真机验证 | W5 |
-| p8 | 发布工程与上游化 | ohos-capability-completion-p8 | ✓ 设计完成 | p4,p5,p6,p7 | release 冒烟 + rustls 矩阵 + 体积对比 | W6 |
+| p8 | 发布工程与上游化 | ohos-capability-completion-p8 | ✅ 完成 2026-12-19 | p4,p5,p6,p7 | release 冒烟 + rustls 矩阵 + 体积对比 | W6 |
 
 Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `lib.rs`/`Cargo.toml` 的
 小冲突由 PM 合并）；p5 与 p7 同 Wave（desktop vs CLI，文件面基本不重叠）。Wave 间严格
@@ -584,6 +584,53 @@ Wave 说明：p4 与 p6 同 Wave（文件/剪贴板 vs 窗口/输入，共享 `l
      指标，供后续回归对比。
 - **依赖**: p4, p5, p6, p7
 - **关键风险**: rustls 与 wry 的 TLS 接口适配；LTO 编译时间；上游 rebase 工作量。
+  - **验收记录（2026-12-19）**：
+  - SC1 ✅ 根 `Cargo.toml` 新增 `[profile.ohos-release]`（`lto="thin"`、`codegen-units=1`、
+    `strip="symbols"`、默认 unwind）、`ohos-release-fat`（fat LTO）、`ohos-release-abort`
+    （`panic="abort"`）；`scripts/ohos/measure-size.ps1` 实测四组并落表
+    （`artifacts/size/size-table.md`、`notes/release-ohos.md` §1）：debug HAP 26438769 B /
+    cdylib 23660568 B / 60117 ms；release 7889649 / 6832880 / 59133；fat 7172081 / 6129224 /
+    407512；abort 6722433 / 5673712 / 331645。
+  - SC2 ✅ `packages/desktop/Cargo.toml` 与 `packages/devtools/Cargo.toml` 的
+    `cfg(target_env = "ohos")` 块改用 `tungstenite` 的 `rustls-tls-webpki-roots` + 直接
+    `rustls`（ring），host 块保留 `native-tls`，Android 保持 plain；CLI OHOS 预编译 OpenSSL
+    资产与解包/注入分支移除（Android 路径保留）；`scripts/ohos/check-tls-matrix.ps1` 四 case
+    （desktop-ohos/devtools-ohos/desktop-host/desktop-android）本地与 fork CI 均 PASS。
+  - SC3 ✅ `scripts/ohos/build-multiarch.ps1` build-only 冒烟：armv7 `armeabi-v7a`
+    （`e_machine=40`，HAP 21547282 B，37589 ms）与 x86_64（`e_machine=62`，HAP 27428280 B，
+    30765 ms），unsigned 且每 HAP 仅含目标 ABI `.so`（`artifacts/multiarch/summary.{json,md}`）；
+    `ohos-release.yml` 的 `release-sdk` job 由 `vars.OHOS_SELF_HOSTED == 'true'` 守卫（未配置
+    时 skipped）。
+  - SC4 ✅ `patches/v0.7.11/` 23 个 `git format-patch --no-signature --full-index` 补丁 +
+    `manifest.json`（schemaVersion 1、upstream v0.7.11 `0527dab1...`、sourceCommit
+    `96e98ccad...`、includedPaths `Cargo.toml`/`Cargo.lock`/`.gitignore`/`packages`/
+    `examples`、unsupportedFeatures `rwh_04`/`rwh_05`）+ `README.md`/`UPSTREAM_MATRIX.md`/
+    `upstream/{tao-wry-ability,rwh-04-05}.md`；`generate-patches.ps1` 对 dirty includedPaths
+    报错；`validate-patches.ps1`（manifest + freshness + worktree `git am --3way --empty=drop`
+    replay）本地与 CI `patch-validation` 均 PASS。
+  - SC5 ✅ `simulate_click_error` 收敛到 autotest+OHOS/test 门控；
+    `scripts/ohos/scan-release-hooks.ps1` 静态（`-StaticOnly`，CI）与 release HAP 产物扫描
+    （tokens 含 `simulate_*`/`query_*`/`DIOXUS_AUTOTEST`/`libssl.so`/`libcrypto.so`）均
+    `hits=[]`、`ok=true`（`artifacts/hook-scan/`、`artifacts/hook-scan-release/`）。
+  - SC6 ✅ UT：`ohos_patch_manifest_contract`（manifest 契约）+
+    `resolve_ohos_native_root_with`/`ohos_harness_skip_reason_with` 等；runner
+    `release-smoke.ps1`（无 autotest）：install/launch/pidAlive/首帧 `firstFrameMs=501`/`534`
+    ms、无 `TEST SUMMARY:`/崩溃标记、hook 扫描通过；`notes/manual-tests-ohos.md` 新增
+    “十、Release”7 条 T0/T1 手工用例（保持 `pending-manual`，未声明人工 PASS）；fork CI
+    复跑：`ohos-host.yml` run 50433565102 四 job 全绿（fmt/check/clippy/test；CLI 181、
+    desktop 77，无 SDK runner 打印 `SKIP harness-*`），`ohos-release.yml` run 50433565242
+    `patch-validation` + `static-release-checks` 全绿（`release-sdk` skipped）。
+  - SC7 ✅ 轻量性能基线 `scripts/ohos/perf-baseline.ps1`：`firstFrameMs=501` ms；IPC 往返与
+    asset 批量加载记为 skipped（原因随 `artifacts/perf/perf-summary.json` 落盘），不作门控。
+  - 门控（PM 复核）：`scripts\host-check.ps1` PASS；host 测试 CLI 180 + desktop 77 + runner
+    22 = 279 通过 / 0 失败；`cargo clippy -p dioxus-cli --all-targets -- -D warnings` 无告警；
+    增量 UT 覆盖率（CLI + desktop LCOV，新增生产行 44 行中 34 行命中）**77.3%**（ohos.rs
+    100%、notification.rs 100%、test_harnesses.rs 69.2%；request.rs 6 行未命中为 Android-only
+    OpenSSL 分支/资源写入行；menu_model.rs 1 行受 cfg 门控在 host 未插桩）；
+    `openspec validate ohos-capability-completion-p8 --strict` 通过；tasks.md 43/43 `[x]`；
+    `patches/manifest.json` 提交后 `-CheckOnly` 通过。已知偏差：Release 7 条手工目视用例保持
+    `pending-manual`；`release-sdk` 自建 runner job 未运行（`OHOS_SELF_HOSTED` 未配置，多架构
+    /产物 hook 扫描以本地证据留档）。
 
 ## 跨 phase 架构约束
 
