@@ -17,6 +17,8 @@
 3. **§9 无法判定项**：只记录到文档，不做代码改动。背景：仓库内无证据，需真机/ArkTS 源码才能判定。
 4. **Phase 拆分**：3 phase，p1 与 p2 可并行（W1），p3 依赖 p1（W2）。背景：用户在拆分确认中选择 3 phase 方案。
 5. **历史实现归档**：ohos-capability-completion p4–p8 与 master 已归档合并进 `openspec/specs/`（commit `50952bfc7`），本次修复作为新的 master change 推进。
+6. **OHOS 启动函数返回 `()` 例外（D10）**：p1 设计确认 OHOS `launch`/`launch_virtual_dom_blocking` 保持 `()`，不伪装为 `!`（panic/exit/阻塞）；在 design、manual-tests、notes 记录与桌面 `!` 的差异。背景：OHOS tao `EventLoop::run` 注册回调后立即返回，derive NAPI `init` 必须返回 `ApplicationLifecycle`。
+7. **HotKeyState::Released**：OHOS 插件无按键释放事件，按现有 Pressed-only 规格显式记录结论并加测试，不伪造 Released。背景：p1 设计调查 multi-modal-input-binding 回调模型后确认。
 
 ## Phase Details
 
@@ -31,8 +33,8 @@
 
 | Phase | 名称 | change | 状态 | 依赖 | 验证方式 | Wave |
 |-------|------|--------|------|------|---------|------|
-| p1 | 启动链与桌面运行时修复 | ohos-adaptation-fixes-p1 | ● 设计中 | — | host-check + cargo test（cli/desktop/runner）+ llvm-cov + 真机 smoke | W1 |
-| p2 | CLI 构建/部署/模板/脚手架/脚本修复 | ohos-adaptation-fixes-p2 | ● 设计中 | — | cargo test -p dioxus-cli + clippy -D warnings + 脚本 SelfTest + 覆盖率 | W1 |
+| p1 | 启动链与桌面运行时修复 | ohos-adaptation-fixes-p1 | ✓ 设计完成 | — | host-check + cargo test（cli/desktop/runner）+ llvm-cov + 真机 smoke | W1 |
+| p2 | CLI 构建/部署/模板/脚手架/脚本修复 | ohos-adaptation-fixes-p2 | ✓ 设计完成 | — | cargo test -p dioxus-cli + clippy -D warnings + 脚本 SelfTest + 覆盖率 | W1 |
 | p3 | 资源 FFI 与热重载功能补齐 | ohos-adaptation-fixes-p3 | ○ 待设计 | p1 | cargo test + manganis 宏 UT + 真机热更新/资源 FFI smoke | W2 |
 
 ### Phase 1: 启动链与桌面运行时修复
@@ -47,7 +49,7 @@
   5. `disable_dma_buf` 仅 Linux 桌面生效（`cfg(all(target_os="linux", not(target_env="ohos")))`），OHOS 不编译该路径。
   6. 快捷键 `unregister`/`remove_all`/`unregister_all` 无 monitor 泄漏、失败可回滚、本地表与 monitor 状态一致；`key_from_dioxus` 补齐 Numpad0..9/Pause/CapsLock/Clear；`HotKeyState::Released` 语义按设计落地（插件无释放事件时给出设计结论并测试）；有 UT。
   7. 进程级句柄（`OHOS_APP`、asset-resolver `PROVIDER`、notification `CLIENT`、menubar/trayicon/clipboard 静态）可随 Ability 重建刷新，重复 setup 不再静默保留旧句柄；插件注册探测仅 `Ok(None)` 视为未注册。
-  8. 以下桌面 API 缺陷修复并有 UT：`DesktopFileData::name()` 不 unwrap panic；`PendingDesktopContext::resolve` 不 panic；`clipboard` 读权限被拒与空剪贴板可区分；默认菜单自动初始化与用户 `set_menubar` 无时序竞争；`menubar::simulate_menu_click` 不硬编码 window id；托盘 `TrayQuickOperation` 默认 `ability_name` 与示例契约一致、init spawn 失败状态复位、`rightClick` 内置路径有消费或明确文档化；`file_dialog` 的 `parent_window_id` 透传到 `PluginOptions`；`document::set_title` 走能力矩阵或 `window_ops::set_title` 有明确消费边界；`url::validate_reveal_path` 校验增强；`launch_virtual_dom_blocking` 返回类型与 `launch.rs` 对齐（`!`）；§8 中 OHOS 死代码（`launch_ohos` 非 OHOS cfg 分支、`WindowsDrag*` OHOS 分支、无消费者的 `set_title/title_support` 等）清理。
+  8. 以下桌面 API 缺陷修复并有 UT：`DesktopFileData::name()` 不 unwrap panic；`PendingDesktopContext::resolve` 不 panic；`clipboard` 读权限被拒与空剪贴板可区分；默认菜单自动初始化与用户 `set_menubar` 无时序竞争；`menubar::simulate_menu_click` 不硬编码 window id；托盘 `TrayQuickOperation` 默认 `ability_name` 与示例契约一致、init spawn 失败状态复位、`rightClick` 内置路径有消费或明确文档化；`file_dialog` 的 `parent_window_id` 透传到 `PluginOptions`；`document::set_title` 走能力矩阵或 `window_ops::set_title` 有明确消费边界；`url::validate_reveal_path` 校验增强；记录 OHOS 启动入口返回 `()` 与桌面阻塞模型 `!` 的返回差异（D10 例外：OHOS tao `EventLoop::run` 回调模型要求 NAPI `init` 返回，不能改为 `!`）；§8 中 OHOS 死代码（`launch_ohos` 非 OHOS cfg 分支、`WindowsDrag*` OHOS 分支、无消费者的 `set_title/title_support` 等）清理。
   9. 门控通过：host-check、`cargo test -p dioxus-cli --bin dx`、`cargo test -p dioxus-desktop --lib`、`cargo test -p example-ohos-runner --all-targets`、`cargo clippy -p dioxus-cli --all-targets -- -D warnings` 全绿；llvm-cov 增量覆盖率报告；受影响启动链在真机 smoke（hello-ohos / example-ohos-runner）。
 - **依赖**: 无
 - **关键风险**: 默认 launch 若需在 `deps-tauri3/openharmony-ability` 暴露当前 Ability 全局句柄或 tao 默认 app 回退，需同步 companion repo `ljy9812/dioxus-ohos-deps` 并维护 patch/manifest 契约；`HotKeyState::Released` 可能受 multi-modal-input-binding 插件事件模型限制，设计阶段需确认可获取释放事件的路径或明确降级。
