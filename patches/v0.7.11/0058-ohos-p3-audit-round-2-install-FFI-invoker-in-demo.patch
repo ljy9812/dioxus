@@ -1,0 +1,115 @@
+From 91fe1fc9fedf66684674897b68075e931381f67d Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 21:56:05 +0800
+Subject: [PATCH 58/58] ohos p3 audit round 2: install FFI invoker in demo
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ examples/ohos/ohos-ffi-demo/src/lib.rs        | 46 ++++++++++++++++++-
+ .../cli/assets/ohos/ffi/ManganisFfiPlugin.ets | 22 +++++----
+ 2 files changed, 58 insertions(+), 10 deletions(-)
+
+diff --git a/examples/ohos/ohos-ffi-demo/src/lib.rs b/examples/ohos/ohos-ffi-demo/src/lib.rs
+index aba841bcd7a0519d470a0b3acbc8eb0d87ef39bd..f7d00e17f7a0a4b79f89603f11b373cc3048c51b 100644
+--- a/examples/ohos/ohos-ffi-demo/src/lib.rs
++++ b/examples/ohos/ohos-ffi-demo/src/lib.rs
+@@ -18,12 +18,52 @@ pub async fn self_check() -> Result<String, String> {
+ }
+ 
+ #[cfg(target_env = "ohos")]
+-use openharmony_ability::OpenHarmonyApp;
++use openharmony_ability::{
++    AsyncBridge, BridgeCallOptions, BridgeContextRequirement, BridgePlugin, OpenHarmonyApp,
++};
+ #[cfg(target_env = "ohos")]
+ use openharmony_ability_derive::ability;
+ #[cfg(target_env = "ohos")]
+ use openharmony_ability_plugin_resource::ResourceExt;
+ 
++#[cfg(target_env = "ohos")]
++struct DemoFfiBridgePlugin;
++
++#[cfg(target_env = "ohos")]
++impl BridgePlugin for DemoFfiBridgePlugin {
++    type Mode = AsyncBridge;
++    const ID: &'static str = "ohos.ffi";
++    const REQUIRED_CONTEXTS: &'static [BridgeContextRequirement] =
++        &[BridgeContextRequirement::Ability];
++}
++
++#[cfg(target_env = "ohos")]
++fn install_demo_ffi_invoker(app: OpenHarmonyApp) {
++    let invoker: std::sync::Arc<manganis::ohos::FfiInvoker> =
++        std::sync::Arc::new(move |plugin: &str, method: &str, args_json: &str| {
++            let action = format!("{plugin}.{method}");
++            let args_json = args_json.to_string();
++            let app = app.clone();
++            Box::pin(async move {
++                let bridge = app
++                    .bridge()
++                    .map_err(|e| format!("ohos.ffi bridge unavailable for '{action}': {e}"))?;
++                bridge
++                    .call_async::<DemoFfiBridgePlugin, String, String>(
++                        action.clone(),
++                        args_json,
++                        BridgeCallOptions::default(),
++                    )
++                    .await
++                    .map_err(|e| format!("ohos.ffi bridge call '{action}' failed: {e}"))
++            })
++                as std::pin::Pin<
++                    Box<dyn std::future::Future<Output = Result<String, String>> + Send>,
++                >
++        });
++    manganis::ohos::set_invoker(invoker);
++}
++
+ #[cfg(target_env = "ohos")]
+ #[ability]
+ fn openharmony(app: OpenHarmonyApp) {
+@@ -32,6 +72,10 @@ fn openharmony(app: OpenHarmonyApp) {
+     {
+         log::error!("DioxusFfiSelfCheck resource_bridge_err={err}");
+     }
++    if let Err(err) = app.register_plugin(DemoFfiBridgePlugin) {
++        log::error!("DioxusFfiSelfCheck ffi_bridge_err={err}");
++    }
++    install_demo_ffi_invoker(app.clone());
+     let resource_app = app.clone();
+     dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(move || {
+         resource_app.resource_manager()
+diff --git a/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets b/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets
+index 98ea9ccde1d9fdfacf0a3b8cc8848d1ba801859f..1ec530bf2aa5fe59556fa085b63e30b12b610ea5 100644
+--- a/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets
++++ b/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets
+@@ -24,17 +24,21 @@ export class ManganisFfiPlugin extends AsyncPluginBase {
+     }
+     const plugin = action.substring(0, dot);
+     const method = action.substring(dot + 1);
+-    const parsed = JSON.parse(request.value as string) as string[];
+-    if (!Array.isArray(parsed)) {
+-      throw new Error("Invalid ohos.ffi arguments: expected JSON string array");
+-    }
+     const args: string[] = [];
+-    for (let i = 0; i < parsed.length; i++) {
+-      const arg = parsed[i];
+-      if (typeof arg !== "string") {
+-        throw new Error(`Invalid ohos.ffi argument at index ${i}: expected string`);
++    try {
++      const parsed = JSON.parse(request.value as string) as string[];
++      if (!Array.isArray(parsed)) {
++        throw new Error("expected JSON string array");
+       }
+-      args.push(arg);
++      for (let i = 0; i < parsed.length; i++) {
++        const arg = parsed[i];
++        if (typeof arg !== "string") {
++          throw new Error("expected string element");
++        }
++        args.push(arg);
++      }
++    } catch (_err) {
++      throw new Error("Invalid ohos.ffi arguments: expected JSON string array");
+     }
+     const result = invokeFfiProvider(plugin, method, args);
+     return { typeName: "std.string", value: result };

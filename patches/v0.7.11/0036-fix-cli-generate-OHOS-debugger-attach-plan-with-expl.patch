@@ -1,0 +1,300 @@
+From 51d745e9931b29de1bd36f862ee5edd0da5e4a5f Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 17:01:32 +0800
+Subject: [PATCH 36/58] fix(cli): generate OHOS debugger attach plan with
+ explicit errors (phase 2 group 7)
+
+---
+ packages/cli/src/build/builder.rs     |  68 +++++++++-
+ packages/cli/src/build/ohos_deploy.rs | 187 ++++++++++++++++++++++++++
+ 2 files changed, 251 insertions(+), 4 deletions(-)
+
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index 309e14dcb4e73f8e1d6bbb5d8481911250a49de4..e21455cede47e938c67e93ceb01db2c71607496e 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -27,8 +27,8 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
+ 
+ use super::ohos_deploy::{
+     ensure_hdc_success, ohos_asset_push_outcome, ohos_bftpd_process_running,
+-    ohos_bftpd_start_confirmed, ohos_force_stop_command, ohos_open_command_plan,
+-    ohos_ps_output_is_error, write_ohos_env_file,
++    ohos_bftpd_start_confirmed, ohos_debugger_attach_plan_or_err, ohos_force_stop_command,
++    ohos_open_command_plan, ohos_ps_output_is_error, write_ohos_env_file,
+ };
+ use super::{BuildContext, BuildId, BuildMode, HotpatchModuleCache};
+ 
+@@ -2175,8 +2175,68 @@ impl AppBuilder {
+                 .join("")
+             }
+             BundleFormat::Ohos => {
+-                tracing::warn!("Debugger attachment for OpenHarmony is not implemented yet");
+-                return Ok(());
++                let tools = self.build.workspace.ohos_tools()?;
++                let hdc = tools.hdc()?;
++                let device = self.build.device_name.as_deref();
++                let bundle_id = self.build.bundle_identifier();
++                let mut pidof_args = super::ohos::ohos_hdc_target_args(device);
++                pidof_args.extend([
++                    "shell".to_string(),
++                    "pidof".to_string(),
++                    bundle_id.clone(),
++                ]);
++                let pidof = Command::new(&hdc)
++                    .args(&pidof_args)
++                    .output()
++                    .await
++                    .context("Failed to query OpenHarmony application PID")?;
++                let stdout = String::from_utf8_lossy(&pidof.stdout).into_owned();
++                let stderr = String::from_utf8_lossy(&pidof.stderr).into_owned();
++                let pid_output = if stdout.trim().is_empty() {
++                    stderr
++                } else {
++                    stdout
++                };
++
++                let expected_lldb = tools.llvm_bin().join("lldb-server");
++                let lldb_server = expected_lldb
++                    .is_file()
++                    .then_some(expected_lldb.as_path());
++                let plan = ohos_debugger_attach_plan_or_err(
++                    url_scheme,
++                    device,
++                    &bundle_id,
++                    &pid_output,
++                    lldb_server,
++                    &expected_lldb,
++                    10086,
++                )?;
++
++                for args in &plan.setup_commands {
++                    let label = format!("hdc {}", args.join(" "));
++                    let output = Command::new(&hdc)
++                        .args(args)
++                        .output()
++                        .await
++                        .with_context(|| format!("Failed to run {label}"))?;
++                    ensure_hdc_success(
++                        &label,
++                        output.status.success(),
++                        &String::from_utf8_lossy(&output.stdout),
++                        &String::from_utf8_lossy(&output.stderr),
++                    )?;
++                }
++
++                Command::new(&hdc)
++                    .args(&plan.server_command)
++                    .kill_on_drop(false)
++                    .stdin(Stdio::null())
++                    .stdout(Stdio::piped())
++                    .stderr(Stdio::piped())
++                    .spawn()
++                    .context("Failed to start OpenHarmony lldb-server")?;
++
++                plan.attach_url
+             }
+         };
+ 
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index 81cf373b3286c0ebaa5dded8f15b6df93774f21e..787eb54c4f04f54ccf5ffd35f52613b05b5529c9 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -146,6 +146,116 @@ pub(crate) fn ohos_open_command_plan(
+     ]
+ }
+ 
++/// Parsed plan for attaching a host debugger to an OpenHarmony application.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct OhosDebuggerPlan {
++    pub(crate) setup_commands: Vec<Vec<String>>,
++    pub(crate) server_command: Vec<String>,
++    pub(crate) attach_url: String,
++}
++
++/// Parse the output of `hdc shell pidof <bundle>`.
++pub(crate) fn parse_ohos_pidof_output(output: &str) -> Result<u32> {
++    let trimmed = output.trim();
++    if trimmed.is_empty() {
++        bail!("pidof output is empty; the application is not running");
++    }
++    let mut tokens = trimmed.split_whitespace();
++    let first = tokens
++        .next()
++        .context("pidof output is empty; the application is not running")?;
++    if tokens.next().is_some() {
++        bail!("pidof output contains multiple values: {output:?}");
++    }
++    first
++        .parse::<u32>()
++        .with_context(|| format!("pidof output is not a decimal PID: {first:?}"))
++}
++
++/// Build the `hdc` commands and CodeLLDB URL for attaching to an OHOS app.
++pub(crate) fn ohos_debugger_attach_plan(
++    url_scheme: &str,
++    device: Option<&str>,
++    pid: u32,
++    lldb_server: &Path,
++    host_port: u16,
++) -> OhosDebuggerPlan {
++    let prefix = ohos_hdc_target_args(device);
++    let command = |parts: &[String]| {
++        let mut args = prefix.clone();
++        args.extend(parts.iter().cloned());
++        args
++    };
++
++    let setup_commands = vec![
++        command(&[
++            "file".to_string(),
++            "send".to_string(),
++            lldb_server.display().to_string(),
++            "/data/local/tmp/dx/lldb-server".to_string(),
++        ]),
++        command(&[
++            "shell".to_string(),
++            "chmod".to_string(),
++            "755".to_string(),
++            "/data/local/tmp/dx/lldb-server".to_string(),
++        ]),
++        command(&[
++            "fport".to_string(),
++            format!("tcp:{host_port}"),
++            format!("tcp:{host_port}"),
++        ]),
++    ];
++
++    let server_command = command(&[
++        "shell".to_string(),
++        format!(
++            "cd /data/local/tmp/dx && ./lldb-server platform --server --listen '*:{host_port}'"
++        ),
++    ]);
++
++    let attach_url = format!(
++        "{url_scheme}://vadimcn.vscode-lldb/launch/config?{{'name':'Attach to OpenHarmony','type':'lldb','request':'attach','pid':'{pid}','processCreateCommands':['platform select remote-linux','platform connect connect://localhost:{host_port}','settings set target.inherit-env false','settings set target.inline-breakpoint-strategy always','attach --pid {pid}','continue']}}"
++    );
++
++    OhosDebuggerPlan {
++        setup_commands,
++        server_command,
++        attach_url,
++    }
++}
++
++/// Validate the running app PID and `lldb-server` availability, then build the
++/// debugger attach plan or return a directive error.
++pub(crate) fn ohos_debugger_attach_plan_or_err(
++    url_scheme: &str,
++    device: Option<&str>,
++    bundle_id: &str,
++    pid_output: &str,
++    lldb_server: Option<&Path>,
++    lldb_server_expected: &Path,
++    host_port: u16,
++) -> Result<OhosDebuggerPlan> {
++    let pid = parse_ohos_pidof_output(pid_output).with_context(|| {
++        format!(
++            "cannot attach OpenHarmony debugger: application {bundle_id} is not running (pidof output: {pid_output:?})"
++        )
++    })?;
++    let lldb_server = lldb_server.ok_or_else(|| {
++        anyhow::anyhow!(
++            "OpenHarmony debugger attach requires lldb-server at {}; install the OpenHarmony SDK native toolchain or set OHOS_SDK_HOME",
++            lldb_server_expected.display()
++        )
++    })?;
++    Ok(ohos_debugger_attach_plan(
++        url_scheme,
++        device,
++        pid,
++        lldb_server,
++        host_port,
++    ))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -302,4 +412,81 @@ mod tests {
+             .iter()
+             .all(|command| command.first().map(String::as_str) != Some("-t")));
+     }
++
++    /// UT: missing lldb-server produces an explicit error naming the expected path.
++    #[test]
++    fn ohos_debugger_plan_errors_without_lldb_server() {
++        let expected = Path::new("/sdk/native/llvm/bin/lldb-server");
++        let error = ohos_debugger_attach_plan_or_err(
++            "vscode",
++            None,
++            "com.example.app",
++            "4321",
++            None,
++            expected,
++            10086,
++        )
++        .expect_err("missing lldb-server must fail")
++        .to_string();
++        assert!(error.contains("lldb-server"), "{error}");
++        assert!(error.contains("/sdk/native/llvm/bin/lldb-server"), "{error}");
++    }
++
++    /// UT: pidof output must be a single decimal PID; errors name the bundle.
++    #[test]
++    fn ohos_debugger_plan_rejects_missing_pid() {
++        assert!(parse_ohos_pidof_output("").is_err());
++        assert!(parse_ohos_pidof_output("1 2").is_err());
++        assert!(parse_ohos_pidof_output("abc").is_err());
++        assert_eq!(parse_ohos_pidof_output("4321").expect("valid pid"), 4321);
++
++        let server = Path::new("/sdk/native/llvm/bin/lldb-server");
++        let error =
++            ohos_debugger_attach_plan_or_err("vscode", None, "com.example.app", "", Some(server), server, 10086)
++                .expect_err("empty pid output must fail")
++                .to_string();
++        assert!(error.contains("com.example.app"), "{error}");
++    }
++
++    /// UT: the full debugger plan includes fport and the exact CodeLLDB URL.
++    #[test]
++    fn ohos_debugger_plan_contains_fport_and_attach_url() {
++        let plan = ohos_debugger_attach_plan(
++            "vscode",
++            Some("SERIAL"),
++            4321,
++            Path::new("/sdk/native/llvm/bin/lldb-server"),
++            10086,
++        );
++        assert_eq!(plan.setup_commands.len(), 3);
++        for command in &plan.setup_commands {
++            assert_eq!(&command[..2], ["-t", "SERIAL"]);
++        }
++        assert!(plan.setup_commands[0].ends_with(&[
++            "file".to_string(),
++            "send".to_string(),
++            "/sdk/native/llvm/bin/lldb-server".to_string(),
++            "/data/local/tmp/dx/lldb-server".to_string(),
++        ]));
++        assert!(plan.setup_commands[2].ends_with(&[
++            "fport".to_string(),
++            "tcp:10086".to_string(),
++            "tcp:10086".to_string(),
++        ]));
++        assert_eq!(&plan.server_command[..2], ["-t", "SERIAL"]);
++        assert!(plan
++            .server_command
++            .iter()
++            .any(|arg| arg.contains("lldb-server platform --server --listen '*:10086'")));
++        assert!(plan
++            .attach_url
++            .starts_with("vscode://vadimcn.vscode-lldb/launch/config?{"));
++        assert!(plan.attach_url.contains("'pid':'4321'"));
++        assert!(plan
++            .attach_url
++            .contains("platform connect connect://localhost:10086"));
++        assert!(plan.attach_url.contains("attach --pid 4321"));
++        assert!(!plan.attach_url.contains('\n'));
++        assert!(!plan.attach_url.contains('\r'));
++    }
+ }

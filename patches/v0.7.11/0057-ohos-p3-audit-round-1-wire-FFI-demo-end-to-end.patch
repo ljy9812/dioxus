@@ -1,0 +1,206 @@
+From cca5953e58caf1dff02d9dcf79bc7f2c1bd11293 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 21:43:27 +0800
+Subject: [PATCH 57/58] ohos p3 audit round 1: wire FFI demo end-to-end
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ Cargo.lock                                    |  2 ++
+ examples/ohos/ohos-ffi-demo/Cargo.toml        |  3 ++
+ examples/ohos/ohos-ffi-demo/src/lib.rs        | 30 +++++++++----------
+ .../cli/assets/ohos/ffi/ManganisFfiPlugin.ets | 14 ++++++++-
+ .../ets/entryability/EntryAbility.ets.hbs     |  2 ++
+ packages/cli/src/build/request.rs             | 10 +++++++
+ packages/manganis/manganis/src/ohos.rs        |  2 ++
+ packages/manganis/manganis/src/ohos/tests.rs  |  9 ++++++
+ 8 files changed, 56 insertions(+), 16 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 2f0a479d681d6fb450442c88a36c7dc3356d7b90..2f198470edda712cf88507fcbfb414e396f8c8cc 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -9778,6 +9778,7 @@ dependencies = [
+ name = "ohos-ffi-demo"
+ version = "0.1.0"
+ dependencies = [
++ "dioxus-asset-resolver",
+  "futures",
+  "log",
+  "manganis",
+@@ -9787,6 +9788,7 @@ dependencies = [
+  "ohos-hilog-binding",
+  "openharmony-ability",
+  "openharmony-ability-derive",
++ "openharmony-ability-plugin-resource",
+ ]
+ 
+ [[package]]
+diff --git a/examples/ohos/ohos-ffi-demo/Cargo.toml b/examples/ohos/ohos-ffi-demo/Cargo.toml
+index 8dd92038ab0320d93b3782fbcf1fdc1c0a27e8bf..87afed7894952a1a9a780d3f48941a344d130759 100644
+--- a/examples/ohos/ohos-ffi-demo/Cargo.toml
++++ b/examples/ohos/ohos-ffi-demo/Cargo.toml
+@@ -13,6 +13,9 @@ manganis = { workspace = true }
+ [target.'cfg(target_env = "ohos")'.dependencies]
+ openharmony-ability = { path = "../../../../deps-tauri3/openharmony-ability/crates/ability" }
+ openharmony-ability-derive = { path = "../../../../deps-tauri3/openharmony-ability/crates/derive" }
++openharmony-ability-plugin-resource = { path = "../../../../deps-tauri3/openharmony-ability/crates/plugin-resource" }
++# Rawfile asset reads go through the OHOS ResourceManager provider.
++dioxus-asset-resolver = { workspace = true, features = ["native"] }
+ napi-ohos = "1.2"
+ napi-derive-ohos = "1.2"
+ # `#[ability]` expands to code that calls `log::info!`/`log::error!`
+diff --git a/examples/ohos/ohos-ffi-demo/src/lib.rs b/examples/ohos/ohos-ffi-demo/src/lib.rs
+index 580bc0ac67f6b591af61e0399fb9387e42c7d723..aba841bcd7a0519d470a0b3acbc8eb0d87ef39bd 100644
+--- a/examples/ohos/ohos-ffi-demo/src/lib.rs
++++ b/examples/ohos/ohos-ffi-demo/src/lib.rs
+@@ -6,25 +6,14 @@ extern "ArkTS" {
+     pub fn echo(this: &Echo, message: &str) -> String;
+ }
+ 
+-#[cfg(target_env = "ohos")]
+-trait AssetRead {
+-    fn read(&self) -> Result<Vec<u8>, String>;
+-}
+-
+-#[cfg(target_env = "ohos")]
+-impl AssetRead for manganis::Asset {
+-    fn read(&self) -> Result<Vec<u8>, String> {
+-        let path = self.resolve();
+-        std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+-    }
+-}
+-
+ #[cfg(target_env = "ohos")]
+ pub async fn self_check() -> Result<String, String> {
+     let echo = Echo::new()?;
+     let ffi = echo.echo("ping").await?;
+     let asset = manganis::asset!("/assets/hello.txt");
+-    let bytes = asset.read().map_err(|e| e.to_string())?;
++    let bytes = dioxus_asset_resolver::read_asset_bytes(&asset)
++        .await
++        .map_err(|e| e.to_string())?;
+     Ok(format!("ffi={ffi} asset_bytes={}", bytes.len()))
+ }
+ 
+@@ -32,10 +21,21 @@ pub async fn self_check() -> Result<String, String> {
+ use openharmony_ability::OpenHarmonyApp;
+ #[cfg(target_env = "ohos")]
+ use openharmony_ability_derive::ability;
++#[cfg(target_env = "ohos")]
++use openharmony_ability_plugin_resource::ResourceExt;
+ 
+ #[cfg(target_env = "ohos")]
+ #[ability]
+-fn openharmony(_app: OpenHarmonyApp) {
++fn openharmony(app: OpenHarmonyApp) {
++    if let Err(err) =
++        app.register_plugin(openharmony_ability_plugin_resource::ResourceBridgePlugin::new())
++    {
++        log::error!("DioxusFfiSelfCheck resource_bridge_err={err}");
++    }
++    let resource_app = app.clone();
++    dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(move || {
++        resource_app.resource_manager()
++    }));
+     std::thread::spawn(|| match futures::executor::block_on(self_check()) {
+         Ok(result) => log::info!("DioxusFfiSelfCheck {result}"),
+         Err(err) => log::error!("DioxusFfiSelfCheck ffi_err={err}"),
+diff --git a/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets b/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets
+index 962fa5fd6554b0d924482d4b6c215bb4fe641032..98ea9ccde1d9fdfacf0a3b8cc8848d1ba801859f 100644
+--- a/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets
++++ b/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets
+@@ -24,7 +24,19 @@ export class ManganisFfiPlugin extends AsyncPluginBase {
+     }
+     const plugin = action.substring(0, dot);
+     const method = action.substring(dot + 1);
+-    const result = invokeFfiProvider(plugin, method, [request.value as string]);
++    const parsed = JSON.parse(request.value as string) as string[];
++    if (!Array.isArray(parsed)) {
++      throw new Error("Invalid ohos.ffi arguments: expected JSON string array");
++    }
++    const args: string[] = [];
++    for (let i = 0; i < parsed.length; i++) {
++      const arg = parsed[i];
++      if (typeof arg !== "string") {
++        throw new Error(`Invalid ohos.ffi argument at index ${i}: expected string`);
++      }
++      args.push(arg);
++    }
++    const result = invokeFfiProvider(plugin, method, args);
+     return { typeName: "std.string", value: result };
+   }
+ }
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs b/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
+index 1dd0f323e14a5c2deeaa55f906f633f7f5e273a3..bb522e6ef9802d133d2e4cf45c92f1f510376f46 100644
+--- a/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
++++ b/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
+@@ -14,6 +14,8 @@ import { UrlPlugin } from '@ohos-rs/ability-plugin-url'
+ import { WebviewPlugin, WebviewSyncPlugin } from '@ohos-rs/ability-plugin-webview'
+ import { WindowPlugin } from '@ohos-rs/ability-plugin-window'
+ import { ManganisFfiPlugin } from '../ffi/ManganisFfiPlugin';
++// Side-effect import: evaluates the generated provider registration module.
++import '../ffi/plugins';
+ 
+ // Every DefaultXComponent in this ability needs its own native module.
+ const MODULE_NAME = "{{module_name}}"
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index e87359026634f4cd16695e926bd4c6d128499234..87599604133c615f063e5b7a470c3bb42d6cd9be 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -5260,6 +5260,13 @@ mod tests {
+             1,
+             "ManganisFfiPlugin must be registered exactly once"
+         );
++        assert_eq!(
++            ENTRY_ABILITY_TEMPLATE
++                .matches("import '../ffi/plugins';")
++                .count(),
++            1,
++            "EntryAbility.ets.hbs must import the generated ffi/plugins module once"
++        );
+     }
+ 
+     #[test]
+@@ -5306,6 +5313,9 @@ mod tests {
+             "id = \"ohos.ffi\"",
+             "\"std.string\"",
+             "invokeFfiProvider",
++            "JSON.parse(request.value as string)",
++            "Array.isArray(parsed)",
++            "Invalid ohos.ffi arguments",
+             "Invalid ohos.ffi action",
+             "expected '<plugin>.<method>'",
+         ] {
+diff --git a/packages/manganis/manganis/src/ohos.rs b/packages/manganis/manganis/src/ohos.rs
+index 4dd7f50441b0730a3596f46d0c5e70acc1421875..2609b1a77073652fa91cf1d053db6aa26041d4c6 100644
+--- a/packages/manganis/manganis/src/ohos.rs
++++ b/packages/manganis/manganis/src/ohos.rs
+@@ -10,6 +10,8 @@ use std::future::Future;
+ use std::pin::Pin;
+ use std::sync::{Arc, RwLock};
+ 
++pub use manganis_core::OhosPluginMetadata;
++
+ /// Type-erased asynchronous invoker used by generated ArkTS FFI methods.
+ ///
+ /// The invoker receives the plugin name, method name, and a JSON-encoded string
+diff --git a/packages/manganis/manganis/src/ohos/tests.rs b/packages/manganis/manganis/src/ohos/tests.rs
+index e1e0ac49b988cbfb2308341ac77d41362554c348..f648759c3b75149f3eed5e15190aa3d06e391c9e 100644
+--- a/packages/manganis/manganis/src/ohos/tests.rs
++++ b/packages/manganis/manganis/src/ohos/tests.rs
+@@ -170,6 +170,15 @@ fn ohos_json_string_array_escaping() {
+     assert_eq!(json_string_array(&[]), "[]");
+ }
+ 
++#[test]
++fn ohos_json_string_array_matches_arkts_parse_contract() {
++    assert_eq!(json_string_array(&["ping".to_string()]), "[\"ping\"]");
++    assert_eq!(
++        json_string_array(&["echo".to_string(), "中文".to_string()]),
++        "[\"echo\",\"中文\"]"
++    );
++}
++
+ #[test]
+ fn ohos_plugin_metadata_buffer_matches_symbol_data() {
+     const META: OhosPluginMetadata = OhosPluginMetadata::new("echo", "/src/ohos");

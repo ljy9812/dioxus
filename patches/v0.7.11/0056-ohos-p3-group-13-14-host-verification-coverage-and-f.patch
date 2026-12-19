@@ -1,0 +1,876 @@
+From c7a513601e17d05549e92f43042bebb906a3512d Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 21:17:37 +0800
+Subject: [PATCH 56/58] ohos p3 group 13-14: host verification, coverage, and
+ fmt
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ packages/cli/src/build/assets.rs              |   6 +-
+ packages/cli/src/build/link.rs                |   5 +-
+ packages/cli/src/build/ohos_deploy.rs         | 275 +++++++++++++++++-
+ packages/cli/src/build/ohos_ffi.rs            |   3 +-
+ packages/cli/src/build/ohos_ffi/tests.rs      |  47 +--
+ packages/cli/src/build/patch.rs               |  26 +-
+ packages/cli/src/build/request.rs             |  10 +-
+ packages/cli/src/serve/mod.rs                 |   4 +-
+ packages/cli/src/serve/runner.rs              |  11 +-
+ packages/desktop/src/app.rs                   |  12 +-
+ packages/desktop/src/ffi_ohos.rs              |  13 +-
+ packages/desktop/src/hot_reload.rs            |   5 +-
+ packages/devtools/src/lib.rs                  |   4 +-
+ packages/manganis/manganis-core/src/ffi.rs    |   3 +
+ .../manganis/manganis-macro/src/ffi/ohos.rs   |  18 +-
+ .../manganis-macro/src/ffi/ohos/tests.rs      |  43 ++-
+ packages/manganis/manganis/src/ohos.rs        |   6 +-
+ packages/manganis/manganis/src/ohos/tests.rs  |  17 +-
+ packages/subsecond/subsecond/src/lib.rs       |   6 +
+ 19 files changed, 383 insertions(+), 131 deletions(-)
+
+diff --git a/packages/cli/src/build/assets.rs b/packages/cli/src/build/assets.rs
+index d47d3afc00a64f767eeb8014803c13b4a6977fc3..855332e9cde71c58931424e986613fad4cc5ffbf 100644
+--- a/packages/cli/src/build/assets.rs
++++ b/packages/cli/src/build/assets.rs
+@@ -970,8 +970,10 @@ mod tests {
+         assert_eq!(roundtrip.ohos_plugins[0].plugin_name.as_str(), "echo");
+         assert_eq!(roundtrip.ohos_plugins[0].source_path.as_str(), "/src/ohos");
+ 
+-        let old_json = r#"{"cli_version":"0.7.0","assets":{},"android_artifacts":[],"swift_sources":[]}"#;
+-        let old: AppManifest = serde_json::from_str(old_json).expect("old manifest should deserialize");
++        let old_json =
++            r#"{"cli_version":"0.7.0","assets":{},"android_artifacts":[],"swift_sources":[]}"#;
++        let old: AppManifest =
++            serde_json::from_str(old_json).expect("old manifest should deserialize");
+         assert!(old.ohos_plugins.is_empty());
+     }
+ 
+diff --git a/packages/cli/src/build/link.rs b/packages/cli/src/build/link.rs
+index 54066fd8324b26b9b38af179288d0629d2b92a96..64a5b9c8b7d39539871ee9b6fe8a517ce42a3e42 100644
+--- a/packages/cli/src/build/link.rs
++++ b/packages/cli/src/build/link.rs
+@@ -56,10 +56,7 @@ pub(crate) fn fat_link_export_args(flavor: &LinkerFlavor, is_ohos: bool) -> Vec<
+             args
+         }
+         LinkerFlavor::Darwin => vec!["-Wl,-exported_symbol,_main".to_string()],
+-        LinkerFlavor::Msvc => vec![
+-            "/HIGHENTROPYVA:NO".to_string(),
+-            "/EXPORT:main".to_string(),
+-        ],
++        LinkerFlavor::Msvc => vec!["/HIGHENTROPYVA:NO".to_string(), "/EXPORT:main".to_string()],
+         LinkerFlavor::WasmLld | LinkerFlavor::Unsupported => Vec::new(),
+     }
+ }
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index 75f247d007501f25ac7e9b89f2592a83e92eab62..e0f15e4a50e4def648bb7322dbf91a69ff8ceb03 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -385,22 +385,11 @@ pub(crate) async fn stage_ohos_file_to_sandbox(
+             bundled_name.display()
+         )
+     })?;
+-    let staged_target = stage_ohos_file_to_session_cache(
+-        hdc,
+-        device,
+-        source,
+-        Path::new(file_name),
+-    )
+-    .await?;
++    let staged_target =
++        stage_ohos_file_to_session_cache(hdc, device, source, Path::new(file_name)).await?;
+     let sandbox_target = PathBuf::from(ohos_staged_patch_target(&file_name.to_string_lossy()));
+-    copy_ohos_staged_file_to_sandbox(
+-        hdc,
+-        device,
+-        application_id,
+-        &staged_target,
+-        &sandbox_target,
+-    )
+-    .await?;
++    copy_ohos_staged_file_to_sandbox(hdc, device, application_id, &staged_target, &sandbox_target)
++        .await?;
+     Ok(sandbox_target.to_string_lossy().into_owned())
+ }
+ 
+@@ -800,4 +789,260 @@ mod tests {
+         assert!(!plan.attach_url.contains('\n'));
+         assert!(!plan.attach_url.contains('\r'));
+     }
++
++    #[cfg(windows)]
++    const FAKE_HDC_SCRIPT: &str = r#"@echo off
++set "mode=%~2"
++set "cmd=%~4"
++if /I "%mode%"=="fail" exit /b 1
++if /I "%mode%"=="mkdir_fail" if /I "%cmd%"=="mkdir" exit /b 1
++if /I "%mode%"=="send_fail" if /I "%cmd%"=="send" exit /b 1
++if /I "%mode%"=="ps_fail" if /I "%cmd%"=="ps" exit /b 1
++if /I "%mode%"=="ps_missing" if /I "%cmd%"=="ps" goto ps_init
++if /I "%mode%"=="ps_start" if /I "%cmd%"=="aa" goto ps_started
++if /I "%mode%"=="ps_start" if /I "%cmd%"=="ps" goto ps_start_ps
++if /I "%mode%"=="aa_fail" if /I "%cmd%"=="aa" exit /b 1
++if /I "%mode%"=="aa_fail" if /I "%cmd%"=="ps" goto ps_init
++if /I "%mode%"=="sandbox_exists" goto check_m_exists
++if /I "%mode%"=="sandbox_error" goto check_m_error
++if /I "%mode%"=="copy_fail" goto check_s_fail
++goto tail
++
++:ps_init
++echo init
++exit /b 0
++
++:ps_started
++echo started>"%~dp0started"
++exit /b 0
++
++:ps_start_ps
++if exist "%~dp0started" echo /system/bin/bftpd -D -p 9021 -S
++if not exist "%~dp0started" echo init
++exit /b 0
++
++:check_m_exists
++echo %* | findstr /C:" -M " >nul
++if errorlevel 1 goto tail
++echo File exists 1>&2
++exit /b 1
++
++:check_m_error
++echo %* | findstr /C:" -M " >nul
++if errorlevel 1 goto tail
++echo permission denied 1>&2
++exit /b 1
++
++:check_s_fail
++echo %* | findstr /C:" -s " >nul
++if errorlevel 1 goto tail
++echo copy failed 1>&2
++exit /b 1
++
++:tail
++if /I "%cmd%"=="ps" echo /system/bin/bftpd -D -p 9021 -S
++exit /b 0
++"#;
++
++    #[cfg(unix)]
++    const FAKE_HDC_SCRIPT: &str = r#"#!/bin/sh
++mode="$2"
++cmd="$4"
++case "$mode" in
++  fail) exit 1 ;;
++  mkdir_fail) [ "$cmd" = "mkdir" ] && exit 1 ;;
++  send_fail) [ "$cmd" = "send" ] && exit 1 ;;
++  ps_fail) [ "$cmd" = "ps" ] && exit 1 ;;
++  ps_missing) if [ "$cmd" = "ps" ]; then echo init; exit 0; fi ;;
++  ps_start)
++    if [ "$cmd" = "aa" ]; then : > "$(dirname "$0")/started"; exit 0; fi
++    if [ "$cmd" = "ps" ]; then
++      if [ -f "$(dirname "$0")/started" ]; then echo "/system/bin/bftpd -D -p 9021 -S"; else echo init; fi
++      exit 0
++    fi ;;
++  aa_fail)
++    if [ "$cmd" = "aa" ]; then exit 1; fi
++    if [ "$cmd" = "ps" ]; then echo init; exit 0; fi ;;
++  sandbox_exists)
++    case " $* " in *" -M "*) echo "File exists" >&2; exit 1 ;; esac ;;
++  sandbox_error)
++    case " $* " in *" -M "*) echo "permission denied" >&2; exit 1 ;; esac ;;
++  copy_fail)
++    case " $* " in *" -s "*) echo "copy failed" >&2; exit 1 ;; esac ;;
++esac
++if [ "$cmd" = "ps" ]; then echo "/system/bin/bftpd -D -p 9021 -S"; fi
++exit 0
++"#;
++
++    #[cfg(unix)]
++    fn fake_hdc(dir: &TempDir) -> PathBuf {
++        use std::os::unix::fs::PermissionsExt;
++        let path = dir.path().join("fake-hdc");
++        std::fs::write(&path, FAKE_HDC_SCRIPT).expect("write fake hdc");
++        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
++            .expect("chmod fake hdc");
++        path
++    }
++
++    #[cfg(windows)]
++    fn fake_hdc(dir: &TempDir) -> PathBuf {
++        let path = dir.path().join("fake-hdc.cmd");
++        std::fs::write(&path, FAKE_HDC_SCRIPT.replace('\n', "\r\n")).expect("write fake hdc");
++        path
++    }
++
++    #[tokio::test]
++    async fn ohos_stage_helpers_with_fake_hdc() {
++        let dir = TempDir::new().expect("tempdir");
++        let hdc = fake_hdc(&dir);
++        let source = dir.path().join("libfoo-patch.so");
++        std::fs::write(&source, b"patch").expect("write source");
++
++        let staged = stage_ohos_file_to_session_cache(
++            &hdc,
++            Some("ok"),
++            &source,
++            Path::new("libfoo-patch.so"),
++        )
++        .await
++        .expect("session cache staging should succeed");
++        assert!(staged.ends_with("libfoo-patch.so"), "{staged:?}");
++
++        let mkdir_error = stage_ohos_file_to_session_cache(
++            &hdc,
++            Some("mkdir_fail"),
++            &source,
++            Path::new("libfoo-patch.so"),
++        )
++        .await
++        .expect_err("mkdir failure should surface")
++        .to_string();
++        assert!(
++            mkdir_error.contains("Failed to create OHOS staging directory"),
++            "{mkdir_error}"
++        );
++
++        let send_error = stage_ohos_file_to_session_cache(
++            &hdc,
++            Some("send_fail"),
++            &source,
++            Path::new("libfoo-patch.so"),
++        )
++        .await
++        .expect_err("send failure should surface")
++        .to_string();
++        assert!(
++            send_error.contains("Failed to stage OHOS hotreloaded asset"),
++            "{send_error}"
++        );
++
++        let sandbox = stage_ohos_file_to_sandbox(
++            &hdc,
++            Some("ok"),
++            "com.example.app",
++            &source,
++            Path::new("libfoo-patch.so"),
++        )
++        .await
++        .expect("sandbox staging should succeed");
++        assert_eq!(sandbox, "/data/storage/el2/base/files/dx/libfoo-patch.so");
++
++        let no_name = stage_ohos_file_to_sandbox(
++            &hdc,
++            Some("ok"),
++            "com.example.app",
++            &source,
++            Path::new("/"),
++        )
++        .await
++        .expect_err("missing bundled file name should fail")
++        .to_string();
++        assert!(
++            no_name.contains("Failed to determine OHOS staged file name"),
++            "{no_name}"
++        );
++    }
++
++    #[tokio::test]
++    async fn ohos_bftpd_helper_with_fake_hdc() {
++        let dir = TempDir::new().expect("tempdir");
++        let hdc = fake_hdc(&dir);
++
++        ensure_ohos_bftpd(&hdc, Some("ok"), "com.example.app")
++            .await
++            .expect("already running bftpd should return Ok");
++        ensure_ohos_bftpd(&hdc, Some("ps_start"), "com.example.app")
++            .await
++            .expect("bftpd should start and be confirmed");
++
++        let ps_error = ensure_ohos_bftpd(&hdc, Some("ps_fail"), "com.example.app")
++            .await
++            .expect_err("ps failure should surface")
++            .to_string();
++        assert!(
++            ps_error.contains("Failed to inspect OpenHarmony processes"),
++            "{ps_error}"
++        );
++
++        let start_error = ensure_ohos_bftpd(&hdc, Some("aa_fail"), "com.example.app")
++            .await
++            .expect_err("aa process failure should surface")
++            .to_string();
++        assert!(
++            start_error.contains("hdc shell aa process -p bftpd"),
++            "{start_error}"
++        );
++
++        let not_started = ensure_ohos_bftpd(&hdc, Some("ps_missing"), "com.example.app")
++            .await
++            .expect_err("missing bftpd should time out")
++            .to_string();
++        assert!(
++            not_started.contains("bftpd did not start in time"),
++            "{not_started}"
++        );
++    }
++
++    #[tokio::test]
++    async fn ohos_sandbox_dir_and_copy_with_fake_hdc() {
++        let dir = TempDir::new().expect("tempdir");
++        let hdc = fake_hdc(&dir);
++        let staged = dir.path().join("staged.so");
++        let sandbox = Path::new("/data/storage/el2/base/files/dx/libfoo.so");
++
++        ensure_ohos_sandbox_dir(&hdc, Some("ok"), sandbox)
++            .await
++            .expect("sandbox mkdir should succeed");
++        ensure_ohos_sandbox_dir(&hdc, Some("sandbox_exists"), sandbox)
++            .await
++            .expect("File exists should be accepted");
++
++        let dir_error = ensure_ohos_sandbox_dir(&hdc, Some("sandbox_error"), sandbox)
++            .await
++            .expect_err("sandbox mkdir failure should surface")
++            .to_string();
++        assert!(
++            dir_error.contains("Failed to create OpenHarmony sandbox directory"),
++            "{dir_error}"
++        );
++
++        copy_ohos_staged_file_to_sandbox(&hdc, Some("ok"), "com.example.app", &staged, sandbox)
++            .await
++            .expect("copy to sandbox should succeed");
++
++        let copy_error = copy_ohos_staged_file_to_sandbox(
++            &hdc,
++            Some("copy_fail"),
++            "com.example.app",
++            &staged,
++            sandbox,
++        )
++        .await
++        .expect_err("ftpget failure should surface")
++        .to_string();
++        assert!(
++            copy_error.contains("Failed to copy OHOS staged asset"),
++            "{copy_error}"
++        );
++    }
+ }
+diff --git a/packages/cli/src/build/ohos_ffi.rs b/packages/cli/src/build/ohos_ffi.rs
+index 8f7215efe08259d50865db9ed4bc6c547826715a..f1cdb54c64ca080b0bfcb5c341d1626306b4a9c7 100644
+--- a/packages/cli/src/build/ohos_ffi.rs
++++ b/packages/cli/src/build/ohos_ffi.rs
+@@ -14,8 +14,7 @@ pub(crate) const OHOS_FFI_BRIDGE_PLUGIN_ETS: &str =
+     include_str!("../../assets/ohos/ffi/ManganisFfiPlugin.ets");
+ 
+ /// Default `ffi/plugins.ets` template (no plugins registered).
+-pub(crate) const OHOS_FFI_PLUGINS_ETS: &str =
+-    include_str!("../../assets/ohos/ffi/plugins.ets");
++pub(crate) const OHOS_FFI_PLUGINS_ETS: &str = include_str!("../../assets/ohos/ffi/plugins.ets");
+ 
+ /// Validate an OpenHarmony FFI plugin name against `[a-z][a-z0-9_]*`.
+ pub(crate) fn is_valid_ohos_plugin_name(name: &str) -> bool {
+diff --git a/packages/cli/src/build/ohos_ffi/tests.rs b/packages/cli/src/build/ohos_ffi/tests.rs
+index 8c7e01bcf902e94f290549f0cf74493c62f8618f..de232ac459c859018f80c349bf6705837cd42529 100644
+--- a/packages/cli/src/build/ohos_ffi/tests.rs
++++ b/packages/cli/src/build/ohos_ffi/tests.rs
+@@ -46,21 +46,26 @@ fn ohos_ffi_plan_and_validation_errors() {
+     ];
+     let err = plan_ohos_plugins(&conflict).expect_err("conflicting paths should fail");
+     let err = err.to_string();
+-    assert!(err.contains("conflicting source paths"), "unexpected error: {err}");
+-    assert!(err.contains(&echo_path), "missing first path in error: {err}");
+-    assert!(err.contains(&other_path), "missing second path in error: {err}");
+-
+-    let invalid_upper = plan_ohos_plugins(&[OhosPluginMetadata::new(
+-        "Echo",
+-        leak(echo_path.clone()),
+-    )])
+-    .expect_err("uppercase name should fail");
++    assert!(
++        err.contains("conflicting source paths"),
++        "unexpected error: {err}"
++    );
++    assert!(
++        err.contains(&echo_path),
++        "missing first path in error: {err}"
++    );
++    assert!(
++        err.contains(&other_path),
++        "missing second path in error: {err}"
++    );
++
++    let invalid_upper =
++        plan_ohos_plugins(&[OhosPluginMetadata::new("Echo", leak(echo_path.clone()))])
++            .expect_err("uppercase name should fail");
+     assert!(invalid_upper.to_string().contains("Echo"));
+-    let invalid_digit = plan_ohos_plugins(&[OhosPluginMetadata::new(
+-        "2echo",
+-        leak(echo_path.clone()),
+-    )])
+-    .expect_err("leading digit name should fail");
++    let invalid_digit =
++        plan_ohos_plugins(&[OhosPluginMetadata::new("2echo", leak(echo_path.clone()))])
++            .expect_err("leading digit name should fail");
+     assert!(invalid_digit.to_string().contains("2echo"));
+ 
+     let missing_dir = root.join("missing");
+@@ -84,7 +89,10 @@ fn ohos_ffi_plan_and_validation_errors() {
+     .expect_err("missing Index.ets should fail");
+     let err = err.to_string();
+     assert!(err.contains("echo"), "missing plugin name: {err}");
+-    assert!(err.contains("Index.ets"), "missing Index.ets mention: {err}");
++    assert!(
++        err.contains("Index.ets"),
++        "missing Index.ets mention: {err}"
++    );
+     assert!(err.contains(&no_index_path), "missing path: {err}");
+ 
+     cleanup(&root);
+@@ -143,12 +151,9 @@ fn ohos_ffi_write_plugins_empty_default() {
+ 
+     write_ohos_ffi_plugins(&entry_ets, &[]).expect("empty write should succeed");
+ 
+-    let rendered = fs::read_to_string(entry_ets.join("ffi").join("plugins.ets"))
+-        .expect("read plugins.ets");
+-    assert_eq!(
+-        rendered,
+-        "// Generated by dx. Do not edit.\nexport {};\n"
+-    );
++    let rendered =
++        fs::read_to_string(entry_ets.join("ffi").join("plugins.ets")).expect("read plugins.ets");
++    assert_eq!(rendered, "// Generated by dx. Do not edit.\nexport {};\n");
+     assert!(!entry_ets.join("plugins").join("old.txt").exists());
+     assert!(entry_ets.join("plugins").is_dir());
+ 
+diff --git a/packages/cli/src/build/patch.rs b/packages/cli/src/build/patch.rs
+index cb53ea11dc7dddbe046491e65908847d38df19d1..0b67b6ae4be6a3973d85228d3372cbe457419a92 100644
+--- a/packages/cli/src/build/patch.rs
++++ b/packages/cli/src/build/patch.rs
+@@ -1793,11 +1793,7 @@ mod tests {
+                 let data = section.data().expect("anchor section data must exist");
+                 let start = symbol.address() as usize;
+                 let end = start + symbol.size() as usize;
+-                found = Some((
+-                    symbol.is_weak(),
+-                    symbol.kind(),
+-                    data[start..end].to_vec(),
+-                ));
++                found = Some((symbol.is_weak(), symbol.kind(), data[start..end].to_vec()));
+             }
+         }
+ 
+@@ -1819,9 +1815,9 @@ mod tests {
+         let bytes = create_undefined_symbol_stub(&cache, &[], &gnu, 0x2000)
+             .expect("non-OHOS stub should be generated");
+         let file = File::parse(bytes.as_slice()).expect("stub must be a valid object");
+-        assert!(file.symbols().all(|symbol| {
+-            symbol.name().unwrap_or_default() != OHOS_ANCHOR_SYMBOL
+-        }));
++        assert!(file
++            .symbols()
++            .all(|symbol| { symbol.name().unwrap_or_default() != OHOS_ANCHOR_SYMBOL }));
+     }
+ 
+     #[test]
+@@ -1829,13 +1825,8 @@ mod tests {
+         let riscv: Triple = "riscv64-unknown-linux-ohos"
+             .parse()
+             .expect("riscv ohos triple must parse");
+-        let error = create_undefined_symbol_stub(
+-            &HotpatchModuleCache::default(),
+-            &[],
+-            &riscv,
+-            0,
+-        )
+-        .expect_err("unsupported architecture must fail");
++        let error = create_undefined_symbol_stub(&HotpatchModuleCache::default(), &[], &riscv, 0)
++            .expect_err("unsupported architecture must fail");
+         match error {
+             PatchError::UnsupportedPlatform(platform) => {
+                 assert_eq!(platform, "riscv64-unknown-linux-ohos");
+@@ -1851,7 +1842,10 @@ mod tests {
+             anchor_instruction_bytes(object::Architecture::X86_64),
+             Some(&[0xC3][..])
+         );
+-        assert_eq!(anchor_instruction_bytes(object::Architecture::Riscv64), None);
++        assert_eq!(
++            anchor_instruction_bytes(object::Architecture::Riscv64),
++            None
++        );
+         assert_eq!(anchor_instruction_bytes(object::Architecture::Wasm32), None);
+     }
+ 
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 689adb8d3ba138f59e29ac779061b8e21f86b3d4..e87359026634f4cd16695e926bd4c6d128499234 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -5271,7 +5271,10 @@ mod tests {
+             "Duplicate ohos.ffi provider",
+             "No ohos.ffi provider registered",
+         ] {
+-            assert!(registry.contains(needle), "missing {needle} in registry template");
++            assert!(
++                registry.contains(needle),
++                "missing {needle} in registry template"
++            );
+         }
+     }
+ 
+@@ -5306,7 +5309,10 @@ mod tests {
+             "Invalid ohos.ffi action",
+             "expected '<plugin>.<method>'",
+         ] {
+-            assert!(plugin.contains(needle), "missing {needle} in bridge plugin template");
++            assert!(
++                plugin.contains(needle),
++                "missing {needle} in bridge plugin template"
++            );
+         }
+     }
+ }
+diff --git a/packages/cli/src/serve/mod.rs b/packages/cli/src/serve/mod.rs
+index db5f23eaedf8513b1a4c1ad178d0f10f0df2ab47..87266e70f782d9b88fb2a614c85bf08999dbd2e0 100644
+--- a/packages/cli/src/serve/mod.rs
++++ b/packages/cli/src/serve/mod.rs
+@@ -332,9 +332,7 @@ mod tests {
+ 
+     #[test]
+     fn hotpatch_failure_decision_matrix() {
+-        let staging = anyhow::Error::new(crate::build::PatchError::DeviceStaging(
+-            "x".to_string(),
+-        ));
++        let staging = anyhow::Error::new(crate::build::PatchError::DeviceStaging("x".to_string()));
+         assert_eq!(
+             hotpatch_failure_decision(&staging),
+             HotpatchFailureAction::FullRebuild
+diff --git a/packages/cli/src/serve/runner.rs b/packages/cli/src/serve/runner.rs
+index f42566b144967bb0cbae1b21742dbabadc6e7b55..4eb236d02038a7a5b3efa8327da517d8a9ecbc74 100644
+--- a/packages/cli/src/serve/runner.rs
++++ b/packages/cli/src/serve/runner.rs
+@@ -1554,8 +1554,11 @@ mod tests {
+         assert!(result.is_ok(), "{result:?}");
+         let source = include_str!("runner.rs");
+         let old_const = ["HOTPATCH_", "UNSUPPORTED_OHOS"].concat();
+-        let old_message =
+-            ["Hot-patching (--hot-patch) is not supported for the ", "OpenHarmony target"].concat();
++        let old_message = [
++            "Hot-patching (--hot-patch) is not supported for the ",
++            "OpenHarmony target",
++        ]
++        .concat();
+         assert!(!source.contains(&old_const));
+         assert!(!source.contains(&old_message));
+     }
+@@ -1582,9 +1585,7 @@ mod tests {
+     #[test]
+     fn hot_reload_lib_path_normalizes() {
+         assert_eq!(
+-            hot_reload_lib_path(Path::new(
+-                "/data/storage/el2/base/files/dx/libfoo-patch.so"
+-            )),
++            hot_reload_lib_path(Path::new("/data/storage/el2/base/files/dx/libfoo-patch.so")),
+             PathBuf::from("/data/storage/el2/base/files/dx/libfoo-patch.so")
+         );
+         assert_eq!(
+diff --git a/packages/desktop/src/app.rs b/packages/desktop/src/app.rs
+index f064cebb5a3377618311aed5ff63a2786afa2c2d..3d1b518bddd1bead9dc40b42c6fe44e048dd964b 100644
+--- a/packages/desktop/src/app.rs
++++ b/packages/desktop/src/app.rs
+@@ -505,8 +505,7 @@ impl App {
+                         // If we're patching the app, we want to make sure it's not going to progress in the interim.
+                         #[cfg(target_os = "android")]
+                         let _lock = crate::android_sync_lock::android_runtime_lock();
+-                        if let Err(err) =
+-                            dioxus_devtools::try_apply_changes(&webview.dom, &hr_msg)
++                        if let Err(err) = dioxus_devtools::try_apply_changes(&webview.dom, &hr_msg)
+                         {
+                             tracing::error!("Failed to apply hot-patch: {err}");
+                             if apply_error.is_none() {
+@@ -524,12 +523,9 @@ impl App {
+                     }
+                 }
+ 
+-                let build_id_matches =
+-                    hr_msg.for_build_id == Some(dioxus_cli_config::build_id());
+-                let status = crate::hot_reload::patch_status(
+-                    has_jump_table,
+-                    apply_error.as_deref(),
+-                );
++                let build_id_matches = hr_msg.for_build_id == Some(dioxus_cli_config::build_id());
++                let status =
++                    crate::hot_reload::patch_status(has_jump_table, apply_error.as_deref());
+                 if let Some(toast) = crate::hot_reload::patch_toast(&status, build_id_matches) {
+                     let timeout = if matches!(status, crate::hot_reload::PatchStatus::Failed(_)) {
+                         TOAST_TIMEOUT_LONG
+diff --git a/packages/desktop/src/ffi_ohos.rs b/packages/desktop/src/ffi_ohos.rs
+index 3fd9691da9962aa79f75cf84b5180da36157fa4f..34b242cc7bf1bdc2b691b5c963d9a39b5ae04cda 100644
+--- a/packages/desktop/src/ffi_ohos.rs
++++ b/packages/desktop/src/ffi_ohos.rs
+@@ -76,9 +76,9 @@ mod imp {
+                 let args_json = args_json.to_string();
+                 let app = app.clone();
+                 Box::pin(async move {
+-                    let bridge = app.bridge().map_err(|e| {
+-                        format!("ohos.ffi bridge unavailable for '{action}': {e}")
+-                    })?;
++                    let bridge = app
++                        .bridge()
++                        .map_err(|e| format!("ohos.ffi bridge unavailable for '{action}': {e}"))?;
+                     bridge
+                         .call_async::<ManganisFfiBridgePlugin, String, String>(
+                             action.clone(),
+@@ -134,7 +134,10 @@ mod tests {
+         ));
+         assert_eq!(result, Ok("ok".to_string()));
+         let seen = seen.lock().unwrap_or_else(|err| err.into_inner()).clone();
+-        assert_eq!(seen, Some(("echo.echo".to_string(), "[\"hi\"]".to_string())));
++        assert_eq!(
++            seen,
++            Some(("echo.echo".to_string(), "[\"hi\"]".to_string()))
++        );
+         manganis::ohos::clear_invoker();
+     }
+ 
+@@ -155,7 +158,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn ohos_ffi_no_block_on_contract() {
++    fn ohos_ffi_invoker_is_nonblocking() {
+         let source = include_str!("ffi_ohos.rs");
+         let start = source
+             .find("mod imp {")
+diff --git a/packages/desktop/src/hot_reload.rs b/packages/desktop/src/hot_reload.rs
+index 9d7da23691773920379a3564fd31800d4d805a89..69ca0f345cf8c933a9a11d35c9e0062bf8f4915a 100644
+--- a/packages/desktop/src/hot_reload.rs
++++ b/packages/desktop/src/hot_reload.rs
+@@ -7,10 +7,7 @@ pub(crate) enum PatchStatus {
+     Failed(String),
+ }
+ 
+-pub(crate) fn patch_status(
+-    jump_table_present: bool,
+-    apply_error: Option<&str>,
+-) -> PatchStatus {
++pub(crate) fn patch_status(jump_table_present: bool, apply_error: Option<&str>) -> PatchStatus {
+     match (jump_table_present, apply_error) {
+         (_, Some(err)) => PatchStatus::Failed(err.to_string()),
+         (true, None) => PatchStatus::Succeeded,
+diff --git a/packages/devtools/src/lib.rs b/packages/devtools/src/lib.rs
+index f2acfa49e4aaa39ebe9d6d6e47a06a3d00be36e3..2f9c13c183dc3b7f12da7f45714f8caf4e6ad3da 100644
+--- a/packages/devtools/src/lib.rs
++++ b/packages/devtools/src/lib.rs
+@@ -8,9 +8,7 @@ use subsecond::PatchError;
+ 
+ pub(crate) const APPLY_PATCH_FAILED_LOG: &str = "Failed to apply hot-patch";
+ 
+-pub(crate) fn apply_patch_result_logged(
+-    result: Result<(), subsecond::PatchError>,
+-) -> bool {
++pub(crate) fn apply_patch_result_logged(result: Result<(), subsecond::PatchError>) -> bool {
+     match result {
+         Ok(()) => true,
+         Err(err) => {
+diff --git a/packages/manganis/manganis-core/src/ffi.rs b/packages/manganis/manganis-core/src/ffi.rs
+index 8339c4c7a01f4b1ab9bd10cbcc2caa1905837d34..49fa60576472af77924db724de6d11fc97027425 100644
+--- a/packages/manganis/manganis-core/src/ffi.rs
++++ b/packages/manganis/manganis-core/src/ffi.rs
+@@ -166,6 +166,9 @@ mod tests {
+         const META: OhosPluginMetadata = OhosPluginMetadata::new("echo", "/src/ohos");
+         assert_eq!(META.plugin_name.as_str(), "echo");
+         assert_eq!(META.source_path.as_str(), "/src/ohos");
++        let runtime = OhosPluginMetadata::new("ping", "/src/ohos-runtime");
++        assert_eq!(runtime.plugin_name.as_str(), "ping");
++        assert_eq!(runtime.source_path.as_str(), "/src/ohos-runtime");
+         let data = SymbolData::OhosPlugin(META);
+         match data {
+             SymbolData::OhosPlugin(meta) => {
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos.rs b/packages/manganis/manganis-macro/src/ffi/ohos.rs
+index a27703cda1b99730b7729d72de62ce9ba2009cb7..e00152ff7933c0e39ed07fe7d0ce81d7ddae5657 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos.rs
+@@ -165,11 +165,8 @@ fn generate_metadata(parser: &FfiBridgeParser, plugin_name: &str) -> TokenStream
+ /// Validate an ArkTS parser result and generate the OHOS-gated code.
+ pub(crate) fn generate_ohos(parser: &FfiBridgeParser) -> syn::Result<TokenStream2> {
+     let plugin_name = plugin_name_for(&parser.types)?;
+-    let declared_types: HashSet<String> = parser
+-        .types
+-        .iter()
+-        .map(|ty| ty.name.to_string())
+-        .collect();
++    let declared_types: HashSet<String> =
++        parser.types.iter().map(|ty| ty.name.to_string()).collect();
+     for func in &parser.functions {
+         validate_function(func, &declared_types)?;
+     }
+@@ -178,11 +175,7 @@ pub(crate) fn generate_ohos(parser: &FfiBridgeParser) -> syn::Result<TokenStream
+     let mut top_level = Vec::new();
+     for func in &parser.functions {
+         if let Some(receiver) = &func.receiver {
+-            if let Some(index) = parser
+-                .types
+-                .iter()
+-                .position(|ty| ty.name == *receiver)
+-            {
++            if let Some(index) = parser.types.iter().position(|ty| ty.name == *receiver) {
+                 methods[index].push(generate_function(&plugin_name, func, true));
+             }
+         } else {
+@@ -275,10 +268,7 @@ pub(crate) fn parse_arkts_and_generate(tokens: TokenStream2) -> syn::Result<Toke
+     let input = syn::parse2::<ArktsInput>(tokens)?;
+     let parser = FfiBridgeParser::parse_with_attr(input.attr, input.item)?;
+     if parser.abi != super::ForeignAbi::ArkTs {
+-        return Err(syn::Error::new(
+-            Span::call_site(),
+-            "Expected 'ArkTS' ABI",
+-        ));
++        return Err(syn::Error::new(Span::call_site(), "Expected 'ArkTS' ABI"));
+     }
+     generate_ohos(&parser)
+ }
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+index 86c961ba714c1c99c447acf2528e1719af52d55d..eb600662b69db40dfe535c976d656a63cdc837a8 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+@@ -98,13 +98,10 @@ fn ohos_ffi_generates_async_methods() {
+     });
+     assert!(output.contains("pub struct Echo"));
+     assert!(output.contains("ensure_available"));
+-    assert!(output.contains(
+-        "pub async fn echo (& self , message : & str) -> Result < String , String >"
+-    ));
++    assert!(output
++        .contains("pub async fn echo (& self , message : & str) -> Result < String , String >"));
+     assert!(output.contains("invoke_plugin_method (\"echo\" , \"echo\" , & args) . await"));
+-    assert!(output.contains(
+-        "pub async fn ping () -> Result < String , String >"
+-    ));
++    assert!(output.contains("pub async fn ping () -> Result < String , String >"));
+     assert!(output.contains("invoke_plugin_method (\"echo\" , \"ping\" , & args) . await"));
+ 
+     let impl_start = output.find("impl Echo {").expect("expected impl Echo");
+@@ -125,9 +122,9 @@ fn ohos_ffi_generates_unit_return_method() {
+         }
+     });
+     assert!(output.contains("pub async fn reset (& self) -> Result < () , String >"));
+-    assert!(output.contains(
+-        "invoke_plugin_method (\"echo\" , \"reset\" , & args) . await ? ; Ok (())"
+-    ));
++    assert!(
++        output.contains("invoke_plugin_method (\"echo\" , \"reset\" , & args) . await ? ; Ok (())")
++    );
+ }
+ 
+ #[test]
+@@ -148,13 +145,11 @@ fn ohos_ffi_generates_metadata_link_section() {
+     assert!(output.contains("__LINK_SECTION"));
+     let marker = "__ASSETS__";
+     let start = output.find(marker).expect("expected __ASSETS__ symbol");
+-    let hash: String = output[start + marker.len()..]
+-        .chars()
+-        .take(16)
+-        .collect();
++    let hash: String = output[start + marker.len()..].chars().take(16).collect();
+     assert_eq!(hash.len(), 16, "expected 16-char hash, got {hash:?}");
+     assert!(
+-        hash.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
++        hash.chars()
++            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+         "unexpected hash: {hash}"
+     );
+ }
+@@ -219,3 +214,23 @@ fn ohos_ffi_rejects_invalid_types_and_names() {
+         "unexpected error: {bad_unicode}"
+     );
+ }
++
++#[test]
++fn arkts_abi_dispatches_to_ohos_generator() {
++    use super::{FfiAttribute, FfiBridgeParser, ForeignAbi};
++
++    let attr: FfiAttribute = syn::parse_quote!("/src/ohos");
++    let item: syn::ItemForeignMod = syn::parse_quote! {
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo, message: &str) -> String;
++            pub fn ping() -> String;
++        }
++    };
++    let parser = FfiBridgeParser::parse_with_attr(attr, item).expect("parse ArkTS bridge");
++    assert_eq!(parser.abi, ForeignAbi::ArkTs);
++    let output = parser.generate().to_string();
++    assert!(output.contains("__ffi_ohos"), "unexpected output: {output}");
++    assert!(output.contains("invoke_plugin_method"));
++    assert!(!output.contains("block_on"));
++}
+diff --git a/packages/manganis/manganis/src/ohos.rs b/packages/manganis/manganis/src/ohos.rs
+index 4731c0d3341114795acfe462efca48b8c3800232..4dd7f50441b0730a3596f46d0c5e70acc1421875 100644
+--- a/packages/manganis/manganis/src/ohos.rs
++++ b/packages/manganis/manganis/src/ohos.rs
+@@ -14,11 +14,7 @@ use std::sync::{Arc, RwLock};
+ ///
+ /// The invoker receives the plugin name, method name, and a JSON-encoded string
+ /// array of arguments, and returns a future producing the string result.
+-pub type FfiInvoker = dyn Fn(
+-        &str,
+-        &str,
+-        &str,
+-    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
++pub type FfiInvoker = dyn Fn(&str, &str, &str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+     + Send
+     + Sync;
+ 
+diff --git a/packages/manganis/manganis/src/ohos/tests.rs b/packages/manganis/manganis/src/ohos/tests.rs
+index b61af80c29ee8b29a4d7d38a24328a00e4021678..e1e0ac49b988cbfb2308341ac77d41362554c348 100644
+--- a/packages/manganis/manganis/src/ohos/tests.rs
++++ b/packages/manganis/manganis/src/ohos/tests.rs
+@@ -95,9 +95,7 @@ fn ohos_invoker_passes_plugin_method_args() {
+     let recorded: Arc<Mutex<Option<Call>>> = Arc::new(Mutex::new(None));
+     let recorded_clone = recorded.clone();
+     install_ffi_invoker_with(move |plugin, method, args| {
+-        *recorded_clone
+-            .lock()
+-            .unwrap_or_else(|e| e.into_inner()) = Some((plugin, method, args));
++        *recorded_clone.lock().unwrap_or_else(|e| e.into_inner()) = Some((plugin, method, args));
+         async { Ok("done".to_string()) }
+     });
+ 
+@@ -156,8 +154,8 @@ fn ohos_json_string_array_escaping() {
+     let second = chars(&[98, 34, 99, 92, 100, 10, 9, 1]);
+     let args = vec!["a".to_string(), second];
+     let expected = chars(&[
+-        91, 34, 97, 34, 44, 34, 98, 92, 34, 99, 92, 92, 100, 92, 110, 92, 116, 92, 117, 48, 48,
+-        48, 49, 34, 93,
++        91, 34, 97, 34, 44, 34, 98, 92, 34, 99, 92, 92, 100, 92, 110, 92, 116, 92, 117, 48, 48, 48,
++        49, 34, 93,
+     ]);
+     assert_eq!(json_string_array(&args), expected);
+     assert_eq!(json_escape("中文"), "中文");
+@@ -178,9 +176,12 @@ fn ohos_plugin_metadata_buffer_matches_symbol_data() {
+     const BUFFER: metadata::OhosPluginMetadataBuffer =
+         metadata::serialize_ohos_plugin_metadata(&META);
+ 
+-    let direct = crate::macro_helpers::serialize_symbol_data(
+-        &manganis_core::SymbolData::OhosPlugin(META),
+-    );
++    let direct =
++        crate::macro_helpers::serialize_symbol_data(&manganis_core::SymbolData::OhosPlugin(META));
+     assert_eq!(BUFFER.as_ref(), direct.as_ref());
+     assert_eq!(BUFFER.len(), 4096);
++
++    let runtime_meta = OhosPluginMetadata::new("echo", "/src/ohos");
++    let runtime_buffer = metadata::serialize_ohos_plugin_metadata(&runtime_meta);
++    assert_eq!(runtime_buffer.as_ref(), BUFFER.as_ref());
+ }
+diff --git a/packages/subsecond/subsecond/src/lib.rs b/packages/subsecond/subsecond/src/lib.rs
+index 29b6dc14f9f25378f39b2f94d96dfde7e7def8c0..6a8d5b78902378148289f5cb8d26698853c8fbfa 100644
+--- a/packages/subsecond/subsecond/src/lib.rs
++++ b/packages/subsecond/subsecond/src/lib.rs
+@@ -1098,4 +1098,10 @@ mod tests {
+             .expect("lookup should succeed");
+         assert_eq!(resolved, pointer);
+     }
++
++    #[test]
++    fn subsecond_host_aslr_reference_resolves() {
++        let reference = aslr_reference();
++        assert_eq!(reference, aslr_reference());
++    }
+ }

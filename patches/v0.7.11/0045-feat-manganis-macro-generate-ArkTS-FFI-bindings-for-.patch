@@ -1,0 +1,666 @@
+From c2dc125a9b2748be0cae99d358d18a6e0440b621 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 20:22:55 +0800
+Subject: [PATCH 45/58] feat(manganis-macro): generate ArkTS FFI bindings for
+ OHOS
+
+---
+ packages/manganis/manganis-macro/src/ffi.rs   |  17 +-
+ .../manganis/manganis-macro/src/ffi/ohos.rs   | 284 ++++++++++++++++++
+ .../manganis-macro/src/ffi/ohos/tests.rs      | 221 ++++++++++++++
+ packages/manganis/manganis-macro/src/lib.rs   |  31 +-
+ packages/manganis/manganis/src/ohos.rs        |   1 -
+ packages/manganis/manganis/src/ohos/tests.rs  |   1 +
+ 6 files changed, 549 insertions(+), 6 deletions(-)
+ create mode 100644 packages/manganis/manganis-macro/src/ffi/ohos.rs
+ create mode 100644 packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+
+diff --git a/packages/manganis/manganis-macro/src/ffi.rs b/packages/manganis/manganis-macro/src/ffi.rs
+index 247decefa5830ddabdd9154a301efde0c4118f27..71bf1ea17ecfb56ba4f4d87ef8df522a69e193dd 100644
+--- a/packages/manganis/manganis-macro/src/ffi.rs
++++ b/packages/manganis/manganis-macro/src/ffi.rs
+@@ -12,6 +12,11 @@ use syn::{
+     ForeignItem, ForeignItemFn, Ident, ItemForeignMod, LitStr, Pat, ReturnType, Type,
+ };
+ 
++mod ohos;
++#[cfg(test)]
++#[path = "ffi/ohos/tests.rs"]
++mod ohos_tests;
++
+ /// The foreign ABI being targeted
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+ pub enum ForeignAbi {
+@@ -19,6 +24,8 @@ pub enum ForeignAbi {
+     Swift,
+     /// Kotlin (Android)
+     Kotlin,
++    /// ArkTS (OpenHarmony)
++    ArkTs,
+ }
+ 
+ /// A foreign type declaration (`type Foo;`)
+@@ -285,10 +292,14 @@ impl FfiBridgeParser {
+             Some(name) => match name.value().as_str() {
+                 "Swift" => ForeignAbi::Swift,
+                 "Kotlin" => ForeignAbi::Kotlin,
++                "ArkTS" => ForeignAbi::ArkTs,
+                 other => {
+                     return Err(syn::Error::new(
+                         name.span(),
+-                        format!("Unsupported ABI: {}. Expected 'Swift' or 'Kotlin'", other),
++                        format!(
++                            "Unsupported ABI: {}. Expected 'Swift', 'Kotlin', or 'ArkTS'",
++                            other
++                        ),
+                     ))
+                 }
+             },
+@@ -335,6 +346,10 @@ impl FfiBridgeParser {
+         match self.abi {
+             ForeignAbi::Kotlin => self.generate_android(),
+             ForeignAbi::Swift => self.generate_ios(),
++            ForeignAbi::ArkTs => match ohos::generate_ohos(self) {
++                Ok(tokens) => tokens,
++                Err(err) => err.to_compile_error(),
++            },
+         }
+     }
+ 
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos.rs b/packages/manganis/manganis-macro/src/ffi/ohos.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a27703cda1b99730b7729d72de62ce9ba2009cb7
+--- /dev/null
++++ b/packages/manganis/manganis-macro/src/ffi/ohos.rs
+@@ -0,0 +1,284 @@
++//! ArkTS (`extern "ArkTS"`) code generation for the `#[manganis::ffi]` macro.
++
++use super::{FfiBridgeParser, ForeignFunctionDecl, ForeignType, ForeignTypeDecl};
++use proc_macro2::{Span, TokenStream as TokenStream2};
++use quote::quote;
++use std::collections::HashSet;
++use std::hash::{DefaultHasher, Hash, Hasher};
++
++#[cfg(test)]
++use super::FfiAttribute;
++#[cfg(test)]
++use syn::parse::{Parse, ParseStream};
++#[cfg(test)]
++use syn::spanned::Spanned;
++#[cfg(test)]
++use syn::{ItemForeignMod, Meta};
++
++fn is_valid_plugin_name(name: &str) -> bool {
++    let mut bytes = name.bytes();
++    match bytes.next() {
++        Some(first) if first.is_ascii_lowercase() => {}
++        _ => return false,
++    }
++    bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
++}
++
++fn plugin_name_for(types: &[ForeignTypeDecl]) -> syn::Result<String> {
++    let Some(first) = types.first() else {
++        return Ok("plugin".to_string());
++    };
++    let lower = first.name.to_string().to_lowercase();
++    if !is_valid_plugin_name(&lower) {
++        return Err(syn::Error::new(
++            first.name.span(),
++            format!("Invalid ArkTS plugin name: {lower}"),
++        ));
++    }
++    Ok(lower)
++}
++
++fn validate_function(
++    func: &ForeignFunctionDecl,
++    declared_types: &HashSet<String>,
++) -> syn::Result<()> {
++    if let Some(receiver) = &func.receiver {
++        let receiver_name = receiver.to_string();
++        if !declared_types.contains(&receiver_name) {
++            return Err(syn::Error::new(
++                receiver.span(),
++                format!("Unknown receiver type: {receiver_name}"),
++            ));
++        }
++    }
++    for arg in &func.args {
++        match &arg.ty {
++            ForeignType::String | ForeignType::StrRef => {}
++            other => {
++                return Err(syn::Error::new(
++                    arg.name.span(),
++                    format!("Unsupported ArkTS argument type: {}", other.to_rust_type()),
++                ))
++            }
++        }
++    }
++    match &func.return_type {
++        ForeignType::String | ForeignType::Unit => Ok(()),
++        other => Err(syn::Error::new(
++            func.name.span(),
++            format!("Unsupported ArkTS return type: {}", other.to_rust_type()),
++        )),
++    }
++}
++
++fn argument_type_tokens(ty: &ForeignType) -> TokenStream2 {
++    match ty {
++        ForeignType::String => quote! { String },
++        ForeignType::StrRef => quote! { &str },
++        _ => quote! { () },
++    }
++}
++
++fn return_type_tokens(ty: &ForeignType) -> TokenStream2 {
++    match ty {
++        ForeignType::String => quote! { String },
++        ForeignType::Unit => quote! { () },
++        _ => quote! { () },
++    }
++}
++
++fn generate_function(
++    plugin_name: &str,
++    func: &ForeignFunctionDecl,
++    is_method: bool,
++) -> TokenStream2 {
++    let name = &func.name;
++    let plugin_lit = syn::LitStr::new(plugin_name, Span::call_site());
++    let method_lit = syn::LitStr::new(&name.to_string(), Span::call_site());
++
++    let mut params = Vec::new();
++    if is_method {
++        params.push(quote! { &self });
++    }
++    for arg in &func.args {
++        let arg_name = &arg.name;
++        let arg_ty = argument_type_tokens(&arg.ty);
++        params.push(quote! { #arg_name: #arg_ty });
++    }
++
++    let arg_exprs = func.args.iter().map(|arg| {
++        let arg_name = &arg.name;
++        quote! { #arg_name.to_string() }
++    });
++    let args_init = quote! {
++        let args: Vec<String> = vec![#(#arg_exprs),*];
++    };
++
++    let ret_ty = return_type_tokens(&func.return_type);
++    let body = match &func.return_type {
++        ForeignType::Unit => quote! {
++            invoke_plugin_method(#plugin_lit, #method_lit, &args).await?;
++            Ok(())
++        },
++        _ => quote! {
++            invoke_plugin_method(#plugin_lit, #method_lit, &args).await
++        },
++    };
++
++    quote! {
++        pub async fn #name(#(#params),*) -> Result<#ret_ty, String> {
++            #args_init
++            #body
++        }
++    }
++}
++
++fn generate_metadata(parser: &FfiBridgeParser, plugin_name: &str) -> TokenStream2 {
++    let source_path_lit = syn::LitStr::new(&parser.source_path, Span::call_site());
++    let plugin_name_lit = syn::LitStr::new(plugin_name, Span::call_site());
++
++    let mut hash = DefaultHasher::new();
++    parser.source_path.hash(&mut hash);
++    plugin_name.hash(&mut hash);
++    let plugin_hash = format!("{:016x}", hash.finish());
++
++    let link_section = crate::linker::generate_link_section_inner(
++        quote! { __OHOS_PLUGIN_METADATA },
++        &plugin_hash,
++        "__ASSETS__",
++        quote! { manganis::ohos::metadata::serialize_ohos_plugin_metadata },
++        quote! { manganis::macro_helpers::copy_bytes },
++        quote! { manganis::ohos::metadata::OhosPluginMetadataBuffer },
++    );
++
++    quote! {
++        const __OHOS_PLUGIN_METADATA: manganis::ohos::OhosPluginMetadata =
++            manganis::ohos::OhosPluginMetadata::new(
++                #plugin_name_lit,
++                concat!(env!("CARGO_MANIFEST_DIR"), "/", #source_path_lit)
++            );
++
++        #link_section
++    }
++}
++
++/// Validate an ArkTS parser result and generate the OHOS-gated code.
++pub(crate) fn generate_ohos(parser: &FfiBridgeParser) -> syn::Result<TokenStream2> {
++    let plugin_name = plugin_name_for(&parser.types)?;
++    let declared_types: HashSet<String> = parser
++        .types
++        .iter()
++        .map(|ty| ty.name.to_string())
++        .collect();
++    for func in &parser.functions {
++        validate_function(func, &declared_types)?;
++    }
++
++    let mut methods: Vec<Vec<TokenStream2>> = vec![Vec::new(); parser.types.len()];
++    let mut top_level = Vec::new();
++    for func in &parser.functions {
++        if let Some(receiver) = &func.receiver {
++            if let Some(index) = parser
++                .types
++                .iter()
++                .position(|ty| ty.name == *receiver)
++            {
++                methods[index].push(generate_function(&plugin_name, func, true));
++            }
++        } else {
++            top_level.push(generate_function(&plugin_name, func, false));
++        }
++    }
++
++    let mut type_items = Vec::new();
++    for (index, ty) in parser.types.iter().enumerate() {
++        let name = &ty.name;
++        let type_methods = &methods[index];
++        type_items.push(quote! {
++            pub struct #name;
++
++            impl #name {
++                pub fn new() -> Result<Self, String> {
++                    manganis::ohos::ensure_available()?;
++                    Ok(Self)
++                }
++
++                #(#type_methods)*
++            }
++        });
++    }
++
++    let metadata = generate_metadata(parser, &plugin_name);
++    let module_body = quote! {
++        #![allow(unused_imports, dead_code, non_snake_case)]
++        use manganis::ohos::invoke_plugin_method;
++
++        #(#type_items)*
++
++        #(#top_level)*
++
++        #metadata
++    };
++
++    Ok(quote! {
++        #[cfg(target_env = "ohos")]
++        mod __ffi_ohos {
++            #module_body
++        }
++
++        #[cfg(target_env = "ohos")]
++        pub use __ffi_ohos::*;
++    })
++}
++
++#[cfg(test)]
++struct ArktsInput {
++    attr: FfiAttribute,
++    item: ItemForeignMod,
++}
++
++#[cfg(test)]
++impl Parse for ArktsInput {
++    fn parse(input: ParseStream) -> syn::Result<Self> {
++        let attrs = input.call(syn::Attribute::parse_outer)?;
++        let ffi_attr = attrs
++            .into_iter()
++            .rev()
++            .find(|attr| {
++                attr.path()
++                    .segments
++                    .last()
++                    .map(|segment| segment.ident == "ffi")
++                    .unwrap_or(false)
++            })
++            .ok_or_else(|| {
++                syn::Error::new(
++                    Span::call_site(),
++                    "missing #[manganis::ffi(\"...\")] attribute",
++                )
++            })?;
++        let Meta::List(list) = ffi_attr.meta else {
++            return Err(syn::Error::new(
++                ffi_attr.span(),
++                "expected #[manganis::ffi(\"...\")]",
++            ));
++        };
++        let attr = syn::parse2::<FfiAttribute>(list.tokens)?;
++        let item: ItemForeignMod = input.parse()?;
++        Ok(Self { attr, item })
++    }
++}
++
++/// Internal helper used by tests to parse a full attribute + ArkTS block and generate code.
++#[cfg(test)]
++pub(crate) fn parse_arkts_and_generate(tokens: TokenStream2) -> syn::Result<TokenStream2> {
++    let input = syn::parse2::<ArktsInput>(tokens)?;
++    let parser = FfiBridgeParser::parse_with_attr(input.attr, input.item)?;
++    if parser.abi != super::ForeignAbi::ArkTs {
++        return Err(syn::Error::new(
++            Span::call_site(),
++            "Expected 'ArkTS' ABI",
++        ));
++    }
++    generate_ohos(&parser)
++}
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..86c961ba714c1c99c447acf2528e1719af52d55d
+--- /dev/null
++++ b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+@@ -0,0 +1,221 @@
++use super::ohos::parse_arkts_and_generate;
++use proc_macro2::TokenStream;
++use quote::quote;
++
++fn generated(tokens: TokenStream) -> String {
++    match parse_arkts_and_generate(tokens) {
++        Ok(output) => output.to_string(),
++        Err(err) => panic!("unexpected macro error: {err}"),
++    }
++}
++
++fn error_text(tokens: TokenStream) -> String {
++    match parse_arkts_and_generate(tokens) {
++        Ok(output) => panic!("expected error, got: {output}"),
++        Err(err) => err.to_string(),
++    }
++}
++
++fn closing_brace_after(source: &str, start: usize) -> usize {
++    let bytes = source.as_bytes();
++    let mut depth = 0usize;
++    let mut seen_open = false;
++    for (offset, byte) in bytes[start..].iter().enumerate() {
++        match byte {
++            b'{' => {
++                depth += 1;
++                seen_open = true;
++            }
++            b'}' => {
++                depth -= 1;
++                if seen_open && depth == 0 {
++                    return start + offset;
++                }
++            }
++            _ => {}
++        }
++    }
++    panic!("unbalanced braces in generated tokens");
++}
++
++#[test]
++fn ohos_ffi_macro_only_ohos_cfg() {
++    let output = generated(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo, message: &str) -> String;
++            pub fn ping() -> String;
++        }
++    });
++    assert_eq!(output.matches("cfg (target_env = \"ohos\")").count(), 2);
++    assert!(!output.contains("target_os = \"android\""));
++    assert!(!output.contains("jni"));
++    assert!(!output.contains("objc2"));
++}
++
++#[test]
++fn ohos_ffi_macro_no_host_code_tokens() {
++    let output = generated(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo, message: &str) -> String;
++        }
++    });
++    let mod_start = output
++        .find("mod __ffi_ohos")
++        .expect("expected __ffi_ohos module");
++    let before_mod = &output[..mod_start];
++    assert!(!before_mod.contains("invoke_plugin_method"));
++    assert!(!before_mod.contains("ensure_available"));
++    assert!(output.contains("invoke_plugin_method"));
++    assert!(output.contains("ensure_available"));
++    assert!(!output.contains("block_on"));
++}
++
++#[test]
++fn ohos_ffi_rejects_non_arkts_abi() {
++    let err = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "Rust" {
++            pub type Echo;
++            pub fn echo(this: &Echo, message: &str) -> String;
++        }
++    });
++    assert!(err.contains("'ArkTS'"), "unexpected error: {err}");
++}
++
++#[test]
++fn ohos_ffi_generates_async_methods() {
++    let output = generated(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo, message: &str) -> String;
++            pub fn ping() -> String;
++        }
++    });
++    assert!(output.contains("pub struct Echo"));
++    assert!(output.contains("ensure_available"));
++    assert!(output.contains(
++        "pub async fn echo (& self , message : & str) -> Result < String , String >"
++    ));
++    assert!(output.contains("invoke_plugin_method (\"echo\" , \"echo\" , & args) . await"));
++    assert!(output.contains(
++        "pub async fn ping () -> Result < String , String >"
++    ));
++    assert!(output.contains("invoke_plugin_method (\"echo\" , \"ping\" , & args) . await"));
++
++    let impl_start = output.find("impl Echo {").expect("expected impl Echo");
++    let impl_end = closing_brace_after(&output, impl_start);
++    let ping_start = output
++        .find("pub async fn ping ()")
++        .expect("expected top-level ping");
++    assert!(ping_start > impl_end, "ping must not be inside impl Echo");
++}
++
++#[test]
++fn ohos_ffi_generates_unit_return_method() {
++    let output = generated(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn reset(this: &Echo);
++        }
++    });
++    assert!(output.contains("pub async fn reset (& self) -> Result < () , String >"));
++    assert!(output.contains(
++        "invoke_plugin_method (\"echo\" , \"reset\" , & args) . await ? ; Ok (())"
++    ));
++}
++
++#[test]
++fn ohos_ffi_generates_metadata_link_section() {
++    let output = generated(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo, message: &str) -> String;
++        }
++    });
++    let expected_meta = "const __OHOS_PLUGIN_METADATA : manganis :: ohos :: OhosPluginMetadata = manganis :: ohos :: OhosPluginMetadata :: new (\"echo\" , concat ! (env ! (\"CARGO_MANIFEST_DIR\") , \"/\" , \"/src/ohos\"))";
++    assert!(
++        output.contains(expected_meta),
++        "missing metadata const in output: {output}"
++    );
++    assert!(output.contains("serialize_ohos_plugin_metadata"));
++    assert!(output.contains("__LINK_SECTION"));
++    let marker = "__ASSETS__";
++    let start = output.find(marker).expect("expected __ASSETS__ symbol");
++    let hash: String = output[start + marker.len()..]
++        .chars()
++        .take(16)
++        .collect();
++    assert_eq!(hash.len(), 16, "expected 16-char hash, got {hash:?}");
++    assert!(
++        hash.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
++        "unexpected hash: {hash}"
++    );
++}
++
++#[test]
++fn ohos_ffi_rejects_invalid_types_and_names() {
++    let arg_err = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo, value: i32) -> String;
++        }
++    });
++    assert!(
++        arg_err.contains("Unsupported ArkTS argument type"),
++        "unexpected error: {arg_err}"
++    );
++
++    let ret_err = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo) -> bool;
++        }
++    });
++    assert!(
++        ret_err.contains("Unsupported ArkTS return type"),
++        "unexpected error: {ret_err}"
++    );
++
++    let receiver_err = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Unknown) -> String;
++        }
++    });
++    assert!(
++        receiver_err.contains("Unknown receiver type: Unknown"),
++        "unexpected error: {receiver_err}"
++    );
++
++    let bad_underscore = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type _Echo;
++        }
++    });
++    assert!(
++        bad_underscore.contains("Invalid ArkTS plugin name"),
++        "unexpected error: {bad_underscore}"
++    );
++
++    let bad_unicode = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Café;
++        }
++    });
++    assert!(
++        bad_unicode.contains("Invalid ArkTS plugin name"),
++        "unexpected error: {bad_unicode}"
++    );
++}
+diff --git a/packages/manganis/manganis-macro/src/lib.rs b/packages/manganis/manganis-macro/src/lib.rs
+index 4dc7899175e899853390f2560f8981d4f71acd58..a57bf719e45a59bd2a032e90addfbc5dff36fa81 100644
+--- a/packages/manganis/manganis-macro/src/lib.rs
++++ b/packages/manganis/manganis-macro/src/lib.rs
+@@ -225,12 +225,13 @@ pub fn css_module(input: TokenStream, item: TokenStream) -> TokenStream {
+     tokens.into()
+ }
+ 
+-/// Generate FFI bindings between Rust and native platforms (Swift/Kotlin)
++/// Generate FFI bindings between Rust and native platforms (Swift/Kotlin/ArkTS)
+ ///
+-/// This attribute macro parses an `extern "Swift"` or `extern "Kotlin"` block and generates:
++/// This attribute macro parses an `extern "Swift"`, `extern "Kotlin"` or `extern "ArkTS"` block and
++/// generates:
+ /// 1. Opaque type wrappers for foreign types
+-/// 2. Function implementations with direct JNI/ObjC bindings
+-/// 3. Linker metadata for the CLI to compile the native source
++/// 2. Function implementations with direct JNI/ObjC/async plugin bindings
++/// 3. Linker metadata for the CLI to compile or copy the native source
+ ///
+ /// # Syntax
+ ///
+@@ -246,6 +247,12 @@ pub fn css_module(input: TokenStream, item: TokenStream) -> TokenStream {
+ ///     pub type GeolocationPlugin;
+ ///     pub fn get_position(this: &GeolocationPlugin, high_accuracy: bool) -> Option<String>;
+ /// }
++///
++/// #[manganis::ffi("/src/ohos")]
++/// extern "ArkTS" {
++///     pub type Echo;
++///     pub fn echo(this: &Echo, message: &str) -> String;
++/// }
+ /// ```
+ ///
+ /// # Path Parameter
+@@ -253,6 +260,22 @@ pub fn css_module(input: TokenStream, item: TokenStream) -> TokenStream {
+ /// The path in the attribute specifies the native source folder relative to `CARGO_MANIFEST_DIR`:
+ /// - For Swift: A SwiftPM package folder containing `Package.swift`
+ /// - For Kotlin: A Gradle project folder containing `build.gradle.kts`
++/// - For ArkTS: A folder containing `Index.ets`; the folder is copied into the generated
++///   OpenHarmony project's FFI plugins directory
++///
++/// For ArkTS the generated metadata expands to an absolute path using
++/// `concat!(env!("CARGO_MANIFEST_DIR"), "/", "<source_path>")`.
++///
++/// # OpenHarmony (ArkTS) Rules
++///
++/// - The plugin name is derived from the first `pub type` declaration, lowercased, and must match
++///   `[a-z][a-z0-9_]*` (defaults to `plugin` when no type is declared).
++/// - Methods with `this: &TypeName` become `async fn` methods on the generated type; functions
++///   without a receiver become top-level `async fn`s.
++/// - Arguments accept `String` and `&str`; return types accept `String` and `()`.
++/// - Generated ArkTS methods are `async` and MUST be `.await`ed. Do not synchronously wait for them
++///   on the N-API main thread, because the OpenHarmony bridge callback runs on that thread.
++/// - Generated code is gated by `#[cfg(target_env = "ohos")]`; on other targets it is a no-op.
+ ///
+ /// # Type Declarations
+ ///
+diff --git a/packages/manganis/manganis/src/ohos.rs b/packages/manganis/manganis/src/ohos.rs
+index fbabf7404d7f13189bab83f56bdc4f9d3164431c..4731c0d3341114795acfe462efca48b8c3800232 100644
+--- a/packages/manganis/manganis/src/ohos.rs
++++ b/packages/manganis/manganis/src/ohos.rs
+@@ -6,7 +6,6 @@
+ //! returned future on the N-API main thread, because the bridge callback is
+ //! delivered through that same main thread and waiting there would deadlock.
+ 
+-use manganis_core::OhosPluginMetadata;
+ use std::future::Future;
+ use std::pin::Pin;
+ use std::sync::{Arc, RwLock};
+diff --git a/packages/manganis/manganis/src/ohos/tests.rs b/packages/manganis/manganis/src/ohos/tests.rs
+index 92fc3aa0489a3aa3e74c1d79ec42aef015aeffbf..b61af80c29ee8b29a4d7d38a24328a00e4021678 100644
+--- a/packages/manganis/manganis/src/ohos/tests.rs
++++ b/packages/manganis/manganis/src/ohos/tests.rs
+@@ -1,4 +1,5 @@
+ use super::*;
++use manganis_core::OhosPluginMetadata;
+ use std::future::Future;
+ use std::pin::Pin;
+ use std::sync::Mutex;

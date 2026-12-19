@@ -1,0 +1,130 @@
+From b1b94720e68a0a2f8a2b77311ebd309c9b02b79a Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 20:23:56 +0800
+Subject: [PATCH 46/58] feat(cli): extract OHOS plugin metadata into
+ AppManifest
+
+---
+ packages/cli/src/build/assets.rs | 62 ++++++++++++++++++++++++++++++++
+ packages/cli/src/opt/mod.rs      |  6 +++-
+ 2 files changed, 67 insertions(+), 1 deletion(-)
+
+diff --git a/packages/cli/src/build/assets.rs b/packages/cli/src/build/assets.rs
+index 6d305f018e9f5fc35d8d34a5b0cbfc19370abd08..d47d3afc00a64f767eeb8014803c13b4a6977fc3 100644
+--- a/packages/cli/src/build/assets.rs
++++ b/packages/cli/src/build/assets.rs
+@@ -711,6 +711,7 @@ pub(crate) async fn extract_symbols_from_file(path: impl AsRef<Path>) -> Result<
+     let mut assets = Vec::new();
+     let mut android_artifacts = Vec::new();
+     let mut swift_packages = Vec::new();
++    let mut ohos_plugins = Vec::new();
+     let mut write_entries = Vec::new();
+ 
+     // Read each symbol from the data section using the offsets
+@@ -767,6 +768,13 @@ pub(crate) async fn extract_symbols_from_file(path: impl AsRef<Path>) -> Result<
+                         );
+                         swift_packages.push(meta);
+                     }
++                    SymbolData::OhosPlugin(meta) => {
++                        tracing::debug!(
++                            "Found OHOS plugin declaration for plugin {}",
++                            meta.plugin_name.as_str()
++                        );
++                        ohos_plugins.push(meta);
++                    }
+                     _ => {}
+                 },
+                 SymbolDataOrAsset::Asset(asset) => {
+@@ -871,6 +879,7 @@ pub(crate) async fn extract_symbols_from_file(path: impl AsRef<Path>) -> Result<
+ 
+     manifest.android_artifacts = android_artifacts;
+     manifest.swift_sources = swift_packages;
++    manifest.ohos_plugins = ohos_plugins;
+ 
+     Ok(manifest)
+ }
+@@ -936,3 +945,56 @@ fn manganis_symbols<'a, 'b, R: ReadRef<'a>>(
+         Some((version, symbol, section))
+     })
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use manganis::OhosPluginMetadata;
++
++    #[test]
++    fn ohos_plugin_manifest_roundtrip_and_default() {
++        let mut manifest = AppManifest::new();
++        manifest
++            .ohos_plugins
++            .push(OhosPluginMetadata::new("echo", "/src/ohos"));
++
++        let json = serde_json::to_string(&manifest).expect("manifest should serialize");
++        assert!(
++            json.contains(r#""ohos_plugins":[{"plugin_name":"echo","source_path":"/src/ohos"}]"#),
++            "unexpected json: {json}"
++        );
++
++        let roundtrip: AppManifest =
++            serde_json::from_str(&json).expect("manifest should deserialize");
++        assert_eq!(roundtrip.ohos_plugins, manifest.ohos_plugins);
++        assert_eq!(roundtrip.ohos_plugins[0].plugin_name.as_str(), "echo");
++        assert_eq!(roundtrip.ohos_plugins[0].source_path.as_str(), "/src/ohos");
++
++        let old_json = r#"{"cli_version":"0.7.0","assets":{},"android_artifacts":[],"swift_sources":[]}"#;
++        let old: AppManifest = serde_json::from_str(old_json).expect("old manifest should deserialize");
++        assert!(old.ohos_plugins.is_empty());
++    }
++
++    #[test]
++    fn manganis_version_new_ohos_plugin_padded_4096() {
++        let meta = OhosPluginMetadata::new("echo", "/src/ohos");
++        let bytes = ManganisVersion::New
++            .serialize_symbol_data(&SymbolData::OhosPlugin(meta))
++            .expect("new format should serialize symbol data");
++        assert_eq!(bytes.len(), 4096);
++
++        let deserialized = ManganisVersion::New
++            .deserialize(&bytes)
++            .expect("new format should deserialize symbol data");
++        match deserialized {
++            SymbolDataOrAsset::SymbolData(data) => match *data {
++                SymbolData::OhosPlugin(roundtrip) => {
++                    assert_eq!(roundtrip.plugin_name.as_str(), "echo");
++                    assert_eq!(roundtrip.source_path.as_str(), "/src/ohos");
++                }
++                other => panic!("unexpected symbol data: {other:?}"),
++            },
++            SymbolDataOrAsset::Asset(_) => panic!("expected SymbolData"),
++        }
++    }
++}
+diff --git a/packages/cli/src/opt/mod.rs b/packages/cli/src/opt/mod.rs
+index d63a3b69c39f33f3c322a57730a525019cead54e..0f0ed9b7bdcc74f700c4854143bb3cd6bf6b8684 100644
+--- a/packages/cli/src/opt/mod.rs
++++ b/packages/cli/src/opt/mod.rs
+@@ -1,4 +1,4 @@
+-use manganis::SwiftPackageMetadata;
++use manganis::{OhosPluginMetadata, SwiftPackageMetadata};
+ use manganis_core::{AndroidArtifactMetadata, BundledAsset};
+ use serde::{Deserialize, Serialize};
+ use std::collections::{BTreeMap, HashSet};
+@@ -31,6 +31,9 @@ pub(crate) struct AppManifest {
+     pub android_artifacts: Vec<AndroidArtifactMetadata>,
+ 
+     pub swift_sources: Vec<SwiftPackageMetadata>,
++
++    #[serde(default)]
++    pub ohos_plugins: Vec<OhosPluginMetadata>,
+ }
+ 
+ impl AppManifest {
+@@ -39,6 +42,7 @@ impl AppManifest {
+             cli_version: crate::VERSION.to_string(),
+             android_artifacts: Default::default(),
+             swift_sources: Default::default(),
++            ohos_plugins: Vec::new(),
+             assets: Default::default(),
+         }
+     }

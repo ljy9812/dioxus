@@ -1,7 +1,7 @@
 From 0135a7f319ae0923076e59838897174892f7df5d Mon Sep 17 00:00:00 2001
 From: richerfu <southorange0929@foxmail.com>
 Date: Thu, 7 Aug 2025 15:49:51 +0800
-Subject: [PATCH 04/29] fix: lifecycle crash when application reopen
+Subject: [PATCH 04/58] fix: lifecycle crash when application reopen
 
 (cherry picked from commit bfff62cbf292616a987f62920b87cc9d066b2030)
 ---

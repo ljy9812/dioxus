@@ -1,0 +1,272 @@
+From d9eb3edd999845e42957ee9a056362665c69654e Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 20:51:32 +0800
+Subject: [PATCH 54/58] ohos p3 group 11: non-panicking patch apply and patch
+ toast status
+
+---
+ packages/desktop/src/app.rs        | 34 ++++++++++----
+ packages/desktop/src/ffi_ohos.rs   |  4 +-
+ packages/desktop/src/hot_reload.rs | 73 ++++++++++++++++++++++++++++++
+ packages/desktop/src/lib.rs        |  2 +
+ packages/devtools/src/lib.rs       | 55 ++++++++++++++++++++--
+ 5 files changed, 153 insertions(+), 15 deletions(-)
+ create mode 100644 packages/desktop/src/hot_reload.rs
+
+diff --git a/packages/desktop/src/app.rs b/packages/desktop/src/app.rs
+index c29c83334d7eab6cbc70581c61dcba21a4f934c1..f064cebb5a3377618311aed5ff63a2786afa2c2d 100644
+--- a/packages/desktop/src/app.rs
++++ b/packages/desktop/src/app.rs
+@@ -497,13 +497,22 @@ impl App {
+ 
+         match msg {
+             DevserverMsg::HotReload(hr_msg) => {
++                let has_jump_table = hr_msg.jump_table.is_some();
++                let mut apply_error: Option<String> = None;
+                 for webview in self.webviews.values_mut() {
+                     {
+                         // This is a place where wry says it's threadsafe but it's actually not.
+                         // If we're patching the app, we want to make sure it's not going to progress in the interim.
+                         #[cfg(target_os = "android")]
+                         let _lock = crate::android_sync_lock::android_runtime_lock();
+-                        dioxus_devtools::apply_changes(&webview.dom, &hr_msg);
++                        if let Err(err) =
++                            dioxus_devtools::try_apply_changes(&webview.dom, &hr_msg)
++                        {
++                            tracing::error!("Failed to apply hot-patch: {err}");
++                            if apply_error.is_none() {
++                                apply_error = Some(err.to_string());
++                            }
++                        }
+                     }
+ 
+                     webview.poll_vdom();
+@@ -515,14 +524,23 @@ impl App {
+                     }
+                 }
+ 
+-                if hr_msg.jump_table.is_some()
+-                    && hr_msg.for_build_id == Some(dioxus_cli_config::build_id())
+-                {
++                let build_id_matches =
++                    hr_msg.for_build_id == Some(dioxus_cli_config::build_id());
++                let status = crate::hot_reload::patch_status(
++                    has_jump_table,
++                    apply_error.as_deref(),
++                );
++                if let Some(toast) = crate::hot_reload::patch_toast(&status, build_id_matches) {
++                    let timeout = if matches!(status, crate::hot_reload::PatchStatus::Failed(_)) {
++                        TOAST_TIMEOUT_LONG
++                    } else {
++                        TOAST_TIMEOUT
++                    };
+                     self.send_toast_to_all(
+-                        "Hot-patch success!",
+-                        &format!("App successfully patched in {} ms", hr_msg.ms_elapsed),
+-                        "success",
+-                        TOAST_TIMEOUT,
++                        toast.title,
++                        &toast.message,
++                        toast.level,
++                        timeout,
+                         false,
+                     );
+                 }
+diff --git a/packages/desktop/src/ffi_ohos.rs b/packages/desktop/src/ffi_ohos.rs
+index 658d3f15687735995c847e052cd708a521b0c2ca..3fd9691da9962aa79f75cf84b5180da36157fa4f 100644
+--- a/packages/desktop/src/ffi_ohos.rs
++++ b/packages/desktop/src/ffi_ohos.rs
+@@ -8,8 +8,6 @@
+ #[cfg(any(target_env = "ohos", test))]
+ use std::future::Future;
+ #[cfg(any(target_env = "ohos", test))]
+-use std::pin::Pin;
+-#[cfg(any(target_env = "ohos", test))]
+ use std::sync::Arc;
+ 
+ #[cfg(any(target_env = "ohos", test))]
+@@ -110,7 +108,7 @@ mod tests {
+ 
+     fn poll_ready<F: Future>(fut: F) -> F::Output {
+         let waker = Waker::noop();
+-        let mut cx = Context::from_waker(&waker);
++        let mut cx = Context::from_waker(waker);
+         let mut fut = std::pin::pin!(fut);
+         match fut.as_mut().poll(&mut cx) {
+             Poll::Ready(value) => value,
+diff --git a/packages/desktop/src/hot_reload.rs b/packages/desktop/src/hot_reload.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9d7da23691773920379a3564fd31800d4d805a89
+--- /dev/null
++++ b/packages/desktop/src/hot_reload.rs
+@@ -0,0 +1,73 @@
++//! Pure hot-patch status and toast decisions for the desktop app.
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) enum PatchStatus {
++    None,
++    Succeeded,
++    Failed(String),
++}
++
++pub(crate) fn patch_status(
++    jump_table_present: bool,
++    apply_error: Option<&str>,
++) -> PatchStatus {
++    match (jump_table_present, apply_error) {
++        (_, Some(err)) => PatchStatus::Failed(err.to_string()),
++        (true, None) => PatchStatus::Succeeded,
++        (false, None) => PatchStatus::None,
++    }
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct PatchToast {
++    pub title: &'static str,
++    pub message: String,
++    pub level: &'static str,
++}
++
++pub(crate) fn patch_toast(status: &PatchStatus, build_id_matches: bool) -> Option<PatchToast> {
++    match status {
++        PatchStatus::Failed(err) => Some(PatchToast {
++            title: "Hot-patch failed",
++            message: err.clone(),
++            level: "error",
++        }),
++        PatchStatus::Succeeded if build_id_matches => Some(PatchToast {
++            title: "Hot-patch success!",
++            message: "The hot-patch was applied successfully".to_string(),
++            level: "success",
++        }),
++        _ => None,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn desktop_patch_status_and_toast_matrix() {
++        let none = patch_status(false, None);
++        assert_eq!(none, PatchStatus::None);
++        assert_eq!(patch_toast(&none, true), None);
++        assert_eq!(patch_toast(&none, false), None);
++
++        let succeeded = patch_status(true, None);
++        assert_eq!(succeeded, PatchStatus::Succeeded);
++        let success_toast = patch_toast(&succeeded, true).expect("success toast");
++        assert_eq!(success_toast.title, "Hot-patch success!");
++        assert_eq!(success_toast.level, "success");
++        assert_eq!(patch_toast(&succeeded, false), None);
++
++        for jump_table_present in [false, true] {
++            let failed = patch_status(jump_table_present, Some("boom"));
++            assert_eq!(failed, PatchStatus::Failed("boom".to_string()));
++            for matches in [true, false] {
++                let toast = patch_toast(&failed, matches).expect("failure toast");
++                assert_eq!(toast.title, "Hot-patch failed");
++                assert_eq!(toast.message, "boom");
++                assert_eq!(toast.level, "error");
++            }
++        }
++    }
++}
+diff --git a/packages/desktop/src/lib.rs b/packages/desktop/src/lib.rs
+index 737d109feed0a421045572bab90ed1b4524cbb85..f9632a5f6e32fef55bcd0c6312919363ba52322c 100644
+--- a/packages/desktop/src/lib.rs
++++ b/packages/desktop/src/lib.rs
+@@ -32,6 +32,8 @@ mod ffi_ohos;
+ pub mod file_dialog;
+ mod file_upload;
+ mod hooks;
++#[cfg(any(test, all(feature = "devtools", debug_assertions)))]
++mod hot_reload;
+ mod ipc;
+ /// Pure OHOS menu model, plugin wire conversion and error classification.
+ #[cfg(any(target_env = "ohos", test))]
+diff --git a/packages/devtools/src/lib.rs b/packages/devtools/src/lib.rs
+index 2083ff299c9e0940922ac48b95013b659a32c53c..f2acfa49e4aaa39ebe9d6d6e47a06a3d00be36e3 100644
+--- a/packages/devtools/src/lib.rs
++++ b/packages/devtools/src/lib.rs
+@@ -6,6 +6,20 @@ pub use dioxus_devtools_types::*;
+ pub use subsecond;
+ use subsecond::PatchError;
+ 
++pub(crate) const APPLY_PATCH_FAILED_LOG: &str = "Failed to apply hot-patch";
++
++pub(crate) fn apply_patch_result_logged(
++    result: Result<(), subsecond::PatchError>,
++) -> bool {
++    match result {
++        Ok(()) => true,
++        Err(err) => {
++            tracing::error!("{APPLY_PATCH_FAILED_LOG}: {err}");
++            false
++        }
++    }
++}
++
+ /// Applies template and literal changes to the VirtualDom
+ ///
+ /// Assets need to be handled by the renderer.
+@@ -78,7 +92,7 @@ pub fn connect_subsecond() {
+         if let DevserverMsg::HotReload(hot_reload_msg) = msg {
+             if let Some(jumptable) = hot_reload_msg.jump_table {
+                 if hot_reload_msg.for_pid == Some(std::process::id()) {
+-                    unsafe { subsecond::apply_patch(jumptable).unwrap() };
++                    let _ = apply_patch_result_logged(unsafe { subsecond::apply_patch(jumptable) });
+                 }
+             }
+         }
+@@ -183,9 +197,10 @@ where
+     connect(move |msg| {
+         if let DevserverMsg::HotReload(hot_reload_msg) = msg {
+             if let Some(jumptable) = hot_reload_msg.jump_table {
+-                if hot_reload_msg.for_pid == Some(std::process::id()) {
+-                    unsafe { subsecond::apply_patch(jumptable).unwrap() };
+-                    tx.unbounded_send(()).unwrap();
++                if hot_reload_msg.for_pid == Some(std::process::id())
++                    && apply_patch_result_logged(unsafe { subsecond::apply_patch(jumptable) })
++                {
++                    let _ = tx.unbounded_send(());
+                 }
+             }
+         }
+@@ -218,3 +233,35 @@ where
+         cur_future = hotfn.call((args.clone(),));
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn devtools_apply_patch_result_logged_no_panic() {
++        assert!(apply_patch_result_logged(Ok(())));
++        assert_eq!(APPLY_PATCH_FAILED_LOG, "Failed to apply hot-patch");
++
++        let err = subsecond::PatchError::AnchorLookup {
++            symbol: "main".into(),
++            reason: "missing".into(),
++        };
++        assert!(!apply_patch_result_logged(Err(err)));
++
++        let source = include_str!("lib.rs");
++        for marker in [
++            "pub fn connect_subsecond()",
++            "pub async fn serve_subsecond_with_args",
++        ] {
++            let start = source.find(marker).expect("function must exist");
++            let rest = &source[start..];
++            let end = rest.find("\n}").expect("function body must end");
++            let body = &rest[..end];
++            assert!(
++                !body.contains(".unwrap()"),
++                "{marker} must not unwrap: {body}"
++            );
++        }
++    }
++}

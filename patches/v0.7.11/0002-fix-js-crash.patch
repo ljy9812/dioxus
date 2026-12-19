@@ -1,7 +1,7 @@
 From 6b2d4dc4c555243e8e611be19c116d01076d540c Mon Sep 17 00:00:00 2001
 From: richerfu <southorange0929@foxmail.com>
 Date: Tue, 5 Aug 2025 09:30:42 +0800
-Subject: [PATCH 02/29] fix: js crash
+Subject: [PATCH 02/58] fix: js crash
 
 (cherry picked from commit 4ff2751d52d4f8ff647ebb1799f91f384c879005)
 ---

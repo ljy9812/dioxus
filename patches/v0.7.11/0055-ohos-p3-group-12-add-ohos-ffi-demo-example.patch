@@ -1,0 +1,175 @@
+From 6265a9dc9d9537f278a6d7819ea25bd19985cbb8 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 20:54:22 +0800
+Subject: [PATCH 55/58] ohos p3 group 12: add ohos-ffi-demo example
+
+---
+ Cargo.lock                                    | 15 +++++++
+ Cargo.toml                                    |  1 +
+ examples/ohos/ohos-ffi-demo/Cargo.toml        | 25 +++++++++++
+ examples/ohos/ohos-ffi-demo/assets/hello.txt  |  1 +
+ examples/ohos/ohos-ffi-demo/build.rs          |  7 +++
+ examples/ohos/ohos-ffi-demo/src/lib.rs        | 43 +++++++++++++++++++
+ .../ohos/ohos-ffi-demo/src/ohos/Index.ets     | 10 +++++
+ 7 files changed, 102 insertions(+)
+ create mode 100644 examples/ohos/ohos-ffi-demo/Cargo.toml
+ create mode 100644 examples/ohos/ohos-ffi-demo/assets/hello.txt
+ create mode 100644 examples/ohos/ohos-ffi-demo/build.rs
+ create mode 100644 examples/ohos/ohos-ffi-demo/src/lib.rs
+ create mode 100644 examples/ohos/ohos-ffi-demo/src/ohos/Index.ets
+
+diff --git a/Cargo.lock b/Cargo.lock
+index a7674b6efb2306aa24b60d0928222fd1183712be..2f0a479d681d6fb450442c88a36c7dc3356d7b90 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -9774,6 +9774,21 @@ dependencies = [
+  "syn 2.0.117",
+ ]
+ 
++[[package]]
++name = "ohos-ffi-demo"
++version = "0.1.0"
++dependencies = [
++ "futures",
++ "log",
++ "manganis",
++ "napi-build-ohos",
++ "napi-derive-ohos",
++ "napi-ohos",
++ "ohos-hilog-binding",
++ "openharmony-ability",
++ "openharmony-ability-derive",
++]
++
+ [[package]]
+ name = "ohos-hilog-binding"
+ version = "0.2.6"
+diff --git a/Cargo.toml b/Cargo.toml
+index 4663e5e0fe19e2a9a64d614ab067fe6937a0325b..85742064652d1cb62a5028586adddb7e36a82a2b 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -108,6 +108,7 @@ members = [
+     # OpenHarmony demo app (local OHOS adaptation workspace)
+     "examples/ohos/hello-ohos",
+     "examples/ohos/example-ohos-runner",
++    "examples/ohos/ohos-ffi-demo",
+ 
+     # Integrations
+     "examples/10-integrations/tailwind",
+diff --git a/examples/ohos/ohos-ffi-demo/Cargo.toml b/examples/ohos/ohos-ffi-demo/Cargo.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..8dd92038ab0320d93b3782fbcf1fdc1c0a27e8bf
+--- /dev/null
++++ b/examples/ohos/ohos-ffi-demo/Cargo.toml
+@@ -0,0 +1,25 @@
++[package]
++name = "ohos-ffi-demo"
++version = "0.1.0"
++edition = "2021"
++publish = false
++
++[lib]
++crate-type = ["cdylib"]
++
++[dependencies]
++manganis = { workspace = true }
++
++[target.'cfg(target_env = "ohos")'.dependencies]
++openharmony-ability = { path = "../../../../deps-tauri3/openharmony-ability/crates/ability" }
++openharmony-ability-derive = { path = "../../../../deps-tauri3/openharmony-ability/crates/derive" }
++napi-ohos = "1.2"
++napi-derive-ohos = "1.2"
++# `#[ability]` expands to code that calls `log::info!`/`log::error!`
++log = "0.4"
++# Writes self-check results to hilog so they can be read with `hdc shell hilog`.
++ohos-hilog-binding = "0.2.6"
++futures = { workspace = true }
++
++[build-dependencies]
++napi-build-ohos = "1.2"
+diff --git a/examples/ohos/ohos-ffi-demo/assets/hello.txt b/examples/ohos/ohos-ffi-demo/assets/hello.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..5c07a8ec310c3c89f4d4e317e085dffcc69ff6c4
+--- /dev/null
++++ b/examples/ohos/ohos-ffi-demo/assets/hello.txt
+@@ -0,0 +1 @@
++hello-ohos-ffi
+\ No newline at end of file
+diff --git a/examples/ohos/ohos-ffi-demo/build.rs b/examples/ohos/ohos-ffi-demo/build.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0015470863e0df39ffc35ce818ef4085995181aa
+--- /dev/null
++++ b/examples/ohos/ohos-ffi-demo/build.rs
+@@ -0,0 +1,7 @@
++fn main() {
++    println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_ENV");
++
++    if std::env::var("CARGO_CFG_TARGET_ENV").ok().as_deref() == Some("ohos") {
++        napi_build_ohos::setup();
++    }
++}
+diff --git a/examples/ohos/ohos-ffi-demo/src/lib.rs b/examples/ohos/ohos-ffi-demo/src/lib.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..580bc0ac67f6b591af61e0399fb9387e42c7d723
+--- /dev/null
++++ b/examples/ohos/ohos-ffi-demo/src/lib.rs
+@@ -0,0 +1,43 @@
++#![cfg_attr(not(target_env = "ohos"), allow(dead_code))]
++
++#[manganis::ffi("/src/ohos")]
++extern "ArkTS" {
++    pub type Echo;
++    pub fn echo(this: &Echo, message: &str) -> String;
++}
++
++#[cfg(target_env = "ohos")]
++trait AssetRead {
++    fn read(&self) -> Result<Vec<u8>, String>;
++}
++
++#[cfg(target_env = "ohos")]
++impl AssetRead for manganis::Asset {
++    fn read(&self) -> Result<Vec<u8>, String> {
++        let path = self.resolve();
++        std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
++    }
++}
++
++#[cfg(target_env = "ohos")]
++pub async fn self_check() -> Result<String, String> {
++    let echo = Echo::new()?;
++    let ffi = echo.echo("ping").await?;
++    let asset = manganis::asset!("/assets/hello.txt");
++    let bytes = asset.read().map_err(|e| e.to_string())?;
++    Ok(format!("ffi={ffi} asset_bytes={}", bytes.len()))
++}
++
++#[cfg(target_env = "ohos")]
++use openharmony_ability::OpenHarmonyApp;
++#[cfg(target_env = "ohos")]
++use openharmony_ability_derive::ability;
++
++#[cfg(target_env = "ohos")]
++#[ability]
++fn openharmony(_app: OpenHarmonyApp) {
++    std::thread::spawn(|| match futures::executor::block_on(self_check()) {
++        Ok(result) => log::info!("DioxusFfiSelfCheck {result}"),
++        Err(err) => log::error!("DioxusFfiSelfCheck ffi_err={err}"),
++    });
++}
+diff --git a/examples/ohos/ohos-ffi-demo/src/ohos/Index.ets b/examples/ohos/ohos-ffi-demo/src/ohos/Index.ets
+new file mode 100644
+index 0000000000000000000000000000000000000000..e972e909dc46e735ec9755d82c5a697b3172d854
+--- /dev/null
++++ b/examples/ohos/ohos-ffi-demo/src/ohos/Index.ets
+@@ -0,0 +1,10 @@
++import { FfiPluginProvider } from "../../ffi/ffi_registry";
++
++const createEcho: FfiPluginProvider = {
++    invoke(method: string, args: string[]): string {
++        if (method === "echo") return `echo:${args[0]}`;
++        throw new Error(`Unsupported echo method '${method}'`);
++    },
++};
++
++export default () => createEcho;

@@ -1,0 +1,221 @@
+From 3b30ff1e8907aeb8793910b86850f4d6a2368a23 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 16:56:40 +0800
+Subject: [PATCH 34/58] fix(cli): bundle OHOS HAP via dx bundle (phase 2 group
+ 5)
+
+---
+ packages/cli/src/cli/bundle.rs | 138 ++++++++++++++++++---------------
+ 1 file changed, 77 insertions(+), 61 deletions(-)
+
+diff --git a/packages/cli/src/cli/bundle.rs b/packages/cli/src/cli/bundle.rs
+index 102f8d29f9d8358c227464853578bb2f9382fc41..bd75d192a82b179e41cc3bd470d29822cbd5bdf8 100644
+--- a/packages/cli/src/cli/bundle.rs
++++ b/packages/cli/src/cli/bundle.rs
+@@ -3,7 +3,7 @@ use crate::{
+ };
+ use anyhow::Context;
+ use path_absolutize::Absolutize;
+-use std::path::PathBuf;
++use std::path::{Path, PathBuf};
+ use target_lexicon::{OperatingSystem, Triple};
+ 
+ use super::*;
+@@ -32,15 +32,31 @@ pub struct Bundle {
+     pub(crate) args: CommandWithPlatformOverrides<BuildArgs>,
+ }
+ 
+-const BUNDLE_UNSUPPORTED_OHOS: &str =
+-    "`dx bundle` does not support OpenHarmony. HAP is built by `dx build --platform ohos`; \
+-the signed artifact is target/dx/<app>/debug/ohos/entry/build/default/outputs/default/entry-default-signed.hap.";
+-
+-fn ensure_bundle_supported(bundle: BundleFormat) -> Result<()> {
+-    if bundle == BundleFormat::Ohos {
+-        anyhow::bail!(BUNDLE_UNSUPPORTED_OHOS);
++/// Copies the signed/unsigned OHOS HAP into the bundle directory, replacing
++/// previous bundle contents.
++fn copy_ohos_hap_to_bundle_dir(hap: &Path, bundle_dir: &Path) -> Result<PathBuf> {
++    if !hap.is_file() {
++        anyhow::bail!(
++            "OpenHarmony HAP not found at {}. Build with `dx build --platform ohos` first.",
++            hap.display()
++        );
+     }
+-    Ok(())
++    if bundle_dir.exists() {
++        std::fs::remove_dir_all(bundle_dir)
++            .with_context(|| format!("failed to clean bundle dir {}", bundle_dir.display()))?;
++    }
++    std::fs::create_dir_all(bundle_dir)
++        .with_context(|| format!("failed to create bundle dir {}", bundle_dir.display()))?;
++    let file_name = hap.file_name().context("HAP path has no file name")?;
++    let destination = bundle_dir.join(file_name);
++    std::fs::copy(hap, &destination).with_context(|| {
++        format!(
++            "failed to copy OpenHarmony HAP from {} to {}",
++            hap.display(),
++            destination.display()
++        )
++    })?;
++    Ok(destination)
+ }
+ 
+ impl Bundle {
+@@ -51,11 +67,6 @@ impl Bundle {
+         self.force_ios_bundle_device_target_if_needed()?;
+         let BuildTargets { client, server } = self.args.into_targets().await?;
+ 
+-        ensure_bundle_supported(client.bundle)?;
+-        if let Some(server) = server.as_ref() {
+-            ensure_bundle_supported(server.bundle)?;
+-        }
+-
+         let client_artifacts =
+             AppBuilder::started(&client, BuildMode::Base { run: false }, BuildId::PRIMARY)?
+                 .finish_build()
+@@ -102,9 +113,15 @@ impl Bundle {
+                 }
+             }
+ 
+-            // Web and OHOS can use their root_dir directly.
+-            BundleFormat::Web | BundleFormat::Ohos => bundles.push(client.root_dir()),
+-            BundleFormat::Server => bundles.push(client.root_dir()),
++            // Web and Server use their root_dir directly.
++            BundleFormat::Web | BundleFormat::Server => bundles.push(client.root_dir()),
++            BundleFormat::Ohos => {
++                let hap = client.ohos_hap_path();
++                bundles.push(copy_ohos_hap_to_bundle_dir(
++                    &hap,
++                    &client.bundle_dir(BundleFormat::Ohos),
++                )?);
++            }
+         };
+ 
+         // Copy the bundles to the output directory if one was specified
+@@ -241,6 +258,9 @@ impl Bundle {
+         };
+ 
+         if bundle == BundleFormat::Ohos {
++            if package_types.is_empty() {
++                return Ok(());
++            }
+             anyhow::bail!("Package types are not supported for bundle format '{bundle}'.");
+         }
+ 
+@@ -283,7 +303,7 @@ impl Bundle {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{ensure_bundle_supported, Bundle, BUNDLE_UNSUPPORTED_OHOS};
++    use super::{copy_ohos_hap_to_bundle_dir, Bundle};
+     use crate::{
+         cli::CommandWithPlatformOverrides, BuildArgs, BundleFormat, PackageType, Platform,
+     };
+@@ -324,6 +344,7 @@ mod tests {
+             BundleFormat::Server,
+             BundleFormat::Ios,
+             BundleFormat::Android,
++            BundleFormat::Ohos,
+         ] {
+             let package_types = Bundle::default_package_types(bundle_format);
+             Bundle::validate_package_types_for_bundle(bundle_format, Some(&package_types)).unwrap();
+@@ -380,61 +401,56 @@ mod tests {
+         );
+     }
+ 
+-    /// UT: `dx bundle` rejects OpenHarmony and points at `dx build`.
++    /// UT: the HAP is copied into a clean bundle directory.
+     #[test]
+-    fn ensure_bundle_supported_rejects_ohos_with_build_guidance() {
+-        let err = ensure_bundle_supported(BundleFormat::Ohos)
+-            .expect_err("OHOS bundle must be rejected")
+-            .to_string();
+-        assert!(err.contains("dx build --platform ohos"), "{err}");
+-        assert!(err.contains("entry-default-signed.hap"), "{err}");
++    fn ohos_bundle_copies_hap_into_bundle_dir() {
++        let dir = tempfile::tempdir().expect("tempdir");
++        let source = dir.path().join("entry-default-signed.hap");
++        std::fs::write(&source, b"hap").expect("write HAP");
++        let bundle_dir = dir.path().join("bundle").join("ohos");
++        std::fs::create_dir_all(&bundle_dir).expect("create bundle dir");
++        std::fs::write(bundle_dir.join("old.hap"), b"old").expect("write old HAP");
++
++        let copied = copy_ohos_hap_to_bundle_dir(&source, &bundle_dir).expect("copy HAP");
++        assert_eq!(copied, bundle_dir.join("entry-default-signed.hap"));
++        assert_eq!(std::fs::read(&copied).expect("read HAP"), b"hap");
++        assert!(!bundle_dir.join("old.hap").exists());
+     }
+ 
+-    /// UT: all non-OHOS bundle formats remain accepted.
++    /// UT: a missing HAP reports the path and points at `dx build`.
+     #[test]
+-    fn ensure_bundle_supported_accepts_other_formats() {
+-        for bundle_format in [
+-            BundleFormat::Web,
+-            BundleFormat::Server,
+-            BundleFormat::MacOS,
+-            BundleFormat::Windows,
+-            BundleFormat::Linux,
+-            BundleFormat::Ios,
+-            BundleFormat::Android,
+-        ] {
+-            assert!(
+-                ensure_bundle_supported(bundle_format).is_ok(),
+-                "{bundle_format:?} should stay supported"
+-            );
+-        }
++    fn ohos_bundle_reports_missing_hap() {
++        let dir = tempfile::tempdir().expect("tempdir");
++        let missing = dir.path().join("missing").join("entry-default-signed.hap");
++        let bundle_dir = dir.path().join("bundle");
++        let error = copy_ohos_hap_to_bundle_dir(&missing, &bundle_dir)
++            .expect_err("missing HAP must fail")
++            .to_string();
++        assert!(error.contains(&missing.display().to_string()), "{error}");
++        assert!(error.contains("dx build --platform ohos"), "{error}");
+     }
+ 
+-    /// UT: the OHOS bundle error mentions every guidance token.
++    /// UT: OHOS rejects non-empty package type lists.
+     #[test]
+-    fn ensure_bundle_supported_error_mentions_all_guidance_tokens() {
+-        let err = ensure_bundle_supported(BundleFormat::Ohos)
+-            .expect_err("OHOS bundle must be rejected")
++    fn validate_package_types_ohos_rejects_non_empty() {
++        for package_types in [vec![PackageType::Apk], vec![PackageType::Dmg]] {
++            let error = Bundle::validate_package_types_for_bundle(
++                BundleFormat::Ohos,
++                Some(&package_types),
++            )
++            .expect_err("non-empty package types must fail")
+             .to_string();
+-        for token in [
+-            "`dx bundle`",
+-            "does not support OpenHarmony",
+-            "dx build --platform ohos",
+-            "entry-default-signed.hap",
+-        ] {
+-            assert!(err.contains(token), "missing token {token:?} in: {err}");
++            assert!(error.contains("not supported"), "{error}");
+         }
+-        assert_eq!(err, BUNDLE_UNSUPPORTED_OHOS);
+     }
+ 
+-    /// UT: OHOS has no bundle package types and every package type is rejected.
++    /// UT: OHOS accepts omitted or empty package type lists.
+     #[test]
+-    fn ohos_has_no_bundle_package_types() {
++    fn validate_package_types_ohos_accepts_empty() {
++        Bundle::validate_package_types_for_bundle(BundleFormat::Ohos, Some(&[]))
++            .expect("empty list is accepted");
++        Bundle::validate_package_types_for_bundle(BundleFormat::Ohos, None)
++            .expect("missing list is accepted");
+         assert!(Bundle::default_package_types(BundleFormat::Ohos).is_empty());
+-        assert!(Bundle::validate_package_types_for_bundle(BundleFormat::Ohos, Some(&[])).is_err());
+-        assert!(Bundle::validate_package_types_for_bundle(
+-            BundleFormat::Ohos,
+-            Some(&[PackageType::Apk])
+-        )
+-        .is_err());
+     }
+ }

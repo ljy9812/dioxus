@@ -1,0 +1,726 @@
+From 993e1a0e5872d73bd66cafaa667ae38312e6abdb Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 17:00:37 +0800
+Subject: [PATCH 35/58] fix(cli): harden OHOS device deploy commands and error
+ propagation (phase 2 group 6)
+
+---
+ packages/cli/src/build/builder.rs     | 267 +++++++++++-----------
+ packages/cli/src/build/mod.rs         |   1 +
+ packages/cli/src/build/ohos_deploy.rs | 305 ++++++++++++++++++++++++++
+ 3 files changed, 433 insertions(+), 140 deletions(-)
+ create mode 100644 packages/cli/src/build/ohos_deploy.rs
+
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index 38922dfc36c5a872df7d9182a16c3b51a137cdff..309e14dcb4e73f8e1d6bbb5d8481911250a49de4 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -25,19 +25,15 @@ use tokio::{
+ };
+ use tokio_stream::wrappers::UnboundedReceiverStream;
+ 
++use super::ohos_deploy::{
++    ensure_hdc_success, ohos_asset_push_outcome, ohos_bftpd_process_running,
++    ohos_bftpd_start_confirmed, ohos_force_stop_command, ohos_open_command_plan,
++    ohos_ps_output_is_error, write_ohos_env_file,
++};
+ use super::{BuildContext, BuildId, BuildMode, HotpatchModuleCache};
+ 
+ const OHOS_BFTPD_PORT: u16 = 9021;
+ 
+-fn ohos_force_stop_args(application_id: &str) -> Vec<String> {
+-    vec![
+-        "shell".to_string(),
+-        "aa".to_string(),
+-        "force-stop".to_string(),
+-        application_id.to_string(),
+-    ]
+-}
+-
+ fn ohos_launched_log(application_id: &str) -> String {
+     format!("OpenHarmony app launched: {application_id}")
+ }
+@@ -737,6 +733,34 @@ impl AppBuilder {
+     pub(crate) async fn soft_kill(&mut self) {
+         use futures_util::FutureExt;
+ 
++        if matches!(self.build.bundle, BundleFormat::Ohos) {
++            if let Some(spawn_handle) = self.spawn_handle.take() {
++                spawn_handle.abort();
++            }
++            if let Ok(tools) = self.build.workspace.ohos_tools() {
++                if let Ok(hdc) = tools.hdc() {
++                    let args = ohos_force_stop_command(
++                        self.build.device_name.as_deref(),
++                        &self.build.bundle_identifier(),
++                    );
++                    match Command::new(hdc).args(&args).output().await {
++                        Ok(output) if output.status.success() => {}
++                        Ok(output) => tracing::warn!(
++                            "OpenHarmony force-stop did not succeed for {}: {}{}",
++                            self.build.bundle_identifier(),
++                            String::from_utf8_lossy(&output.stdout),
++                            String::from_utf8_lossy(&output.stderr)
++                        ),
++                        Err(err) => tracing::warn!(
++                            "Failed to run OpenHarmony force-stop for {}: {err}",
++                            self.build.bundle_identifier()
++                        ),
++                    }
++                }
++            }
++            return;
++        }
++
+         // Kill any running executables on Windows
+         let Some(mut process) = self.child.take() else {
+             return;
+@@ -977,13 +1001,17 @@ impl AppBuilder {
+                 _ = self
+                     .copy_file_to_android_tmp(&changed_file, &bundled_name)
+                     .await;
+-            }
+-            if self.build.bundle == BundleFormat::Ohos {
+-                _ = self
++                bundled_names.push(bundled_name);
++            } else if self.build.bundle == BundleFormat::Ohos {
++                let result = self
+                     .copy_file_to_ohos_tmp(&output_path, &bundled_name)
+                     .await;
++                if let Some(asset) = ohos_asset_push_outcome(&bundled_name, result) {
++                    bundled_names.push(asset);
++                }
++            } else {
++                bundled_names.push(bundled_name);
+             }
+-            bundled_names.push(bundled_name);
+         }
+ 
+         Some(bundled_names)
+@@ -1024,9 +1052,12 @@ impl AppBuilder {
+     ) -> Result<PathBuf> {
+         let staged_target = dioxus_cli_config::ohos_session_cache_dir().join(bundled_name);
+         let hdc = self.build.workspace.ohos_tools()?.hdc()?;
++        let device = self.build.device_name.as_deref();
++        let target_args = super::ohos::ohos_hdc_target_args(device);
+ 
+         if let Some(parent) = staged_target.parent() {
+             let mkdir = Command::new(&hdc)
++                .args(&target_args)
+                 .arg("shell")
+                 .arg("mkdir")
+                 .arg("-p")
+@@ -1044,6 +1075,7 @@ impl AppBuilder {
+         }
+ 
+         let send = Command::new(&hdc)
++            .args(&target_args)
+             .arg("file")
+             .arg("send")
+             .arg(changed_file)
+@@ -1064,6 +1096,7 @@ impl AppBuilder {
+         let application_id = self.build.bundle_identifier();
+         Self::copy_ohos_staged_asset_to_sandbox(
+             &hdc,
++            device,
+             &application_id,
+             &staged_target,
+             &sandbox_target,
+@@ -1075,18 +1108,21 @@ impl AppBuilder {
+ 
+     async fn copy_ohos_staged_asset_to_sandbox(
+         hdc: &Path,
++        device: Option<&str>,
+         application_id: &str,
+         staged_source: &Path,
+         sandbox_target: &Path,
+     ) -> Result<()> {
+-        Self::ensure_ohos_bftpd(hdc, application_id).await?;
++        Self::ensure_ohos_bftpd(hdc, device, application_id).await?;
++        let target_args = super::ohos::ohos_hdc_target_args(device);
+ 
+         let parent = sandbox_target
+             .parent()
+             .context("Missing OHOS sandbox asset parent directory")?;
+-        Self::ensure_ohos_sandbox_dir(hdc, parent).await?;
++        Self::ensure_ohos_sandbox_dir(hdc, device, parent).await?;
+ 
+         let copy = Command::new(hdc)
++            .args(&target_args)
+             .arg("shell")
+             .arg("ftpget")
+             .arg("-p")
+@@ -1116,24 +1152,37 @@ impl AppBuilder {
+         Ok(())
+     }
+ 
+-    async fn ensure_ohos_bftpd(hdc: &Path, application_id: &str) -> Result<()> {
+-        let check = Command::new(hdc)
+-            .arg("shell")
+-            .arg("ps")
+-            .arg("-ef")
+-            .output()
+-            .await
+-            .context("Failed to inspect OpenHarmony processes")?;
+-        let process_list = format!(
+-            "{}{}",
+-            String::from_utf8_lossy(&check.stdout),
+-            String::from_utf8_lossy(&check.stderr)
+-        );
+-        if process_list.contains(&format!("bftpd -D -p {OHOS_BFTPD_PORT}")) {
++    async fn ensure_ohos_bftpd(
++        hdc: &Path,
++        device: Option<&str>,
++        application_id: &str,
++    ) -> Result<()> {
++        let target_args = super::ohos::ohos_hdc_target_args(device);
++        let check_ps = || async {
++            let output = Command::new(hdc)
++                .args(&target_args)
++                .arg("shell")
++                .arg("ps")
++                .arg("-ef")
++                .output()
++                .await
++                .context("Failed to inspect OpenHarmony processes")?;
++            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
++            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
++            Ok::<_, Error>((output.status.success(), stdout, stderr))
++        };
++
++        let (success, stdout, stderr) = check_ps().await?;
++        let combined = format!("{stdout}{stderr}");
++        if ohos_ps_output_is_error(success, &combined) {
++            bail!("Failed to inspect OpenHarmony processes: {stdout}{stderr}");
++        }
++        if ohos_bftpd_process_running(&combined) {
+             return Ok(());
+         }
+ 
+         let start = Command::new(hdc)
++            .args(&target_args)
+             .arg("shell")
+             .arg("aa")
+             .arg("process")
+@@ -1147,19 +1196,37 @@ impl AppBuilder {
+             .output()
+             .await
+             .context("Failed to start OpenHarmony bftpd process")?;
+-        if !start.status.success() {
+-            bail!(
+-                "Failed to start OpenHarmony bftpd process: {}{}",
+-                String::from_utf8_lossy(&start.stdout),
+-                String::from_utf8_lossy(&start.stderr)
+-            );
++        ensure_hdc_success(
++            &format!("hdc shell aa process -p bftpd ({application_id})"),
++            start.status.success(),
++            &String::from_utf8_lossy(&start.stdout),
++            &String::from_utf8_lossy(&start.stderr),
++        )?;
++
++        let mut samples = Vec::new();
++        let mut last_output = String::new();
++        for _ in 0..3 {
++            tokio::time::sleep(Duration::from_millis(200)).await;
++            let (success, stdout, stderr) = check_ps().await?;
++            last_output = format!("{stdout}{stderr}");
++            let errored = ohos_ps_output_is_error(success, &last_output);
++            samples.push(!errored && ohos_bftpd_process_running(&last_output));
++        }
++        if !ohos_bftpd_start_confirmed(&samples) {
++            bail!("bftpd did not start in time; ps output: {last_output}");
+         }
+ 
+         Ok(())
+     }
+ 
+-    async fn ensure_ohos_sandbox_dir(hdc: &Path, dir: &Path) -> Result<()> {
++    async fn ensure_ohos_sandbox_dir(
++        hdc: &Path,
++        device: Option<&str>,
++        dir: &Path,
++    ) -> Result<()> {
++        let target_args = super::ohos::ohos_hdc_target_args(device);
+         let create = Command::new(hdc)
++            .args(&target_args)
+             .arg("shell")
+             .arg("ftpget")
+             .arg("-p")
+@@ -1789,115 +1856,36 @@ impl AppBuilder {
+         let hap_path = self.build.ohos_hap_path();
+         let session_cache = self.build.session_cache_dir();
+         let application_id = self.build.bundle_identifier();
++        let device = self.build.device_name.clone();
+         let hdc = self.build.workspace.ohos_tools()?.hdc()?;
+ 
+         let task = tokio::task::spawn(async move {
+             let result: Result<()> = async {
+                 let port = devserver_socket.port();
+-
+-                if let Err(err) = Command::new(&hdc)
+-                    .arg("rport")
+-                    .arg(format!("tcp:{port}"))
+-                    .arg(format!("tcp:{port}"))
+-                    .output()
+-                    .await
+-                {
+-                    tracing::error!("Failed to reverse-forward OpenHarmony port {port}: {err}");
+-                }
+-
+                 let remote_cache = dioxus_cli_config::ohos_session_cache_dir();
+-                _ = std::fs::create_dir_all(&session_cache);
+-                let env_file = session_cache.join(".env");
+-                _ = std::fs::write(
++                let env_file = write_ohos_env_file(&session_cache, &envs)?;
++                let commands = ohos_open_command_plan(
++                    device.as_deref(),
++                    &application_id,
++                    port,
++                    &hap_path,
+                     &env_file,
+-                    envs.iter()
+-                        .map(|(key, value)| format!("{key}={value}"))
+-                        .collect::<Vec<_>>()
+-                        .join("\n"),
++                    &remote_cache,
+                 );
+ 
+-                let mkdir = Command::new(&hdc)
+-                    .arg("shell")
+-                    .arg("mkdir")
+-                    .arg("-p")
+-                    .arg(&remote_cache)
+-                    .output()
+-                    .await
+-                    .context("Failed to create OpenHarmony session cache directory")?;
+-                if !mkdir.status.success() {
+-                    bail!(
+-                        "Failed to create OpenHarmony session cache directory: {}{}",
+-                        String::from_utf8_lossy(&mkdir.stdout),
+-                        String::from_utf8_lossy(&mkdir.stderr)
+-                    );
+-                }
+-
+-                let push = Command::new(&hdc)
+-                    .arg("file")
+-                    .arg("send")
+-                    .arg(&env_file)
+-                    .arg(remote_cache.join(".env"))
+-                    .output()
+-                    .await
+-                    .context("Failed to push OpenHarmony env file")?;
+-                if !push.status.success() {
+-                    bail!(
+-                        "Failed to push OpenHarmony env file: {}{}",
+-                        String::from_utf8_lossy(&push.stdout),
+-                        String::from_utf8_lossy(&push.stderr)
+-                    );
+-                }
+-
+-                // Stop any previous instance before installing. A missing
+-                // process is normal, so failures are logged only at debug.
+-                match Command::new(&hdc)
+-                    .args(ohos_force_stop_args(&application_id))
+-                    .output()
+-                    .await
+-                {
+-                    Ok(output) if output.status.success() => {}
+-                    Ok(output) => tracing::debug!(
+-                        "OpenHarmony force-stop did not succeed for {application_id}: {}{}",
+-                        String::from_utf8_lossy(&output.stdout),
+-                        String::from_utf8_lossy(&output.stderr)
+-                    ),
+-                    Err(err) => tracing::debug!(
+-                        "Failed to run OpenHarmony force-stop for {application_id}: {err}"
+-                    ),
+-                }
+-
+-                let install = Command::new(&hdc)
+-                    .arg("install")
+-                    .arg("-r")
+-                    .arg(&hap_path)
+-                    .output()
+-                    .await
+-                    .context("Failed to install OpenHarmony hap")?;
+-                if !install.status.success() {
+-                    bail!(
+-                        "Failed to install OpenHarmony hap: {}{}",
+-                        String::from_utf8_lossy(&install.stdout),
+-                        String::from_utf8_lossy(&install.stderr)
+-                    );
+-                }
+-
+-                let launch = Command::new(&hdc)
+-                    .arg("shell")
+-                    .arg("aa")
+-                    .arg("start")
+-                    .arg("-a")
+-                    .arg("EntryAbility")
+-                    .arg("-b")
+-                    .arg(&application_id)
+-                    .output()
+-                    .await
+-                    .context("Failed to start OpenHarmony ability")?;
+-                if !launch.status.success() {
+-                    bail!(
+-                        "Failed to start OpenHarmony ability: {}{}",
+-                        String::from_utf8_lossy(&launch.stdout),
+-                        String::from_utf8_lossy(&launch.stderr)
+-                    );
++                for args in commands {
++                    let label = format!("hdc {}", args.join(" "));
++                    let output = Command::new(&hdc)
++                        .args(&args)
++                        .output()
++                        .await
++                        .with_context(|| format!("Failed to run {label}"))?;
++                    ensure_hdc_success(
++                        &label,
++                        output.status.success(),
++                        &String::from_utf8_lossy(&output.stdout),
++                        &String::from_utf8_lossy(&output.stderr),
++                    )?;
+                 }
+ 
+                 Ok(())
+@@ -2566,13 +2554,12 @@ mod tests {
+     /// implicit hdc device (no `-t`).
+     #[test]
+     fn ohos_force_stop_args_target_bundle() {
++        let args = ohos_force_stop_command(None, "com.example.app");
+         assert_eq!(
+-            ohos_force_stop_args("com.example.app"),
++            args,
+             vec!["shell", "aa", "force-stop", "com.example.app"]
+         );
+-        assert!(!ohos_force_stop_args("com.example.app")
+-            .iter()
+-            .any(|arg| arg == "-t"));
++        assert!(!args.iter().any(|arg| arg == "-t"));
+     }
+ 
+     /// UT: OHOS launch success/failure log strings stay stable for scripts.
+diff --git a/packages/cli/src/build/mod.rs b/packages/cli/src/build/mod.rs
+index 2b309a72916c6b9648b22fa6db799536a92cb5eb..6dd047254bbb3865d2a8340b62fd04d1fdb54611 100644
+--- a/packages/cli/src/build/mod.rs
++++ b/packages/cli/src/build/mod.rs
+@@ -12,6 +12,7 @@
+ mod android;
+ mod apple;
+ mod ohos;
++mod ohos_deploy;
+ mod ohos_manifest;
+ mod ohos_project;
+ mod web;
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..81cf373b3286c0ebaa5dded8f15b6df93774f21e
+--- /dev/null
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -0,0 +1,305 @@
++//! Host-testable OpenHarmony device deployment helpers.
++//!
++//! The builder drives `hdc` for launching, hotreload asset pushes and debugger
++//! attachment. Command construction and output validation live here so they can
++//! be unit tested without a device.
++
++use crate::Result;
++use anyhow::{bail, Context};
++use std::path::{Path, PathBuf};
++
++use super::ohos::ohos_hdc_target_args;
++
++/// Arguments for stopping an OpenHarmony application.
++pub(crate) fn ohos_force_stop_args(application_id: &str) -> Vec<String> {
++    vec![
++        "shell".to_string(),
++        "aa".to_string(),
++        "force-stop".to_string(),
++        application_id.to_string(),
++    ]
++}
++
++/// Full `hdc` argument list for force-stopping an OpenHarmony application,
++/// including the target device selector when `device` is set.
++pub(crate) fn ohos_force_stop_command(device: Option<&str>, application_id: &str) -> Vec<String> {
++    let mut args = ohos_hdc_target_args(device);
++    args.extend(ohos_force_stop_args(application_id));
++    args
++}
++
++/// Ensure an `hdc` invocation succeeded, including its output in the error.
++pub(crate) fn ensure_hdc_success(
++    tool_label: &str,
++    status_success: bool,
++    stdout: &str,
++    stderr: &str,
++) -> Result<()> {
++    if !status_success {
++        bail!("Failed to run {tool_label}: {stdout}{stderr}");
++    }
++    Ok(())
++}
++
++/// Check whether `ps -ef` output contains a `bftpd` process listening on port 9021.
++pub(crate) fn ohos_bftpd_process_running(ps_output: &str) -> bool {
++    ps_output
++        .split(|c| c == '\n' || c == '\r')
++        .any(|line| line.contains("bftpd") && line.contains("-p 9021"))
++}
++
++/// `ps -ef` failed when the command failed or reported an error marker.
++pub(crate) fn ohos_ps_output_is_error(status_success: bool, output: &str) -> bool {
++    !status_success || output.contains("[Fail]") || output.contains("error:")
++}
++
++/// Whether any post-start process sample confirmed `bftpd` is running.
++pub(crate) fn ohos_bftpd_start_confirmed(samples: &[bool]) -> bool {
++    samples.iter().any(|sample| *sample)
++}
++
++/// Write the devserver environment file into the local session cache directory.
++pub(crate) fn write_ohos_env_file(
++    session_cache: &Path,
++    envs: &[(String, String)],
++) -> Result<PathBuf> {
++    let env_path = session_cache.join(".env");
++    std::fs::create_dir_all(session_cache)
++        .with_context(|| format!("failed to create OpenHarmony session cache for {}", env_path.display()))?;
++    let contents = envs
++        .iter()
++        .map(|(key, value)| format!("{key}={value}"))
++        .collect::<Vec<_>>()
++        .join("\n");
++    std::fs::write(&env_path, contents)
++        .with_context(|| format!("failed to write OpenHarmony env file {}", env_path.display()))?;
++    Ok(env_path)
++}
++
++/// Log a failed hotreload push and exclude the asset from the returned list.
++pub(crate) fn ohos_asset_push_outcome(
++    bundled_name: &Path,
++    result: Result<PathBuf>,
++) -> Option<PathBuf> {
++    match result {
++        Ok(path) => Some(path),
++        Err(err) => {
++            tracing::error!(
++                asset = %bundled_name.display(),
++                error = %err,
++                "failed to push hotreload asset to OpenHarmony device"
++            );
++            None
++        }
++    }
++}
++
++/// Build the ordered list of `hdc` commands used to launch an OpenHarmony app.
++pub(crate) fn ohos_open_command_plan(
++    device: Option<&str>,
++    application_id: &str,
++    port: u16,
++    hap_path: &Path,
++    env_file: &Path,
++    remote_cache: &Path,
++) -> Vec<Vec<String>> {
++    let prefix = ohos_hdc_target_args(device);
++    let command = |parts: &[String]| {
++        let mut args = prefix.clone();
++        args.extend(parts.iter().cloned());
++        args
++    };
++
++    vec![
++        command(&[
++            "rport".to_string(),
++            format!("tcp:{port}"),
++            format!("tcp:{port}"),
++        ]),
++        command(&[
++            "shell".to_string(),
++            "mkdir".to_string(),
++            "-p".to_string(),
++            remote_cache.display().to_string(),
++        ]),
++        command(&[
++            "file".to_string(),
++            "send".to_string(),
++            env_file.display().to_string(),
++            remote_cache.join(".env").display().to_string(),
++        ]),
++        command(&ohos_force_stop_args(application_id)),
++        command(&[
++            "install".to_string(),
++            "-r".to_string(),
++            hap_path.display().to_string(),
++        ]),
++        command(&[
++            "shell".to_string(),
++            "aa".to_string(),
++            "start".to_string(),
++            "-a".to_string(),
++            "EntryAbility".to_string(),
++            "-b".to_string(),
++            application_id.to_string(),
++        ]),
++    ]
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use tempfile::TempDir;
++
++    /// UT: force-stop injects the device serial when one is supplied.
++    #[test]
++    fn ohos_force_stop_command_uses_device_serial() {
++        assert_eq!(
++            ohos_force_stop_command(Some("SERIAL"), "com.example.app"),
++            vec!["-t", "SERIAL", "shell", "aa", "force-stop", "com.example.app"]
++        );
++        assert_eq!(
++            ohos_force_stop_args("com.example.app"),
++            vec!["shell", "aa", "force-stop", "com.example.app"]
++        );
++    }
++
++    /// UT: force-stop omits the target selector without a device.
++    #[test]
++    fn ohos_force_stop_command_without_device_omits_t() {
++        assert_eq!(
++            ohos_force_stop_command(None, "com.example.app"),
++            vec!["shell", "aa", "force-stop", "com.example.app"]
++        );
++    }
++
++    /// UT: bftpd is detected only when one line has both markers.
++    #[test]
++    fn bftpd_process_detected_in_ps_output() {
++        assert!(ohos_bftpd_process_running(
++            "root 1 ... /system/bin/bftpd -D -p 9021 -S\n"
++        ));
++        assert!(!ohos_bftpd_process_running(
++            "root 2 ... /system/bin/bftpd -D\n"
++        ));
++        assert!(!ohos_bftpd_process_running("bftpd\n9021\n"));
++    }
++
++    /// UT: ps failures and error markers are reported as errors.
++    #[test]
++    fn ohos_ps_failure_reported_as_error() {
++        assert!(ohos_ps_output_is_error(false, ""));
++        assert!(ohos_ps_output_is_error(true, "[Fail] error"));
++        assert!(ohos_ps_output_is_error(true, "error: x"));
++        assert!(!ohos_ps_output_is_error(true, "ok"));
++
++        let error = ensure_hdc_success("hdc shell ps -ef", false, "out", "err")
++            .expect_err("failed command must be an error")
++            .to_string();
++        assert!(error.contains("hdc shell ps -ef"), "{error}");
++        assert!(error.contains("out"), "{error}");
++        assert!(error.contains("err"), "{error}");
++        ensure_hdc_success("hdc shell ps -ef", true, "out", "").expect("success is ok");
++    }
++
++    /// UT: bftpd start needs at least one positive process sample.
++    #[test]
++    fn ohos_bftpd_start_requires_confirmation() {
++        assert!(!ohos_bftpd_start_confirmed(&[false, false, false]));
++        assert!(ohos_bftpd_start_confirmed(&[false, true]));
++        assert!(!ohos_bftpd_start_confirmed(&[]));
++    }
++
++    /// UT: rport failures include the command label and output.
++    #[test]
++    fn ensure_hdc_success_reports_rport_failure() {
++        let error = ensure_hdc_success("hdc rport tcp:8080 tcp:8080", false, "o", "e")
++            .expect_err("failed rport must be an error")
++            .to_string();
++        assert!(error.contains("8080"), "{error}");
++        assert!(error.contains("e"), "{error}");
++        ensure_hdc_success("hdc rport tcp:8080 tcp:8080", true, "o", "").expect("success is ok");
++    }
++
++    /// UT: env file failures mention the `.env` path; success writes KEY=VALUE lines.
++    #[test]
++    fn write_ohos_env_file_reports_error() {
++        let dir = TempDir::new().expect("tempdir");
++        let blocker = dir.path().join("file");
++        std::fs::write(&blocker, b"x").expect("write blocker");
++        let error = write_ohos_env_file(&blocker, &[("KEY".to_string(), "VALUE".to_string())])
++            .expect_err("existing file as session cache must fail")
++            .to_string();
++        let expected_path = blocker.join(".env").display().to_string();
++        assert!(error.contains(&expected_path), "{error}");
++        assert!(error.contains(".env"), "{error}");
++
++        let cache = dir.path().join("cache");
++        let env_file = write_ohos_env_file(
++            &cache,
++            &[
++                ("KEY".to_string(), "VALUE".to_string()),
++                ("B".to_string(), "2".to_string()),
++            ],
++        )
++        .expect("write env");
++        assert_eq!(env_file, cache.join(".env"));
++        assert_eq!(
++            std::fs::read_to_string(&env_file).expect("read env"),
++            "KEY=VALUE\nB=2"
++        );
++    }
++
++    /// UT: failed pushes are logged and excluded from hotreload results.
++    #[test]
++    fn ohos_asset_push_outcome_excludes_failed_asset() {
++        assert_eq!(
++            ohos_asset_push_outcome(Path::new("a.js"), Err(anyhow::anyhow!("x"))),
++            None
++        );
++        assert_eq!(
++            ohos_asset_push_outcome(Path::new("a.js"), Ok(PathBuf::from("t"))),
++            Some(PathBuf::from("t"))
++        );
++    }
++
++    /// UT: every planned launch command carries the device selector in order.
++    #[test]
++    fn ohos_open_plan_uses_device_serial_for_all_hdc_calls() {
++        let commands = ohos_open_command_plan(
++            Some("SERIAL"),
++            "com.example.app",
++            8080,
++            Path::new("/tmp/entry-default-signed.hap"),
++            Path::new("/tmp/.env"),
++            Path::new("/data/local/tmp/dx"),
++        );
++        assert_eq!(commands.len(), 6);
++        for command in &commands {
++            assert_eq!(command.get(0).map(String::as_str), Some("-t"));
++            assert_eq!(command.get(1).map(String::as_str), Some("SERIAL"));
++        }
++        let strings = commands
++            .iter()
++            .map(|command| command.join(" ").replace('\\', "/"))
++            .collect::<Vec<_>>();
++        assert!(strings[0].contains("rport tcp:8080 tcp:8080"), "{strings:?}");
++        assert!(strings[1].contains("shell mkdir -p /data/local/tmp/dx"), "{strings:?}");
++        assert!(strings[2].contains("file send /tmp/.env /data/local/tmp/dx/.env"), "{strings:?}");
++        assert!(strings[3].contains("force-stop com.example.app"), "{strings:?}");
++        assert!(strings[4].contains("install -r /tmp/entry-default-signed.hap"), "{strings:?}");
++        assert!(strings[5].contains("aa start -a EntryAbility -b com.example.app"), "{strings:?}");
++
++        let implicit = ohos_open_command_plan(
++            None,
++            "com.example.app",
++            8080,
++            Path::new("/tmp/app.hap"),
++            Path::new("/tmp/.env"),
++            Path::new("/data/local/tmp/dx"),
++        );
++        assert!(implicit
++            .iter()
++            .all(|command| command.first().map(String::as_str) != Some("-t")));
++    }
++}

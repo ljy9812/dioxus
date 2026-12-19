@@ -1,0 +1,107 @@
+From 4e8dfafb3f50f38154e0ca058aacae22d9b0afb8 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 20:12:24 +0800
+Subject: [PATCH 43/58] feat(manganis-core): add OHOS platform model and plugin
+ metadata
+
+---
+ packages/manganis/manganis-core/src/ffi.rs | 58 +++++++++++++++++++++-
+ 1 file changed, 56 insertions(+), 2 deletions(-)
+
+diff --git a/packages/manganis/manganis-core/src/ffi.rs b/packages/manganis/manganis-core/src/ffi.rs
+index 6b2a774492ada6014d3372549a4a796b8a0df5b4..8339c4c7a01f4b1ab9bd10cbcc2caa1905837d34 100644
+--- a/packages/manganis/manganis-core/src/ffi.rs
++++ b/packages/manganis/manganis-core/src/ffi.rs
+@@ -25,6 +25,9 @@ pub enum SymbolData {
+ 
+     /// Swift package metadata (SPM location + product)
+     SwiftPackage(SwiftPackageMetadata),
++
++    /// OpenHarmony ArkTS FFI plugin metadata
++    OhosPlugin(OhosPluginMetadata),
+ }
+ 
+ /// Platform categories for permission mapping
+@@ -34,6 +37,7 @@ pub enum Platform {
+     Android,
+     Ios,
+     Macos,
++    Ohos,
+ }
+ 
+ /// Bit flags for supported platforms
+@@ -63,11 +67,11 @@ impl PlatformFlags {
+     }
+ 
+     pub const fn all() -> Self {
+-        Self(0b000111) // Android + iOS + macOS
++        Self(0b001111) // Android + iOS + macOS + OHOS
+     }
+ 
+     pub const fn mobile() -> Self {
+-        Self(0b000011) // Android + iOS
++        Self(0b001011) // Android + iOS + OHOS
+     }
+ }
+ 
+@@ -77,6 +81,7 @@ pub struct PlatformIdentifiers {
+     pub android: Option<ConstStr>,
+     pub ios: Option<ConstStr>,
+     pub macos: Option<ConstStr>,
++    pub ohos: Option<ConstStr>,
+ }
+ 
+ /// Metadata describing an Android plugin artifact (.aar) that must be copied into the host Gradle project.
+@@ -122,3 +127,52 @@ impl SwiftPackageMetadata {
+         }
+     }
+ }
++
++/// Metadata for an OpenHarmony ArkTS FFI plugin.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, SerializeConst, Serialize, Deserialize)]
++pub struct OhosPluginMetadata {
++    pub plugin_name: ConstStr,
++    pub source_path: ConstStr,
++}
++
++impl OhosPluginMetadata {
++    pub const fn new(plugin_name: &'static str, source_path: &'static str) -> Self {
++        Self {
++            plugin_name: ConstStr::new(plugin_name),
++            source_path: ConstStr::new(source_path),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn ohos_platform_flags_and_mobile_set() {
++        assert_eq!(PlatformFlags::all().0, 0b001111);
++        assert_eq!(PlatformFlags::mobile().0, 0b001011);
++        assert!(PlatformFlags::mobile().supports(Platform::Ohos));
++        assert!(!PlatformFlags::mobile().supports(Platform::Macos));
++        let flags = PlatformFlags::new()
++            .with_platform(Platform::Macos)
++            .with_platform(Platform::Ohos);
++        assert!(flags.supports(Platform::Macos));
++        assert!(flags.supports(Platform::Ohos));
++    }
++
++    #[test]
++    fn ohos_plugin_metadata_const_new_fields() {
++        const META: OhosPluginMetadata = OhosPluginMetadata::new("echo", "/src/ohos");
++        assert_eq!(META.plugin_name.as_str(), "echo");
++        assert_eq!(META.source_path.as_str(), "/src/ohos");
++        let data = SymbolData::OhosPlugin(META);
++        match data {
++            SymbolData::OhosPlugin(meta) => {
++                assert_eq!(meta.plugin_name.as_str(), "echo");
++                assert_eq!(meta.source_path.as_str(), "/src/ohos");
++            }
++            _ => panic!("expected OhosPlugin variant"),
++        }
++    }
++}

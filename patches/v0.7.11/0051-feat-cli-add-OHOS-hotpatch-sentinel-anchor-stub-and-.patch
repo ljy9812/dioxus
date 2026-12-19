@@ -1,0 +1,487 @@
+From ab4a4942d2f2bec0385e06d56d64ab577f7064bb Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 20:39:13 +0800
+Subject: [PATCH 51/58] feat(cli): add OHOS hotpatch sentinel anchor stub and
+ linker exports
+
+---
+ packages/cli/src/build/link.rs        |  92 +++++++--
+ packages/cli/src/build/ohos_deploy.rs |   7 +
+ packages/cli/src/build/patch.rs       | 262 +++++++++++++++++++++++---
+ 3 files changed, 319 insertions(+), 42 deletions(-)
+
+diff --git a/packages/cli/src/build/link.rs b/packages/cli/src/build/link.rs
+index 37d2baee68f72802f6686d0c3f8de2c74f9d461c..54066fd8324b26b9b38af179288d0629d2b92a96 100644
+--- a/packages/cli/src/build/link.rs
++++ b/packages/cli/src/build/link.rs
+@@ -36,6 +36,34 @@ use target_lexicon::{Architecture, OperatingSystem};
+ use tokio::process::Command;
+ use uuid::Uuid;
+ 
++/// Linker arguments that export the OHOS anchor symbol in thin builds.
++pub(crate) fn thin_gnu_export_args(is_ohos: bool) -> Vec<String> {
++    if is_ohos {
++        vec!["-Wl,--export-dynamic-symbol,__dioxus_subsecond_anchor".to_string()]
++    } else {
++        Vec::new()
++    }
++}
++
++/// Linker arguments that export the subsecond sentinel symbols in fat builds.
++pub(crate) fn fat_link_export_args(flavor: &LinkerFlavor, is_ohos: bool) -> Vec<String> {
++    match flavor {
++        LinkerFlavor::Gnu => {
++            let mut args = vec!["-Wl,--export-dynamic-symbol,main".to_string()];
++            if is_ohos {
++                args.push("-Wl,--export-dynamic-symbol,__dioxus_subsecond_anchor".to_string());
++            }
++            args
++        }
++        LinkerFlavor::Darwin => vec!["-Wl,-exported_symbol,_main".to_string()],
++        LinkerFlavor::Msvc => vec![
++            "/HIGHENTROPYVA:NO".to_string(),
++            "/EXPORT:main".to_string(),
++        ],
++        LinkerFlavor::WasmLld | LinkerFlavor::Unsupported => Vec::new(),
++    }
++}
++
+ impl BuildRequest {
+     /// We're going to create a DAG of modified crates, replay their rustc commands directly, and then
+     /// manually link at the end.
+@@ -222,8 +250,7 @@ impl BuildRequest {
+                 &object_files,
+                 &self.triple,
+                 *aslr_reference,
+-            )
+-            .expect("failed to resolve patch symbols");
++            )?;
+ 
+             // Currently we're dropping stub.o in the exe dir, but should probably just move to a tempfile?
+             let patch_file = self.main_exe()?.with_file_name("stub.o");
+@@ -464,6 +491,9 @@ impl BuildRequest {
+                         out_args.push(arg.to_string());
+                     }
+                 }
++
++                let is_ohos = self.triple.environment == target_lexicon::Environment::Ohos;
++                out_args.extend(thin_gnu_export_args(is_ohos));
+             }
+ 
+             LinkerFlavor::Msvc => {
+@@ -992,23 +1022,8 @@ impl BuildRequest {
+         }
+ 
+         // Add custom args to the linkers
+-        match self.linker_flavor() {
+-            LinkerFlavor::Gnu => {
+-                // Export `main` so subsecond can use it for a reference point
+-                args.push("-Wl,--export-dynamic-symbol,main".to_string());
+-            }
+-            LinkerFlavor::Darwin => {
+-                args.push("-Wl,-exported_symbol,_main".to_string());
+-            }
+-            LinkerFlavor::Msvc => {
+-                // Prevent alsr from overflowing 32 bits
+-                args.push("/HIGHENTROPYVA:NO".to_string());
+-
+-                // Export `main` so subsecond can use it for a reference point
+-                args.push("/EXPORT:main".to_string());
+-            }
+-            LinkerFlavor::WasmLld | LinkerFlavor::Unsupported => {}
+-        }
++        let is_ohos = self.triple.environment == target_lexicon::Environment::Ohos;
++        args.extend(fat_link_export_args(&self.linker_flavor(), is_ohos));
+ 
+         // We also need to remove the `-o` flag since we want the linker output to end up in the
+         // rust exe location, not in the deps dir as it normally would.
+@@ -1410,3 +1425,42 @@ impl BuildRequest {
+         ))
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn ohos_thin_link_export_args() {
++        assert_eq!(
++            thin_gnu_export_args(true),
++            vec!["-Wl,--export-dynamic-symbol,__dioxus_subsecond_anchor".to_string()]
++        );
++        assert!(thin_gnu_export_args(false).is_empty());
++    }
++
++    #[test]
++    fn ohos_fat_link_export_args_matrix() {
++        assert_eq!(
++            fat_link_export_args(&LinkerFlavor::Gnu, true),
++            vec![
++                "-Wl,--export-dynamic-symbol,main".to_string(),
++                "-Wl,--export-dynamic-symbol,__dioxus_subsecond_anchor".to_string(),
++            ]
++        );
++        assert_eq!(
++            fat_link_export_args(&LinkerFlavor::Gnu, false),
++            vec!["-Wl,--export-dynamic-symbol,main".to_string()]
++        );
++        assert_eq!(
++            fat_link_export_args(&LinkerFlavor::Darwin, true),
++            vec!["-Wl,-exported_symbol,_main".to_string()]
++        );
++        assert_eq!(
++            fat_link_export_args(&LinkerFlavor::Msvc, false),
++            vec!["/HIGHENTROPYVA:NO".to_string(), "/EXPORT:main".to_string()]
++        );
++        assert!(fat_link_export_args(&LinkerFlavor::WasmLld, true).is_empty());
++        assert!(fat_link_export_args(&LinkerFlavor::Unsupported, true).is_empty());
++    }
++}
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index 72f8e5201b5d63be37bbdf5b10ce21fa4425b076..e43ab6c688b50474704a7f88709341d69dafa590 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -10,6 +10,13 @@ use std::path::{Path, PathBuf};
+ 
+ use super::ohos::ohos_hdc_target_args;
+ 
++/// Absolute sandbox path where a staged hot-patch artifact is stored on device.
++// Consumed by the OHOS hot-patch staging path (builder/serve).
++#[allow(dead_code)]
++pub(crate) fn ohos_staged_patch_target(name: &str) -> String {
++    format!("/data/storage/el2/base/files/dx/{name}")
++}
++
+ /// Arguments for stopping an OpenHarmony application.
+ pub(crate) fn ohos_force_stop_args(application_id: &str) -> Vec<String> {
+     vec![
+diff --git a/packages/cli/src/build/patch.rs b/packages/cli/src/build/patch.rs
+index ce60a5aab75c55b1ad559df2098e1b787068b12e..3e1ec0fd5386f1a6ffea0881c7ed77185230ca0b 100644
+--- a/packages/cli/src/build/patch.rs
++++ b/packages/cli/src/build/patch.rs
+@@ -16,7 +16,7 @@ use std::{
+     sync::{Arc, RwLock},
+ };
+ use subsecond_types::{AddressMap, JumpTable};
+-use target_lexicon::{Architecture, OperatingSystem, PointerWidth, Triple};
++use target_lexicon::{Architecture, Environment, OperatingSystem, PointerWidth, Triple};
+ use thiserror::Error;
+ use walrus::{
+     ConstExpr, DataKind, ElementItems, ElementKind, FunctionBuilder, FunctionId, FunctionKind,
+@@ -56,6 +56,43 @@ pub enum PatchError {
+ 
+     #[error("Unsupported platform: {0}")]
+     UnsupportedPlatform(String),
++
++    // Consumed by the OHOS hot-patch staging path (builder/serve).
++    #[allow(dead_code)]
++    #[error("Failed to stage hot-patch on device: {0}")]
++    DeviceStaging(String),
++}
++
++/// Anchor symbol exported by OHOS hot-patch builds.
++pub(crate) const OHOS_ANCHOR_SYMBOL: &str = "__dioxus_subsecond_anchor";
++
++/// Return the per-architecture `ret` instruction bytes used for the OHOS anchor.
++pub(crate) fn anchor_instruction_bytes(arch: object::Architecture) -> Option<&'static [u8]> {
++    match arch {
++        object::Architecture::Aarch64 => Some(&[0xC0, 0x03, 0x5F, 0xD6]),
++        object::Architecture::X86_64 => Some(&[0xC3]),
++        _ => None,
++    }
++}
++
++/// Resolve the ASLR offset from the patch's sentinel address and the runtime reference.
++pub(crate) fn resolve_aslr_offset(
++    sentinel_addr: Option<u64>,
++    aslr_reference: Option<u64>,
++    sentinel: &str,
++) -> Result<u64> {
++    let sentinel_addr = sentinel_addr.ok_or_else(|| {
++        PatchError::InvalidModule(format!("failed to find '{sentinel}' symbol in patch"))
++    })?;
++    let Some(aslr_reference) = aslr_reference else {
++        return Ok(sentinel_addr);
++    };
++    if aslr_reference < sentinel_addr {
++        return Err(PatchError::InvalidModule(format!(
++            "ASLR reference is less than the {sentinel} symbol address: {aslr_reference:x} < {sentinel_addr:x}"
++        )));
++    }
++    Ok(aslr_reference - sentinel_addr)
+ }
+ 
+ /// A cache for the hotpatching engine that stores the original module's parsed symbol table.
+@@ -427,11 +464,11 @@ pub fn create_native_jump_table(
+     let new_base_address = new_name_to_addr
+         .get(sentinel)
+         .cloned()
+-        .context("failed to find 'main' symbol in base - are deubg symbols enabled?")?;
++        .with_context(|| format!("failed to find '{sentinel}' symbol in patch"))?;
+     let aslr_reference = old_name_to_addr
+         .get(sentinel)
+         .map(|s| s.address)
+-        .context("failed to find 'main' symbol in original module - are debug symbols enabled?")?;
++        .with_context(|| format!("failed to find '{sentinel}' symbol in patch"))?;
+ 
+     Ok(JumpTable {
+         lib: patch.to_path_buf(),
+@@ -872,6 +909,12 @@ pub fn create_undefined_symbol_stub(
+     tracing::trace!("Undefined symbols: {:#?}", undefined_symbols);
+ 
+     // Create a new object file (architecture doesn't matter much for our purposes)
++    let object_arch = match triple.architecture {
++        Architecture::Aarch64(_) => object::Architecture::Aarch64,
++        Architecture::Wasm32 => object::Architecture::Wasm32,
++        Architecture::X86_64 => object::Architecture::X86_64,
++        _ => return Err(PatchError::UnsupportedPlatform(triple.to_string())),
++    };
+     let mut obj = object::write::Object::new(
+         match triple.binary_format {
+             target_lexicon::BinaryFormat::Elf => object::BinaryFormat::Elf,
+@@ -881,12 +924,7 @@ pub fn create_undefined_symbol_stub(
+             target_lexicon::BinaryFormat::Xcoff => object::BinaryFormat::Xcoff,
+             _ => return Err(PatchError::UnsupportedPlatform(triple.to_string())),
+         },
+-        match triple.architecture {
+-            Architecture::Aarch64(_) => object::Architecture::Aarch64,
+-            Architecture::Wasm32 => object::Architecture::Wasm32,
+-            Architecture::X86_64 => object::Architecture::X86_64,
+-            _ => return Err(PatchError::UnsupportedPlatform(triple.to_string())),
+-        },
++        object_arch,
+         match triple.endianness() {
+             Ok(target_lexicon::Endianness::Little) => Endianness::Little,
+             Ok(target_lexicon::Endianness::Big) => Endianness::Big,
+@@ -923,20 +961,9 @@ pub fn create_undefined_symbol_stub(
+     }
+ 
+     // Get the offset from the main module and adjust the addresses by the slide;
+-    let aslr_ref_address = cache
+-        .symbol_table
+-        .get(main_sentinel(triple))
+-        .context("failed to find '_main' symbol in patch")?
+-        .address;
+-
+-    if aslr_reference < aslr_ref_address {
+-        return Err(PatchError::InvalidModule(
+-            format!(
+-            "ASLR reference is less than the main module's address - is there a `main`?. {aslr_reference:x} < {aslr_ref_address:x}" )
+-        ));
+-    }
+-
+-    let aslr_offset = aslr_reference - aslr_ref_address;
++    let sentinel = main_sentinel(triple);
++    let sentinel_addr = cache.symbol_table.get(sentinel).map(|sym| sym.address);
++    let aslr_offset = resolve_aslr_offset(sentinel_addr, Some(aslr_reference), sentinel)?;
+ 
+     // we need to assemble a PLT/GOT so direct calls to the patch symbols work
+     // for each symbol we either write the address directly (as a symbol) or create a PLT/GOT entry
+@@ -1256,6 +1283,27 @@ pub fn create_undefined_symbol_stub(
+         }
+     }
+ 
++    if triple.environment == Environment::Ohos {
++        let anchor_bytes = anchor_instruction_bytes(object_arch).ok_or_else(|| {
++            PatchError::InvalidModule(format!(
++                "unsupported architecture for OHOS hot-patch anchor: {}",
++                triple
++            ))
++        })?;
++        let text_section = obj.section_id(StandardSection::Text);
++        let offset = obj.append_section_data(text_section, anchor_bytes, 8);
++        obj.add_symbol(Symbol {
++            name: OHOS_ANCHOR_SYMBOL.as_bytes().to_vec(),
++            value: offset,
++            size: anchor_bytes.len() as u64,
++            scope: SymbolScope::Linkage,
++            kind: SymbolKind::Text,
++            weak: true,
++            section: SymbolSection::Section(text_section),
++            flags: SymbolFlags::None,
++        });
++    }
++
+     Ok(obj.write()?)
+ }
+ 
+@@ -1644,6 +1692,9 @@ fn parse_module_with_ids(bindgened: &[u8]) -> Result<ParsedModule<'_>> {
+ /// We need to special case darwin since `main` is the entrypoint but `_main` is the actual symbol.
+ /// The entrypoint ends up outside the text section, seemingly, and breaks our aslr detection.
+ fn main_sentinel(triple: &Triple) -> &'static str {
++    if triple.environment == Environment::Ohos {
++        return OHOS_ANCHOR_SYMBOL;
++    }
+     match triple.operating_system {
+         // The symbol in the symtab is called "_main" but in the dysymtab it is called "main"
+         OperatingSystem::MacOSX(_) | OperatingSystem::Darwin(_) | OperatingSystem::IOS(_) => {
+@@ -1653,3 +1704,168 @@ fn main_sentinel(triple: &Triple) -> &'static str {
+         _ => "main",
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn cached_text_symbol(address: u64) -> CachedSymbol {
++        CachedSymbol {
++            address,
++            kind: SymbolKind::Text,
++            is_undefined: false,
++            is_weak: false,
++            size: 0,
++            flags: SymbolFlags::None,
++        }
++    }
++
++    fn cache_with_symbol(name: &str, address: u64) -> HotpatchModuleCache {
++        let mut cache = HotpatchModuleCache::default();
++        cache
++            .symbol_table
++            .insert(name.to_string(), cached_text_symbol(address));
++        cache
++    }
++
++    #[test]
++    fn ohos_patch_main_sentinel_matrix() {
++        let cases = [
++            ("aarch64-unknown-linux-ohos", OHOS_ANCHOR_SYMBOL),
++            ("armv7-unknown-linux-ohos", OHOS_ANCHOR_SYMBOL),
++            ("x86_64-unknown-linux-ohos", OHOS_ANCHOR_SYMBOL),
++            ("i686-unknown-linux-ohos", OHOS_ANCHOR_SYMBOL),
++            ("aarch64-apple-darwin", "_main"),
++            ("aarch64-apple-ios", "_main"),
++            ("x86_64-unknown-linux-gnu", "main"),
++            ("x86_64-pc-windows-msvc", "main"),
++        ];
++
++        for (triple_text, expected) in cases {
++            let triple: Triple = triple_text
++                .parse()
++                .unwrap_or_else(|err| panic!("failed to parse {triple_text}: {err}"));
++            assert_eq!(main_sentinel(&triple), expected, "triple {triple_text}");
++        }
++    }
++
++    #[test]
++    fn ohos_resolve_aslr_offset_errors() {
++        let missing = resolve_aslr_offset(None, Some(0x5000), OHOS_ANCHOR_SYMBOL)
++            .expect_err("missing sentinel must fail");
++        assert_eq!(
++            missing.to_string(),
++            "failed to find '__dioxus_subsecond_anchor' symbol in patch"
++        );
++
++        let less = resolve_aslr_offset(Some(0x6000), Some(0x5000), OHOS_ANCHOR_SYMBOL)
++            .expect_err("reference below sentinel must fail");
++        assert_eq!(
++            less.to_string(),
++            "ASLR reference is less than the __dioxus_subsecond_anchor symbol address: 5000 < 6000"
++        );
++
++        let offset = resolve_aslr_offset(Some(0x1000), Some(0x5000), OHOS_ANCHOR_SYMBOL)
++            .expect("reference above sentinel should produce offset");
++        assert_eq!(offset, 0x4000);
++
++        let fallback = resolve_aslr_offset(Some(0x1000), None, OHOS_ANCHOR_SYMBOL)
++            .expect("missing reference returns the sentinel address");
++        assert_eq!(fallback, 0x1000);
++    }
++
++    fn assert_ohos_anchor_symbol(triple_text: &str, expected_bytes: &[u8]) {
++        let triple: Triple = triple_text
++            .parse()
++            .unwrap_or_else(|err| panic!("failed to parse {triple_text}: {err}"));
++        let cache = cache_with_symbol(OHOS_ANCHOR_SYMBOL, 0x1000);
++        let bytes = create_undefined_symbol_stub(&cache, &[], &triple, 0x2000)
++            .expect("OHOS stub should be generated");
++        let file = File::parse(bytes.as_slice()).expect("stub must be a valid object");
++
++        let mut found = None;
++        for symbol in file.symbols() {
++            if symbol.name().unwrap_or_default() == OHOS_ANCHOR_SYMBOL {
++                let section_index = symbol
++                    .section_index()
++                    .expect("anchor symbol must belong to a section");
++                let section = file
++                    .section_by_index(section_index)
++                    .expect("anchor section must exist");
++                let data = section.data().expect("anchor section data must exist");
++                let start = symbol.address() as usize;
++                let end = start + symbol.size() as usize;
++                found = Some((
++                    symbol.is_weak(),
++                    symbol.kind(),
++                    data[start..end].to_vec(),
++                ));
++            }
++        }
++
++        let (weak, kind, data) = found.expect("OHOS anchor symbol must be present");
++        assert!(weak, "anchor symbol must be weak");
++        assert_eq!(kind, SymbolKind::Text);
++        assert_eq!(data, expected_bytes, "triple {triple_text}");
++    }
++
++    #[test]
++    fn ohos_stub_weak_ret_symbol() {
++        assert_ohos_anchor_symbol("aarch64-unknown-linux-ohos", &[0xC0, 0x03, 0x5F, 0xD6]);
++        assert_ohos_anchor_symbol("x86_64-unknown-linux-ohos", &[0xC3]);
++
++        let gnu: Triple = "x86_64-unknown-linux-gnu"
++            .parse()
++            .expect("gnu triple must parse");
++        let cache = cache_with_symbol("main", 0x1000);
++        let bytes = create_undefined_symbol_stub(&cache, &[], &gnu, 0x2000)
++            .expect("non-OHOS stub should be generated");
++        let file = File::parse(bytes.as_slice()).expect("stub must be a valid object");
++        assert!(file.symbols().all(|symbol| {
++            symbol.name().unwrap_or_default() != OHOS_ANCHOR_SYMBOL
++        }));
++    }
++
++    #[test]
++    fn ohos_stub_unsupported_arch() {
++        let riscv: Triple = "riscv64-unknown-linux-ohos"
++            .parse()
++            .expect("riscv ohos triple must parse");
++        let error = create_undefined_symbol_stub(
++            &HotpatchModuleCache::default(),
++            &[],
++            &riscv,
++            0,
++        )
++        .expect_err("unsupported architecture must fail");
++        match error {
++            PatchError::UnsupportedPlatform(platform) => {
++                assert_eq!(platform, "riscv64-unknown-linux-ohos");
++            }
++            other => panic!("unexpected error: {other}"),
++        }
++
++        assert_eq!(
++            anchor_instruction_bytes(object::Architecture::Aarch64),
++            Some(&[0xC0, 0x03, 0x5F, 0xD6][..])
++        );
++        assert_eq!(
++            anchor_instruction_bytes(object::Architecture::X86_64),
++            Some(&[0xC3][..])
++        );
++        assert_eq!(anchor_instruction_bytes(object::Architecture::Riscv64), None);
++        assert_eq!(anchor_instruction_bytes(object::Architecture::Wasm32), None);
++    }
++
++    #[test]
++    fn ohos_staged_patch_target_and_error_display() {
++        assert_eq!(
++            super::super::ohos_deploy::ohos_staged_patch_target("libfoo-patch.so"),
++            "/data/storage/el2/base/files/dx/libfoo-patch.so"
++        );
++        assert_eq!(
++            PatchError::DeviceStaging("x".to_string()).to_string(),
++            "Failed to stage hot-patch on device: x"
++        );
++    }
++}

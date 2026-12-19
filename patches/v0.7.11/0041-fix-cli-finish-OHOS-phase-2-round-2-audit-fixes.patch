@@ -1,0 +1,214 @@
+From 7f6bb56f5d838059926c61c0352cb55257a9910d Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 18:17:57 +0800
+Subject: [PATCH 41/58] fix(cli): finish OHOS phase 2 round 2 audit fixes
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ packages/cli/src/build/ohos.rs         |   7 +-
+ packages/cli/src/build/ohos_project.rs |   6 +-
+ packages/cli/src/build/request.rs      | 133 +++++++++++++++++++++++--
+ 3 files changed, 131 insertions(+), 15 deletions(-)
+
+diff --git a/packages/cli/src/build/ohos.rs b/packages/cli/src/build/ohos.rs
+index f9142690c26903f34805222ea64b3267a042fd45..abb3e148a26b5ccffb824f5e5e31d3109b770014 100644
+--- a/packages/cli/src/build/ohos.rs
++++ b/packages/cli/src/build/ohos.rs
+@@ -489,7 +489,7 @@ fn deveco_home() -> Option<PathBuf> {
+ }
+ 
+ /// Guidance included in every OHOS SDK tool resolution error.
+-pub(crate) const OHOS_SDK_ENV_HINT: &str =
++const OHOS_SDK_ENV_HINT: &str =
+     "OHOS_SDK_NATIVE, OHOS_NDK_HOME, OHOS_SDK_HOME or DEVECO_SDK_HOME points to a valid SDK";
+ 
+ /// Preferred DevEco tool path for error reporting when the tool is missing.
+@@ -512,7 +512,10 @@ fn deveco_tool_candidate(relative_dir: &[&str], names: &[&str]) -> PathBuf {
+             .iter()
+             .fold(home, |path, part| path.join(part))
+             .join(preferred),
+-        None => PathBuf::from(preferred),
++        None => relative_dir
++            .iter()
++            .fold(PathBuf::from("<DEVECO_HOME>"), |path, part| path.join(part))
++            .join(preferred),
+     }
+ }
+ 
+diff --git a/packages/cli/src/build/ohos_project.rs b/packages/cli/src/build/ohos_project.rs
+index c4b00f1589356bfb438730a931e38dc3409a482f..1e3eed7853278cb066af1eba5af993c413a44323 100644
+--- a/packages/cli/src/build/ohos_project.rs
++++ b/packages/cli/src/build/ohos_project.rs
+@@ -351,11 +351,11 @@ pub(crate) fn previous_ohos_signing_profile(path: &Path) -> Result<Option<(Strin
+ /// template without HTML escaping the rest of the rendered document.
+ pub(crate) fn escape_json_string_content(value: &str) -> Result<String> {
+     let quoted = serde_json::to_string(value).context("failed to escape JSON string content")?;
+-    Ok(quoted
++    let content = quoted
+         .strip_prefix('"')
+         .and_then(|content| content.strip_suffix('"'))
+-        .unwrap_or(value)
+-        .to_string())
++        .context("serialized JSON string must be quoted")?;
++    Ok(content.to_string())
+ }
+ 
+ #[cfg(test)]
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 6baa253ced10f7685f77557d2606a7fdb26e0cf1..8614b130ec4d1e12af156b58a27730d1a1b962cb 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -1810,16 +1810,10 @@ impl BuildRequest {
+ 
+     fn verify_tooling_ohos(&self) -> Result<()> {
+         let tools = self.workspace.ohos_tools()?;
+-        let linker = tools.ohos_linker(&self.triple)?;
+-        let hdc = tools.hdc().unwrap_or_else(|_| tools.expected_hdc_path());
+-        let hvigorw = tools.hvigorw().unwrap_or_else(|_| {
+-            tools
+-                .expected_deveco_tool_path(&["tools", "hvigor", "bin"], &["hvigorw.bat", "hvigorw"])
+-        });
+-        let ohpm = tools.ohpm().unwrap_or_else(|_| {
+-            tools.expected_deveco_tool_path(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"])
+-        });
+-        verify_ohos_tool_paths(&linker, &hdc, &hvigorw, &ohpm, is_executable_path)
++        let hdc = tools.hdc();
++        let hvigorw = tools.hvigorw();
++        let ohpm = tools.ohpm();
++        verify_ohos_tooling_with(&tools, &self.triple, hdc, hvigorw, ohpm, is_executable_path)
+     }
+ 
+     fn bundle_openssl_lib_dir(&self) -> Option<PathBuf> {
+@@ -4182,6 +4176,27 @@ fn ensure_ohos_har_hvigorfile(module_dir: &Path) -> Result<()> {
+     .with_context(|| format!("failed to write {}", hvigorfile.display()))
+ }
+ 
++/// Resolve OHOS tool paths and verify them, falling back to the expected SDK
++/// locations so missing tools report both a path and the SDK environment hints.
++fn verify_ohos_tooling_with(
++    tools: &super::OhosTools,
++    triple: &Triple,
++    hdc: Result<PathBuf>,
++    hvigorw: Result<PathBuf>,
++    ohpm: Result<PathBuf>,
++    is_executable: impl Fn(&Path) -> bool,
++) -> Result<()> {
++    let linker = tools.ohos_linker(triple)?;
++    let hdc = hdc.unwrap_or_else(|_| tools.expected_hdc_path());
++    let hvigorw = hvigorw.unwrap_or_else(|_| {
++        tools.expected_deveco_tool_path(&["tools", "hvigor", "bin"], &["hvigorw.bat", "hvigorw"])
++    });
++    let ohpm = ohpm.unwrap_or_else(|_| {
++        tools.expected_deveco_tool_path(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"])
++    });
++    verify_ohos_tool_paths(&linker, &hdc, &hvigorw, &ohpm, is_executable)
++}
++
+ /// Validate the OpenHarmony toolchain binaries that `dx` invokes directly.
+ ///
+ /// The check is ordered so the first missing tool is reported explicitly; on
+@@ -4928,6 +4943,104 @@ mod tests {
+         );
+     }
+ 
++    /// UT: resolver failures fall back to expected SDK paths and still report
++    /// every supported SDK environment variable.
++    #[test]
++    fn verify_ohos_tooling_with_reports_fallback_paths_and_env_hints() {
++        let temp = TempDir::new().expect("temp dir");
++        let sdk_root = temp.path().join("sdk");
++        let tools = crate::build::OhosTools {
++            native_root: sdk_root.join("native"),
++            sdk_root,
++        };
++        let triple: Triple = "aarch64-unknown-linux-ohos".parse().expect("valid triple");
++        let env_hints = [
++            "OHOS_SDK_NATIVE",
++            "OHOS_NDK_HOME",
++            "OHOS_SDK_HOME",
++            "DEVECO_SDK_HOME",
++        ];
++
++        let hdc_error = verify_ohos_tooling_with(
++            &tools,
++            &triple,
++            Err(anyhow::Error::msg("hdc missing")),
++            Ok(PathBuf::from("/deveco/hvigorw")),
++            Ok(PathBuf::from("/deveco/ohpm")),
++            |path| path.to_string_lossy().contains("clang"),
++        )
++        .expect_err("missing hdc must fail")
++        .to_string();
++        assert!(
++            hdc_error.contains(&tools.expected_hdc_path().display().to_string()),
++            "{hdc_error}"
++        );
++        for name in env_hints {
++            assert!(hdc_error.contains(name), "{hdc_error}");
++        }
++
++        let hvigorw_error = verify_ohos_tooling_with(
++            &tools,
++            &triple,
++            Ok(PathBuf::from("/sdk/toolchains/hdc")),
++            Err(anyhow::Error::msg("hvigorw missing")),
++            Ok(PathBuf::from("/deveco/ohpm")),
++            |path| {
++                path.to_string_lossy().contains("clang") || path == Path::new("/sdk/toolchains/hdc")
++            },
++        )
++        .expect_err("missing hvigorw must fail")
++        .to_string();
++        let expected_hvigorw = tools
++            .expected_deveco_tool_path(&["tools", "hvigor", "bin"], &["hvigorw.bat", "hvigorw"]);
++        assert!(
++            hvigorw_error.contains(&expected_hvigorw.display().to_string()),
++            "{hvigorw_error}"
++        );
++        for name in env_hints {
++            assert!(hvigorw_error.contains(name), "{hvigorw_error}");
++        }
++
++        let ohpm_error = verify_ohos_tooling_with(
++            &tools,
++            &triple,
++            Ok(PathBuf::from("/sdk/toolchains/hdc")),
++            Ok(PathBuf::from("/deveco/hvigorw")),
++            Err(anyhow::Error::msg("ohpm missing")),
++            |path| {
++                path.to_string_lossy().contains("clang")
++                    || path == Path::new("/sdk/toolchains/hdc")
++                    || path == Path::new("/deveco/hvigorw")
++            },
++        )
++        .expect_err("missing ohpm must fail")
++        .to_string();
++        let expected_ohpm =
++            tools.expected_deveco_tool_path(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"]);
++        assert!(
++            ohpm_error.contains(&expected_ohpm.display().to_string()),
++            "{ohpm_error}"
++        );
++        for name in env_hints {
++            assert!(ohpm_error.contains(name), "{ohpm_error}");
++        }
++
++        verify_ohos_tooling_with(
++            &tools,
++            &triple,
++            Ok(PathBuf::from("/sdk/toolchains/hdc")),
++            Ok(PathBuf::from("/deveco/hvigorw")),
++            Ok(PathBuf::from("/deveco/ohpm")),
++            |path| {
++                path.to_string_lossy().contains("clang")
++                    || path == Path::new("/sdk/toolchains/hdc")
++                    || path == Path::new("/deveco/hvigorw")
++                    || path == Path::new("/deveco/ohpm")
++            },
++        )
++        .expect("all tools present and executable must pass");
++    }
++
+     /// UT: a missing hvigorw reports its path and every supported SDK env var.
+     #[test]
+     fn verify_ohos_tool_paths_reports_missing_hvigorw() {
