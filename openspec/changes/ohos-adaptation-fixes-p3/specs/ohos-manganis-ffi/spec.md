@@ -147,7 +147,7 @@ OHOS 桌面 `setup_ohos_runtime` SHALL 注册 `ManganisFfiBridgePlugin`（`Async
 - **THEN** 生成方法为 `async fn` 且使用 `.await` 调用 `invoke_plugin_method`，`ffi_ohos.rs` 的 OHOS 路径不出现 `block_on`
 
 ### Requirement: 非 OHOS 平台 FFI 声明为 no-op 且示例端到端可验证
-示例 crate `examples/ohos/ohos-ffi-demo` SHALL 在 host 目标上可编译且 FFI 声明不产生可执行代码；在 OHOS 上 SHALL 在异步任务中调用 `Echo::new()` 与 `echo("ping").await`（异步任务不阻塞主线程）并以 `asset!("/assets/hello.txt")` 经 `dioxus_asset_resolver::read_asset_bytes`（ResourceManager rawfile / debug override）读取资产，结果经 hilog 标签 `DioxusFfiSelfCheck` 输出（失败输出错误不 panic）。其 `src/ohos/Index.ets` SHALL 作为插件 `echo` 默认导出工厂实现 `echo` 方法并拒绝未知方法。构建产物 SHALL 含 `entry_ets/plugins/echo/Index.ets`、`entry_ets/ffi/plugins.ets` 注册项与 rawfile 资产；真机结论 SHALL 记入 `D:\xuqiu\dioxus-ohos\notes\manual-tests-ohos.md`。
+示例 crate `examples/ohos/ohos-ffi-demo` SHALL 在 host 目标上可编译且 FFI 声明不产生可执行代码；在 OHOS 上 SHALL 在异步任务中调用 `Echo::new()` 与 `echo("ping").await`（异步任务不阻塞主线程）并以 `asset!("/assets/hello.txt")` 经 `dioxus_asset_resolver::read_asset_bytes`（ResourceManager rawfile / debug override）读取资产，结果经 hilog 标签 `DioxusFfiSelfCheck` 输出（失败输出错误不 panic）。示例 OHOS 入口 SHALL 注册 `ohos.ffi` Rust bridge 插件并安装 `manganis::ohos` 异步 invoker（不阻塞主线程），使 `Echo::new()`/`ensure_available()` 可用。其 `src/ohos/Index.ets` SHALL 作为插件 `echo` 默认导出工厂实现 `echo` 方法并拒绝未知方法。构建产物 SHALL 含 `entry_ets/plugins/echo/Index.ets`、`entry_ets/ffi/plugins.ets` 注册项与 rawfile 资产；真机结论 SHALL 记入 `D:\xuqiu\dioxus-ohos\notes\manual-tests-ohos.md`。
 
 #### Scenario: host 构建不依赖 OHOS 运行时
 - **WHEN** 在 host 目标执行 `cargo check -p ohos-ffi-demo`

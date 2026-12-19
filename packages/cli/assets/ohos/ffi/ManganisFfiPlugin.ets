@@ -24,17 +24,21 @@ export class ManganisFfiPlugin extends AsyncPluginBase {
     }
     const plugin = action.substring(0, dot);
     const method = action.substring(dot + 1);
-    const parsed = JSON.parse(request.value as string) as string[];
-    if (!Array.isArray(parsed)) {
-      throw new Error("Invalid ohos.ffi arguments: expected JSON string array");
-    }
     const args: string[] = [];
-    for (let i = 0; i < parsed.length; i++) {
-      const arg = parsed[i];
-      if (typeof arg !== "string") {
-        throw new Error(`Invalid ohos.ffi argument at index ${i}: expected string`);
+    try {
+      const parsed = JSON.parse(request.value as string) as string[];
+      if (!Array.isArray(parsed)) {
+        throw new Error("expected JSON string array");
       }
-      args.push(arg);
+      for (let i = 0; i < parsed.length; i++) {
+        const arg = parsed[i];
+        if (typeof arg !== "string") {
+          throw new Error("expected string element");
+        }
+        args.push(arg);
+      }
+    } catch (_err) {
+      throw new Error("Invalid ohos.ffi arguments: expected JSON string array");
     }
     const result = invokeFfiProvider(plugin, method, args);
     return { typeName: "std.string", value: result };
