@@ -1,7 +1,7 @@
 From 10377e50422889931180a6f2ebc03eae9678fd41 Mon Sep 17 00:00:00 2001
 From: richerfu <southorange0929@foxmail.com>
 Date: Wed, 18 Mar 2026 22:41:03 +0800
-Subject: [PATCH 09/28] feat: support hot reload
+Subject: [PATCH 09/29] feat: support hot reload
 
 ---
  packages/asset-resolver/src/native.rs |  11 ++

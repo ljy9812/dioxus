@@ -5,7 +5,7 @@
                      "tag":  "v0.7.11",
                      "commit":  "0527dab1d1a1da1a34a8eee08499d05ba737cd3b"
                  },
-    "sourceCommit":  "0bcefad86336d471eab1ec72efc6117a667d2cd8",
+    "sourceCommit":  "11b2917ea4688b6aa8db64277d29a25be799f250",
     "includedPaths":  [
                           "Cargo.toml",
                           "Cargo.lock",
@@ -17,143 +17,148 @@
     "patches":  [
                     {
                         "file":  "0001-feat-add-ohos-support.patch",
-                        "sha256":  "c93ac7bacfbc8690af2ecec7fd3ad6f54ad56839f65794c8189693ab4e14a971",
+                        "sha256":  "08aa7d9a52bf6f1628e1956f430a671ff0088aa1e963cc6ddb173fa3bdf5f1b9",
                         "subject":  "feat: add ohos support"
                     },
                     {
                         "file":  "0002-fix-js-crash.patch",
-                        "sha256":  "04e0fa031e8968272c886a5392062118e9fa5290bcb8b6e510b24083858b762a",
+                        "sha256":  "d66114b81d328b7dc8deb4b76027f372d2400e13763d01626f26fcfd9be8f5d2",
                         "subject":  "fix: js crash"
                     },
                     {
                         "file":  "0003-fix-js-crash.patch",
-                        "sha256":  "828256888b7d434695b9ec922b609680f60953f84de654c76a6b7f5f64c898b2",
+                        "sha256":  "39a078df767ac82d6d1f4a1572997b3840ce1f74335d8dfccf7894cb5046f6a3",
                         "subject":  "fix: js crash"
                     },
                     {
                         "file":  "0004-fix-lifecycle-crash-when-application-reopen.patch",
-                        "sha256":  "266b492ea0f2e96c1294150da46356c5a044cce75c4ccebb1fb78664f4342547",
+                        "sha256":  "8b58fb7ff3b4f3f62190d161e45675474fedd04b359daa2d9d703b5f0ad6aa49",
                         "subject":  "fix: lifecycle crash when application reopen"
                     },
                     {
                         "file":  "0005-feat-allow-ohos-use-openssl-vendor-mode.patch",
-                        "sha256":  "c5a13d3b3ba3273e744601ff3cf8b190c8e82a092faacc43944a45822e0528e6",
+                        "sha256":  "905095c4f7eafe9d67229bb857a250f1779e09793b06bd826d5994708f004049",
                         "subject":  "feat: allow ohos use openssl vendor mode"
                     },
                     {
                         "file":  "0006-feat-add-dx-build.patch",
-                        "sha256":  "c75d15eccb78fcb9bb37e9b30a853abf0c8dc02dc78177dc2e5fce613d2d6e74",
+                        "sha256":  "a56705355f20fbf62f8a75fe282ae1ed91e674f8ca41a12fe2764be0c80d38d5",
                         "subject":  "feat: add dx build"
                     },
                     {
                         "file":  "0007-feat-new-init-support-ohos.patch",
-                        "sha256":  "a14ceebc36db3cde7ff4c1b31b5a3ec0e7cae0ee8f805bf38372d7dc5baecd08",
+                        "sha256":  "1eee9ab573b4c369183ab97c18243df4e1588358c6d58a0b897d7abef96d107b",
                         "subject":  "feat: new/init support ohos"
                     },
                     {
                         "file":  "0008-feat-add-basic-dx-run-and-serve.patch",
-                        "sha256":  "1add28e3194aebaab76752e07bbf3f02b619dcb2a201df8921f809fb0dafe0fb",
+                        "sha256":  "21ec652b764802df394a8a5562c292bd875f41fb0f0930b210fe232269cf1b2d",
                         "subject":  "feat: add basic dx/run and serve"
                     },
                     {
                         "file":  "0009-feat-support-hot-reload.patch",
-                        "sha256":  "4457b92f8f358c070b50d30a2026111fb090077a869328be584b1c6ebc1f1419",
+                        "sha256":  "289ba7a53af26a3cacd4f3472ed73bef72b6481d09f486e4c8513c378fe74ad2",
                         "subject":  "feat: support hot reload"
                     },
                     {
                         "file":  "0010-chore-ignore-local-OHOS-build-artifacts-and-machine-.patch",
-                        "sha256":  "c1301a6a561b9d37599efb20cc33b4772b412ba45dbddeee5cc39474e74f0d23",
+                        "sha256":  "726d3c82c2a67186690e38b86b7214e817059588f5c6dba77c5fc8012e509614",
                         "subject":  "chore: ignore local OHOS build artifacts and"
                     },
                     {
                         "file":  "0011-chore-workspace-include-OHOS-examples-and-pin-Eulogi.patch",
-                        "sha256":  "987ff73ba3bebba31a6768c4ee5d726f2451ab63c03498e5188feff8621cfdcc",
+                        "sha256":  "4c404d7328254bde8a35e061d3e7878ce4bb44bb50f93d03786873b10c54043d",
                         "subject":  "chore(workspace): include OHOS examples and pin"
                     },
                     {
                         "file":  "0012-feat-ohos-wire-native-runtime-and-restore-cross-plat.patch",
-                        "sha256":  "9d06f085caef773dfc1551c6cc48dfc36f6a19ff78dbad07adf56935d9e774ac",
+                        "sha256":  "1e3a1b29bd6a3092e646d62172a14bdbc098cec1c8e315b4a9112591f98746e0",
                         "subject":  "feat(ohos): wire native runtime and restore"
                     },
                     {
                         "file":  "0013-feat-cli-add-OHOS-build-serve-support-and-ArkTS-proj.patch",
-                        "sha256":  "4215dc5dc6abb7d96a576f2e01faf1a9d0d6ef7e74d09ef0697169c7fddee6aa",
+                        "sha256":  "bfbd5353e76c0d12fe38bb15eed6fc037dfa36462a2d53e0bbd5f61bdc1301e2",
                         "subject":  "feat(cli): add OHOS build/serve support and ArkTS"
                     },
                     {
                         "file":  "0014-test-runner-cover-the-run-loop-report-IO-and-hilog-o.patch",
-                        "sha256":  "d6f597123a7aaaa357ebe6d4be67abdf666187a823fec6edf294a97acadbca87",
+                        "sha256":  "775ff8edc6e0f27cdd875818064ccb2214344f2262076488ed458aa33ee30b0d",
                         "subject":  "test(runner): cover the run loop, report IO and hilog"
                     },
                     {
                         "file":  "0015-feat-ohos-move-to-the-Tauri-3.0-ability-stack-and-wi.patch",
-                        "sha256":  "ada799d405cd6cba6c4c5cab4b61243c503b84ce2103ab5ae91c471be17bf4cc",
+                        "sha256":  "09722c00923f05aae9541f1e1f01b7f0c2266a823d855adaf20e9bcd11258715",
                         "subject":  "feat(ohos): move to the Tauri 3.0 ability stack and"
                     },
                     {
                         "file":  "0016-feat-ohos-add-file-dialogs-clipboard-and-system-inte.patch",
-                        "sha256":  "803fa193425109d98127bd3ab32ec1eecf1f12ec04e545adab484a79b890254a",
+                        "sha256":  "0fb93cb3267446d41aa7d40c1f79d7226a794021fb22ecf4a931f95d5ce0b594",
                         "subject":  "feat(ohos): add file dialogs, clipboard and system"
                     },
                     {
                         "file":  "0017-feat-ohos-add-window-operations-multi-window-and-inp.patch",
-                        "sha256":  "0536e6f6b9d0e4cac851ed54ce764f5793e06c5e4aa3857ee965fe794ccf8bd7",
+                        "sha256":  "7216365171f8b565d523065a0af2a7d55b781b0d9c02b78c5249e85d48f921a3",
                         "subject":  "feat(ohos): add window operations, multi-window and"
                     },
                     {
                         "file":  "0018-fix-ohos-adapt-to-openharmony-ability-164-refactor.patch",
-                        "sha256":  "3fffe883f0f89ddaaa76737c3b07a8374b5481e5361eed4c5e112d6b95f6aa73",
+                        "sha256":  "5178bfd4f4d614fd879d873af367bb75c7024816ff239ad1de2c768aa701ecfd",
                         "subject":  "fix(ohos): adapt to openharmony-ability #164 refactor"
                     },
                     {
                         "file":  "0019-feat-ohos-add-menu-tray-and-global-shortcut-runtime-.patch",
-                        "sha256":  "b1043fb7d29e2c93ec59d946f1eebbf9e5705002c4c0c786396bcd705344c301",
+                        "sha256":  "5648c6a97bd91f669ef7e51dc11a297dd1286de990004e52232046ea31dba78c",
                         "subject":  "feat(ohos): add menu, tray and global shortcut runtime"
                     },
                     {
                         "file":  "0020-feat-ohos-complete-dx-toolchain-and-device-automatio.patch",
-                        "sha256":  "82e442dd07a4888a2cca138205436da1d1a388f5fb1607456dd8e9caf814bcf3",
+                        "sha256":  "5548a6f520788cef3e7f896d4a2704e6c0db8ce8b3424bed11a515428b36f132",
                         "subject":  "feat(ohos): complete dx toolchain and device automation"
                     },
                     {
                         "file":  "0021-fix-ohos-rebase-openharmony-ability-pin-to-d723ff89.patch",
-                        "sha256":  "2f250fe6b4ee939e42763526217b5ef2a521f4b145d10e6cfa95e374685f5ed4",
+                        "sha256":  "663ec1d702a0a3ff622db595f836f544e8af50f47b1c0e27c3f840006a0edf39",
                         "subject":  "fix(ohos): rebase openharmony-ability pin to d723ff89"
                     },
                     {
                         "file":  "0022-feat-ohos-release-engineering-and-upstreaming-p8.patch",
-                        "sha256":  "5a0dee81dc96796ef315e9ec06d3c0fe2bfddcb0032beb4af060aac82e26f9b2",
+                        "sha256":  "e4558953848aa0ef2e5c1cdc4809b6269e92517c2eaaf18c4645bffc7cf78e80",
                         "subject":  "feat(ohos): release engineering and upstreaming (p8)"
                     },
                     {
                         "file":  "0023-fix-ohos-align-patch-series-default-dir-and-add-mani.patch",
-                        "sha256":  "a573b398ebb5b8d59e6ea9798b763ab50993d069c761842b0c472ff1becc0617",
+                        "sha256":  "3d333caf336baf8b1ea402ad58799659d39725578369d43502a3b3c37c6c9541",
                         "subject":  "fix(ohos): align patch series default dir and add"
                     },
                     {
                         "file":  "0024-feat-ohos-bootstrap-launch-from-current-Ability-and-.patch",
-                        "sha256":  "cecd91eea66b06f9c19dfe299aabb42503d4b1e352ec2fb515576d600064c511",
+                        "sha256":  "ba7743b1e8b4255d526d511410b274bbffb97c2eaefddf5b7dedcd158a936d1e",
                         "subject":  "feat(ohos): bootstrap launch from current Ability and"
                     },
                     {
                         "file":  "0025-feat-desktop-isolate-OHOS-from-tokio-runtime-and-uni.patch",
-                        "sha256":  "19583f5a3a36ab3ed05b7898f8d4da7aa6ab837cfa5c37b617b52795eac04a79",
+                        "sha256":  "46dfe8efbe993381fd57196a63845e90688b32adf8e2bd0224f4008d945704f0",
                         "subject":  "feat(desktop): isolate OHOS from tokio runtime and"
                     },
                     {
                         "file":  "0026-fix-asset-resolver-read-assets-without-tokio-and-ref.patch",
-                        "sha256":  "26927d97e36ef3a7f62a0453f9f3f85b5b2fb6bf44b92866c928e68187bb5f34",
+                        "sha256":  "b2d48aca9311ae63ac07baf0ff0e245760a945b305f9df7cd8fd3387aeac22ec",
                         "subject":  "fix(asset-resolver): read assets without tokio and"
                     },
                     {
                         "file":  "0027-feat-desktop-hotkey-table-lifecycle-and-OHOS-acceler.patch",
-                        "sha256":  "9e3d5e052574966b8ba64c7ef11b8aa76bf422d282f3350760e18347986e1f9a",
+                        "sha256":  "820d8a9744cdcab91e265f8fb1545ecb44f258f0a6f2713031ad0e5ed8160305",
                         "subject":  "feat(desktop): hotkey table lifecycle and OHOS"
                     },
                     {
                         "file":  "0028-fix-desktop-API-edge-cases-and-typed-clipboard-permi.patch",
-                        "sha256":  "149dbf98adff6bd65a6e1e7af6b22e6157d33da632254840c2eb8a19020989ba",
+                        "sha256":  "dc8f4f846dcb17cd5ecb8c57f108219c5ef3ef72c0e0dcd974b7209b0df216e4",
                         "subject":  "fix(desktop): API edge cases and typed clipboard"
+                    },
+                    {
+                        "file":  "0029-fix-ohos-harden-p1-hotkey-menu-session-and-mobile-ru.patch",
+                        "sha256":  "364ef098c2c9c5474b3cc91f50b92d065b6a69fed08faf2c2c3ac9de289fbcbd",
+                        "subject":  "fix(ohos): harden p1 hotkey, menu session and mobile"
                     }
                 ],
     "upstreamMatrix":  [

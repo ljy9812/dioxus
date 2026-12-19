@@ -1,0 +1,787 @@
+From 11b2917ea4688b6aa8db64277d29a25be799f250 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 16:17:33 +0800
+Subject: [PATCH 29/29] fix(ohos): harden p1 hotkey, menu session and mobile
+ runtime gates
+
+Keep OHOS monitors restorable after failed release, reject stale menu tokens with a session epoch, narrow internal menu coordination types, gate tokio_runtime off all mobile targets, and stop discarding sender cleanup errors.
+---
+ packages/asset-resolver/src/lib.rs    |   4 +-
+ packages/asset-resolver/src/native.rs |  20 ++---
+ packages/asset-resolver/src/util.rs   |   6 +-
+ packages/desktop/src/app.rs           |   1 +
+ packages/desktop/src/file_dialog.rs   |   1 +
+ packages/desktop/src/menu_model.rs    | 104 +++++++++++++++++++-------
+ packages/desktop/src/menubar.rs       |  49 ++++++++----
+ packages/desktop/src/shortcut.rs      |  75 +++++++++++++++----
+ packages/desktop/src/trayicon.rs      |  10 ++-
+ packages/desktop/src/url.rs           |  24 ++++--
+ packages/desktop/src/util.rs          |   2 +
+ packages/dioxus/Cargo.toml            |  10 +--
+ 12 files changed, 222 insertions(+), 84 deletions(-)
+
+diff --git a/packages/asset-resolver/src/lib.rs b/packages/asset-resolver/src/lib.rs
+index 7cbddd131be3c573921d8989c9a227074c29aeca..113f9ac31f0e535820b8ae7f3290834902f8e56e 100644
+--- a/packages/asset-resolver/src/lib.rs
++++ b/packages/asset-resolver/src/lib.rs
+@@ -246,7 +246,7 @@ mod tests {
+     /// UT for reading an existing native asset file without a tokio runtime.
+     /// # Brief: block_on drives `read_asset_bytes` and returns the file bytes.
+     #[test]
+-    fn read_asset_bytes_reads_temp_file_without_tokio_runtime() {
++    fn ut_read_asset_bytes_reads_temp_file_without_tokio_runtime() {
+         let path = unique_temp_path("read");
+         let contents = b"asset-bytes-without-tokio";
+         std::fs::write(&path, contents).expect("write temp asset");
+@@ -258,7 +258,7 @@ mod tests {
+     /// UT for a missing native asset path.
+     /// # Brief: returns `Native(IoError(NotFound))` rather than a join error.
+     #[test]
+-    fn read_asset_bytes_missing_returns_io_not_found() {
++    fn ut_read_asset_bytes_missing_returns_io_not_found() {
+         let path = unique_temp_path("missing");
+         let result = futures::executor::block_on(read_asset_bytes(path.to_string_lossy()));
+         let not_found = matches!(
+diff --git a/packages/asset-resolver/src/native.rs b/packages/asset-resolver/src/native.rs
+index 676109f229e1350f994d668de8b6b89791c34e6a..7753d88fc61abcd4136b521c6340eaa7421a158a 100644
+--- a/packages/asset-resolver/src/native.rs
++++ b/packages/asset-resolver/src/native.rs
+@@ -272,8 +272,9 @@ pub fn get_mime_from_ext(ext: Option<&str>) -> &'static str {
+ 
+ #[cfg(target_env = "ohos")]
+ mod ohos_resource {
+-    use std::sync::{Mutex, RwLock};
++    use std::sync::Mutex;
+ 
++    use crate::util::RefreshableSlot;
+     use openharmony_ability_plugin_resource::ResourceManager;
+ 
+     /// Supplies the resource manager registered on the current `OpenHarmonyApp`.
+@@ -285,25 +286,20 @@ mod ohos_resource {
+     /// `set_provider` call replaces the previous provider.
+     pub type ResourceManagerProvider = Box<dyn Fn() -> Option<ResourceManager> + Send + Sync>;
+ 
+-    static PROVIDER: RwLock<Option<ResourceManagerProvider>> = RwLock::new(None);
++    static PROVIDER: RefreshableSlot<ResourceManagerProvider> = RefreshableSlot::new();
+ 
+     /// `NativeResourceManager` is not thread-safe, so all reads are serialized.
+     static READ_LOCK: Mutex<()> = Mutex::new(());
+ 
+     pub fn set_provider(provider: ResourceManagerProvider) {
+-        let mut guard = PROVIDER.write().unwrap_or_else(|e| e.into_inner());
+-        *guard = Some(provider);
++        PROVIDER.replace(provider);
+     }
+ 
+     pub fn read_rawfile(normalized: &str) -> Option<Vec<u8>> {
+         // Take the manager under the provider lock, then release the provider
+         // lock before acquiring the serialized read lock.
+-        let manager = {
+-            let guard = PROVIDER.read().ok()?;
+-            let provider = guard.as_ref()?;
+-            provider()?
+-        };
+-        let _guard = READ_LOCK.lock().ok()?;
++        let manager = PROVIDER.with(|provider| provider()).flatten()?;
++        let _guard = READ_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+         // `openharmony_ability_plugin_resource::ResourceManager` synchronizes access
+         // to the native manager internally; `with` exposes the binding manager.
+         manager.with(|manager| {
+@@ -363,14 +359,14 @@ mod tests {
+     /// UT for invalid percent-encoded UTF-8 in the filesystem path resolver.
+     /// # Brief: invalid encoding resolves to `None` without panicking.
+     #[test]
+-    fn resolve_path_invalid_percent_utf8_returns_none() {
++    fn ut_resolve_path_invalid_percent_utf8_returns_none() {
+         assert_eq!(resolve_asset_path_from_filesystem("%FF"), None);
+     }
+ 
+     /// UT for the asset root discovery helper.
+     /// # Brief: returns the executable parent without panicking.
+     #[test]
+-    fn get_asset_root_is_available() {
++    fn ut_get_asset_root_is_available() {
+         assert!(get_asset_root().is_some());
+     }
+ }
+diff --git a/packages/asset-resolver/src/util.rs b/packages/asset-resolver/src/util.rs
+index 9d4c3cb32269e0c228e5d59f933615009808437c..66e7113a7b11a01e4e73c627df219f35297bb94c 100644
+--- a/packages/asset-resolver/src/util.rs
++++ b/packages/asset-resolver/src/util.rs
+@@ -1,3 +1,5 @@
++// The slot is used on OHOS production builds and host tests; other targets
++// compile this module only for its structure and tests.
+ #![cfg_attr(not(test), allow(dead_code))]
+ //! Process-global refreshable slot shared by the native asset resolver tests.
+ 
+@@ -52,7 +54,7 @@ mod tests {
+     /// UT for refreshable slot replace/clear/get_cloned semantics.
+     /// # Brief: overwrites replace the value, clear empties the slot.
+     #[test]
+-    fn refreshable_slot_replace_clear() {
++    fn ut_refreshable_slot_replace_clear() {
+         let slot: RefreshableSlot<u32> = RefreshableSlot::new();
+         assert_eq!(slot.get_cloned(), None);
+         slot.replace(1);
+@@ -67,7 +69,7 @@ mod tests {
+     /// UT for a non-Clone provider closure accessed through `with`.
+     /// # Brief: a second provider replaces the first and `with` observes it.
+     #[test]
+-    fn refreshable_slot_non_clone_provider() {
++    fn ut_refreshable_slot_non_clone_provider() {
+         let calls = Arc::new(AtomicU32::new(0));
+         let first_calls = calls.clone();
+         let slot: RefreshableSlot<Box<dyn Fn() -> u32 + Send + Sync>> = RefreshableSlot::new();
+diff --git a/packages/desktop/src/app.rs b/packages/desktop/src/app.rs
+index e9c05e3a614e476717844e5d4d8cf42ee1477415..c29c83334d7eab6cbc70581c61dcba21a4f934c1 100644
+--- a/packages/desktop/src/app.rs
++++ b/packages/desktop/src/app.rs
+@@ -32,6 +32,7 @@ pub(crate) struct App {
+     pub(crate) control_flow: ControlFlow,
+     pub(crate) is_visible_before_start: bool,
+     pub(crate) exit_on_last_window_close: bool,
++    // Only Linux non-OHOS Wayland enables the DMA-BUF workaround.
+     #[cfg_attr(
+         not(all(target_os = "linux", not(target_env = "ohos"))),
+         allow(dead_code)
+diff --git a/packages/desktop/src/file_dialog.rs b/packages/desktop/src/file_dialog.rs
+index 1b5014bb00b17083f4671a57d4283fe360fa0f5b..b52fe2a79fa2db48ff19bae2df70ae1d58ba8cac 100644
+--- a/packages/desktop/src/file_dialog.rs
++++ b/packages/desktop/src/file_dialog.rs
+@@ -71,6 +71,7 @@ pub struct FileDialogOptions {
+ ///
+ /// Negative ids are rejected by [`FileDialogOptions::validate`] and map to
+ /// `None`; non-negative ids (including `0`) are forwarded as `Some(id)`.
++// Only the OHOS plugin bridge and host tests need the converted id.
+ #[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
+ pub(crate) fn plugin_parent_window_id(options: &FileDialogOptions) -> Option<i64> {
+     let id = i64::from(options.parent_window_id);
+diff --git a/packages/desktop/src/menu_model.rs b/packages/desktop/src/menu_model.rs
+index 065423439ed7185a2e474351b412390dece19055..7b8597fa85a82c6c290f22acffff4f0fb54c3494 100644
+--- a/packages/desktop/src/menu_model.rs
++++ b/packages/desktop/src/menu_model.rs
+@@ -642,7 +642,7 @@ impl fmt::Display for MenuError {
+ impl std::error::Error for MenuError {}
+ 
+ /// Maps a tao window id into the plugin's window key.
+-pub fn window_key(window_id: Option<i64>) -> Result<String, MenuError> {
++pub(crate) fn window_key(window_id: Option<i64>) -> Result<String, MenuError> {
+     match window_id {
+         Some(0) => Ok("main".to_string()),
+         Some(id) if id > 0 => Ok(id.to_string()),
+@@ -651,66 +651,70 @@ pub fn window_key(window_id: Option<i64>) -> Result<String, MenuError> {
+ }
+ 
+ /// Exact error message returned when the menu window key was never recorded.
+-pub const MENU_WINDOW_NOT_INITIALIZED: &str = "menu window is not initialized";
++pub(crate) const MENU_WINDOW_NOT_INITIALIZED: &str = "menu window is not initialized";
+ 
+ /// Tracks the menu window key derived from the actual runtime window id.
+ ///
+ /// The autotest hooks and event forwarding must use the key recorded from the
+ /// real window rather than a hard-coded `"main"`.
+ #[derive(Debug, Clone, Default)]
+-pub struct MenuWindowRegistry {
++pub(crate) struct MenuWindowRegistry {
+     key: Option<String>,
+ }
+ 
+ impl MenuWindowRegistry {
+     /// Creates an empty registry with no recorded window key.
+-    pub const fn new() -> Self {
++    pub(crate) const fn new() -> Self {
+         Self { key: None }
+     }
+ 
+     /// Records and returns the plugin key for the given tao window id.
+     ///
+     /// On mapping failure the previously recorded key is left unchanged.
+-    pub fn record(&mut self, window_id: Option<i64>) -> Result<String, MenuError> {
++    pub(crate) fn record(&mut self, window_id: Option<i64>) -> Result<String, MenuError> {
+         let key = window_key(window_id)?;
+         self.key = Some(key.clone());
+         Ok(key)
+     }
+ 
+     /// Returns the recorded window key, or the exact uninitialized error message.
+-    pub fn resolve(&self) -> Result<String, String> {
++    pub(crate) fn resolve(&self) -> Result<String, String> {
+         self.key
+             .clone()
+             .ok_or_else(|| MENU_WINDOW_NOT_INITIALIZED.to_string())
+     }
+ 
+     /// Clears the recorded key.
+-    pub fn clear(&mut self) {
++    pub(crate) fn clear(&mut self) {
+         self.key = None;
+     }
+ }
+ 
+ /// Token identifying one scheduled menu write for a window key.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+-pub struct MenuWriteToken {
++pub(crate) struct MenuWriteToken {
+     key: String,
+     seq: u64,
+     user: bool,
++    session_epoch: u64,
+ }
+ 
++// Token accessors are used by host unit tests only; production scheduling
++// reads the token fields directly.
++#[cfg_attr(not(test), allow(dead_code))]
+ impl MenuWriteToken {
+     /// Returns the window key this write targets.
+-    pub fn key(&self) -> &str {
++    pub(crate) fn key(&self) -> &str {
+         &self.key
+     }
+ 
+     /// Returns the monotonically increasing sequence assigned when scheduled.
+-    pub fn seq(&self) -> u64 {
++    pub(crate) fn seq(&self) -> u64 {
+         self.seq
+     }
+ 
+     /// Returns whether this token represents a user-initiated write.
+-    pub fn is_user(&self) -> bool {
++    pub(crate) fn is_user(&self) -> bool {
+         self.user
+     }
+ }
+@@ -719,25 +723,36 @@ impl MenuWriteToken {
+ ///
+ /// Default initialization writes are skipped when a user write was scheduled
+ /// after them, while user writes always apply.
+-#[derive(Debug, Default)]
+-pub struct MenuWriteCoordinator {
++#[derive(Debug)]
++pub(crate) struct MenuWriteCoordinator {
+     next_seq: u64,
+     last_user_seq: HashMap<String, u64>,
++    session_epoch: u64,
++}
++
++impl Default for MenuWriteCoordinator {
++    fn default() -> Self {
++        Self {
++            next_seq: 0,
++            last_user_seq: HashMap::new(),
++            session_epoch: 1,
++        }
++    }
+ }
+ 
+ impl MenuWriteCoordinator {
+     /// Creates a coordinator with no scheduled writes.
+-    pub fn new() -> Self {
++    pub(crate) fn new() -> Self {
+         Self::default()
+     }
+ 
+     /// Schedules a default initialization write for `key`.
+-    pub fn schedule_default(&mut self, key: impl Into<String>) -> MenuWriteToken {
++    pub(crate) fn schedule_default(&mut self, key: impl Into<String>) -> MenuWriteToken {
+         self.schedule(key.into(), false)
+     }
+ 
+     /// Schedules a user-initiated write for `key`.
+-    pub fn schedule_user(&mut self, key: impl Into<String>) -> MenuWriteToken {
++    pub(crate) fn schedule_user(&mut self, key: impl Into<String>) -> MenuWriteToken {
+         self.schedule(key.into(), true)
+     }
+ 
+@@ -747,14 +762,23 @@ impl MenuWriteCoordinator {
+         if user {
+             self.last_user_seq.insert(key.clone(), seq);
+         }
+-        MenuWriteToken { key, seq, user }
++        MenuWriteToken {
++            key,
++            seq,
++            user,
++            session_epoch: self.session_epoch,
++        }
+     }
+ 
+     /// Returns whether `token` should still be applied.
+     ///
+-    /// User writes always apply. Default writes apply only when their sequence
+-    /// is greater than the last scheduled user write for the same window key.
+-    pub fn should_apply(&self, token: &MenuWriteToken) -> bool {
++    /// Tokens from a cleared session never apply. User writes always apply.
++    /// Default writes apply only when their sequence is greater than the last
++    /// scheduled user write for the same window key.
++    pub(crate) fn should_apply(&self, token: &MenuWriteToken) -> bool {
++        if token.session_epoch != self.session_epoch {
++            return false;
++        }
+         if token.user {
+             return true;
+         }
+@@ -762,15 +786,16 @@ impl MenuWriteCoordinator {
+         token.seq > last_user
+     }
+ 
+-    /// Resets all scheduling state.
+-    pub fn clear(&mut self) {
++    /// Resets all scheduling state and invalidates outstanding tokens.
++    pub(crate) fn clear(&mut self) {
+         self.next_seq = 0;
+         self.last_user_seq.clear();
++        self.session_epoch = self.session_epoch.wrapping_add(1).max(1);
+     }
+ }
+ 
+ /// Classifies an error message returned by the menu bridge into [`MenuError`].
+-pub fn classify_menu_error(message: &str) -> MenuError {
++pub(crate) fn classify_menu_error(message: &str) -> MenuError {
+     if message.contains("MenuBridgePlugin is not registered")
+         || message.contains("Menu bridge session has been closed")
+         || message.contains("Menu bridge session is no longer active")
+@@ -807,18 +832,18 @@ pub enum MenuEvent {
+ }
+ 
+ /// Converts a menu click into a [`MenuEvent`].
+-pub fn menu_event_from_click(menu_id: String, window_id: Option<String>) -> MenuEvent {
++pub(crate) fn menu_event_from_click(menu_id: String, window_id: Option<String>) -> MenuEvent {
+     MenuEvent::ItemClick { menu_id, window_id }
+ }
+ 
+ /// Converts a menu open notification into a [`MenuEvent`].
+-pub fn menu_event_from_open(window_id: String) -> MenuEvent {
++pub(crate) fn menu_event_from_open(window_id: String) -> MenuEvent {
+     MenuEvent::WillOpen { window_id }
+ }
+ 
+ /// Returns the stable error message for a synthetic menu click send attempt.
+ #[cfg(any(all(feature = "autotest", target_env = "ohos"), test))]
+-pub fn simulate_click_error(registered: bool, disconnected: bool) -> Option<&'static str> {
++pub(crate) fn simulate_click_error(registered: bool, disconnected: bool) -> Option<&'static str> {
+     if !registered {
+         Some("menu event sender is not registered")
+     } else if disconnected {
+@@ -830,7 +855,9 @@ pub fn simulate_click_error(registered: bool, disconnected: bool) -> Option<&'st
+ 
+ /// Converts pure menu data into the plugin's `MenuItemData` (OpenHarmony only).
+ #[cfg(target_env = "ohos")]
+-pub fn to_plugin_menu_item(item: &MenuItemData) -> openharmony_ability_plugin_menu::MenuItemData {
++pub(crate) fn to_plugin_menu_item(
++    item: &MenuItemData,
++) -> openharmony_ability_plugin_menu::MenuItemData {
+     openharmony_ability_plugin_menu::MenuItemData {
+         id: item.id.clone(),
+         item_type: item.item_type.clone(),
+@@ -852,7 +879,7 @@ pub fn to_plugin_menu_item(item: &MenuItemData) -> openharmony_ability_plugin_me
+ 
+ /// Converts pure about metadata into the plugin's `AboutMetadataData` (OHOS only).
+ #[cfg(target_env = "ohos")]
+-pub fn to_plugin_about_metadata(
++pub(crate) fn to_plugin_about_metadata(
+     metadata: &AboutMetadata,
+ ) -> openharmony_ability_plugin_menu::AboutMetadataData {
+     openharmony_ability_plugin_menu::AboutMetadataData {
+@@ -1143,10 +1170,31 @@ mod tests {
+         assert!(coordinator.should_apply(&second_default_main));
+ 
+         coordinator.clear();
++        assert!(!coordinator.should_apply(&second_default_main));
++        assert!(!coordinator.should_apply(&user_token));
+         let fresh_default = coordinator.schedule_default("main");
+         assert!(coordinator.should_apply(&fresh_default));
+     }
+ 
++    /// UT for session epoch invalidation on coordinator clear.
++    /// # Brief: a stale token from a previous session never applies even when key and sequence collide with a fresh token.
++    #[test]
++    fn ut_menu_write_coordinator_clear_invalidates_old_session_tokens() {
++        let mut coordinator = MenuWriteCoordinator::new();
++        let old_default = coordinator.schedule_default("main");
++        coordinator.clear();
++        let new_default = coordinator.schedule_default("main");
++        assert_eq!(old_default.seq(), new_default.seq());
++        assert!(!coordinator.should_apply(&old_default));
++        assert!(coordinator.should_apply(&new_default));
++
++        let old_user = coordinator.schedule_user("main");
++        coordinator.clear();
++        assert!(!coordinator.should_apply(&old_user));
++        let new_user = coordinator.schedule_user("main");
++        assert!(coordinator.should_apply(&new_user));
++    }
++
+     /// UT for menu error Display strings.
+     /// # Brief: each error variant has its exact stable message.
+     #[test]
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index 64689fe7b38f720de9a45a24fc2c683e8cb0f06b..2843ebb9ea40af517996c8e12abf387eddb76797 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -1,7 +1,10 @@
+ use tao::window::Window;
+ 
+ #[cfg(target_env = "ohos")]
+-pub use crate::menu_model::*;
++pub use crate::menu_model::{
++    default_menu, AboutMetadata, CheckMenuItem, Menu, MenuEntry, MenuError, MenuEvent, MenuItem,
++    MenuItemData, PredefinedMenuItem, PredefinedType, Submenu,
++};
+ 
+ #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ pub type DioxusMenu = muda::Menu;
+@@ -152,13 +155,13 @@ mod desktop_platforms {
+ 
+ #[cfg(target_env = "ohos")]
+ mod ohos_platforms {
+-    use super::{
+-        classify_menu_error, Menu, MenuError, MenuEvent, MenuItemData, MenuWindowRegistry,
+-        MenuWriteCoordinator, MenuWriteToken, PredefinedType,
+-    };
++    use super::{Menu, MenuError, MenuEvent, MenuItemData, PredefinedType};
+     use crate::ipc::UserWindowEvent;
+-    use crate::menu_model::{menu_event_from_click, menu_event_from_open};
+-    use crate::util::{init_into_slot, RefreshableSlot};
++    use crate::menu_model::{
++        classify_menu_error, menu_event_from_click, menu_event_from_open, MenuWindowRegistry,
++        MenuWriteCoordinator, MenuWriteToken,
++    };
++    use crate::util::RefreshableSlot;
+     use openharmony_ability::OpenHarmonyApp;
+     use openharmony_ability_plugin_menu::{
+         MenuClickEvent, MenuClient, MenuOpenEvent, MenuPopupRequest, MenuPredefinedRequest,
+@@ -188,10 +191,18 @@ mod ohos_platforms {
+ 
+     /// Clears all process-global menu session state and disconnects the old
+     /// forwarding thread.
++    ///
++    /// Sender teardown failures are logged because the client is being
++    /// discarded anyway; the process-global channels and coordinator state are
++    /// still cleared so a later session cannot observe stale tokens.
+     fn reset_session() {
+         if let Some(client) = CLIENT.take() {
+-            let _ = client.set_click_sender(None);
+-            let _ = client.set_open_sender(None);
++            if let Err(err) = client.set_click_sender(None) {
++                tracing::warn!("failed to clear the previous OHOS menu click sender: {err}");
++            }
++            if let Err(err) = client.set_open_sender(None) {
++                tracing::warn!("failed to clear the previous OHOS menu open sender: {err}");
++            }
+         }
+         *MENU_CLICK_SENDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+         *SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+@@ -218,7 +229,7 @@ mod ohos_platforms {
+             tracing::error!("failed to register the OHOS menu event sender: {err}");
+             return;
+         }
+-        let _ = init_into_slot(&CLIENT, Ok::<_, ()>(client));
++        CLIENT.replace(client);
+     }
+ 
+     fn client() -> Result<Arc<MenuClient>, MenuError> {
+@@ -250,7 +261,11 @@ mod ohos_platforms {
+             return Err(map_plugin_error(err));
+         }
+         if let Err(err) = client.set_open_sender(Some(open_tx)) {
+-            let _ = client.set_click_sender(None);
++            if let Err(reset_err) = client.set_click_sender(None) {
++                tracing::warn!(
++                    "failed to clear the OHOS menu click sender after open sender setup failure: {reset_err}"
++                );
++            }
+             return Err(map_plugin_error(err));
+         }
+ 
+@@ -275,8 +290,16 @@ mod ohos_platforms {
+                 }
+             });
+         if let Err(err) = spawn_result {
+-            let _ = client.set_click_sender(None);
+-            let _ = client.set_open_sender(None);
++            if let Err(reset_err) = client.set_click_sender(None) {
++                tracing::warn!(
++                    "failed to clear the OHOS menu click sender after spawn failure: {reset_err}"
++                );
++            }
++            if let Err(reset_err) = client.set_open_sender(None) {
++                tracing::warn!(
++                    "failed to clear the OHOS menu open sender after spawn failure: {reset_err}"
++                );
++            }
+             tracing::error!("failed to spawn the OHOS menu event thread: {err}");
+             return Err(MenuError::BridgeUnavailable);
+         }
+diff --git a/packages/desktop/src/shortcut.rs b/packages/desktop/src/shortcut.rs
+index 6ffc6fe2240d531870c59fda8766bff6b9570177..aa2b26748afe571bcb4b68c3546971107105b916 100644
+--- a/packages/desktop/src/shortcut.rs
++++ b/packages/desktop/src/shortcut.rs
+@@ -516,9 +516,27 @@ mod ohos_runtime {
+     use std::collections::HashMap;
+     use std::sync::Mutex;
+ 
++    /// One active monitor together with the spec needed to restore it when
++    /// native unregistration fails.
++    struct MonitorEntry {
++        monitor: HotkeyMonitor,
++        spec: HotkeySpec,
++    }
++
++    fn register_monitor(id: u32, spec: &HotkeySpec) -> Result<HotkeyMonitor, HotkeyError> {
++        let spec = spec.clone();
++        HotkeyMonitor::register(&spec, move |_spec| {
++            GlobalHotKeyEvent::dispatch(GlobalHotKeyEvent {
++                id,
++                state: HotKeyState::Pressed,
++            });
++        })
++        .map_err(|err| hotkey_error_from_failure(failure_from_input_error(err)))
++    }
++
+     /// InputKit-backed hotkey backend owning one monitor per active id.
+     struct MonitorBackend {
+-        monitors: HashMap<u32, HotkeyMonitor>,
++        monitors: HashMap<u32, MonitorEntry>,
+     }
+ 
+     impl HotkeyBackend for MonitorBackend {
+@@ -528,24 +546,36 @@ mod ohos_runtime {
+                 .ok_or_else(|| HotkeyError::Invalid("invalid shortcut".to_string()))?;
+             let data = HotkeySpecData::from_accelerator(&accelerator);
+             let spec = HotkeySpec::new(data.pre_keys, data.final_key).with_repeat(data.repeat);
+-            let monitor = HotkeyMonitor::register(&spec, move |_spec| {
+-                GlobalHotKeyEvent::dispatch(GlobalHotKeyEvent {
+-                    id,
+-                    state: HotKeyState::Pressed,
+-                });
+-            })
+-            .map_err(|err| hotkey_error_from_failure(failure_from_input_error(err)))?;
+-            self.monitors.insert(id, monitor);
++            let monitor = register_monitor(id, &spec)?;
++            self.monitors.insert(id, MonitorEntry { monitor, spec });
+             Ok(())
+         }
+ 
+         fn release(&mut self, id: u32) -> Result<(), HotkeyError> {
+-            let Some(monitor) = self.monitors.remove(&id) else {
++            let Some(entry) = self.monitors.remove(&id) else {
+                 return Err(HotkeyError::NotRegistered(id));
+             };
+-            monitor
+-                .unregister()
+-                .map_err(|err| hotkey_error_from_failure(failure_from_input_error(err)))
++            let MonitorEntry { monitor, spec } = entry;
++            match monitor.unregister() {
++                Ok(()) => Ok(()),
++                Err(err) => {
++                    let mapped = hotkey_error_from_failure(failure_from_input_error(err));
++                    // The hotkey hub keeps its slot when native uninstall fails,
++                    // so re-registering the same spec restores the backend map
++                    // entry and keeps retries observable by the table.
++                    match register_monitor(id, &spec) {
++                        Ok(monitor) => {
++                            self.monitors.insert(id, MonitorEntry { monitor, spec });
++                        }
++                        Err(restore_err) => {
++                            tracing::error!(
++                                "failed to restore OHOS hotkey monitor {id} after release failure: {restore_err}"
++                            );
++                        }
++                    }
++                    Err(mapped)
++                }
++            }
+         }
+     }
+ 
+@@ -1221,6 +1251,7 @@ mod tests {
+         fail_release: Vec<u32>,
+         registered: Vec<u32>,
+         released: Vec<u32>,
++        active: Vec<u32>,
+     }
+ 
+     struct MockBackend {
+@@ -1249,6 +1280,7 @@ mod tests {
+                 });
+             }
+             state.registered.push(id);
++            state.active.push(id);
+             Ok(())
+         }
+ 
+@@ -1260,6 +1292,7 @@ mod tests {
+                     message: "release failed".to_string(),
+                 });
+             }
++            state.active.retain(|active| *active != id);
+             state.released.push(id);
+             Ok(())
+         }
+@@ -1314,10 +1347,26 @@ mod tests {
+             Err(HotkeyError::Backend { .. })
+         ));
+         assert!(table.contains(hotkey.id()));
++        {
++            let state = state.lock().unwrap_or_else(|e| e.into_inner());
++            assert_eq!(state.active, vec![hotkey.id()]);
++            assert_eq!(state.released, Vec::<u32>::new());
++        }
+         assert!(matches!(
+             table.unregister(999),
+             Err(HotkeyError::NotRegistered(999))
+         ));
++
++        state
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .fail_release
++            .clear();
++        assert!(table.unregister(hotkey.id()).is_ok());
++        assert!(!table.contains(hotkey.id()));
++        let state = state.lock().unwrap_or_else(|e| e.into_inner());
++        assert!(state.active.is_empty());
++        assert_eq!(state.released, vec![hotkey.id()]);
+     }
+ 
+     /// UT for HotkeyTable bulk unregistration.
+diff --git a/packages/desktop/src/trayicon.rs b/packages/desktop/src/trayicon.rs
+index 5261fa111c0f34b663d5ef6e4766796c7eae799f..a0c5b8830db297257ba5aa73777259b2936f10dc 100644
+--- a/packages/desktop/src/trayicon.rs
++++ b/packages/desktop/src/trayicon.rs
+@@ -981,7 +981,7 @@ mod ohos_platforms {
+     };
+     use crate::ipc::UserWindowEvent;
+     use crate::menu_model::{to_plugin_about_metadata, PredefinedType};
+-    use crate::util::{init_into_slot, RefreshableSlot};
++    use crate::util::RefreshableSlot;
+     use openharmony_ability::OpenHarmonyApp;
+     use openharmony_ability_plugin_statusbar::{
+         StatusBarAddRequest, StatusBarClickEvent, StatusBarClient, StatusBarMenuAction,
+@@ -998,7 +998,11 @@ mod ohos_platforms {
+ 
+     fn reset_state() {
+         if let Some(stop) = SHUTDOWN.lock().unwrap_or_else(|e| e.into_inner()).take() {
+-            let _ = stop.send(());
++            // A send failure only means the event thread already exited (its
++            // receiver was dropped), so there is nothing left to stop.
++            if let Err(err) = stop.send(()) {
++                tracing::debug!("OHOS status bar event thread already stopped: {err}");
++            }
+         }
+         CLIENT.clear();
+         *ITEM.lock().unwrap_or_else(|e| e.into_inner()) = None;
+@@ -1055,7 +1059,7 @@ mod ohos_platforms {
+             return;
+         }
+         *SHUTDOWN.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop_tx);
+-        let _ = init_into_slot(&CLIENT, Ok::<_, ()>(Arc::new(client)));
++        CLIENT.replace(Arc::new(client));
+     }
+ 
+     fn client() -> Result<Arc<StatusBarClient>, TrayError> {
+diff --git a/packages/desktop/src/url.rs b/packages/desktop/src/url.rs
+index 0e7987c5ff509bd2bbf4a1cca66d420c7bda2c3c..bdb10d85698db56aa03de6082ca3bfd98b562934 100644
+--- a/packages/desktop/src/url.rs
++++ b/packages/desktop/src/url.rs
+@@ -144,8 +144,10 @@ mod imp {
+ mod tests {
+     use super::*;
+ 
++    /// UT for valid URL schemes.
++    /// # Brief: http/https/mailto/custom scheme URLs with a host or path pass validation.
+     #[test]
+-    fn absolute_urls_pass_validation() {
++    fn ut_absolute_urls_pass_validation() {
+         for url in [
+             "https://example.com",
+             "mailto:a@b",
+@@ -156,22 +158,28 @@ mod tests {
+         }
+     }
+ 
++    /// UT for URLs missing a scheme.
++    /// # Brief: empty strings, bare hosts and a scheme without payload are rejected.
+     #[test]
+-    fn url_without_scheme_is_rejected() {
++    fn ut_url_without_scheme_is_rejected() {
+         for url in ["", "example.com", "https:"] {
+             assert!(validate_url(url).is_err(), "{url}");
+         }
+     }
+ 
++    /// UT for URLs containing whitespace.
++    /// # Brief: embedded and leading whitespace are rejected.
+     #[test]
+-    fn url_with_whitespace_is_rejected() {
++    fn ut_url_with_whitespace_is_rejected() {
+         for url in ["https://exa mple.com", " https://x"] {
+             assert!(validate_url(url).is_err(), "{url}");
+         }
+     }
+ 
++    /// UT for empty reveal paths.
++    /// # Brief: empty/blank paths are rejected while an absolute storage path passes.
+     #[test]
+-    fn empty_reveal_path_is_rejected() {
++    fn ut_empty_reveal_path_is_rejected() {
+         assert!(validate_reveal_path("").is_err());
+         assert!(validate_reveal_path("   ").is_err());
+         assert_eq!(
+@@ -180,8 +188,10 @@ mod tests {
+         );
+     }
+ 
++    /// UT for unsafe reveal path components.
++    /// # Brief: relative paths, parent traversal, control characters and trailing newlines are rejected; dotted hidden names pass.
+     #[test]
+-    fn reveal_path_rejects_control_chars_relative_and_parent_components() {
++    fn ut_reveal_path_rejects_control_chars_relative_and_parent_components() {
+         for path in [
+             "relative/dir",
+             "storage/dir",
+@@ -199,8 +209,10 @@ mod tests {
+         );
+     }
+ 
++    /// UT for detached URL opening validation.
++    /// # Brief: invalid URLs are rejected synchronously before any dispatch.
+     #[test]
+-    fn open_url_detached_rejects_invalid_url_before_dispatch() {
++    fn ut_open_url_detached_rejects_invalid_url_before_dispatch() {
+         for url in ["", "example.com", "https:", "https://exa mple.com"] {
+             assert!(open_url_detached(url).is_err(), "{url}");
+         }
+diff --git a/packages/desktop/src/util.rs b/packages/desktop/src/util.rs
+index 6f7b1cbf22635bbd09bf2006563a8da86f8e8b6b..3ea3238f659fb4c185995703001d3996ab5a211c 100644
+--- a/packages/desktop/src/util.rs
++++ b/packages/desktop/src/util.rs
+@@ -1,3 +1,5 @@
++// The slot/helpers are used by OHOS production modules and host tests; on
++// other targets only the helper structure and tests compile.
+ #![cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
+ //! Process-global runtime helpers shared by the OHOS bootstrap and capability
+ //! modules: a refreshable slot for session handles and bridge plugin probing.
+diff --git a/packages/dioxus/Cargo.toml b/packages/dioxus/Cargo.toml
+index 12a9a9da5fde9e1b24f668f301a6692942845f82..7956612bf06d4dae91ec5b95eda5221a8b3d5fd3 100644
+--- a/packages/dioxus/Cargo.toml
++++ b/packages/dioxus/Cargo.toml
+@@ -118,13 +118,13 @@ third-party-renderer = []
+ # OHOS autotest-only hooks forwarded to the desktop/mobile renderer.
+ autotest = ["dioxus-desktop?/autotest"]
+ 
+-[target.'cfg(target_env = "ohos")'.dependencies]
+-# OHOS launches without a tokio runtime; the desktop runtime path is gated in
+-# packages/desktop/src/{webview.rs,file_upload.rs}.
++[target.'cfg(any(target_env = "ohos", target_os = "android", target_os = "ios"))'.dependencies]
++# OHOS and other mobile targets launch without a tokio runtime; the desktop
++# runtime path is gated in packages/desktop/src/{webview.rs,file_upload.rs}.
+ dioxus-desktop = { workspace = true, default-features = false, optional = true }
+ 
+-[target.'cfg(not(target_env = "ohos"))'.dependencies]
+-# Non-OHOS desktops keep the tokio runtime for async webview/protocol support.
++[target.'cfg(not(any(target_env = "ohos", target_os = "android", target_os = "ios")))'.dependencies]
++# Non-mobile desktops keep the tokio runtime for async webview/protocol support.
+ dioxus-desktop = { workspace = true, default-features = false, features = ["tokio_runtime"], optional = true }
+ 
+ [dev-dependencies]

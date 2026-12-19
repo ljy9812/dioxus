@@ -1,7 +1,7 @@
 From 19feee6ec524e9f1c07e3924c89d7d8d519ccf8a Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Thu, 17 Dec 2026 20:25:45 +0800
-Subject: [PATCH 19/28] feat(ohos): add menu, tray and global shortcut runtime
+Subject: [PATCH 19/29] feat(ohos): add menu, tray and global shortcut runtime
  (p5)
 
 - add pure-logic accelerator and menu_model modules with host UTs
