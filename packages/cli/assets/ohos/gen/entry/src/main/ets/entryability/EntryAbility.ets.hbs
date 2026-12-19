@@ -13,6 +13,7 @@ import { StatusbarPlugin } from '@ohos-rs/ability-plugin-statusbar'
 import { UrlPlugin } from '@ohos-rs/ability-plugin-url'
 import { WebviewPlugin, WebviewSyncPlugin } from '@ohos-rs/ability-plugin-webview'
 import { WindowPlugin } from '@ohos-rs/ability-plugin-window'
+import { ManganisFfiPlugin } from '../ffi/ManganisFfiPlugin';
 
 // Every DefaultXComponent in this ability needs its own native module.
 const MODULE_NAME = "{{module_name}}"
@@ -51,6 +52,7 @@ export default class EntryAbility extends NativeAbility {
     // bar plugin builds on the menu plugin, so MenuPlugin is listed first.
     new LazyPlugin(() => new MenuPlugin()),
     new LazyPlugin(() => new StatusbarPlugin()),
+    new LazyPlugin(() => new ManganisFfiPlugin()),
   ]
 
   protected override async loadWindowStageContent(windowStage: window.WindowStage): Promise<void> {
