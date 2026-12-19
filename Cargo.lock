@@ -9775,6 +9775,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ohos-ffi-demo"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "log",
+ "manganis",
+ "napi-build-ohos",
+ "napi-derive-ohos",
+ "napi-ohos",
+ "ohos-hilog-binding",
+ "openharmony-ability",
+ "openharmony-ability-derive",
+]
+
+[[package]]
 name = "ohos-hilog-binding"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"

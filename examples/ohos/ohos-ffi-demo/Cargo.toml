@@ -1,0 +1,25 @@
+[package]
+name = "ohos-ffi-demo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+manganis = { workspace = true }
+
+[target.'cfg(target_env = "ohos")'.dependencies]
+openharmony-ability = { path = "../../../../deps-tauri3/openharmony-ability/crates/ability" }
+openharmony-ability-derive = { path = "../../../../deps-tauri3/openharmony-ability/crates/derive" }
+napi-ohos = "1.2"
+napi-derive-ohos = "1.2"
+# `#[ability]` expands to code that calls `log::info!`/`log::error!`
+log = "0.4"
+# Writes self-check results to hilog so they can be read with `hdc shell hilog`.
+ohos-hilog-binding = "0.2.6"
+futures = { workspace = true }
+
+[build-dependencies]
+napi-build-ohos = "1.2"

@@ -108,6 +108,7 @@ members = [
     # OpenHarmony demo app (local OHOS adaptation workspace)
     "examples/ohos/hello-ohos",
     "examples/ohos/example-ohos-runner",
+    "examples/ohos/ohos-ffi-demo",
 
     # Integrations
     "examples/10-integrations/tailwind",
