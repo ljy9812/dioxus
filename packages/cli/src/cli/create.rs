@@ -2,23 +2,11 @@ use super::*;
 use crate::TraceSrc;
 use anyhow::{bail, Context};
 use cargo_generate::{GenerateArgs, TemplatePath, Vcs};
-use regex::Regex;
 use std::{fs, path::Path};
 
 pub(crate) static DEFAULT_TEMPLATE: &str = "gh:dioxuslabs/dioxus-template";
-const OHOS_ABILITY_REPO: &str = "https://github.com/harmony-contrib/openharmony-ability.git";
-// must match the napi version used by openharmony-ability itself, or the
-// scaffolded cdylib links a second, incompatible napi runtime
-const OHOS_NAPI_VERSION: &str = "1.2";
-const OHOS_README_SECTION: &str = r#"
-## OpenHarmony
 
-This project includes the OpenHarmony entrypoint required by Dioxus.
-
-```bash
-dx serve --ohos
-```
-"#;
+pub(crate) use super::ohos_scaffold::*;
 
 #[derive(Clone, Debug, Default, Deserialize, Parser)]
 #[clap(name = "new")]
@@ -71,6 +59,10 @@ pub struct Create {
     /// Rewrites the generated project's dioxus dependency to a path dependency.
     #[clap(long)]
     pub dioxus_path: Option<PathBuf>,
+
+    /// Prepare the project for OpenHarmony (`--ohos`)
+    #[clap(long)]
+    pub ohos: bool,
 }
 
 impl Create {
@@ -80,6 +72,7 @@ impl Create {
                 Some(path) => Some(resolve_dioxus_path(path)?),
                 None => None,
             },
+            explicit_ohos: self.ohos,
         };
 
         // Project name defaults to directory name.
@@ -204,7 +197,7 @@ pub(crate) fn post_create(path: &Path, vcs: &Vcs, ohos: &OhosScaffoldOptions) ->
     });
 
     // Apply Dioxus default scaffold tweaks before formatting.
-    adapt_ohos_scaffold_with_options(path, ohos)?;
+    adapt_ohos_scaffold_if_enabled(path, ohos)?;
 
     // 2. Run `cargo fmt` on the new project.
     let mut cmd = Command::new("cargo");
@@ -259,18 +252,6 @@ pub(crate) fn post_create(path: &Path, vcs: &Vcs, ohos: &OhosScaffoldOptions) ->
 const INIT_ALLOWED_VCS_ENTRIES: [&str; 4] = [".git", ".hg", ".svn", ".jj"];
 const DIOXUS_PATH_HINT: &str =
     "expected --dioxus-path to point to a Cargo package with `package.name = \"dioxus\"`";
-
-/// Options that customize the OHOS scaffold applied after generation.
-#[derive(Default, Clone, Debug)]
-pub(crate) struct OhosScaffoldOptions {
-    pub dioxus_path: Option<PathBuf>,
-}
-
-#[derive(Clone, Debug)]
-struct AbilityCrates {
-    ability: PathBuf,
-    derive: PathBuf,
-}
 
 /// Check that `dx init` can populate `path` without overwriting user files.
 ///
@@ -352,301 +333,6 @@ pub(crate) fn resolve_dioxus_path(input: &Path) -> Result<PathBuf> {
         );
     }
     Ok(path)
-}
-
-fn find_sibling_ability_crates(dioxus_path: &Path) -> Option<AbilityCrates> {
-    for ancestor in dioxus_path.ancestors() {
-        let crates_dir = ancestor
-            .join("deps-tauri3")
-            .join("openharmony-ability")
-            .join("crates");
-        let ability = crates_dir.join("ability");
-        let derive = crates_dir.join("derive");
-        if ability.join("Cargo.toml").is_file() && derive.join("Cargo.toml").is_file() {
-            return Some(AbilityCrates { ability, derive });
-        }
-    }
-    None
-}
-
-fn toml_path_string(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
-
-fn rewrite_dioxus_dependency(doc: &mut toml_edit::DocumentMut, dioxus_path: &Path) {
-    let dependencies = ensure_table(&mut doc["dependencies"]);
-    let existing = dependencies.get("dioxus").cloned();
-    let mut inline = toml_edit::InlineTable::default();
-
-    if let Some(item) = existing {
-        match item {
-            toml_edit::Item::Value(toml_edit::Value::InlineTable(table)) => {
-                for (key, value) in table.iter() {
-                    if key != "version" {
-                        inline.insert(key, value.clone());
-                    }
-                }
-            }
-            toml_edit::Item::Table(table) => {
-                for (key, item) in table.iter() {
-                    if key != "version" {
-                        if let Some(value) = item.as_value() {
-                            inline.insert(key, value.clone());
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    inline.insert(
-        "path",
-        toml_edit::Value::from(toml_path_string(dioxus_path)),
-    );
-    dependencies["dioxus"] = toml_edit::Item::Value(toml_edit::Value::InlineTable(inline));
-}
-
-#[cfg(test)]
-fn adapt_ohos_scaffold(path: &Path) -> Result<()> {
-    adapt_ohos_scaffold_with_options(path, &OhosScaffoldOptions::default())
-}
-
-fn adapt_ohos_scaffold_with_options(path: &Path, options: &OhosScaffoldOptions) -> Result<()> {
-    update_ohos_cargo_toml(path, options)?;
-    let has_public_app = update_ohos_main_rs(path)?;
-    write_ohos_lib_rs(path, has_public_app)?;
-    write_ohos_build_rs(path)?;
-    append_ohos_readme(path)?;
-    Ok(())
-}
-
-fn update_ohos_cargo_toml(path: &Path, options: &OhosScaffoldOptions) -> Result<()> {
-    let cargo_toml_path = path.join("Cargo.toml");
-    let cargo_toml = std::fs::read_to_string(&cargo_toml_path)
-        .with_context(|| format!("failed to read {}", cargo_toml_path.display()))?;
-    let mut doc = cargo_toml
-        .parse::<toml_edit::DocumentMut>()
-        .with_context(|| format!("failed to parse {}", cargo_toml_path.display()))?;
-
-    if let Some(dioxus_path) = options.dioxus_path.as_deref() {
-        rewrite_dioxus_dependency(&mut doc, dioxus_path);
-    }
-
-    let lib = ensure_table(&mut doc["lib"]);
-    if !lib.contains_key("crate-type") {
-        lib["crate-type"] = array_item(["cdylib"]);
-    }
-
-    let features = ensure_table(&mut doc["features"]);
-    if !features.contains_key("mobile") {
-        features["mobile"] = array_item(["dioxus/mobile"]);
-    }
-
-    let sibling_crates = options
-        .dioxus_path
-        .as_deref()
-        .and_then(find_sibling_ability_crates);
-    let target = ensure_table(&mut doc["target"]);
-    let ohos_target = ensure_child_table(target, r#"cfg(target_env = "ohos")"#);
-    let ohos_dependencies = ensure_child_table(ohos_target, "dependencies");
-    let ability_entries = match &sibling_crates {
-        Some(crates) => vec![(
-            "path",
-            toml_edit::Value::from(toml_path_string(&crates.ability)),
-        )],
-        None => vec![("git", toml_edit::Value::from(OHOS_ABILITY_REPO))],
-    };
-    upsert_inline_dep(ohos_dependencies, "openharmony-ability", &ability_entries);
-    let derive_entries = match &sibling_crates {
-        Some(crates) => vec![(
-            "path",
-            toml_edit::Value::from(toml_path_string(&crates.derive)),
-        )],
-        None => vec![("git", toml_edit::Value::from(OHOS_ABILITY_REPO))],
-    };
-    upsert_inline_dep(
-        ohos_dependencies,
-        "openharmony-ability-derive",
-        &derive_entries,
-    );
-    upsert_string_dep(ohos_dependencies, "napi-ohos", OHOS_NAPI_VERSION);
-    upsert_string_dep(ohos_dependencies, "napi-derive-ohos", OHOS_NAPI_VERSION);
-    // `#[ability]` expands to code that calls `log::info!`/`log::error!`
-    upsert_string_dep(ohos_dependencies, "log", "0.4");
-
-    let build_dependencies = ensure_table(&mut doc["build-dependencies"]);
-    upsert_string_dep(build_dependencies, "napi-build-ohos", OHOS_NAPI_VERSION);
-
-    std::fs::write(&cargo_toml_path, doc.to_string())
-        .with_context(|| format!("failed to write {}", cargo_toml_path.display()))?;
-    Ok(())
-}
-
-fn update_ohos_main_rs(path: &Path) -> Result<bool> {
-    let main_rs_path = path.join("src").join("main.rs");
-    let main_rs = std::fs::read_to_string(&main_rs_path)
-        .with_context(|| format!("failed to read {}", main_rs_path.display()))?;
-
-    if main_rs.contains("pub fn App(")
-        || main_rs.contains("pub(crate) fn App(")
-        || main_rs.contains("pub(super) fn App(")
-    {
-        return Ok(true);
-    }
-
-    let app_fn_regex =
-        Regex::new(r"(?m)^fn\s+App\s*\(").expect("App component regex should compile");
-    if !app_fn_regex.is_match(&main_rs) {
-        tracing::warn!(
-            dx_src = ?TraceSrc::Dev,
-            "Skipping automatic OpenHarmony App export because `src/main.rs` does not define `fn App(...)`."
-        );
-        return Ok(false);
-    }
-
-    let rewritten = app_fn_regex.replace(&main_rs, "pub fn App(").to_string();
-    std::fs::write(&main_rs_path, rewritten)
-        .with_context(|| format!("failed to write {}", main_rs_path.display()))?;
-    Ok(true)
-}
-
-fn write_ohos_lib_rs(path: &Path, has_public_app: bool) -> Result<()> {
-    let lib_rs_path = path.join("src").join("lib.rs");
-    let contents = if has_public_app {
-        r#"#![cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-
-#[path = "main.rs"]
-mod main_app;
-
-#[cfg(target_env = "ohos")]
-use dioxus::{
-    mobile::{
-        tao::event_loop::EventLoopBuilder,
-        tao::platform::ohos::EventLoopBuilderExtOpenHarmony,
-        Config,
-        UserWindowEvent,
-    },
-    LaunchBuilder,
-};
-#[cfg(target_env = "ohos")]
-use openharmony_ability::OpenHarmonyApp;
-#[cfg(target_env = "ohos")]
-use openharmony_ability_derive::ability;
-
-#[cfg(target_env = "ohos")]
-#[ability]
-fn openharmony(app: OpenHarmonyApp) {
-    let event_loop = EventLoopBuilder::<UserWindowEvent>::with_user_event()
-        .with_openharmony_app(app)
-        .build();
-
-    let config = Config::new().with_event_loop(event_loop);
-
-    LaunchBuilder::new().with_cfg(config).launch(main_app::App);
-}
-"#
-    } else {
-        r#"#[cfg(target_env = "ohos")]
-compile_error!(
-    "OpenHarmony scaffolding requires a public `App` component in `src/main.rs`. \
-Add `pub fn App() -> Element` or replace `src/lib.rs` with your own OpenHarmony entrypoint."
-);
-"#
-    };
-
-    std::fs::write(&lib_rs_path, contents)
-        .with_context(|| format!("failed to write {}", lib_rs_path.display()))?;
-    Ok(())
-}
-
-fn write_ohos_build_rs(path: &Path) -> Result<()> {
-    let build_rs_path = path.join("build.rs");
-    std::fs::write(
-        &build_rs_path,
-        r#"fn main() {
-    println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_ENV");
-
-    if std::env::var("CARGO_CFG_TARGET_ENV").ok().as_deref() == Some("ohos") {
-        napi_build_ohos::setup();
-    }
-}
-"#,
-    )
-    .with_context(|| format!("failed to write {}", build_rs_path.display()))?;
-    Ok(())
-}
-
-fn append_ohos_readme(path: &Path) -> Result<()> {
-    let readme_path = path.join("README.md");
-    let Ok(readme) = std::fs::read_to_string(&readme_path) else {
-        return Ok(());
-    };
-
-    if readme.contains("dx serve --ohos") {
-        return Ok(());
-    }
-
-    let mut updated = readme;
-    if !updated.ends_with('\n') {
-        updated.push('\n');
-    }
-    updated.push_str(OHOS_README_SECTION);
-
-    std::fs::write(&readme_path, updated)
-        .with_context(|| format!("failed to write {}", readme_path.display()))?;
-    Ok(())
-}
-
-fn ensure_table(item: &mut toml_edit::Item) -> &mut toml_edit::Table {
-    if !item.is_table() {
-        *item = toml_edit::Item::Table(toml_edit::Table::new());
-    }
-    item.as_table_mut().expect("item should be a table")
-}
-
-fn ensure_child_table<'a>(parent: &'a mut toml_edit::Table, key: &str) -> &'a mut toml_edit::Table {
-    if !parent.contains_key(key) {
-        parent[key] = toml_edit::Item::Table(toml_edit::Table::new());
-    }
-    parent[key]
-        .as_table_mut()
-        .expect("child item should be a table")
-}
-
-fn array_item<const N: usize>(values: [&str; N]) -> toml_edit::Item {
-    toml_edit::Item::Value(array_value(values))
-}
-
-fn array_value<const N: usize>(values: [&str; N]) -> toml_edit::Value {
-    let mut array = toml_edit::Array::default();
-    for value in values {
-        array.push(value);
-    }
-    toml_edit::Value::from(array)
-}
-
-fn upsert_string_dep(table: &mut toml_edit::Table, key: &str, version: &str) {
-    if !table.contains_key(key) {
-        table[key] = toml_edit::value(version);
-    }
-}
-
-fn upsert_inline_dep(
-    table: &mut toml_edit::Table,
-    key: &str,
-    entries: &[(&str, toml_edit::Value)],
-) {
-    if table.contains_key(key) {
-        return;
-    }
-
-    let mut inline = toml_edit::InlineTable::default();
-    for (entry_key, value) in entries {
-        inline.insert(*entry_key, value.clone());
-    }
-
-    table[key] = toml_edit::Item::Value(toml_edit::Value::InlineTable(inline));
 }
 
 fn remove_triple_newlines(string: &str) -> String {
@@ -1041,6 +727,7 @@ dioxus = { version = "0.7.0", features = ["router"], default-features = false }
         let dioxus = default_dioxus_crate(&root.path().join("local-dioxus"))?;
         let options = OhosScaffoldOptions {
             dioxus_path: Some(dioxus.clone()),
+            explicit_ohos: true,
         };
 
         adapt_ohos_scaffold_with_options(&app, &options)?;
@@ -1159,6 +846,7 @@ dioxus = "0.7.0"
         let dioxus = default_dioxus_crate(&dir.path().join("dioxus-crate"))?;
         let options = OhosScaffoldOptions {
             dioxus_path: Some(dioxus.clone()),
+            explicit_ohos: true,
         };
 
         adapt_ohos_scaffold_with_options(&app, &options)?;
@@ -1192,6 +880,7 @@ edition = "2021"
         let dioxus = default_dioxus_crate(&dir.path().join("dioxus-crate"))?;
         let options = OhosScaffoldOptions {
             dioxus_path: Some(dioxus.clone()),
+            explicit_ohos: true,
         };
 
         adapt_ohos_scaffold_with_options(&app, &options)?;
@@ -1236,6 +925,7 @@ edition = "2021"
         write_scaffold_fixture(&app, SCAFFOLD_CARGO_TOML, SCAFFOLD_MAIN_RS)?;
         let options = OhosScaffoldOptions {
             dioxus_path: Some(dioxus.clone()),
+            explicit_ohos: true,
         };
 
         adapt_ohos_scaffold_with_options(&app, &options)?;
@@ -1267,6 +957,7 @@ edition = "2021"
         write_scaffold_fixture(&app, SCAFFOLD_CARGO_TOML, SCAFFOLD_MAIN_RS)?;
         let options = OhosScaffoldOptions {
             dioxus_path: Some(dioxus),
+            explicit_ohos: true,
         };
 
         adapt_ohos_scaffold_with_options(&app, &options)?;

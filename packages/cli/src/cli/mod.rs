@@ -10,6 +10,7 @@ pub(crate) mod doctor;
 pub(crate) mod hotpatch;
 pub(crate) mod init;
 pub(crate) mod link;
+pub(crate) mod ohos_scaffold;
 pub(crate) mod platform_override;
 pub(crate) mod print;
 pub(crate) mod run;

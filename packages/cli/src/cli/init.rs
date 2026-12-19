@@ -53,6 +53,10 @@ pub struct Init {
     /// Rewrites the generated project's dioxus dependency to a path dependency.
     #[clap(long)]
     pub dioxus_path: Option<PathBuf>,
+
+    /// Prepare the project for OpenHarmony (`--ohos`)
+    #[clap(long)]
+    pub ohos: bool,
 }
 
 impl Init {
@@ -62,6 +66,7 @@ impl Init {
                 Some(path) => Some(create::resolve_dioxus_path(path)?),
                 None => None,
             },
+            explicit_ohos: self.ohos,
         };
 
         // Project name defaults to directory name.
@@ -128,11 +133,15 @@ mod tests {
         let post_idx = source
             .find("create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?")
             .expect("Init::init must propagate post_create errors");
+        let ohos_idx = source
+            .find("explicit_ohos: self.ohos")
+            .expect("Init::init must forward --ohos");
 
         assert!(resolve_idx < check_idx);
         assert!(check_idx < create_idx);
         assert!(create_idx < generate_idx);
         assert!(generate_idx < post_idx);
+        assert!(ohos_idx < post_idx);
         let discarded = format!("_ = {}", "create::post_create");
         assert!(!source.contains(&discarded));
     }
