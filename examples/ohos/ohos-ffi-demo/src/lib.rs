@@ -7,24 +7,13 @@ extern "ArkTS" {
 }
 
 #[cfg(target_env = "ohos")]
-trait AssetRead {
-    fn read(&self) -> Result<Vec<u8>, String>;
-}
-
-#[cfg(target_env = "ohos")]
-impl AssetRead for manganis::Asset {
-    fn read(&self) -> Result<Vec<u8>, String> {
-        let path = self.resolve();
-        std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
-    }
-}
-
-#[cfg(target_env = "ohos")]
 pub async fn self_check() -> Result<String, String> {
     let echo = Echo::new()?;
     let ffi = echo.echo("ping").await?;
     let asset = manganis::asset!("/assets/hello.txt");
-    let bytes = asset.read().map_err(|e| e.to_string())?;
+    let bytes = dioxus_asset_resolver::read_asset_bytes(&asset)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(format!("ffi={ffi} asset_bytes={}", bytes.len()))
 }
 
@@ -32,10 +21,21 @@ pub async fn self_check() -> Result<String, String> {
 use openharmony_ability::OpenHarmonyApp;
 #[cfg(target_env = "ohos")]
 use openharmony_ability_derive::ability;
+#[cfg(target_env = "ohos")]
+use openharmony_ability_plugin_resource::ResourceExt;
 
 #[cfg(target_env = "ohos")]
 #[ability]
-fn openharmony(_app: OpenHarmonyApp) {
+fn openharmony(app: OpenHarmonyApp) {
+    if let Err(err) =
+        app.register_plugin(openharmony_ability_plugin_resource::ResourceBridgePlugin::new())
+    {
+        log::error!("DioxusFfiSelfCheck resource_bridge_err={err}");
+    }
+    let resource_app = app.clone();
+    dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(move || {
+        resource_app.resource_manager()
+    }));
     std::thread::spawn(|| match futures::executor::block_on(self_check()) {
         Ok(result) => log::info!("DioxusFfiSelfCheck {result}"),
         Err(err) => log::error!("DioxusFfiSelfCheck ffi_err={err}"),

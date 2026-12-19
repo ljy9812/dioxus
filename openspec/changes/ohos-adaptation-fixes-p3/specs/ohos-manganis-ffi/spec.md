@@ -107,11 +107,11 @@ ArkTS 插件名 SHALL 为首个 type 名经 `to_lowercase()` 后的 ASCII `[a-z]
 - **THEN** `<entry_ets>/ffi/plugins.ets` 内容为注释行加 `export {};`，旧 `<entry_ets>/plugins/` 内容被清理
 
 ### Requirement: CLI 写入 OHOS FFI 运行时模板并注册插件
-OHOS 构建 SHALL 始终写入 `ffi_registry.ets`、`ManganisFfiPlugin.ets` 与默认 `plugins.ets` 到 `<entry_ets>/ffi/`，并在 `EntryAbility.ets` 中注册 `ManganisFfiPlugin`：`import { ManganisFfiPlugin } from '../ffi/ManganisFfiPlugin'` 与 `new LazyPlugin(() => new ManganisFfiPlugin())` 恰好一次。
+OHOS 构建 SHALL 始终写入 `ffi_registry.ets`、`ManganisFfiPlugin.ets` 与默认 `plugins.ets` 到 `<entry_ets>/ffi/`，并在 `EntryAbility.ets` 中注册 `ManganisFfiPlugin`：`import { ManganisFfiPlugin } from '../ffi/ManganisFfiPlugin'` 与 `new LazyPlugin(() => new ManganisFfiPlugin())` 恰好一次，同时以 `import '../ffi/plugins';` 副作用导入生成模块以触发 provider 注册。
 
 #### Scenario: EntryAbility 注册 ManganisFfiPlugin
 - **WHEN** 检查 OHOS EntryAbility 模板与 `ffi/plugins.ets` 默认内容
-- **THEN** 模板含指定 import 且 `new LazyPlugin(() => new ManganisFfiPlugin())` 出现一次；`ffi/plugins.ets` 为注释加 `export {};`
+- **THEN** 模板含指定 import、`import '../ffi/plugins';` 且 `new LazyPlugin(() => new ManganisFfiPlugin())` 出现一次；`ffi/plugins.ets` 为注释加 `export {};`
 
 ### Requirement: ArkTS `ohos.ffi` 提供商注册表
 生成工程 SHALL 包含 `ffi_registry.ets`：导出 `FfiPluginProvider` 接口、`registerFfiProvider`、`invokeFfiProvider`；重复注册抛出含 `Duplicate ohos.ffi provider` 的错误，未注册插件抛出含 `No ohos.ffi provider registered` 的错误。
@@ -125,11 +125,11 @@ OHOS 构建 SHALL 始终写入 `ffi_registry.ets`、`ManganisFfiPlugin.ets` 与�
 - **THEN** `ffi/plugins.ets` 为注释加 `export {};`，`ManganisFfiPlugin` 仍被 EntryAbility 注册，`ffi_registry.ets` 含未注册插件错误文案（ArkTS 编译与运行由真机任务验证）
 
 ### Requirement: ArkTS `ManganisFfiPlugin` bridge 插件
-`ManganisFfiPlugin.ets` SHALL 继承 `AsyncPluginBase`，`id = "ohos.ffi"`，`requires` 含 `"ability"`；`invokeAsync(action, request, context)` SHALL 仅接受 `request.typeName === "std.string"`，按首个 `.` 拆分 `<plugin>.<method>`（非法时抛出含 `Invalid ohos.ffi action` 与 `expected '<plugin>.<method>'` 的错误），调用 `invokeFfiProvider` 并返回 `{ typeName: "std.string", value: result }`。
+`ManganisFfiPlugin.ets` SHALL 继承 `AsyncPluginBase`，`id = "ohos.ffi"`，`requires` 含 `"ability"`；`invokeAsync(action, request, context)` SHALL 仅接受 `request.typeName === "std.string"`，按首个 `.` 拆分 `<plugin>.<method>`（非法时抛出含 `Invalid ohos.ffi action` 与 `expected '<plugin>.<method>'` 的错误），用 `JSON.parse` 将 Rust `json_string_array` 生成的 JSON 字符串数组解析为 `string[]` 并校验数组与元素类型（非法时抛出含 `Invalid ohos.ffi arguments` 的错误），调用 `invokeFfiProvider` 并返回 `{ typeName: "std.string", value: result }`。
 
 #### Scenario: bridge 插件模板内容
 - **WHEN** 检查 `ManganisFfiPlugin.ets`
-- **THEN** 包含 `id = "ohos.ffi"`、`"std.string"`、`invokeFfiProvider`、`Invalid ohos.ffi action` 与 `expected '<plugin>.<method>'`
+- **THEN** 包含 `id = "ohos.ffi"`、`"std.string"`、`JSON.parse(request.value as string)`、`invokeFfiProvider`、`Invalid ohos.ffi arguments`、`Invalid ohos.ffi action` 与 `expected '<plugin>.<method>'`
 
 ### Requirement: 桌面 OHOS bridge 注册 ManganisFfiBridgePlugin 并安装异步 invoker
 OHOS 桌面 `setup_ohos_runtime` SHALL 注册 `ManganisFfiBridgePlugin`（`AsyncBridge`，`ID = "ohos.ffi"`，`REQUIRED_CONTEXTS = [Ability]`）并安装 FFI invoker（支持 Ability 重建刷新）。invoker SHALL 将 `(plugin, method)` 拼为 `<plugin>.<method>` action，返回调用 `bridge.call_async::<ManganisFfiBridgePlugin, String, String>(action, args_json, BridgeCallOptions::default()).await` 的 `Send` future；SHALL NOT 在主线程 `block_on` 等待该 future（Dioxus 回调运行在 N-API 主线程，阻塞会死锁 TSFN 回调）；bridge 访问或调用失败 SHALL 返回含 action 的明确错误。
@@ -147,7 +147,7 @@ OHOS 桌面 `setup_ohos_runtime` SHALL 注册 `ManganisFfiBridgePlugin`（`Async
 - **THEN** 生成方法为 `async fn` 且使用 `.await` 调用 `invoke_plugin_method`，`ffi_ohos.rs` 的 OHOS 路径不出现 `block_on`
 
 ### Requirement: 非 OHOS 平台 FFI 声明为 no-op 且示例端到端可验证
-示例 crate `examples/ohos/ohos-ffi-demo` SHALL 在 host 目标上可编译且 FFI 声明不产生可执行代码；在 OHOS 上 SHALL 在异步任务中调用 `Echo::new()` 与 `echo("ping").await`（异步任务不阻塞主线程）并以 `asset!("/assets/hello.txt")` 读取资产，结果经 hilog 标签 `DioxusFfiSelfCheck` 输出（失败输出错误不 panic）。其 `src/ohos/Index.ets` SHALL 作为插件 `echo` 默认导出工厂实现 `echo` 方法并拒绝未知方法。构建产物 SHALL 含 `entry_ets/plugins/echo/Index.ets`、`entry_ets/ffi/plugins.ets` 注册项与 rawfile 资产；真机结论 SHALL 记入 `D:\xuqiu\dioxus-ohos\notes\manual-tests-ohos.md`。
+示例 crate `examples/ohos/ohos-ffi-demo` SHALL 在 host 目标上可编译且 FFI 声明不产生可执行代码；在 OHOS 上 SHALL 在异步任务中调用 `Echo::new()` 与 `echo("ping").await`（异步任务不阻塞主线程）并以 `asset!("/assets/hello.txt")` 经 `dioxus_asset_resolver::read_asset_bytes`（ResourceManager rawfile / debug override）读取资产，结果经 hilog 标签 `DioxusFfiSelfCheck` 输出（失败输出错误不 panic）。其 `src/ohos/Index.ets` SHALL 作为插件 `echo` 默认导出工厂实现 `echo` 方法并拒绝未知方法。构建产物 SHALL 含 `entry_ets/plugins/echo/Index.ets`、`entry_ets/ffi/plugins.ets` 注册项与 rawfile 资产；真机结论 SHALL 记入 `D:\xuqiu\dioxus-ohos\notes\manual-tests-ohos.md`。
 
 #### Scenario: host 构建不依赖 OHOS 运行时
 - **WHEN** 在 host 目标执行 `cargo check -p ohos-ffi-demo`

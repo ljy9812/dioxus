@@ -171,6 +171,15 @@ fn ohos_json_string_array_escaping() {
 }
 
 #[test]
+fn ohos_json_string_array_matches_arkts_parse_contract() {
+    assert_eq!(json_string_array(&["ping".to_string()]), "[\"ping\"]");
+    assert_eq!(
+        json_string_array(&["echo".to_string(), "中文".to_string()]),
+        "[\"echo\",\"中文\"]"
+    );
+}
+
+#[test]
 fn ohos_plugin_metadata_buffer_matches_symbol_data() {
     const META: OhosPluginMetadata = OhosPluginMetadata::new("echo", "/src/ohos");
     const BUFFER: metadata::OhosPluginMetadataBuffer =

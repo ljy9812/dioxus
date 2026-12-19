@@ -9778,6 +9778,7 @@ dependencies = [
 name = "ohos-ffi-demo"
 version = "0.1.0"
 dependencies = [
+ "dioxus-asset-resolver",
  "futures",
  "log",
  "manganis",
@@ -9787,6 +9788,7 @@ dependencies = [
  "ohos-hilog-binding",
  "openharmony-ability",
  "openharmony-ability-derive",
+ "openharmony-ability-plugin-resource",
 ]
 
 [[package]]

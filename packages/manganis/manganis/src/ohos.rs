@@ -10,6 +10,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 
+pub use manganis_core::OhosPluginMetadata;
+
 /// Type-erased asynchronous invoker used by generated ArkTS FFI methods.
 ///
 /// The invoker receives the plugin name, method name, and a JSON-encoded string

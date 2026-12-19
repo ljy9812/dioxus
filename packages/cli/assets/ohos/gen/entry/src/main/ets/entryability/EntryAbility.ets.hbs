@@ -14,6 +14,8 @@ import { UrlPlugin } from '@ohos-rs/ability-plugin-url'
 import { WebviewPlugin, WebviewSyncPlugin } from '@ohos-rs/ability-plugin-webview'
 import { WindowPlugin } from '@ohos-rs/ability-plugin-window'
 import { ManganisFfiPlugin } from '../ffi/ManganisFfiPlugin';
+// Side-effect import: evaluates the generated provider registration module.
+import '../ffi/plugins';
 
 // Every DefaultXComponent in this ability needs its own native module.
 const MODULE_NAME = "{{module_name}}"

@@ -13,6 +13,9 @@ manganis = { workspace = true }
 [target.'cfg(target_env = "ohos")'.dependencies]
 openharmony-ability = { path = "../../../../deps-tauri3/openharmony-ability/crates/ability" }
 openharmony-ability-derive = { path = "../../../../deps-tauri3/openharmony-ability/crates/derive" }
+openharmony-ability-plugin-resource = { path = "../../../../deps-tauri3/openharmony-ability/crates/plugin-resource" }
+# Rawfile asset reads go through the OHOS ResourceManager provider.
+dioxus-asset-resolver = { workspace = true, features = ["native"] }
 napi-ohos = "1.2"
 napi-derive-ohos = "1.2"
 # `#[ability]` expands to code that calls `log::info!`/`log::error!`

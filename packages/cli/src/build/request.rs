@@ -5260,6 +5260,13 @@ mod tests {
             1,
             "ManganisFfiPlugin must be registered exactly once"
         );
+        assert_eq!(
+            ENTRY_ABILITY_TEMPLATE
+                .matches("import '../ffi/plugins';")
+                .count(),
+            1,
+            "EntryAbility.ets.hbs must import the generated ffi/plugins module once"
+        );
     }
 
     #[test]
@@ -5306,6 +5313,9 @@ mod tests {
             "id = \"ohos.ffi\"",
             "\"std.string\"",
             "invokeFfiProvider",
+            "JSON.parse(request.value as string)",
+            "Array.isArray(parsed)",
+            "Invalid ohos.ffi arguments",
             "Invalid ohos.ffi action",
             "expected '<plugin>.<method>'",
         ] {
