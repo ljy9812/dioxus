@@ -32,6 +32,6 @@ pub(crate) use context::*;
 pub(crate) use ohos::{
     choose_ohos_triple, get_ohos_tools, ohos_harness_skip_reason, ohos_lib_dir, OhosTools,
 };
-pub(crate) use ohos_manifest::{ohos_request_permissions, ohos_url_schemes};
+pub(crate) use ohos_manifest::{ohos_deep_link_skills, ohos_request_permissions};
 pub(crate) use patch::*;
 pub(crate) use request::*;

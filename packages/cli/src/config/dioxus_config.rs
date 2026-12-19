@@ -96,7 +96,7 @@ impl DioxusConfig {
         let platform_override = match platform {
             BundlePlatform::Ios => self.ios.identifier.as_deref(),
             BundlePlatform::Android => self.android.identifier.as_deref(),
-            BundlePlatform::Ohos => None,
+            BundlePlatform::Ohos => self.ohos.identifier.as_deref(),
             BundlePlatform::MacOS => self.macos.identifier.as_deref(),
             BundlePlatform::Windows => self.windows.identifier.as_deref(),
             BundlePlatform::Linux => self.linux.identifier.as_deref(),
@@ -187,6 +187,38 @@ mod tests {
         assert_eq!(
             config.application.public_dir.as_deref(),
             Some(std::path::Path::new("public2"))
+        );
+    }
+
+    #[test]
+    fn resolved_identifier_ohos_prefers_ohos_section() {
+        let source = r#"
+            [bundle]
+            identifier = "com.other.app"
+
+            [ohos]
+            identifier = "com.example.demo"
+        "#;
+        let config: DioxusConfig = toml::from_str(source).expect("parse config");
+        assert_eq!(
+            config.resolved_identifier(BundlePlatform::Ohos),
+            Some("com.example.demo")
+        );
+        assert_eq!(
+            config.resolved_identifier(BundlePlatform::Linux),
+            Some("com.other.app")
+        );
+
+        let fallback: DioxusConfig = toml::from_str(
+            r#"
+                [bundle]
+                identifier = "com.other.app"
+            "#,
+        )
+        .expect("parse config");
+        assert_eq!(
+            fallback.resolved_identifier(BundlePlatform::Ohos),
+            Some("com.other.app")
         );
     }
 

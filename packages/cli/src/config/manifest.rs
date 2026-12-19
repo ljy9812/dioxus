@@ -1610,6 +1610,9 @@ mod tests {
             [ohos]
             permissions = ["ohos.permission.READ_PASTEBOARD", "ohos.permission.CAMERA"]
             url_schemes = ["dioxusrunner", "myapp"]
+            identifier = "com.example.demo"
+            compatible_sdk_version = "5.1.0(13)"
+            runtime_os = "OpenHarmony"
         "#;
 
         #[derive(Deserialize)]
@@ -1630,11 +1633,20 @@ mod tests {
             config.ohos.url_schemes,
             vec!["dioxusrunner".to_string(), "myapp".to_string()]
         );
+        assert_eq!(config.ohos.identifier.as_deref(), Some("com.example.demo"));
+        assert_eq!(
+            config.ohos.compatible_sdk_version.as_deref(),
+            Some("5.1.0(13)")
+        );
+        assert_eq!(config.ohos.runtime_os.as_deref(), Some("OpenHarmony"));
 
-        // Missing `[ohos]` stays empty.
+        // Missing `[ohos]` stays empty/default.
         let default: Config = toml::from_str("").unwrap();
         assert!(default.ohos.permissions.is_empty());
         assert!(default.ohos.url_schemes.is_empty());
+        assert!(default.ohos.identifier.is_none());
+        assert!(default.ohos.compatible_sdk_version.is_none());
+        assert!(default.ohos.runtime_os.is_none());
     }
 
     #[test]

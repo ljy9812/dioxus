@@ -30,7 +30,7 @@
             "actions": [
               "action.system.home"
             ]
-          }{{#if url_schemes}},{{/if}}{{#each url_schemes}}
+          }{{#each deep_link_skills}},
           {
             "entities": [
               "entity.system.browsable"
@@ -38,12 +38,8 @@
             "actions": [
               "ohos.want.action.viewData"
             ],
-            "uris": [
-              {
-                "scheme": "{{this}}"
-              }
-            ]
-          }{{#unless @last}},{{/unless}}{{/each}}
+            "uris": [{{#each uris}}{ "scheme": "{{scheme}}"{{#if host}}, "host": "{{host}}"{{/if}}{{#if path}}, "path": "{{path}}"{{/if}}{{#if path_start_with}}, "pathStartWith": "{{path_start_with}}"{{/if}} }{{#unless @last}},{{/unless}}{{/each}}]
+          }{{/each}}
         ]
       }
     ],

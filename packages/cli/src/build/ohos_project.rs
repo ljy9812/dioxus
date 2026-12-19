@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use handlebars::Handlebars;
 
+use super::ohos_manifest::OhosSkill;
 use super::request::{OhosAbilityDep, OhosAbilityModule};
 
 /// Serialized data shared by every OHOS project template.
@@ -23,7 +24,7 @@ pub(crate) struct OhosHandlebarsObjects {
     pub(crate) ability_deps: Vec<OhosAbilityDep>,
     pub(crate) ability_modules: Vec<OhosAbilityModule>,
     pub(crate) request_permissions: Vec<String>,
-    pub(crate) url_schemes: Vec<String>,
+    pub(crate) deep_link_skills: Vec<OhosSkill>,
     pub(crate) signing_configs_json: String,
     pub(crate) signing_config: Option<String>,
     pub(crate) compatible_sdk_version: String,
@@ -367,7 +368,7 @@ mod tests {
             ability_deps: Vec::new(),
             ability_modules: Vec::new(),
             request_permissions: Vec::new(),
-            url_schemes: Vec::new(),
+            deep_link_skills: Vec::new(),
             signing_configs_json: "[]".to_string(),
             signing_config: None,
             compatible_sdk_version: DEFAULT_OHOS_COMPATIBLE_SDK_VERSION.to_string(),

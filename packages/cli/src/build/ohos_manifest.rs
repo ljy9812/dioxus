@@ -15,6 +15,21 @@ use anyhow::{bail, Result};
 
 use crate::DioxusConfig;
 
+/// One URI entry rendered into a browsable `skills` item.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct OhosUri {
+    pub(crate) scheme: String,
+    pub(crate) host: Option<String>,
+    pub(crate) path: Option<String>,
+    pub(crate) path_start_with: Option<String>,
+}
+
+/// One browsable `skills` item in `module.json5`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct OhosSkill {
+    pub(crate) uris: Vec<OhosUri>,
+}
+
 /// The permission every generated app declares exactly once.
 const INTERNET_PERMISSION: &str = "ohos.permission.INTERNET";
 
@@ -108,6 +123,107 @@ pub(crate) fn ohos_url_schemes(config: &DioxusConfig) -> Result<Vec<String>> {
     Ok(schemes)
 }
 
+/// Resolves the ordered browsable `skills` items rendered into `module.json5`.
+///
+/// Scheme entries come from [`ohos_url_schemes`]. Each `[deep_links] hosts`
+/// entry produces an `https` skill containing its configured paths as
+/// `path`/`pathStartWith` URIs.
+pub(crate) fn ohos_deep_link_skills(config: &DioxusConfig) -> Result<Vec<OhosSkill>> {
+    let mut skills = Vec::new();
+    for scheme in ohos_url_schemes(config)? {
+        skills.push(OhosSkill {
+            uris: vec![OhosUri {
+                scheme,
+                host: None,
+                path: None,
+                path_start_with: None,
+            }],
+        });
+    }
+
+    let mut paths = Vec::new();
+    for raw in &config.deep_links.paths {
+        let path = raw.trim();
+        validate_deep_link_path(path)?;
+        paths.push(path.to_string());
+    }
+
+    let mut seen_hosts: HashSet<String> = HashSet::new();
+    for raw in &config.deep_links.hosts {
+        let host = raw.trim();
+        validate_deep_link_host(host)?;
+        if !seen_hosts.insert(host.to_string()) {
+            continue;
+        }
+
+        let mut uris = Vec::new();
+        let mut seen_uris: HashSet<(String, String)> = HashSet::new();
+        if paths.is_empty() {
+            uris.push(OhosUri {
+                scheme: "https".to_string(),
+                host: Some(host.to_string()),
+                path: None,
+                path_start_with: None,
+            });
+        } else {
+            for path in &paths {
+                let (kind, value, uri) = if let Some(prefix) = path.strip_suffix('*') {
+                    (
+                        "path_start_with".to_string(),
+                        prefix.to_string(),
+                        OhosUri {
+                            scheme: "https".to_string(),
+                            host: Some(host.to_string()),
+                            path: None,
+                            path_start_with: Some(prefix.to_string()),
+                        },
+                    )
+                } else {
+                    (
+                        "path".to_string(),
+                        path.clone(),
+                        OhosUri {
+                            scheme: "https".to_string(),
+                            host: Some(host.to_string()),
+                            path: Some(path.clone()),
+                            path_start_with: None,
+                        },
+                    )
+                };
+                if seen_uris.insert((kind, value)) {
+                    uris.push(uri);
+                }
+            }
+        }
+        skills.push(OhosSkill { uris });
+    }
+
+    Ok(skills)
+}
+
+fn validate_deep_link_host(host: &str) -> Result<()> {
+    let rest = host.strip_prefix("*.").unwrap_or(host);
+    let valid = !rest.is_empty()
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'));
+    if !valid {
+        bail!("invalid OHOS deep link host '{host}' in [deep_links] hosts");
+    }
+    Ok(())
+}
+
+fn validate_deep_link_path(path: &str) -> Result<()> {
+    let valid = path.starts_with('/')
+        && !path
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\''));
+    if !valid {
+        bail!("invalid OHOS deep link path '{path}' in [deep_links] paths");
+    }
+    Ok(())
+}
+
 /// A permission name is valid when it is `ohos.permission.` followed by one or
 /// more ASCII uppercase letters, digits, or underscores.
 fn validate_permission_name(name: &str) -> Result<()> {
@@ -146,19 +262,37 @@ mod tests {
     #[derive(serde::Serialize)]
     struct HbsData {
         request_permissions: Vec<String>,
-        url_schemes: Vec<String>,
+        deep_link_skills: Vec<OhosSkill>,
     }
 
-    fn render(request_permissions: Vec<String>, url_schemes: Vec<String>) -> String {
+    fn render(request_permissions: Vec<String>, deep_link_skills: Vec<OhosSkill>) -> String {
         let hbs = handlebars::Handlebars::new();
         hbs.render_template(
             MODULE_TEMPLATE,
             &HbsData {
                 request_permissions,
-                url_schemes,
+                deep_link_skills,
             },
         )
         .expect("render module.json5")
+    }
+
+    fn config_with_ohos_and_deep_links(
+        permissions: &[&str],
+        schemes: &[&str],
+        hosts: &[&str],
+        paths: &[&str],
+    ) -> DioxusConfig {
+        let mut config = config_with_permissions(permissions);
+        config.deep_links.schemes = schemes.iter().map(|value| value.to_string()).collect();
+        config.deep_links.hosts = hosts.iter().map(|value| value.to_string()).collect();
+        config.deep_links.paths = paths.iter().map(|value| value.to_string()).collect();
+        config
+    }
+
+    fn render_skills(config: &DioxusConfig) -> String {
+        let skills = ohos_deep_link_skills(config).expect("resolve deep link skills");
+        render(Vec::new(), skills)
     }
 
     fn config_with_permissions(permissions: &[&str]) -> DioxusConfig {
@@ -237,7 +371,7 @@ mod tests {
         let schemes = ohos_url_schemes(&config).unwrap();
         assert_eq!(schemes, vec!["myapp".to_string()]);
 
-        let rendered = render(Vec::new(), schemes);
+        let rendered = render_skills(&config);
         assert!(rendered.contains(r#""scheme": "myapp""#), "{rendered}");
         assert!(
             rendered.contains("ohos.want.action.viewData"),
@@ -281,6 +415,121 @@ mod tests {
                 "{scheme}: {error}"
             );
         }
+    }
+
+    /// UT: hosts and paths render `https` browsable URIs with path patterns.
+    #[test]
+    fn deep_link_hosts_and_paths_render_uris() {
+        let config = config_with_ohos_and_deep_links(
+            &[],
+            &["myapp"],
+            &["example.com"],
+            &["/app/*", "/share"],
+        );
+        let skills = ohos_deep_link_skills(&config).unwrap();
+        let host_skill = skills
+            .iter()
+            .find(|skill| skill.uris.iter().any(|uri| uri.host.is_some()))
+            .expect("host skill");
+        assert_eq!(host_skill.uris.len(), 2);
+        let start_with = &host_skill.uris[0];
+        assert_eq!(start_with.scheme, "https");
+        assert_eq!(start_with.host.as_deref(), Some("example.com"));
+        assert_eq!(start_with.path, None);
+        assert_eq!(start_with.path_start_with.as_deref(), Some("/app/"));
+        let exact = &host_skill.uris[1];
+        assert_eq!(exact.path.as_deref(), Some("/share"));
+        assert_eq!(exact.path_start_with, None);
+
+        let rendered = render(Vec::new(), skills);
+        let value: serde_json::Value = serde_json5::from_str(&rendered).expect("valid json5");
+        let skills_json = value["module"]["abilities"][0]["skills"]
+            .as_array()
+            .expect("skills array");
+        let uris: Vec<&serde_json::Value> = skills_json
+            .iter()
+            .filter_map(|skill| skill.get("uris"))
+            .flat_map(|uris| uris.as_array().expect("uris array").iter())
+            .collect();
+        assert!(uris.iter().any(|uri| *uri
+            == &serde_json::json!({
+                "scheme": "https",
+                "host": "example.com",
+                "pathStartWith": "/app/",
+            })));
+        assert!(uris.iter().any(|uri| *uri
+            == &serde_json::json!({
+                "scheme": "https",
+                "host": "example.com",
+                "path": "/share",
+            })));
+    }
+
+    /// UT: hosts without paths render a host-only URI and no path keys.
+    #[test]
+    fn deep_link_host_only_renders_host_without_path() {
+        let config = config_with_ohos_and_deep_links(&[], &[], &["example.com"], &[]);
+        let skills = ohos_deep_link_skills(&config).unwrap();
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].uris.len(), 1);
+        let uri = &skills[0].uris[0];
+        assert_eq!(uri.scheme, "https");
+        assert_eq!(uri.host.as_deref(), Some("example.com"));
+        assert_eq!(uri.path, None);
+        assert_eq!(uri.path_start_with, None);
+
+        let rendered = render(Vec::new(), skills);
+        assert!(rendered.contains("\"host\": \"example.com\""), "{rendered}");
+        assert!(!rendered.contains("pathStartWith"), "{rendered}");
+        assert!(!rendered.contains("\"path\""), "{rendered}");
+        serde_json5::from_str::<serde_json::Value>(&rendered).expect("valid json5");
+    }
+
+    /// UT: invalid hosts and paths are rejected with the offending value and
+    /// field name.
+    #[test]
+    fn deep_link_invalid_host_or_path_fails_build() {
+        let error = ohos_deep_link_skills(&config_with_ohos_and_deep_links(
+            &[],
+            &[],
+            &["bad host/"],
+            &[],
+        ))
+        .expect_err("invalid host must fail")
+        .to_string();
+        assert!(error.contains("bad host/"), "{error}");
+        assert!(error.contains("hosts"), "{error}");
+
+        let error = ohos_deep_link_skills(&config_with_ohos_and_deep_links(
+            &[],
+            &[],
+            &["*.Example.com"],
+            &[],
+        ))
+        .expect_err("uppercase host must fail")
+        .to_string();
+        assert!(error.contains("hosts"), "{error}");
+
+        let error = ohos_deep_link_skills(&config_with_ohos_and_deep_links(
+            &[],
+            &[],
+            &["example.com"],
+            &["no-slash"],
+        ))
+        .expect_err("path without leading slash must fail")
+        .to_string();
+        assert!(error.contains("no-slash"), "{error}");
+        assert!(error.contains("paths"), "{error}");
+
+        let error = ohos_deep_link_skills(&config_with_ohos_and_deep_links(
+            &[],
+            &[],
+            &["example.com"],
+            &["/ok\"x"],
+        ))
+        .expect_err("quoted path must fail")
+        .to_string();
+        assert!(error.contains("paths"), "{error}");
     }
 
     /// Vendored plugin HARs must not declare their own `requestPermissions`;

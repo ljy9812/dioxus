@@ -426,6 +426,25 @@ fn valid_bundle_identifier(identifier: &str) -> bool {
         && !identifier.contains("..")
 }
 
+/// OHOS bundle names require at least two dot-separated segments; each segment
+/// must start with an ASCII letter and contain only ASCII letters, digits or
+/// underscores.
+fn valid_ohos_bundle_name(identifier: &str) -> bool {
+    let segments: Vec<&str> = identifier.split('.').collect();
+    if segments.len() < 2 {
+        return false;
+    }
+    segments.iter().all(|segment| {
+        let mut chars = segment.chars();
+        match chars.next() {
+            Some(start) if start.is_ascii_alphabetic() => {
+                chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+            }
+            _ => false,
+        }
+    })
+}
+
 /// Resolve the bundle identifier from an optional user override and the
 /// platform-specific default.
 fn resolve_bundle_identifier(
@@ -436,12 +455,20 @@ fn resolve_bundle_identifier(
     use convert_case::{Case, Casing};
 
     if let Some(identifier) = override_id {
-        if valid_bundle_identifier(identifier) {
+        if bundle == BundleFormat::Ohos {
+            if valid_ohos_bundle_name(identifier) {
+                return identifier.to_string();
+            }
+            tracing::error!(
+                "Invalid OpenHarmony bundle identifier {identifier:?}; expected at least two dot-separated segments starting with an ASCII letter and containing only ASCII letters, digits or '_'"
+            );
+        } else if valid_bundle_identifier(identifier) {
             return identifier.to_string();
+        } else {
+            tracing::error!(
+                "Invalid bundle identifier: {identifier:?}. Must contain at least one '.' and not start/end with '.'. E.g. `com.example.app`"
+            );
         }
-        tracing::error!(
-            "Invalid bundle identifier: {identifier:?}. Must contain at least one '.' and not start/end with '.'. E.g. `com.example.app`"
-        );
     }
 
     if matches!(bundle, BundleFormat::Ohos) {
@@ -3090,7 +3117,7 @@ impl BuildRequest {
             .unwrap_or_else(|| "Please describe the basic information.".to_string());
         let (ability_deps, ability_modules) = Self::ohos_ability_setup(&root)?;
         let request_permissions = super::ohos_request_permissions(&self.config)?;
-        let url_schemes = super::ohos_url_schemes(&self.config)?;
+        let deep_link_skills = super::ohos_deep_link_skills(&self.config)?;
         let settings = super::ohos_manifest::ohos_template_settings(&self.config)?;
         let (signing_configs_json, signing_config) =
             match super::ohos_project::previous_ohos_signing_profile(
@@ -3111,7 +3138,7 @@ impl BuildRequest {
             ability_deps,
             ability_modules,
             request_permissions,
-            url_schemes,
+            deep_link_skills,
             signing_configs_json,
             signing_config,
             compatible_sdk_version: settings.compatible_sdk_version,
@@ -4511,6 +4538,10 @@ mod tests {
             resolve_bundle_identifier(None, BundleFormat::Ohos, "example-ohos-runner"),
             "com.example.example_ohos_runner"
         );
+        assert_eq!(
+            resolve_bundle_identifier(None, BundleFormat::Ohos, "MyApp-v2"),
+            "com.example.myapp_v2"
+        );
     }
 
     /// UT: non-OHOS default bundle id keeps PascalCase.
@@ -4560,6 +4591,36 @@ mod tests {
         }
         assert!(valid_bundle_identifier("com.acme.app"));
         assert!(valid_bundle_identifier("a.b"));
+    }
+
+    /// UT: invalid OHOS overrides fall back to the default lower-case name.
+    #[test]
+    fn bundle_identifier_ignores_invalid_ohos_override() {
+        assert_eq!(
+            resolve_bundle_identifier(Some("com.bad-name.app"), BundleFormat::Ohos, "MyApp-v2"),
+            "com.example.myapp_v2"
+        );
+        assert_eq!(
+            resolve_bundle_identifier(Some("com.1app"), BundleFormat::Ohos, "MyApp-v2"),
+            "com.example.myapp_v2"
+        );
+        assert_eq!(
+            resolve_bundle_identifier(Some("com.acme_app.app"), BundleFormat::Ohos, "MyApp-v2"),
+            "com.acme_app.app"
+        );
+    }
+
+    /// UT: OHOS bundle names require two segments with letter-leading names.
+    #[test]
+    fn valid_ohos_bundle_name_accepts_and_rejects() {
+        assert!(valid_ohos_bundle_name("com.example.app"));
+        assert!(valid_ohos_bundle_name("com.exa_mple.app"));
+        assert!(!valid_ohos_bundle_name("com"));
+        assert!(!valid_ohos_bundle_name("com.1app"));
+        assert!(!valid_ohos_bundle_name("com.exa-mple.app"));
+        assert!(!valid_ohos_bundle_name("com..app"));
+        assert!(!valid_ohos_bundle_name(".com.app"));
+        assert!(!valid_ohos_bundle_name("com.app."));
     }
 
     /// UT: Windows compiler flags keep defaults and append user flags.
