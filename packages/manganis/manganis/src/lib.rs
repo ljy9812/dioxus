@@ -23,8 +23,12 @@ pub use manganis_core::{
 };
 
 // Re-export metadata types for FFI and sidecar macros
+pub use manganis_core::OhosPluginMetadata;
 pub use manganis_core::SwiftPackageMetadata;
 pub use manganis_core::SymbolData;
+
+/// OpenHarmony FFI runtime utilities for generated ArkTS bindings
+pub mod ohos;
 
 // FFI utilities and plugin metadata for Dioxus mobile platform APIs
 //
