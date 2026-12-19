@@ -12,6 +12,7 @@
 mod android;
 mod apple;
 mod ohos;
+mod ohos_deploy;
 mod ohos_manifest;
 mod ohos_project;
 mod web;
