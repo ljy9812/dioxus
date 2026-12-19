@@ -1601,14 +1601,8 @@ impl BuildRequest {
                 // in dev and on normal oses, we want to symlink the file
                 // otherwise, just copy it (since in release you want to distribute the framework)
                 if cfg!(any(windows, unix)) && !self.release {
-                    #[cfg(windows)]
-                    std::os::windows::fs::symlink_file(from, to).with_context(|| {
-                        "Failed to symlink framework into bundle: {from:?} -> {to:?}"
-                    })?;
-
-                    #[cfg(unix)]
-                    std::os::unix::fs::symlink(from, to).with_context(|| {
-                        "Failed to symlink framework into bundle: {from:?} -> {to:?}"
+                    link_or_copy_dir(&from, &to).with_context(|| {
+                        format!("Failed to link framework into bundle: {from:?} -> {to:?}")
                     })?;
                 } else {
                     std::fs::copy(from, to)?;
@@ -3412,6 +3406,11 @@ impl BuildRequest {
         self.executable_name().replace('-', "_")
     }
 
+    /// Encode a crate version as an OpenHarmony `versionCode`.
+    ///
+    /// Formula: `major * 1_000_000 + minor * 1_000 + patch`. The numeric
+    /// semantics are kept stable so published packages keep increasing;
+    /// only this documentation was added.
     fn ohos_version_code(&self) -> u64 {
         let version = &self.package().version;
         version.major * 1_000_000 + version.minor * 1_000 + version.patch
@@ -4216,6 +4215,89 @@ fn prune_ohos_vendor(vendor_root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Create a symlink at `dst` pointing to `src`, matching the source entry type.
+#[cfg(windows)]
+fn symlink_for_path(src: &Path, dst: &Path, is_dir: bool) -> std::io::Result<()> {
+    if is_dir {
+        std::os::windows::fs::symlink_dir(src, dst)
+    } else {
+        std::os::windows::fs::symlink_file(src, dst)
+    }
+}
+
+/// Create a symlink at `dst` pointing to `src` (Unix does not distinguish file/dir symlinks).
+#[cfg(unix)]
+fn symlink_for_path(src: &Path, dst: &Path, _is_dir: bool) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(src, dst)
+}
+
+/// Other hosts have no symlink support; the caller falls back to copying.
+#[cfg(not(any(windows, unix)))]
+fn symlink_for_path(_src: &Path, _dst: &Path, _is_dir: bool) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "symlinks are unsupported on this platform",
+    ))
+}
+
+/// Recursively copy a directory tree from `src` to `dst`, creating parent directories.
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let target = dst.join(entry.file_name());
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            copy_dir_recursive(&entry.path(), &target)?;
+        } else if file_type.is_file() {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Link a framework file or directory into the bundle, falling back to a copy
+/// when symlink creation fails.
+///
+/// On Windows dev builds, `symlink_dir`/`symlink_file` need Developer Mode or
+/// administrator privileges. When symlinking fails (for example on a locked-down
+/// developer machine) we log at debug level and recursively copy the contents so
+/// local OHOS/dev builds still succeed without elevated permissions.
+fn link_or_copy_with(
+    from: &Path,
+    to: &Path,
+    is_dir: bool,
+    try_link: impl FnOnce(&Path, &Path, bool) -> std::io::Result<()>,
+) -> Result<()> {
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match try_link(from, to, is_dir) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            tracing::debug!(
+                error = %error,
+                from = %from.display(),
+                to = %to.display(),
+                "Failed to symlink framework into bundle; copying instead"
+            );
+            if is_dir {
+                copy_dir_recursive(from, to)?;
+            } else {
+                std::fs::copy(from, to)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Link a framework path into the bundle, falling back to a recursive copy on
+/// symlink failure (Windows developer mode / privileges may be unavailable).
+fn link_or_copy_dir(from: &Path, to: &Path) -> Result<()> {
+    let is_dir = from.is_dir();
+    link_or_copy_with(from, to, is_dir, symlink_for_path)
+}
+
 fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
     fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dst)?;
@@ -4735,5 +4817,71 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("ohpm"), "{message}");
         assert!(message.contains("not executable"), "{message}");
+    }
+
+    /// UT: symlink failure falls back to a recursive copy preserving nested files.
+    #[test]
+    fn link_or_copy_dir_falls_back_to_recursive_copy() {
+        let workspace = TempDir::new().expect("temp dir");
+        let src = workspace.path().join("src-framework");
+        let nested = src.join("Versions").join("A");
+        std::fs::create_dir_all(&nested).expect("create nested source");
+        std::fs::write(src.join("Info.plist"), "plist").expect("write top-level file");
+        std::fs::write(nested.join("Framework"), "binary").expect("write nested file");
+
+        let dst = workspace.path().join("bundle").join("Framework.framework");
+        link_or_copy_with(&src, &dst, true, |_, _, _| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "simulated missing symlink privilege",
+            ))
+        })
+        .expect("fallback copy must succeed");
+
+        assert_eq!(
+            std::fs::read_to_string(dst.join("Info.plist")).expect("copied file"),
+            "plist"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.join("Versions").join("A").join("Framework"))
+                .expect("copied nested file"),
+            "binary"
+        );
+    }
+
+    /// UT: link_or_copy_dir produces a readable framework path on every host.
+    #[test]
+    fn link_or_copy_dir_makes_source_content_readable() {
+        let workspace = TempDir::new().expect("temp dir");
+        let src = workspace.path().join("libframework.so");
+        std::fs::write(&src, "shared-library").expect("write source");
+        let dst = workspace.path().join("frameworks").join("libframework.so");
+
+        link_or_copy_dir(&src, &dst).expect("link or copy must succeed");
+        assert_eq!(
+            std::fs::read_to_string(&dst).expect("read destination"),
+            "shared-library"
+        );
+    }
+
+    /// UT: copy_dir_recursive preserves nested directory contents.
+    #[test]
+    fn copy_dir_recursive_preserves_nested_contents() {
+        let workspace = TempDir::new().expect("temp dir");
+        let src = workspace.path().join("src");
+        std::fs::create_dir_all(src.join("nested")).expect("create source");
+        std::fs::write(src.join("root.txt"), "root").expect("write root");
+        std::fs::write(src.join("nested").join("leaf.txt"), "leaf").expect("write leaf");
+        let dst = workspace.path().join("dst");
+
+        copy_dir_recursive(&src, &dst).expect("copy must succeed");
+        assert_eq!(
+            std::fs::read_to_string(dst.join("root.txt")).expect("root copied"),
+            "root"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dst.join("nested").join("leaf.txt")).expect("leaf copied"),
+            "leaf"
+        );
     }
 }

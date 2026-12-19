@@ -89,6 +89,13 @@ the series in a detached worktree at the upstream tag with
 7. Update the pins in `../notes/ohos-setup.md` and the status in
    `UPSTREAM_MATRIX.md`.
 
+## 预编译二进制保留
+
+`patches/v0.7.11/0006-*` 与 `patches/v0.7.11/0022-*` 内含约 8MB 的 openssl 预编译
+tar.gz 二进制 payload。由于 `patches/manifest.json` 记录了这些补丁文件的哈希，
+且上游补丁应用链（`validate-patches.ps1` 的 `git am` 重放与哈希校验）依赖它们，
+本仓库**保留不删除**这些预编译二进制，也不修改任何 patch 内容。
+
 ## Files
 
 - [`manifest.json`](manifest.json) — generated manifest (schema version 1).

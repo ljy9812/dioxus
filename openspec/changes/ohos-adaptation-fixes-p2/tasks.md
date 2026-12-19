@@ -78,10 +78,10 @@
 
 ## 9. 配置卫生与文档记录
 
-- [ ] 9.1 先写测试（`ohos_session_cache_dir` 等返回常量路径）；再在 `packages/cli-config/src/lib.rs` 新增 `OHOS_SESSION_CACHE_DIR`/`OHOS_ASSET_OVERRIDE_DIR` 常量并在对应函数使用；修正 `android_session_cache_dir`/`ohos_session_cache_dir` 错位 doc 注释与 `devserver_raw_addr` 的 `hdc rport` 说明。`anchor: packages/cli-config/src/lib.rs::OHOS_SESSION_CACHE_DIR`、`anchor: packages/cli-config/src/lib.rs::ohos_session_cache_dir`
-- [ ] 9.2 先写测试 `link_or_copy_dir`（symlink 失败回退递归复制内容一致）；再在 `request.rs` 实现 Windows dev framework `link_or_copy_dir`（symlink 失败时回退复制并 debug 日志）并在 dev framework 准备处使用；`ohos_version_code` 补充公式 doc comment（不改语义）；复核 D5 空分支清理。`anchor: packages/cli/src/build/request.rs::link_or_copy_dir`、`anchor: packages/cli/src/build/request.rs::ohos_version_code`
-- [ ] 9.3 在 `patches/README.md` 追加“预编译二进制保留”说明（`patches/v0.7.11/0006-*`、`0022-*` 内约 8MB openssl 二进制保留、不修改 patch 内容），确认 `git status patches` 仅 `README.md` 变更。`anchor: patches/README.md`
-- [ ] 9.4 运行 `cargo test -p dioxus-cli-config`（或 `-p dioxus-cli --bin dx link_or_copy_dir`）；记录本组增量覆盖率目标 ≥ 90%。
+- [x] 9.1 先写测试（`ohos_session_cache_dir` 等返回常量路径）；再在 `packages/cli-config/src/lib.rs` 新增 `OHOS_SESSION_CACHE_DIR`/`OHOS_ASSET_OVERRIDE_DIR` 常量并在对应函数使用；修正 `android_session_cache_dir`/`ohos_session_cache_dir` 错位 doc 注释与 `devserver_raw_addr` 的 `hdc rport` 说明。`anchor: packages/cli-config/src/lib.rs::OHOS_SESSION_CACHE_DIR`、`anchor: packages/cli-config/src/lib.rs::ohos_session_cache_dir`
+- [x] 9.2 先写测试 `link_or_copy_dir`（symlink 失败回退递归复制内容一致）；再在 `request.rs` 实现 Windows dev framework `link_or_copy_dir`（symlink 失败时回退复制并 debug 日志）并在 dev framework 准备处使用；`ohos_version_code` 补充公式 doc comment（不改语义）；复核 D5 空分支清理。`anchor: packages/cli/src/build/request.rs::link_or_copy_dir`、`anchor: packages/cli/src/build/request.rs::ohos_version_code`
+- [x] 9.3 在 `patches/README.md` 追加“预编译二进制保留”说明（`patches/v0.7.11/0006-*`、`0022-*` 内约 8MB openssl 二进制保留、不修改 patch 内容），确认 `git status patches` 仅 `README.md` 变更。`anchor: patches/README.md`
+- [x] 9.4 运行 `cargo test -p dioxus-cli-config`（或 `-p dioxus-cli --bin dx link_or_copy_dir`）；记录本组增量覆盖率目标 ≥ 90%。
 
 ## 10. 脚本修复与 SelfTest
 

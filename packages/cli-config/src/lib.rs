@@ -71,6 +71,10 @@ pub const PRODUCT_NAME_ENV: &str = "DIOXUS_PRODUCT_NAME";
 pub const OUT_DIR: &str = "DIOXUS_OUT_DIR";
 pub const SESSION_CACHE_DIR: &str = "DIOXUS_SESSION_CACHE_DIR";
 pub const BUILD_ID: &str = "DIOXUS_BUILD_ID";
+/// Device-side temporary session cache directory used on OpenHarmony.
+pub const OHOS_SESSION_CACHE_DIR: &str = "/data/local/tmp/dx/";
+/// Device-side sandbox directory where OpenHarmony debug builds can read asset overrides.
+pub const OHOS_ASSET_OVERRIDE_DIR: &str = "/data/storage/el2/base/files/dx/";
 
 /// Reads an environment variable at runtime in debug mode or at compile time in
 /// release mode. When bundling in release mode, we will not be running under the
@@ -106,10 +110,11 @@ pub fn devserver_raw_addr() -> Option<SocketAddr> {
     let port = std::env::var(DEVSERVER_PORT_ENV).ok();
 
     if cfg!(any(target_os = "android", target_env = "ohos")) {
-        // Since `adb reverse` is used for Android, and `hdc port-forward` is used for OpenHarmony, the 127.0.0.1 will always be
-        // the correct IP address.
+        // Android uses `adb reverse` and OpenHarmony uses `hdc rport` reverse port forwarding, so
+        // the device always reaches the devserver through `127.0.0.1:<port>`.
         let port = port.unwrap_or("8080".to_string());
-        return Some(format!("127.0.0.1:{}", port).parse().unwrap());
+        let raw = format!("127.0.0.1:{}", port);
+        return raw.parse().ok();
     }
 
     let port = port?;
@@ -312,19 +317,24 @@ pub fn session_cache_dir() -> Option<PathBuf> {
     std::env::var(SESSION_CACHE_DIR).ok().map(PathBuf::from)
 }
 
-/// The session cache directory for android
+/// The session cache directory for Android.
 pub fn android_session_cache_dir() -> PathBuf {
     PathBuf::from("/data/local/tmp/dx/")
 }
 
-/// The session cache directory for OpenHarmony
+/// The session cache directory for OpenHarmony.
+///
+/// This is a device-side temporary path (`/data/local/tmp/dx/`) where the CLI
+/// stages debug artifacts before the app sandbox copies them. Write permissions
+/// depend on the device image and must be verified on real hardware; see
+/// `notes/manual-tests-ohos.md`.
 pub fn ohos_session_cache_dir() -> PathBuf {
-    PathBuf::from("/data/local/tmp/dx/")
+    PathBuf::from(OHOS_SESSION_CACHE_DIR)
 }
 
 /// The OpenHarmony runtime asset override directory that the app process can read in debug mode.
 pub fn ohos_asset_override_dir() -> PathBuf {
-    PathBuf::from("/data/storage/el2/base/files/dx/")
+    PathBuf::from(OHOS_ASSET_OVERRIDE_DIR)
 }
 
 /// The unique build id for this application, used to disambiguate between different builds of the same
@@ -347,4 +357,39 @@ pub fn build_id() -> u64 {
 /// The product name of the bundled application.
 pub fn product_name() -> Option<String> {
     read_env_config!("DIOXUS_PRODUCT_NAME")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT: OpenHarmony directories return the documented device-side constants.
+    #[test]
+    fn ohos_dirs_return_documented_constants() {
+        assert_eq!(OHOS_SESSION_CACHE_DIR, "/data/local/tmp/dx/");
+        assert_eq!(OHOS_ASSET_OVERRIDE_DIR, "/data/storage/el2/base/files/dx/");
+        assert_eq!(ohos_session_cache_dir(), PathBuf::from(OHOS_SESSION_CACHE_DIR));
+        assert_eq!(
+            ohos_asset_override_dir(),
+            PathBuf::from(OHOS_ASSET_OVERRIDE_DIR)
+        );
+    }
+
+    /// UT: Android keeps its own session cache path after the doc fix.
+    #[test]
+    fn android_session_cache_dir_keeps_its_path() {
+        assert_eq!(
+            android_session_cache_dir(),
+            PathBuf::from("/data/local/tmp/dx/")
+        );
+    }
+
+    /// UT: the mobile devserver address always uses the reverse-forwarded localhost.
+    #[test]
+    fn devserver_raw_addr_parses_port_without_panicking() {
+        let addr = devserver_raw_addr();
+        if cfg!(any(target_os = "android", target_env = "ohos")) {
+            assert!(addr.is_some());
+        }
+    }
 }
