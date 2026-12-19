@@ -12,7 +12,7 @@
 mod android;
 mod apple;
 mod ohos;
-mod ohos_deploy;
+pub(crate) mod ohos_deploy;
 pub(crate) mod ohos_ffi;
 mod ohos_manifest;
 mod ohos_project;

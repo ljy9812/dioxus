@@ -1,11 +1,12 @@
 use crate::{
     platform_override::CommandWithPlatformOverrides, AppBuilder, BuildArgs, BuildId, BuildMode,
-    HotpatchModuleCache, Result, StructuredOutput, WorkspaceRustcArgs,
+    BundleFormat, HotpatchModuleCache, Result, StructuredOutput, WorkspaceRustcArgs,
 };
 use anyhow::Context;
 use clap::Parser;
 use dioxus_dx_wire_format::StructuredBuildArtifacts;
 use std::io::Read;
+use std::path::Path;
 use std::sync::Arc;
 
 const HELP_HEADING: &str = "Hotpatching a binary";
@@ -94,9 +95,33 @@ impl HotpatchTip {
             .finish_build()
             .await?;
         let patch_exe = request.patch_exe(artifacts.time_start)?;
+        let mut jump_table = request.create_jump_table(&patch_exe, &cache)?;
+
+        if request.bundle == BundleFormat::Ohos {
+            let hdc = request.workspace.ohos_tools()?.hdc()?;
+            let name = patch_exe
+                .file_name()
+                .and_then(|name| name.to_str())
+                .context("Failed to determine OHOS hot-patch file name")?;
+            let staged = crate::build::ohos_deploy::stage_ohos_file_to_sandbox(
+                &hdc,
+                request.device_name.as_deref(),
+                &request.bundle_identifier(),
+                &patch_exe,
+                Path::new(name),
+            )
+            .await
+            .map_err(|e| {
+                crate::build::PatchError::DeviceStaging(format!(
+                    "Failed to stage OHOS hot-patch {}: {e}",
+                    patch_exe.display()
+                ))
+            })?;
+            jump_table.lib = staged.into();
+        }
 
         Ok(StructuredOutput::Hotpatch {
-            jump_table: request.create_jump_table(&patch_exe, &cache)?,
+            jump_table,
             artifacts: artifacts.into_structured_output(),
         })
     }

@@ -26,13 +26,11 @@ use tokio::{
 use tokio_stream::wrappers::UnboundedReceiverStream;
 
 use super::ohos_deploy::{
-    ensure_hdc_success, ohos_asset_push_outcome, ohos_bftpd_process_running,
-    ohos_bftpd_start_confirmed, ohos_debugger_attach_plan_or_err, ohos_force_stop_command,
-    ohos_open_command_plan, ohos_ps_output_is_error, write_ohos_env_file,
+    copy_ohos_staged_file_to_sandbox, ensure_hdc_success, ohos_asset_push_outcome,
+    ohos_debugger_attach_plan_or_err, ohos_force_stop_command, ohos_open_command_plan,
+    stage_ohos_file_to_sandbox, stage_ohos_file_to_session_cache, write_ohos_env_file,
 };
-use super::{BuildContext, BuildId, BuildMode, HotpatchModuleCache};
-
-const OHOS_BFTPD_PORT: u16 = 9021;
+use super::{BuildContext, BuildId, BuildMode, HotpatchModuleCache, PatchError};
 
 fn ohos_launched_log(application_id: &str) -> String {
     format!("OpenHarmony app launched: {application_id}")
@@ -902,6 +900,24 @@ impl AppBuilder {
             if self.build.bundle == BundleFormat::Android {
                 let bundled_name = PathBuf::from(bundled.bundled_path());
                 _ = self.copy_file_to_android_tmp(&from, &bundled_name).await;
+            } else if self.build.bundle == BundleFormat::Ohos {
+                let hdc = self.build.workspace.ohos_tools()?.hdc()?;
+                let application_id = self.build.bundle_identifier();
+                let bundled_name = PathBuf::from(bundled.bundled_path());
+                stage_ohos_file_to_sandbox(
+                    &hdc,
+                    self.build.device_name.as_deref(),
+                    &application_id,
+                    &to,
+                    &bundled_name,
+                )
+                .await
+                .map_err(|e| {
+                    PatchError::DeviceStaging(format!(
+                        "Failed to stage OHOS hot-patch asset {}: {e}",
+                        to.display()
+                    ))
+                })?;
             }
         }
 
@@ -926,6 +942,25 @@ impl AppBuilder {
             jump_table.lib = self
                 .copy_file_to_android_tmp(&new, &(PathBuf::from(new.file_name().unwrap())))
                 .await?;
+        } else if self.build.bundle == BundleFormat::Ohos {
+            let hdc = self.build.workspace.ohos_tools()?.hdc()?;
+            let application_id = self.build.bundle_identifier();
+            let file_name = PathBuf::from(new.file_name().unwrap());
+            let staged = stage_ohos_file_to_sandbox(
+                &hdc,
+                self.build.device_name.as_deref(),
+                &application_id,
+                &new,
+                &file_name,
+            )
+            .await
+            .map_err(|e| {
+                PatchError::DeviceStaging(format!(
+                    "Failed to stage OHOS hot-patch {}: {e}",
+                    new.display()
+                ))
+            })?;
+            jump_table.lib = staged.into();
         }
 
         let changed_files = match &res.mode {
@@ -1060,51 +1095,14 @@ impl AppBuilder {
         changed_file: &Path,
         bundled_name: &Path,
     ) -> Result<PathBuf> {
-        let staged_target = dioxus_cli_config::ohos_session_cache_dir().join(bundled_name);
         let hdc = self.build.workspace.ohos_tools()?.hdc()?;
         let device = self.build.device_name.as_deref();
-        let target_args = super::ohos::ohos_hdc_target_args(device);
-
-        if let Some(parent) = staged_target.parent() {
-            let mkdir = Command::new(&hdc)
-                .args(&target_args)
-                .arg("shell")
-                .arg("mkdir")
-                .arg("-p")
-                .arg(parent)
-                .output()
-                .await
-                .context("Failed to create OHOS staging directory")?;
-            if !mkdir.status.success() {
-                bail!(
-                    "Failed to create OHOS staging directory: {}{}",
-                    String::from_utf8_lossy(&mkdir.stdout),
-                    String::from_utf8_lossy(&mkdir.stderr)
-                );
-            }
-        }
-
-        let send = Command::new(&hdc)
-            .args(&target_args)
-            .arg("file")
-            .arg("send")
-            .arg(changed_file)
-            .arg(&staged_target)
-            .output()
-            .await
-            .context("Failed to stage OHOS hotreloaded asset")?;
-        if !send.status.success() {
-            bail!(
-                "Failed to stage OHOS hotreloaded asset {}: {}{}",
-                staged_target.display(),
-                String::from_utf8_lossy(&send.stdout),
-                String::from_utf8_lossy(&send.stderr)
-            );
-        }
+        let staged_target =
+            stage_ohos_file_to_session_cache(&hdc, device, changed_file, bundled_name).await?;
 
         let sandbox_target = dioxus_cli_config::ohos_asset_override_dir().join(bundled_name);
         let application_id = self.build.bundle_identifier();
-        Self::copy_ohos_staged_asset_to_sandbox(
+        copy_ohos_staged_file_to_sandbox(
             &hdc,
             device,
             &application_id,
@@ -1114,153 +1112,6 @@ impl AppBuilder {
         .await?;
 
         Ok(sandbox_target)
-    }
-
-    async fn copy_ohos_staged_asset_to_sandbox(
-        hdc: &Path,
-        device: Option<&str>,
-        application_id: &str,
-        staged_source: &Path,
-        sandbox_target: &Path,
-    ) -> Result<()> {
-        Self::ensure_ohos_bftpd(hdc, device, application_id).await?;
-        let target_args = super::ohos::ohos_hdc_target_args(device);
-
-        let parent = sandbox_target
-            .parent()
-            .context("Missing OHOS sandbox asset parent directory")?;
-        Self::ensure_ohos_sandbox_dir(hdc, device, parent).await?;
-
-        let copy = Command::new(hdc)
-            .args(&target_args)
-            .arg("shell")
-            .arg("ftpget")
-            .arg("-p")
-            .arg(OHOS_BFTPD_PORT.to_string())
-            .arg("-P")
-            .arg("guest")
-            .arg("-u")
-            .arg("anonymous")
-            .arg("localhost")
-            .arg("-s")
-            .arg(staged_source)
-            .arg(sandbox_target)
-            .output()
-            .await
-            .context("Failed to copy staged OHOS asset into sandbox")?;
-
-        if !copy.status.success() {
-            bail!(
-                "Failed to copy OHOS staged asset {} -> {}: {}{}",
-                staged_source.display(),
-                sandbox_target.display(),
-                String::from_utf8_lossy(&copy.stdout),
-                String::from_utf8_lossy(&copy.stderr)
-            );
-        }
-
-        Ok(())
-    }
-
-    async fn ensure_ohos_bftpd(
-        hdc: &Path,
-        device: Option<&str>,
-        application_id: &str,
-    ) -> Result<()> {
-        let target_args = super::ohos::ohos_hdc_target_args(device);
-        let check_ps = || async {
-            let output = Command::new(hdc)
-                .args(&target_args)
-                .arg("shell")
-                .arg("ps")
-                .arg("-ef")
-                .output()
-                .await
-                .context("Failed to inspect OpenHarmony processes")?;
-            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-            Ok::<_, Error>((output.status.success(), stdout, stderr))
-        };
-
-        let (success, stdout, stderr) = check_ps().await?;
-        let combined = format!("{stdout}{stderr}");
-        if ohos_ps_output_is_error(success, &combined) {
-            bail!("Failed to inspect OpenHarmony processes: {stdout}{stderr}");
-        }
-        if ohos_bftpd_process_running(&combined) {
-            return Ok(());
-        }
-
-        let start = Command::new(hdc)
-            .args(&target_args)
-            .arg("shell")
-            .arg("aa")
-            .arg("process")
-            .arg("-b")
-            .arg(application_id)
-            .arg("-a")
-            .arg("EntryAbility")
-            .arg("-p")
-            .arg(format!("/system/bin/bftpd -D -p {OHOS_BFTPD_PORT}"))
-            .arg("-S")
-            .output()
-            .await
-            .context("Failed to start OpenHarmony bftpd process")?;
-        ensure_hdc_success(
-            &format!("hdc shell aa process -p bftpd ({application_id})"),
-            start.status.success(),
-            &String::from_utf8_lossy(&start.stdout),
-            &String::from_utf8_lossy(&start.stderr),
-        )?;
-
-        let mut samples = Vec::new();
-        let mut last_output = String::new();
-        for _ in 0..3 {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            let (success, stdout, stderr) = check_ps().await?;
-            last_output = format!("{stdout}{stderr}");
-            let errored = ohos_ps_output_is_error(success, &last_output);
-            samples.push(!errored && ohos_bftpd_process_running(&last_output));
-        }
-        if !ohos_bftpd_start_confirmed(&samples) {
-            bail!("bftpd did not start in time; ps output: {last_output}");
-        }
-
-        Ok(())
-    }
-
-    async fn ensure_ohos_sandbox_dir(hdc: &Path, device: Option<&str>, dir: &Path) -> Result<()> {
-        let target_args = super::ohos::ohos_hdc_target_args(device);
-        let create = Command::new(hdc)
-            .args(&target_args)
-            .arg("shell")
-            .arg("ftpget")
-            .arg("-p")
-            .arg(OHOS_BFTPD_PORT.to_string())
-            .arg("-P")
-            .arg("guest")
-            .arg("-u")
-            .arg("anonymous")
-            .arg("localhost")
-            .arg("-M")
-            .arg(dir)
-            .output()
-            .await
-            .context("Failed creating OpenHarmony sandbox directory")?;
-
-        let stdout = String::from_utf8_lossy(&create.stdout);
-        let stderr = String::from_utf8_lossy(&create.stderr);
-        let already_exists = stdout.contains("File exists") || stderr.contains("File exists");
-        if !create.status.success() && !already_exists {
-            bail!(
-                "Failed to create OpenHarmony sandbox directory {}: {}{}",
-                dir.display(),
-                stdout,
-                stderr
-            );
-        }
-
-        Ok(())
     }
 
     /// Open the native app simply by running its main exe

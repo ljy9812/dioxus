@@ -7,12 +7,15 @@
 use crate::Result;
 use anyhow::{bail, Context};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio::process::Command;
 
 use super::ohos::ohos_hdc_target_args;
 
+/// Port used by the device-side `bftpd` process serving the staging directory.
+pub(crate) const OHOS_BFTPD_PORT: u16 = 9021;
+
 /// Absolute sandbox path where a staged hot-patch artifact is stored on device.
-// Consumed by the OHOS hot-patch staging path (builder/serve).
-#[allow(dead_code)]
 pub(crate) fn ohos_staged_patch_target(name: &str) -> String {
     format!("/data/storage/el2/base/files/dx/{name}")
 }
@@ -269,6 +272,241 @@ pub(crate) fn ohos_debugger_attach_plan_or_err(
         lldb_server,
         host_port,
     ))
+}
+
+/// Push `source` to the session cache on the device, returning the staged path.
+pub(crate) async fn stage_ohos_file_to_session_cache(
+    hdc: &Path,
+    device: Option<&str>,
+    source: &Path,
+    bundled_name: &Path,
+) -> Result<PathBuf> {
+    let staged_target = dioxus_cli_config::ohos_session_cache_dir().join(bundled_name);
+    let target_args = ohos_hdc_target_args(device);
+
+    if let Some(parent) = staged_target.parent() {
+        let mkdir = Command::new(hdc)
+            .args(&target_args)
+            .arg("shell")
+            .arg("mkdir")
+            .arg("-p")
+            .arg(parent)
+            .output()
+            .await
+            .context("Failed to create OHOS staging directory")?;
+        if !mkdir.status.success() {
+            bail!(
+                "Failed to create OHOS staging directory: {}{}",
+                String::from_utf8_lossy(&mkdir.stdout),
+                String::from_utf8_lossy(&mkdir.stderr)
+            );
+        }
+    }
+
+    let send = Command::new(hdc)
+        .args(&target_args)
+        .arg("file")
+        .arg("send")
+        .arg(source)
+        .arg(&staged_target)
+        .output()
+        .await
+        .context("Failed to stage OHOS hotreloaded asset")?;
+    if !send.status.success() {
+        bail!(
+            "Failed to stage OHOS hotreloaded asset {}: {}{}",
+            staged_target.display(),
+            String::from_utf8_lossy(&send.stdout),
+            String::from_utf8_lossy(&send.stderr)
+        );
+    }
+
+    Ok(staged_target)
+}
+
+/// Copy a staged file from the device staging cache into the app sandbox.
+pub(crate) async fn copy_ohos_staged_file_to_sandbox(
+    hdc: &Path,
+    device: Option<&str>,
+    application_id: &str,
+    staged_source: &Path,
+    sandbox_target: &Path,
+) -> Result<()> {
+    ensure_ohos_bftpd(hdc, device, application_id).await?;
+    let target_args = ohos_hdc_target_args(device);
+
+    let parent = sandbox_target
+        .parent()
+        .context("Missing OHOS sandbox asset parent directory")?;
+    ensure_ohos_sandbox_dir(hdc, device, parent).await?;
+
+    let copy = Command::new(hdc)
+        .args(&target_args)
+        .arg("shell")
+        .arg("ftpget")
+        .arg("-p")
+        .arg(OHOS_BFTPD_PORT.to_string())
+        .arg("-P")
+        .arg("guest")
+        .arg("-u")
+        .arg("anonymous")
+        .arg("localhost")
+        .arg("-s")
+        .arg(staged_source)
+        .arg(sandbox_target)
+        .output()
+        .await
+        .context("Failed to copy staged OHOS asset into sandbox")?;
+
+    if !copy.status.success() {
+        bail!(
+            "Failed to copy OHOS staged asset {} -> {}: {}{}",
+            staged_source.display(),
+            sandbox_target.display(),
+            String::from_utf8_lossy(&copy.stdout),
+            String::from_utf8_lossy(&copy.stderr)
+        );
+    }
+
+    Ok(())
+}
+
+/// Stage a hot-patch asset or `.so` in the device sandbox, returning its absolute path.
+pub(crate) async fn stage_ohos_file_to_sandbox(
+    hdc: &Path,
+    device: Option<&str>,
+    application_id: &str,
+    source: &Path,
+    bundled_name: &Path,
+) -> Result<String> {
+    let file_name = bundled_name.file_name().ok_or_else(|| {
+        anyhow::anyhow!(
+            "Failed to determine OHOS staged file name from {}",
+            bundled_name.display()
+        )
+    })?;
+    let staged_target = stage_ohos_file_to_session_cache(
+        hdc,
+        device,
+        source,
+        Path::new(file_name),
+    )
+    .await?;
+    let sandbox_target = PathBuf::from(ohos_staged_patch_target(&file_name.to_string_lossy()));
+    copy_ohos_staged_file_to_sandbox(
+        hdc,
+        device,
+        application_id,
+        &staged_target,
+        &sandbox_target,
+    )
+    .await?;
+    Ok(sandbox_target.to_string_lossy().into_owned())
+}
+
+pub(crate) async fn ensure_ohos_bftpd(
+    hdc: &Path,
+    device: Option<&str>,
+    application_id: &str,
+) -> Result<()> {
+    let target_args = ohos_hdc_target_args(device);
+    let check_ps = || async {
+        let output = Command::new(hdc)
+            .args(&target_args)
+            .arg("shell")
+            .arg("ps")
+            .arg("-ef")
+            .output()
+            .await
+            .context("Failed to inspect OpenHarmony processes")?;
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        Ok::<_, anyhow::Error>((output.status.success(), stdout, stderr))
+    };
+
+    let (success, stdout, stderr) = check_ps().await?;
+    let combined = format!("{stdout}{stderr}");
+    if ohos_ps_output_is_error(success, &combined) {
+        bail!("Failed to inspect OpenHarmony processes: {stdout}{stderr}");
+    }
+    if ohos_bftpd_process_running(&combined) {
+        return Ok(());
+    }
+
+    let start = Command::new(hdc)
+        .args(&target_args)
+        .arg("shell")
+        .arg("aa")
+        .arg("process")
+        .arg("-b")
+        .arg(application_id)
+        .arg("-a")
+        .arg("EntryAbility")
+        .arg("-p")
+        .arg(format!("/system/bin/bftpd -D -p {OHOS_BFTPD_PORT}"))
+        .arg("-S")
+        .output()
+        .await
+        .context("Failed to start OpenHarmony bftpd process")?;
+    ensure_hdc_success(
+        &format!("hdc shell aa process -p bftpd ({application_id})"),
+        start.status.success(),
+        &String::from_utf8_lossy(&start.stdout),
+        &String::from_utf8_lossy(&start.stderr),
+    )?;
+
+    let mut samples = Vec::new();
+    let mut last_output = String::new();
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let (success, stdout, stderr) = check_ps().await?;
+        last_output = format!("{stdout}{stderr}");
+        let errored = ohos_ps_output_is_error(success, &last_output);
+        samples.push(!errored && ohos_bftpd_process_running(&last_output));
+    }
+    if !ohos_bftpd_start_confirmed(&samples) {
+        bail!("bftpd did not start in time; ps output: {last_output}");
+    }
+
+    Ok(())
+}
+
+pub(crate) async fn ensure_ohos_sandbox_dir(
+    hdc: &Path,
+    device: Option<&str>,
+    dir: &Path,
+) -> Result<()> {
+    let target_args = ohos_hdc_target_args(device);
+    let create = Command::new(hdc)
+        .args(&target_args)
+        .arg("shell")
+        .arg("ftpget")
+        .arg("-p")
+        .arg(OHOS_BFTPD_PORT.to_string())
+        .arg("-P")
+        .arg("guest")
+        .arg("-u")
+        .arg("anonymous")
+        .arg("localhost")
+        .arg("-M")
+        .arg(dir)
+        .output()
+        .await
+        .context("Failed creating OpenHarmony sandbox directory")?;
+
+    let stdout = String::from_utf8_lossy(&create.stdout);
+    let stderr = String::from_utf8_lossy(&create.stderr);
+    let already_exists = stdout.contains("File exists") || stderr.contains("File exists");
+    if !create.status.success() && !already_exists {
+        bail!(
+            "Failed to create OpenHarmony sandbox directory {}: {}{}",
+            dir.display(),
+            stdout,
+            stderr
+        );
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

@@ -19,6 +19,29 @@ pub(crate) use runner::*;
 pub(crate) use server::*;
 pub(crate) use update::*;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HotpatchFailureAction {
+    FullRebuild,
+    Fail,
+}
+
+pub(crate) const HOTPATCH_FULL_REBUILD_LOG: &str = "Starting full rebuild:";
+
+pub(crate) fn hotpatch_failure_decision(err: &anyhow::Error) -> HotpatchFailureAction {
+    if err
+        .chain()
+        .any(|cause| cause.downcast_ref::<crate::build::PatchError>().is_some())
+    {
+        HotpatchFailureAction::FullRebuild
+    } else {
+        HotpatchFailureAction::Fail
+    }
+}
+
+pub(crate) fn hotpatch_failure_message(err: &anyhow::Error) -> String {
+    format!("{HOTPATCH_FULL_REBUILD_LOG} {err}")
+}
+
 /// For *all* builds, the CLI spins up a dedicated webserver, file watcher, and build infrastructure to serve the project.
 ///
 /// This includes web, desktop, mobile, fullstack, etc.
@@ -184,10 +207,10 @@ pub(crate) async fn serve_all(args: ServeArgs, tracer: &TraceController) -> Resu
                                 {
                                     tracing::error!("Failed to hot-patch app: {err}");
 
-                                    if let Some(_patching) =
-                                        err.downcast_ref::<crate::build::PatchError>()
+                                    if hotpatch_failure_decision(&err)
+                                        == HotpatchFailureAction::FullRebuild
                                     {
-                                        tracing::info!("Starting full rebuild: {err}");
+                                        tracing::info!("{}", hotpatch_failure_message(&err));
                                         builder.full_rebuild().await;
                                         devserver.send_reload_start().await;
                                         devserver.start_build().await;
@@ -300,5 +323,47 @@ pub(crate) async fn serve_all(args: ServeArgs, tracer: &TraceController) -> Resu
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotpatch_failure_decision_matrix() {
+        let staging = anyhow::Error::new(crate::build::PatchError::DeviceStaging(
+            "x".to_string(),
+        ));
+        assert_eq!(
+            hotpatch_failure_decision(&staging),
+            HotpatchFailureAction::FullRebuild
+        );
+        let message = hotpatch_failure_message(&staging);
+        assert!(message.contains("Starting full rebuild:"), "{message}");
+        assert!(message.contains('x'), "{message}");
+
+        let other = anyhow::anyhow!("other");
+        assert_eq!(
+            hotpatch_failure_decision(&other),
+            HotpatchFailureAction::Fail
+        );
+    }
+
+    #[test]
+    fn ohos_staging_failure_full_rebuild_decision() {
+        let err = anyhow::Error::new(crate::build::PatchError::DeviceStaging(
+            "Failed to stage OHOS hot-patch /tmp/libfoo-patch.so: hdc failed".to_string(),
+        ));
+        assert_eq!(
+            hotpatch_failure_decision(&err),
+            HotpatchFailureAction::FullRebuild
+        );
+        let message = hotpatch_failure_message(&err);
+        assert!(message.contains("Starting full rebuild:"), "{message}");
+        assert!(
+            message.contains("Failed to stage OHOS hot-patch"),
+            "{message}"
+        );
     }
 }

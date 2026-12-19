@@ -57,8 +57,6 @@ pub enum PatchError {
     #[error("Unsupported platform: {0}")]
     UnsupportedPlatform(String),
 
-    // Consumed by the OHOS hot-patch staging path (builder/serve).
-    #[allow(dead_code)]
     #[error("Failed to stage hot-patch on device: {0}")]
     DeviceStaging(String),
 }
