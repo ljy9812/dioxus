@@ -29,6 +29,11 @@
 .PARAMETER HapPath
     HAP path used with -SkipBuild.
 
+.PARAMETER BaselinePath
+    Optional JSON baseline `{ "<variant>": { "hapBytes": <int>, "cdylibBytes": <int> } }`.
+    When provided, the measured variant is compared against its baseline and a
+    regression above 105% exits non-zero.
+
 .PARAMETER SelfTest
     Run synthetic positive/negative checks and exit.
 
@@ -47,6 +52,7 @@ param(
     [string]$OutDir,
     [switch]$SkipBuild,
     [string]$HapPath,
+    [string]$BaselinePath,
     [switch]$SelfTest
 )
 
@@ -58,6 +64,7 @@ if (-not $OutDir) {
     $OutDir = Join-Path $RepoRoot "artifacts\size"
 }
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$BaselineRegressionTolerance = 1.05
 
 function Get-ProfileBlock {
     param(
@@ -162,6 +169,125 @@ function Measure-HapEntries {
     }
 }
 
+function Read-SizeBaseline {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        throw "Size baseline not found: $Path"
+    }
+    try {
+        $raw = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        throw "Invalid size baseline JSON at ${Path}: $($_.Exception.Message)"
+    }
+    if ($null -eq $raw -or ($raw -is [string]) -or ($raw -is [array])) {
+        throw "Invalid size baseline at ${Path}: expected a variant map object"
+    }
+    $entries = New-Object System.Collections.Generic.List[object]
+    $topNames = @($raw.PSObject.Properties.Name)
+    if ($topNames -contains "variant") {
+        $variantName = [string]$raw.variant
+        if (-not $variantName) {
+            throw "Invalid size baseline at ${Path}: empty variant name"
+        }
+        $entries.Add([pscustomobject]@{ Name = $variantName; Value = $raw })
+    } else {
+        foreach ($prop in $raw.PSObject.Properties) {
+            $entries.Add([pscustomobject]@{ Name = [string]$prop.Name; Value = $prop.Value })
+        }
+    }
+    $map = @{}
+    foreach ($item in $entries) {
+        $name = [string]$item.Name
+        $value = $item.Value
+        if ($null -eq $value -or ($value -is [string]) -or ($value -is [array])) {
+            throw "Invalid size baseline variant '$name': expected object with hapBytes and cdylibBytes"
+        }
+        $valueNames = @($value.PSObject.Properties.Name)
+        foreach ($metric in @("hapBytes", "cdylibBytes")) {
+            if ($valueNames -notcontains $metric) {
+                throw "Invalid size baseline variant '$name': missing $metric"
+            }
+            $metricValue = $value.$metric
+            $isInteger = ($metricValue -is [int]) -or ($metricValue -is [long]) -or ($metricValue -is [int16]) -or ($metricValue -is [byte]) -or ($metricValue -is [uint32]) -or ($metricValue -is [uint64])
+            if (-not $isInteger -or ([int64]$metricValue -lt 0)) {
+                throw "Invalid size baseline variant '$name': $metric must be a non-negative integer"
+            }
+        }
+        $map[$name] = [pscustomobject]@{
+            hapBytes    = [int64]$value.hapBytes
+            cdylibBytes = [int64]$value.cdylibBytes
+        }
+    }
+    return $map
+}
+
+function Compare-SizeToBaseline {
+    param(
+        $Summary,
+        $Baseline
+    )
+    $notApplicable = [pscustomobject]@{
+        applicable = $false
+        ok         = $true
+        reasons    = @()
+    }
+    if ($null -eq $Summary -or $null -eq $Baseline) {
+        return $notApplicable
+    }
+    $variant = [string]$Summary.variant
+    $entry = $null
+    if ($Baseline -is [System.Collections.IDictionary]) {
+        if ($Baseline.Contains($variant)) { $entry = $Baseline[$variant] }
+    } elseif (@($Baseline.PSObject.Properties.Name) -contains $variant) {
+        $entry = $Baseline.$variant
+    }
+    if ($null -eq $entry) {
+        return $notApplicable
+    }
+
+    $baselineObj = [pscustomobject]@{
+        hapBytes    = [int64]$entry.hapBytes
+        cdylibBytes = [int64]$entry.cdylibBytes
+    }
+    $reasons = New-Object System.Collections.Generic.List[string]
+    $deltaMap = @{}
+    $ratioMap = @{}
+    $tolerancePercent = [int][math]::Round($BaselineRegressionTolerance * 100, 0)
+    foreach ($metric in @("hapBytes", "cdylibBytes")) {
+        $current = [int64]$Summary.$metric
+        $base = [int64]$baselineObj.$metric
+        $deltaMap[$metric] = $current - $base
+        if ($base -eq 0) {
+            if ($current -eq 0) {
+                $ratioMap[$metric] = "1.0000"
+            } else {
+                $ratioMap[$metric] = "n/a"
+                $reasons.Add("${metric}: baseline is 0, current is ${current}")
+            }
+        } else {
+            $ratioValue = ([double]$current) / ([double]$base)
+            $ratioMap[$metric] = $ratioValue.ToString("0.0000", [System.Globalization.CultureInfo]::InvariantCulture)
+            if (($current * 100) -gt ($base * $tolerancePercent)) {
+                $reasons.Add("${metric}: current is ${current}, baseline is ${base}, exceeds ${tolerancePercent}%")
+            }
+        }
+    }
+    return [pscustomobject]@{
+        applicable = $true
+        baseline   = $baselineObj
+        deltaBytes = [pscustomobject]$deltaMap
+        ratio      = [pscustomobject]$ratioMap
+        ok         = ($reasons.Count -eq 0)
+        reasons    = $reasons.ToArray()
+    }
+}
+
+function Get-SizeExitCode {
+    param($Summary)
+    if ($Summary -and $Summary.ok) { return 0 }
+    return 1
+}
+
 function Write-SizeSummary {
     param(
         [Parameter(Mandatory = $true)]$Summary,
@@ -193,21 +319,47 @@ function Write-SizeSummary {
     }
     [System.IO.File]::WriteAllText($tableJsonPath, ($rows | ConvertTo-Json -Depth 6), $Utf8NoBom)
 
+    $comparison = $Summary.baselineComparison
+    $hasComparison = ($null -ne $comparison) -and [bool]$comparison.applicable
     $lines = New-Object System.Collections.Generic.List[string]
     $lines.Add("# OHOS release size table")
     $lines.Add("")
-    $lines.Add("| Variant | HAP bytes | cdylib bytes | Build ms |")
-    $lines.Add("|---|---|---|---|")
+    if ($hasComparison) {
+        $lines.Add("| Variant | HAP bytes | cdylib bytes | Build ms | Baseline | Delta | Ratio | Verdict |")
+        $lines.Add("|---|---|---|---|---|---|---|---|")
+    } else {
+        $lines.Add("| Variant | HAP bytes | cdylib bytes | Build ms |")
+        $lines.Add("|---|---|---|---|")
+    }
     foreach ($name in @("debug", "release", "fat", "abort")) {
         if ($rows.Contains($name)) {
             $row = $rows[$name]
-            $lines.Add("| $name | $($row.hapBytes) | $($row.cdylibBytes) | $($row.buildMs) |")
+            if ($hasComparison) {
+                if ($name -eq [string]$Summary.variant) {
+                    $baselineCell = "HAP $($comparison.baseline.hapBytes) / cdylib $($comparison.baseline.cdylibBytes)"
+                    $deltaCell = "HAP $($comparison.deltaBytes.hapBytes) / cdylib $($comparison.deltaBytes.cdylibBytes)"
+                    $ratioCell = "HAP $($comparison.ratio.hapBytes) / cdylib $($comparison.ratio.cdylibBytes)"
+                    if ($comparison.ok) {
+                        $verdictCell = "PASS"
+                    } else {
+                        $verdictCell = "FAIL: " + (@($comparison.reasons) -join "; ")
+                    }
+                    $lines.Add("| $name | $($row.hapBytes) | $($row.cdylibBytes) | $($row.buildMs) | $baselineCell | $deltaCell | $ratioCell | $verdictCell |")
+                } else {
+                    $lines.Add("| $name | $($row.hapBytes) | $($row.cdylibBytes) | $($row.buildMs) | - | - | - | - |")
+                }
+            } else {
+                $lines.Add("| $name | $($row.hapBytes) | $($row.cdylibBytes) | $($row.buildMs) |")
+            }
         } else {
-            $lines.Add("| $name | - | - | - |")
+            if ($hasComparison) {
+                $lines.Add("| $name | - | - | - | - | - | - | - |")
+            } else {
+                $lines.Add("| $name | - | - | - |")
+            }
         }
     }
     $lines.Add("")
-    $lines.Add("Reference baseline (roadmap record, re-measure locally): debug HAP 33.5 MB / cdylib 67.7 MiB.")
     [System.IO.File]::WriteAllText($tableMdPath, (($lines -join "`n") + "`n"), $Utf8NoBom)
 }
 
@@ -234,10 +386,16 @@ function Invoke-SizeMeasurement {
         [string]$DxPath = "dx",
         [string]$OutDir,
         [switch]$SkipBuild,
-        [string]$HapPath
+        [string]$HapPath,
+        [string]$BaselinePath
     )
     if (-not $OutDir) { $OutDir = Join-Path $RepoRoot "artifacts\size" }
     $null = New-Item -ItemType Directory -Force -Path $OutDir
+
+    $baseline = $null
+    if ($BaselinePath) {
+        $baseline = Read-SizeBaseline -Path $BaselinePath
+    }
 
     $buildMs = [int64]0
     $hap = $HapPath
@@ -294,7 +452,19 @@ function Invoke-SizeMeasurement {
         libs          = $entries.libs
         cdylibBytes   = $entries.cdylibBytes
         totalLibBytes = $entries.totalLibBytes
+        ok            = $true
+        baselineComparison = $null
     }
+    $comparison = Compare-SizeToBaseline -Summary $summary -Baseline $baseline
+    $summary.baselineComparison = [pscustomobject]@{
+        applicable = [bool]$comparison.applicable
+        baseline   = $comparison.baseline
+        deltaBytes = $comparison.deltaBytes
+        ratio      = $comparison.ratio
+        ok         = [bool]$comparison.ok
+        reasons    = @($comparison.reasons)
+    }
+    $summary.ok = [bool]$comparison.ok
     Write-SizeSummary -Summary $summary -OutDir $OutDir
     return $summary
 }
@@ -400,6 +570,116 @@ panic = "abort"
         if (-not $missingThrew) {
             $failures.Add("missing HAP did not fail")
         }
+
+        $baselinePath = Join-Path $temp "baseline.json"
+        [System.IO.File]::WriteAllText($baselinePath, '{"debug":{"hapBytes":1000,"cdylibBytes":1000}}', $Utf8NoBom)
+        $baseline = Read-SizeBaseline -Path $baselinePath
+        if (-not $baseline.Contains("debug")) { $failures.Add("Read-SizeBaseline missing debug variant") }
+
+        $noBaselineCmp = Compare-SizeToBaseline -Summary ([pscustomobject]@{ variant = "debug"; hapBytes = 1000; cdylibBytes = 1000 }) -Baseline $null
+        if ($noBaselineCmp.applicable -or -not $noBaselineCmp.ok -or @($noBaselineCmp.reasons).Count -ne 0) {
+            $failures.Add("no baseline comparison should be not applicable and ok")
+        }
+        if ((Get-SizeExitCode -Summary $noBaselineCmp) -ne 0) { $failures.Add("no baseline exit expected 0") }
+
+        $missingVariantCmp = Compare-SizeToBaseline -Summary ([pscustomobject]@{ variant = "release"; hapBytes = 1000; cdylibBytes = 1000 }) -Baseline $baseline
+        if ($missingVariantCmp.applicable -or -not $missingVariantCmp.ok) {
+            $failures.Add("missing variant comparison should be not applicable and ok")
+        }
+
+        $regCmp = Compare-SizeToBaseline -Summary ([pscustomobject]@{ variant = "debug"; hapBytes = 1051; cdylibBytes = 1000 }) -Baseline $baseline
+        if ($regCmp.ok -or -not $regCmp.applicable) { $failures.Add("105%+1 regression was accepted") }
+        if ((Get-SizeExitCode -Summary $regCmp) -ne 1) { $failures.Add("regression exit expected 1") }
+        if ($regCmp.deltaBytes.hapBytes -ne 51) { $failures.Add("regression deltaBytes.hapBytes expected 51 got $($regCmp.deltaBytes.hapBytes)") }
+
+        $boundaryCmp = Compare-SizeToBaseline -Summary ([pscustomobject]@{ variant = "debug"; hapBytes = 1050; cdylibBytes = 1000 }) -Baseline $baseline
+        if (-not $boundaryCmp.ok -or -not $boundaryCmp.applicable) { $failures.Add("exact 105% boundary should pass") }
+        if ((Get-SizeExitCode -Summary $boundaryCmp) -ne 0) { $failures.Add("105% boundary exit expected 0") }
+        if ($boundaryCmp.ratio.hapBytes -ne "1.0500") { $failures.Add("boundary ratio expected 1.0500 got $($boundaryCmp.ratio.hapBytes)") }
+
+        $zeroBaselinePath = Join-Path $temp "zero-baseline.json"
+        [System.IO.File]::WriteAllText($zeroBaselinePath, '{"debug":{"hapBytes":0,"cdylibBytes":0}}', $Utf8NoBom)
+        $zeroBaseline = Read-SizeBaseline -Path $zeroBaselinePath
+        $zeroReg = Compare-SizeToBaseline -Summary ([pscustomobject]@{ variant = "debug"; hapBytes = 1; cdylibBytes = 0 }) -Baseline $zeroBaseline
+        if ($zeroReg.ok -or -not $zeroReg.applicable) { $failures.Add("baseline 0 current 1 was accepted") }
+        if (@($zeroReg.reasons) -notcontains "hapBytes: baseline is 0, current is 1") {
+            $failures.Add("baseline 0 reason mismatch: $(@($zeroReg.reasons) -join '; ')")
+        }
+        if ((Get-SizeExitCode -Summary $zeroReg) -ne 1) { $failures.Add("baseline 0 regression exit expected 1") }
+
+        $zeroOk = Compare-SizeToBaseline -Summary ([pscustomobject]@{ variant = "debug"; hapBytes = 0; cdylibBytes = 0 }) -Baseline $zeroBaseline
+        if (-not $zeroOk.ok -or -not $zeroOk.applicable) { $failures.Add("baseline 0 current 0 should pass") }
+        if ($zeroOk.ratio.hapBytes -ne "1.0000") { $failures.Add("baseline 0 current 0 ratio expected 1.0000 got $($zeroOk.ratio.hapBytes)") }
+        if ((Get-SizeExitCode -Summary $zeroOk) -ne 0) { $failures.Add("baseline 0 current 0 exit expected 0") }
+
+        $mdOut = Join-Path $temp "markdown"
+        $mdSummary = [pscustomobject]@{
+            variant = "debug"; hapBytes = 1050; cdylibBytes = 1000; buildMs = 7
+            baselineComparison = [pscustomobject]@{
+                applicable = $true; baseline = $boundaryCmp.baseline; deltaBytes = $boundaryCmp.deltaBytes
+                ratio = $boundaryCmp.ratio; ok = $boundaryCmp.ok; reasons = @($boundaryCmp.reasons)
+            }
+        }
+        Write-SizeSummary -Summary $mdSummary -OutDir $mdOut
+        $mdText = Get-Content -Raw -LiteralPath (Join-Path $mdOut "size-table.md")
+        if ($mdText -match 'Reference baseline' -or $mdText -match '33\.5 MB') {
+            $failures.Add("markdown still contains hardcoded baseline text")
+        }
+        foreach ($heading in @("Baseline", "Delta", "Ratio", "Verdict")) {
+            if ($mdText -notmatch [regex]::Escape($heading)) { $failures.Add("markdown missing $heading column") }
+        }
+
+        $mdPlainOut = Join-Path $temp "markdown-plain"
+        $plainSummary = [pscustomobject]@{
+            variant = "debug"; hapBytes = 1050; cdylibBytes = 1000; buildMs = 7
+            baselineComparison = [pscustomobject]@{ applicable = $false; baseline = $null; deltaBytes = $null; ratio = $null; ok = $true; reasons = @() }
+        }
+        Write-SizeSummary -Summary $plainSummary -OutDir $mdPlainOut
+        $mdPlainText = Get-Content -Raw -LiteralPath (Join-Path $mdPlainOut "size-table.md")
+        if ($mdPlainText -match 'Reference baseline' -or $mdPlainText -match '33\.5 MB') {
+            $failures.Add("plain markdown contains hardcoded baseline text")
+        }
+
+        $invalidBaseline = Join-Path $temp "invalid-baseline.json"
+        [System.IO.File]::WriteAllText($invalidBaseline, "{ invalid json", $Utf8NoBom)
+        $invalidThrew = $false
+        try {
+            $null = Read-SizeBaseline -Path $invalidBaseline
+        } catch {
+            $invalidThrew = $true
+        }
+        if (-not $invalidThrew) { $failures.Add("invalid baseline JSON did not throw") }
+
+        $negativeBaseline = Join-Path $temp "negative-baseline.json"
+        [System.IO.File]::WriteAllText($negativeBaseline, '{"debug":{"hapBytes":-1,"cdylibBytes":0}}', $Utf8NoBom)
+        $negativeThrew = $false
+        try {
+            $null = Read-SizeBaseline -Path $negativeBaseline
+        } catch {
+            $negativeThrew = $true
+        }
+        if (-not $negativeThrew) { $failures.Add("negative baseline bytes did not throw") }
+
+        $hapLength = (Get-Item -LiteralPath $hap).Length
+        $okBaselinePath = Join-Path $temp "ok-baseline.json"
+        $okBaseline = [pscustomobject]@{
+            release = [pscustomobject]@{ hapBytes = [int64]$hapLength; cdylibBytes = 100 }
+        } | ConvertTo-Json -Depth 4
+        [System.IO.File]::WriteAllText($okBaselinePath, $okBaseline, $Utf8NoBom)
+        $okResult = Invoke-SizeMeasurement -Variant release -Package example-ohos-runner -OutDir (Join-Path $temp "ok-measure") -SkipBuild -HapPath $hap -BaselinePath $okBaselinePath
+        if (-not $okResult.ok -or -not $okResult.baselineComparison.applicable) {
+            $failures.Add("matching baseline measurement should be ok and applicable")
+        }
+        if ((Get-SizeExitCode -Summary $okResult) -ne 0) { $failures.Add("matching baseline measurement exit expected 0") }
+
+        $regBaselinePath = Join-Path $temp "reg-baseline.json"
+        $regBaseline = [pscustomobject]@{
+            release = [pscustomobject]@{ hapBytes = [int64]$hapLength; cdylibBytes = 0 }
+        } | ConvertTo-Json -Depth 4
+        [System.IO.File]::WriteAllText($regBaselinePath, $regBaseline, $Utf8NoBom)
+        $regResult = Invoke-SizeMeasurement -Variant release -Package example-ohos-runner -OutDir (Join-Path $temp "reg-measure") -SkipBuild -HapPath $hap -BaselinePath $regBaselinePath
+        if ($regResult.ok) { $failures.Add("regressed measurement should be ok=false") }
+        if ((Get-SizeExitCode -Summary $regResult) -ne 1) { $failures.Add("regressed measurement exit expected 1") }
     } finally {
         Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -422,9 +702,12 @@ try {
         Write-Host ("Profile settings invalid: " + ($profileErrors -join "; ")) -ForegroundColor Red
         exit 1
     }
-    $summary = Invoke-SizeMeasurement -Variant $Variant -Package $Package -DxPath $DxPath -OutDir $OutDir -SkipBuild:$SkipBuild -HapPath $HapPath
+    $summary = Invoke-SizeMeasurement -Variant $Variant -Package $Package -DxPath $DxPath -OutDir $OutDir -SkipBuild:$SkipBuild -HapPath $HapPath -BaselinePath $BaselinePath
     Write-Host ("{0}: HAP {1} bytes, cdylib {2} bytes, build {3} ms -> {4}" -f $summary.variant, $summary.hapBytes, $summary.cdylibBytes, $summary.buildMs, $summary.hap)
-    exit 0
+    if ($summary.baselineComparison -and $summary.baselineComparison.applicable) {
+        Write-Host ("Baseline comparison: ok={0} reasons={1}" -f $summary.baselineComparison.ok, (@($summary.baselineComparison.reasons) -join '; '))
+    }
+    exit (Get-SizeExitCode -Summary $summary)
 } catch {
     Write-Host ("ERROR: " + $_.Exception.Message) -ForegroundColor Red
     exit 1

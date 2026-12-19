@@ -189,6 +189,12 @@ function Write-PerfSummary {
     return [pscustomobject]@{ summary = $summary; path = $jsonPath }
 }
 
+function Get-PerfExitCode {
+    param($Summary)
+    if ($Summary.ok) { return 0 }
+    return 1
+}
+
 function Invoke-SelfTest {
     $failures = New-Object System.Collections.Generic.List[string]
     $temp = Join-Path ([System.IO.Path]::GetTempPath()) ("dioxus-ohos-perf-selftest-" + [guid]::NewGuid().ToString("N"))
@@ -225,6 +231,11 @@ function Invoke-SelfTest {
         $res = Write-PerfSummary -RunnerHilog $badHilog -RunnerReport $report -HelloLog $hello -OutDir $badDir
         if ($res.summary.ok) { $failures.Add("unparseable input should mark ok=false") }
         if (@($res.summary.reasons).Count -eq 0) { $failures.Add("unparseable input did not record reason") }
+
+        $okCode = Get-PerfExitCode -Summary ([pscustomobject]@{ ok = $true })
+        if ($okCode -ne 0) { $failures.Add("Get-PerfExitCode(ok=true) expected 0 got $okCode") }
+        $failCode = Get-PerfExitCode -Summary ([pscustomobject]@{ ok = $false })
+        if ($failCode -ne 1) { $failures.Add("Get-PerfExitCode(ok=false) expected 1 got $failCode") }
     } finally {
         Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -244,7 +255,7 @@ if ($SelfTest) {
 try {
     $result = Write-PerfSummary -RunnerHilog $RunnerHilog -RunnerReport $RunnerReport -HelloLog $HelloLog -OutDir $OutDir
     Write-Host ("Perf summary (ok={0}, skipped={1}): {2}" -f $result.summary.ok, (@($result.summary.skipped) -join ','), $result.path)
-    exit 0
+    exit (Get-PerfExitCode -Summary $result.summary)
 } catch {
     Write-Host ("ERROR: " + $_.Exception.Message) -ForegroundColor Red
     exit 1

@@ -325,7 +325,7 @@ function Invoke-ReleaseInstallSmoke {
         $hdcArgs = @("-t", $serial)
         $pidOut = (& $hdc @hdcArgs shell "pidof $BundleId" | Out-String).Trim()
         if ($pidOut -and ($pidOut -notmatch "^\[")) { $pidAlive = $true }
-        $logText = ((& $hdc @hdcArgs shell "hilog -x | grep DioxusRunner" | Out-String) -split "\r?\n" | Where-Object { $_ -match "DioxusRunner" }) -join "`n"
+        $logText = (& $hdc @hdcArgs shell "hilog -x" | Out-String)
         $findings = Get-ReleaseLogFindings -LogText $logText
         $forbiddenHits = @($findings.forbiddenHits)
         $firstFrameMs = $findings.firstFrameMs
@@ -398,6 +398,20 @@ function Invoke-SelfTest {
         if (($findings.forbiddenHits -notcontains "Fatal signal") -or ($findings.forbiddenHits -notcontains "TEST pass:")) {
             $failures.Add("forbidden findings missing expected patterns: $($findings.forbiddenHits -join ',')")
         }
+
+        $crossTagText = "I DioxusRunner: first frame 321ms`nE C01500: Fatal signal 11"
+        $crossTag = Get-ReleaseLogFindings -LogText $crossTagText
+        if ($crossTag.firstFrameMs -ne 321) { $failures.Add("cross-tag firstFrameMs expected 321 got $($crossTag.firstFrameMs)") }
+        if ($crossTag.forbiddenHits -notcontains "Fatal signal") {
+            $failures.Add("cross-tag crash marker not detected: $($crossTag.forbiddenHits -join ',')")
+        }
+        $crossSummary = [pscustomobject]@{
+            hapPath = "x.hap"; bundleId = "b"; installed = $true; launched = $true; pidAlive = $true
+            firstFrameMs = $crossTag.firstFrameMs; forbiddenHits = $crossTag.forbiddenHits; hookScanOk = $true
+            logPath = "hilog.txt"; errors = @()
+        }
+        $res = Write-ReleaseSummary -Summary $crossSummary -OutDir (Join-Path $temp "cross-tag") -LogText $crossTagText
+        if ($res.summary.ok) { $failures.Add("cross-tag crash should mark ok=false") }
     } finally {
         Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
     }

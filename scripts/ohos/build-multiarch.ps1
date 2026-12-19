@@ -50,6 +50,7 @@ $ErrorActionPreference = "Stop"
 
 $ScriptDir = $PSScriptRoot
 $RepoRoot = Split-Path (Split-Path $ScriptDir -Parent) -Parent
+$WorkspaceRoot = Split-Path $RepoRoot -Parent
 $SigningDir = Join-Path (Split-Path $RepoRoot -Parent) "signing"
 if (-not $OutDir) {
     $OutDir = Join-Path $RepoRoot "artifacts\multiarch"
@@ -89,6 +90,19 @@ function Get-ElfMachineForTriple {
 function Get-SoNameForPackage {
     param([Parameter(Mandatory = $true)][string]$Name)
     return "lib$($Name.Replace('-', '_')).so"
+}
+
+function Invoke-OhosWorkspaceEnv {
+    param([string]$WorkspaceRoot)
+    if (-not $WorkspaceRoot) { return }
+    $envScript = Join-Path $WorkspaceRoot "scripts\env.ps1"
+    if (Test-Path -LiteralPath $envScript -PathType Leaf) {
+        . $envScript
+    }
+    $abilitySrc = Join-Path $WorkspaceRoot "deps-tauri3\openharmony-ability"
+    if ((Test-Path -LiteralPath $abilitySrc -PathType Container) -and -not $env:DIOXUS_OHOS_ABILITY_SRC) {
+        $env:DIOXUS_OHOS_ABILITY_SRC = (Resolve-Path -LiteralPath $abilitySrc).Path
+    }
 }
 
 function Resolve-OhosNativeRoot {
@@ -583,6 +597,46 @@ function Invoke-SelfTest {
         }
         $preErrors = @(Test-MultiarchPrereqs -Architectures @("armv7-unknown-linux-ohos") -NativeRoot $fakeNative -InstalledTargets @())
         if ($preErrors.Count -eq 0) { $failures.Add("missing rustup target/compiler accepted") }
+
+        $oldAbilitySrc = [System.Environment]::GetEnvironmentVariable("DIOXUS_OHOS_ABILITY_SRC")
+        $oldMarker = [System.Environment]::GetEnvironmentVariable("DIOXUS_OHOS_TEST_ENV_MARKER")
+        try {
+            $ws = Join-Path $temp "workspace"
+            $wsScripts = Join-Path $ws "scripts"
+            $null = New-Item -ItemType Directory -Force -Path $wsScripts
+            [System.IO.File]::WriteAllText((Join-Path $wsScripts "env.ps1"), '$env:DIOXUS_OHOS_TEST_ENV_MARKER = "loaded"' + "`n")
+            $abilityDir = Join-Path $ws "deps-tauri3\openharmony-ability"
+            $null = New-Item -ItemType Directory -Force -Path $abilityDir
+
+            [System.Environment]::SetEnvironmentVariable("DIOXUS_OHOS_TEST_ENV_MARKER", $null, "Process")
+            [System.Environment]::SetEnvironmentVariable("DIOXUS_OHOS_ABILITY_SRC", $null, "Process")
+            Invoke-OhosWorkspaceEnv -WorkspaceRoot $ws
+            if ($env:DIOXUS_OHOS_TEST_ENV_MARKER -ne "loaded") {
+                $failures.Add("Invoke-OhosWorkspaceEnv did not dot-source scripts/env.ps1")
+            }
+            $expectedAbility = (Resolve-Path -LiteralPath $abilityDir).Path
+            if ($env:DIOXUS_OHOS_ABILITY_SRC -ne $expectedAbility) {
+                $failures.Add("Invoke-OhosWorkspaceEnv ability injection expected '$expectedAbility' got '$env:DIOXUS_OHOS_ABILITY_SRC'")
+            }
+
+            $env:DIOXUS_OHOS_ABILITY_SRC = "user-provided-ability"
+            Invoke-OhosWorkspaceEnv -WorkspaceRoot $ws
+            if ($env:DIOXUS_OHOS_ABILITY_SRC -ne "user-provided-ability") {
+                $failures.Add("Invoke-OhosWorkspaceEnv overwrote existing ability src: $env:DIOXUS_OHOS_ABILITY_SRC")
+            }
+
+            [System.Environment]::SetEnvironmentVariable("DIOXUS_OHOS_TEST_ENV_MARKER", $null, "Process")
+            $emptyWs = Join-Path $temp "empty-workspace"
+            $null = New-Item -ItemType Directory -Force -Path $emptyWs
+            [System.Environment]::SetEnvironmentVariable("DIOXUS_OHOS_ABILITY_SRC", $null, "Process")
+            Invoke-OhosWorkspaceEnv -WorkspaceRoot $emptyWs
+            if ($env:DIOXUS_OHOS_ABILITY_SRC) {
+                $failures.Add("Invoke-OhosWorkspaceEnv injected ability src without ability directory: $env:DIOXUS_OHOS_ABILITY_SRC")
+            }
+        } finally {
+            [System.Environment]::SetEnvironmentVariable("DIOXUS_OHOS_ABILITY_SRC", $oldAbilitySrc, "Process")
+            [System.Environment]::SetEnvironmentVariable("DIOXUS_OHOS_TEST_ENV_MARKER", $oldMarker, "Process")
+        }
     } finally {
         Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -611,6 +665,7 @@ try {
         throw "No architectures specified"
     }
 
+    Invoke-OhosWorkspaceEnv -WorkspaceRoot $WorkspaceRoot
     $prereqErrors = @(Test-MultiarchPrereqs -Architectures $archList)
     if (-not $SkipBuild -and $prereqErrors.Count -gt 0) {
         foreach ($err in $prereqErrors) { Write-Host "PREREQ: $err" -ForegroundColor Red }

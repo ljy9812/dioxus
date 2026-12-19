@@ -24,6 +24,9 @@
 .PARAMETER Package
     Cargo package for the feature tree. Default: example-ohos-runner.
 
+.PARAMETER Features
+    Cargo features passed to the static feature tree query. Default: mobile.
+
 .PARAMETER OutDir
     Output directory. Default: <repo>\artifacts\hook-scan.
 
@@ -37,6 +40,7 @@ param(
     [string[]]$Binary,
     [string]$Target = "aarch64-unknown-linux-ohos",
     [string]$Package = "example-ohos-runner",
+    [string[]]$Features = @("mobile"),
     [string]$OutDir,
     [switch]$SelfTest
 )
@@ -93,6 +97,8 @@ function Get-RunnerResolvedFeatures {
         [string]$Package = "example-ohos-runner",
         [string]$Target = "aarch64-unknown-linux-ohos",
         [string]$WorkspaceRoot,
+        [string[]]$Features = @("mobile"),
+        [scriptblock]$CargoRunner,
         [string[]]$TreeLines
     )
     $lines = $TreeLines
@@ -100,10 +106,14 @@ function Get-RunnerResolvedFeatures {
         if (-not $WorkspaceRoot) {
             $WorkspaceRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
         }
-        $args = @("tree", "-p", $Package, "--features", "mobile", "--target", $Target, "-e", "features")
+        $treeArgs = @("tree", "-p", $Package, "--features", ($Features -join ","), "--target", $Target, "-e", "features")
+        if (-not $CargoRunner) {
+            $CargoRunner = { param([string[]]$cargoArgs) & cargo @cargoArgs }
+        }
         Push-Location $WorkspaceRoot
         try {
-            $lines = & cargo @args 2>&1 | ForEach-Object { $_.ToString() }
+            $global:LASTEXITCODE = 0
+            $lines = & $CargoRunner $treeArgs 2>&1 | ForEach-Object { $_.ToString() }
             $code = $LASTEXITCODE
         } finally {
             Pop-Location
@@ -182,7 +192,6 @@ function Test-ReleaseArtifacts {
                     $errors.Add("HAP contains no libs/*.so entries: $hapPath")
                     continue
                 }
-                $archives = @($zip.Entries | Where-Object { $_.FullName -match '^libs/.*\.so$' })
                 foreach ($entry in $libEntries) {
                     if (-not $entry.FullName.EndsWith(".so")) { continue }
                     $safeName = ($entry.FullName -replace '[\\/:*?"<>|]', '_')
@@ -195,7 +204,6 @@ function Test-ReleaseArtifacts {
                     }
                     Remove-Item -LiteralPath $extracted -Force -ErrorAction SilentlyContinue
                 }
-                $null = $archives
             } finally {
                 if ($zip) { $zip.Dispose() }
             }
@@ -242,15 +250,17 @@ function Invoke-HookScan {
         [string[]]$Binary = @(),
         [string]$Target = "aarch64-unknown-linux-ohos",
         [string]$Package = "example-ohos-runner",
+        [string[]]$Features = @("mobile"),
         [string]$OutDir,
-        [string]$WorkspaceRoot
+        [string]$WorkspaceRoot,
+        [scriptblock]$CargoRunner
     )
     if (-not $OutDir) { $OutDir = Join-Path $RepoRoot "artifacts\hook-scan" }
     $allHits = New-Object System.Collections.Generic.List[object]
     $allErrors = New-Object System.Collections.Generic.List[string]
     $checked = New-Object System.Collections.Generic.List[string]
 
-    $static = Get-RunnerResolvedFeatures -Package $Package -Target $Target -WorkspaceRoot $WorkspaceRoot
+    $static = Get-RunnerResolvedFeatures -Package $Package -Target $Target -WorkspaceRoot $WorkspaceRoot -Features $Features -CargoRunner $CargoRunner
     $featuresClean = [bool]$static.ok
     if (-not $static.ok) {
         foreach ($err in @($static.errors)) { $allErrors.Add($err) }
@@ -362,6 +372,37 @@ function Invoke-SelfTest {
             $res = Get-RunnerResolvedFeatures -TreeLines $badTree
             if ($res.ok) { $failures.Add("forbidden feature line accepted: $forbidden") }
         }
+
+        $script:SelfTestCapturedArgs = @()
+        $captureRunner = {
+            param([string[]]$cargoArgs)
+            $script:SelfTestCapturedArgs = @($cargoArgs)
+            return @('dioxus v0.7.11', '├── dioxus-desktop v0.7.11')
+        }
+        $res = Get-RunnerResolvedFeatures -WorkspaceRoot $temp -CargoRunner $captureRunner
+        if (-not $res.ok) { $failures.Add("default feature query failed: $($res.errors -join '; ')") }
+        $expectedDefault = @("tree", "-p", "example-ohos-runner", "--features", "mobile", "--target", "aarch64-unknown-linux-ohos", "-e", "features")
+        if (($script:SelfTestCapturedArgs -join "|") -ne ($expectedDefault -join "|")) {
+            $failures.Add("default feature args mismatch: $($script:SelfTestCapturedArgs -join ' ')")
+        }
+
+        $script:SelfTestCapturedArgs = @()
+        $res = Get-RunnerResolvedFeatures -Package "custom-pkg" -Target "x86_64-unknown-linux-ohos" -Features @("mobile", "extra") -WorkspaceRoot $temp -CargoRunner $captureRunner
+        if (-not $res.ok) { $failures.Add("custom feature query failed: $($res.errors -join '; ')") }
+        $expectedCustom = @("tree", "-p", "custom-pkg", "--features", "mobile,extra", "--target", "x86_64-unknown-linux-ohos", "-e", "features")
+        if (($script:SelfTestCapturedArgs -join "|") -ne ($expectedCustom -join "|")) {
+            $failures.Add("custom feature args mismatch: $($script:SelfTestCapturedArgs -join ' ')")
+        }
+
+        $script:SelfTestCapturedArgs = @()
+        $scanOut = Join-Path $temp "scan-out"
+        $summary = Invoke-HookScan -StaticOnly -Package "hooked" -Target "armv7-unknown-linux-ohos" -Features @("one", "two") -OutDir $scanOut -CargoRunner $captureRunner
+        if (-not $summary.ok) { $failures.Add("Invoke-HookScan mock static scan failed") }
+        $expectedScan = @("tree", "-p", "hooked", "--features", "one,two", "--target", "armv7-unknown-linux-ohos", "-e", "features")
+        if (($script:SelfTestCapturedArgs -join "|") -ne ($expectedScan -join "|")) {
+            $failures.Add("Invoke-HookScan features passthrough mismatch: $($script:SelfTestCapturedArgs -join ' ')")
+        }
+        Remove-Variable -Name SelfTestCapturedArgs -Scope Script -ErrorAction SilentlyContinue
     } finally {
         Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -379,7 +420,7 @@ if ($SelfTest) {
 }
 
 try {
-    $summary = Invoke-HookScan -StaticOnly:$StaticOnly -Hap $Hap -Binary $Binary -Target $Target -Package $Package -OutDir $OutDir
+    $summary = Invoke-HookScan -StaticOnly:$StaticOnly -Hap $Hap -Binary $Binary -Target $Target -Package $Package -Features $Features -OutDir $OutDir
     if ($summary.ok) { exit 0 } else { exit 1 }
 } catch {
     Write-Host ("ERROR: " + $_.Exception.Message) -ForegroundColor Red

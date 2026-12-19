@@ -33,6 +33,55 @@ if (-not $WorkspaceRoot) {
     $WorkspaceRoot = Split-Path (Split-Path $ScriptDir -Parent) -Parent
 }
 
+function Get-TreeLeafText {
+    param([string]$Line)
+    if ($null -eq $Line) { return "" }
+    $leaf = ([string]$Line) -replace '^[\s│├└─]+', ''
+    # Windows PowerShell 5.1 may decode UTF-8 box-drawing glyphs as legacy bytes;
+    # strip any remaining leading non-identifier characters as a fallback.
+    $leaf = $leaf -replace '^[^A-Za-z0-9_]+', ''
+    return $leaf.TrimEnd()
+}
+
+function Test-TreeFeaturePresent {
+    param(
+        [string[]]$TreeLines,
+        [string]$Feature
+    )
+    $spec = ([string]$Feature).Trim()
+    $match = [regex]::Match($spec, '^(\S+)\s+feature\s+"([^"]+)"$')
+    if (-not $match.Success) { return $false }
+    $pkg = $match.Groups[1].Value
+    $name = $match.Groups[2].Value
+    $pattern = '^' + [regex]::Escape($pkg) + ' feature "' + [regex]::Escape($name) + '"$'
+    foreach ($line in @($TreeLines)) {
+        $leaf = Get-TreeLeafText -Line $line
+        if ($leaf -match $pattern) { return $true }
+    }
+    return $false
+}
+
+function Test-TreePackagePresent {
+    param(
+        [string[]]$TreeLines,
+        [string]$PackageSpec
+    )
+    $spec = ([string]$PackageSpec).Trim()
+    $versionSuffix = $spec.IndexOf(" v")
+    if ($versionSuffix -ge 0) {
+        $name = $spec.Substring(0, $versionSuffix)
+    } else {
+        $name = $spec
+    }
+    if (-not $name) { return $false }
+    $pattern = '(?:^|\s)' + [regex]::Escape($name) + ' v\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?(?:\s|$|\()'
+    foreach ($line in @($TreeLines)) {
+        $leaf = Get-TreeLeafText -Line $line
+        if ($leaf -match $pattern) { return $true }
+    }
+    return $false
+}
+
 function Test-TreeFeatureExpectations {
     param(
         [string[]]$TreeLines,
@@ -42,20 +91,19 @@ function Test-TreeFeatureExpectations {
         [string]$Name = "tree"
     )
     $errors = New-Object System.Collections.Generic.List[string]
-    $text = ($TreeLines -join "`n")
 
     foreach ($feature in $RequiredFeatures) {
-        if (-not $text.Contains($feature)) {
+        if (-not (Test-TreeFeaturePresent -TreeLines $TreeLines -Feature $feature)) {
             $errors.Add("${Name}: missing required feature '$feature'")
         }
     }
     foreach ($feature in $ForbiddenFeatures) {
-        if ($text.Contains($feature)) {
+        if (Test-TreeFeaturePresent -TreeLines $TreeLines -Feature $feature) {
             $errors.Add("${Name}: forbidden feature present '$feature'")
         }
     }
     foreach ($package in $ForbiddenPackages) {
-        if ($text.Contains($package)) {
+        if (Test-TreePackagePresent -TreeLines $TreeLines -PackageSpec $package) {
             $errors.Add("${Name}: forbidden package present '$package'")
         }
     }
@@ -333,6 +381,25 @@ function Invoke-SelfTest {
     $devtoolsNative = @($devtoolsGood + '├── tungstenite feature "native-tls"')
     $e = @(Test-TreeFeatureExpectations -TreeLines $devtoolsNative -RequiredFeatures @('tungstenite feature "rustls-tls-webpki-roots"') -ForbiddenFeatures @('tungstenite feature "native-tls"') -ForbiddenPackages @("openssl-sys v", "native-tls v") -Name "devtools-native")
     if ($e.Count -eq 0) { $failures.Add("devtools native-tls feature was accepted") }
+
+    $featurePrefixOnly = @('dioxus-desktop v0.7.11', '├── tungstenite v0.28.0', '│   ├── tungstenite feature "rustls-tls-webpki-roots-extra"', '│   ├── tungstenite feature "native-tls-extra"')
+    $e = @(Test-TreeFeatureExpectations -TreeLines $featurePrefixOnly -RequiredFeatures @('tungstenite feature "rustls-tls-webpki-roots"') -ForbiddenFeatures @('tungstenite feature "native-tls"') -ForbiddenPackages @() -Name "feature-prefix")
+    if ($e.Count -ne 1) { $failures.Add("feature prefix substrings expected 1 error (missing required, forbidden must not match), got $($e.Count): $($e -join '; ')") }
+    if (($e -join '; ') -notmatch 'missing required feature' -or ($e -join '; ') -match 'forbidden feature present') {
+        $failures.Add("feature prefix case produced wrong errors: $($e -join '; ')")
+    }
+
+    $packageBoundaries = @('dioxus-desktop v0.7.11', '├── not-openssl-sys v0.1.0', '├── openssl-sys-vendored v0.2.0', '├── native-tls-extra v0.3.0')
+    $e = @(Test-TreeFeatureExpectations -TreeLines $packageBoundaries -RequiredFeatures @() -ForbiddenFeatures @() -ForbiddenPackages @("openssl-sys v", "native-tls v") -Name "package-boundaries")
+    if ($e.Count -ne 0) { $failures.Add("package boundary lookalikes matched forbidden packages: $($e -join '; ')") }
+
+    $versionedPrefix = @('dioxus-desktop v0.7.11', '├── openssl-sys v0.9.104')
+    $e = @(Test-TreeFeatureExpectations -TreeLines $versionedPrefix -RequiredFeatures @() -ForbiddenFeatures @() -ForbiddenPackages @("openssl-sys v") -Name "terminal-versioned")
+    if ($e.Count -eq 0) { $failures.Add("versioned openssl-sys line was not matched") }
+
+    $versionedDedup = @('dioxus-desktop v0.7.11', '│   ├── openssl-sys v0.9.104 (*)')
+    $e = @(Test-TreeFeatureExpectations -TreeLines $versionedDedup -RequiredFeatures @() -ForbiddenFeatures @() -ForbiddenPackages @("openssl-sys v") -Name "dedup-versioned")
+    if ($e.Count -eq 0) { $failures.Add("versioned openssl-sys (*) line was not matched") }
 
     $expectedTarget = Get-TlsCaseTarget -CargoArgs @("--target", "aarch64-unknown-linux-ohos", "-e", "features")
     if ($expectedTarget -ne "aarch64-unknown-linux-ohos") { $failures.Add("case target extraction returned '$expectedTarget'") }
