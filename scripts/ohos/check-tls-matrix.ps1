@@ -137,9 +137,15 @@ function Write-TlsDiagnosticResult {
 
 function Write-TlsFailureDiagnostics {
     param(
-        [Parameter(Mandatory = $true)]$Case
+        [Parameter(Mandatory = $true)]$Case,
+        [string[]]$TreeLines = @()
     )
+    $effectiveTreeLines = @()
+    if ($null -ne $TreeLines) {
+        $effectiveTreeLines = @($TreeLines)
+    }
     Write-Host "--- TLS matrix diagnostics: $($Case.Name) ---" -ForegroundColor Yellow
+    Write-Host "tree line count: $($effectiveTreeLines.Count)"
     Write-TlsDiagnosticResult -Label "cargo --version" -Command "cargo" -Arguments @("--version")
     Write-TlsDiagnosticResult -Label "rustc --version" -Command "rustc" -Arguments @("--version")
 
@@ -154,6 +160,19 @@ function Write-TlsFailureDiagnostics {
     }
     if ($forbiddenPackages.Count -eq 0) {
         return
+    }
+
+    foreach ($forbiddenPackage in $forbiddenPackages) {
+        $pattern = [regex]::Escape([string]$forbiddenPackage)
+        $matchedLines = @($effectiveTreeLines | Where-Object { ([string]$_) -match $pattern })
+        Write-Host "matched tree lines for '$forbiddenPackage':"
+        if ($matchedLines.Count -eq 0) {
+            Write-Host "(none)"
+        } else {
+            foreach ($matchedLine in $matchedLines) {
+                Write-Host $matchedLine
+            }
+        }
     }
 
     $packageNames = New-Object System.Collections.Generic.List[string]
@@ -233,7 +252,7 @@ function Invoke-TlsMatrix {
                     Write-Host "FAIL $err" -ForegroundColor Red
                     $failures.Add($err)
                 }
-                Write-TlsFailureDiagnostics -Case $case
+                Write-TlsFailureDiagnostics -Case $case -TreeLines $lines
             } else {
                 Write-Host "PASS $($case.Name)" -ForegroundColor Green
             }
