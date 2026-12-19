@@ -63,8 +63,18 @@ pub struct FileDialogOptions {
     pub default_location: Option<String>,
     /// Suffix filters.
     pub filters: Vec<FileDialogFilter>,
-    /// Owning window id; only validated, never sent to the OHOS picker.
+    /// Owning window id passed to the OHOS picker; must not be negative.
     pub parent_window_id: i32,
+}
+
+/// Converts the owning window id into the plugin-facing `Option<i64>`.
+///
+/// Negative ids are rejected by [`FileDialogOptions::validate`] and map to
+/// `None`; non-negative ids (including `0`) are forwarded as `Some(id)`.
+#[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
+pub(crate) fn plugin_parent_window_id(options: &FileDialogOptions) -> Option<i64> {
+    let id = i64::from(options.parent_window_id);
+    (id >= 0).then_some(id)
 }
 
 impl FileDialogOptions {
@@ -219,6 +229,8 @@ mod imp {
     /// without opening the picker.
     pub async fn show(options: FileDialogOptions) -> anyhow::Result<FileDialogSelection> {
         options.validate().map_err(anyhow::Error::msg)?;
+        let parent_window_id = super::plugin_parent_window_id(&options)
+            .ok_or_else(|| anyhow::anyhow!("parent_window_id must not be negative"))?;
 
         let app = crate::launch::ohos_app()
             .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
@@ -243,6 +255,7 @@ mod imp {
         if let Some(default_location) = options.default_location {
             request = request.default_location(default_location);
         }
+        request = request.parent_window_id(parent_window_id);
 
         let response = app
             .show_file_dialog(request)
@@ -377,6 +390,18 @@ mod tests {
         );
         opts.parent_window_id = 0;
         assert_eq!(opts.validate(), Ok(()));
+    }
+
+    /// UT for `plugin_parent_window_id`.
+    /// # Brief: non-negative ids pass through unchanged and negative ids map to None.
+    #[test]
+    fn ut_plugin_parent_window_id_maps_non_negative_and_negative() {
+        let mut opts = options(FileDialogType::OpenFile);
+        assert_eq!(plugin_parent_window_id(&opts), Some(0));
+        opts.parent_window_id = 42;
+        assert_eq!(plugin_parent_window_id(&opts), Some(42));
+        opts.parent_window_id = -1;
+        assert_eq!(plugin_parent_window_id(&opts), None);
     }
 
     #[test]

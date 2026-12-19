@@ -122,8 +122,8 @@ impl DesktopService {
     /// `new_window` default to `SubWindow`; explicitly creating a `UIAbility`
     /// child window requires a desktop form device, a non-empty label/title and
     /// the app's `module_name`. Invalid configuration or window/webview build
-    /// failure does not crash the app: `PendingDesktopContext::try_resolve()`
-    /// returns `Err(Canceled)` (while `IntoFuture`/`resolve()` panic instead).
+    /// failure does not crash the app: `PendingDesktopContext::resolve()`
+    /// and `IntoFuture` return `Err(Canceled)`.
     /// On OpenHarmony window state persistence is disabled, the main window
     /// cannot be hidden at the window level, and undecorated windows do not
     /// display a title.
@@ -142,7 +142,10 @@ impl DesktopService {
     /// // Create a new window with a component that will be rendered in the new window.
     /// let dom = VirtualDom::new(popup);
     /// // Create and wait for the window
-    /// let window = dioxus::desktop::window().new_window(dom, Default::default()).await;
+    /// let window = dioxus::desktop::window()
+    ///     .new_window(dom, Default::default())
+    ///     .await
+    ///     .expect("window creation was canceled");
     /// // Fullscreen the new window
     /// window.set_fullscreen(true);
     /// # }
@@ -177,7 +180,7 @@ impl DesktopService {
     /// ```
     pub fn drag(&self) {
         if self.window.fullscreen().is_none() {
-            _ = self.window.drag_window();
+            handle_drag_result(self.window.drag_window());
         }
     }
 
@@ -376,7 +379,7 @@ fn is_main_thread() -> bool {
 /// let pending_context = dioxus::desktop::window().new_window(dom, Default::default());
 ///
 /// // Wait for the context to be created
-/// let window = pending_context.await;
+/// let window = pending_context.await.expect("window creation was canceled");
 ///
 /// // Now control the window
 /// window.set_fullscreen(true);
@@ -387,25 +390,66 @@ pub struct PendingDesktopContext {
 }
 
 impl PendingDesktopContext {
-    /// Resolve the pending context into a [`DesktopContext`].
-    pub async fn resolve(self) -> DesktopContext {
-        self.try_resolve()
-            .await
-            .expect("Failed to resolve pending desktop context")
-    }
-
-    /// Try to resolve the pending context into a [`DesktopContext`].
-    pub async fn try_resolve(self) -> Result<DesktopContext, futures_channel::oneshot::Canceled> {
+    /// Resolves the pending context into a [`DesktopContext`].
+    ///
+    /// Returns `Err(Canceled)` when the window creation was canceled.
+    pub async fn resolve(self) -> Result<DesktopContext, futures_channel::oneshot::Canceled> {
         self.receiver.await
     }
 }
 
 impl IntoFuture for PendingDesktopContext {
-    type Output = DesktopContext;
+    type Output = Result<DesktopContext, futures_channel::oneshot::Canceled>;
 
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.resolve())
+    }
+}
+
+/// Logs a window drag error without failing the caller.
+fn handle_drag_result(result: Result<(), impl std::fmt::Display>) {
+    if let Err(err) = result {
+        tracing::debug!("failed to drag window: {err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Poll};
+
+    fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
+        let waker = futures_util::task::noop_waker_ref();
+        let mut context = Context::from_waker(waker);
+        let mut future = Box::pin(future);
+        future.as_mut().poll(&mut context)
+    }
+
+    /// UT for `PendingDesktopContext::resolve` and `IntoFuture` on a dropped sender.
+    /// # Brief: canceled window creation resolves to `Err(Canceled)` without panic.
+    #[test]
+    fn ut_pending_desktop_context_resolve_returns_err_when_canceled() {
+        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
+        drop(sender);
+        let pending = PendingDesktopContext { receiver };
+        assert!(matches!(poll_once(pending.resolve()), Poll::Ready(Err(_))));
+
+        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
+        drop(sender);
+        let pending = PendingDesktopContext { receiver };
+        assert!(matches!(
+            poll_once(pending.into_future()),
+            Poll::Ready(Err(_))
+        ));
+    }
+
+    /// UT for the drag error logging helper.
+    /// # Brief: both success and error results are handled without panicking.
+    #[test]
+    fn ut_drag_error_log_does_not_panic() {
+        handle_drag_result(Ok::<(), &str>(()));
+        handle_drag_result(Err::<(), &str>("drag failed"));
     }
 }

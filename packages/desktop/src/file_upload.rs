@@ -2,7 +2,7 @@
 
 use std::{any::Any, collections::HashMap};
 
-#[cfg(feature = "tokio_runtime")]
+#[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
 use tokio::{fs::File, io::AsyncReadExt};
 
 use dioxus_html::{
@@ -253,6 +253,10 @@ impl FileDialogRequest {
         } else {
             FileDialogType::OpenFile
         };
+        // HTML `<input type=file>` has no tao window context here, so there is
+        // no parent window to forward; keep the explicit 0 default (and no
+        // suggested name/default location) without changing rejection
+        // semantics.
         let options = FileDialogOptions {
             dialog_type,
             allow_many: self.multiple,
@@ -477,7 +481,10 @@ pub struct DesktopFileData(pub(crate) PathBuf);
 
 impl NativeFileData for DesktopFileData {
     fn name(&self) -> String {
-        self.0.file_name().unwrap().to_string_lossy().into_owned()
+        self.0
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.0.to_string_lossy().into_owned())
     }
 
     fn size(&self) -> u64 {
@@ -548,3 +555,19 @@ impl NativeFileData for DesktopFileData {
 }
 
 pub struct DesktopDataTransfer {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT for `DesktopFileData::name` on normal and root paths.
+    /// # Brief: normal paths return the file name; root paths fall back to the full path without panicking.
+    #[test]
+    fn ut_desktop_file_data_name_handles_root_path() {
+        let file = DesktopFileData(PathBuf::from("/tmp/example.txt"));
+        assert_eq!(file.name(), "example.txt");
+
+        let root = DesktopFileData(PathBuf::from("/"));
+        assert_eq!(root.name(), "/");
+    }
+}

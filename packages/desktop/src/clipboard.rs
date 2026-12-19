@@ -1,10 +1,48 @@
-//! OHOS system clipboard: text, HTML and image read/write, clear, and graceful
+//! OHOS system clipboard: text, HTML and image read/write, clear, and typed
 //! degradation when the read permission is missing.
 //!
 //! Built on the `ohos.clipboard` bridge plugin. Reading requires
 //! `ohos.permission.READ_PASTEBOARD` (or a matching signing-profile ACL); when
-//! the native read is refused for that reason the read APIs return `Ok(None)`
-//! instead of an error, so callers can treat the clipboard as empty.
+//! the native read is refused for that reason the read APIs return an error
+//! whose payload downcasts to [`ClipboardPermissionDenied`], so callers can
+//! distinguish missing permission from other failures with
+//! [`is_permission_denied`].
+
+use std::fmt;
+
+/// Error returned when a clipboard read is refused for missing permission.
+///
+/// Match on this type (or call [`is_permission_denied`]) to treat the
+/// clipboard as unavailable rather than failing hard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipboardPermissionDenied {
+    /// Human-readable platform message explaining the refusal.
+    pub message: String,
+}
+
+impl fmt::Display for ClipboardPermissionDenied {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ClipboardPermissionDenied {}
+
+/// Returns `true` when the error payload is a [`ClipboardPermissionDenied`].
+pub fn is_permission_denied(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<ClipboardPermissionDenied>().is_some()
+}
+
+/// Builds a clipboard read error, using [`ClipboardPermissionDenied`] for
+/// permission-class messages and a plain `anyhow` error otherwise.
+pub fn clipboard_read_error(message: impl Into<String>) -> anyhow::Error {
+    let message = message.into();
+    if read_error_degrades(&message) {
+        anyhow::Error::new(ClipboardPermissionDenied { message })
+    } else {
+        anyhow::anyhow!(message)
+    }
+}
 
 /// Validates RGBA image dimensions against the byte length.
 ///
@@ -49,24 +87,19 @@ pub use imp::*;
 mod imp {
     use openharmony_ability_plugin_clipboard::ClipboardClient;
 
-    use super::read_error_degrades;
+    use super::clipboard_read_error;
 
     fn client() -> anyhow::Result<ClipboardClient> {
         let app = crate::launch::ohos_app()
             .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
-        ClipboardClient::new(app).map_err(|error| anyhow::anyhow!(error.to_string()))
+        ClipboardClient::new(&app).map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    /// Converts a read error into `Ok(None)` when it indicates a missing
-    /// permission, otherwise propagates it.
-    fn degrade_or_err<T>(error: impl std::fmt::Display) -> anyhow::Result<Option<T>> {
+    /// Converts a read error into a typed error without panicking; permission
+    /// refusals become [`crate::clipboard::ClipboardPermissionDenied`].
+    fn degrade_or_err<T>(error: impl std::fmt::Display) -> anyhow::Result<T> {
         let message = error.to_string();
-        if read_error_degrades(&message) {
-            tracing::warn!("OHOS clipboard read degraded to empty: {message}");
-            Ok(None)
-        } else {
-            Err(anyhow::anyhow!(message))
-        }
+        Err(clipboard_read_error(message))
     }
 
     /// Reads plain text from the system clipboard.
@@ -171,5 +204,26 @@ mod tests {
         ] {
             assert!(!read_error_degrades(message), "{message}");
         }
+    }
+
+    /// UT for `clipboard_read_error` and `is_permission_denied`.
+    /// # Brief: permission-class messages downcast to `ClipboardPermissionDenied`; other messages do not.
+    #[test]
+    fn ut_clipboard_read_error_downcast_positive_and_negative() {
+        let denied = clipboard_read_error("Permission denied while reading pasteboard");
+        assert!(is_permission_denied(&denied));
+        assert!(denied.downcast_ref::<ClipboardPermissionDenied>().is_some());
+        assert_eq!(
+            denied.to_string(),
+            "Permission denied while reading pasteboard"
+        );
+
+        let other = clipboard_read_error("native clipboard requires OpenHarmony API 18");
+        assert!(!is_permission_denied(&other));
+        assert!(other.downcast_ref::<ClipboardPermissionDenied>().is_none());
+        assert_eq!(
+            other.to_string(),
+            "native clipboard requires OpenHarmony API 18"
+        );
     }
 }

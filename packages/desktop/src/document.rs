@@ -35,7 +35,16 @@ impl Document for DesktopDocument {
 
     fn set_title(&self, title: String) {
         if let Some(ctx) = self.desktop_ctx.upgrade() {
-            ctx.set_title(&title);
+            #[cfg(target_env = "ohos")]
+            {
+                if let Err(error) = crate::window_ops::set_title(&ctx.window, &title) {
+                    tracing::warn!("failed to set window title: {error}");
+                }
+            }
+            #[cfg(not(target_env = "ohos"))]
+            {
+                ctx.set_title(&title);
+            }
         }
     }
 
