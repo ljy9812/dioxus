@@ -1,0 +1,556 @@
+From 3c2ba41662e70ee49b03d3f09b80eb88a6fb3ac9 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 15:44:21 +0800
+Subject: [PATCH 28/28] fix(desktop): API edge cases and typed clipboard
+ permission errors
+
+Handle root paths in DesktopFileData::name, return Result from
+PendingDesktopContext resolve/IntoFuture, route OHOS set_title through
+window_ops, forward file dialog parent window id, return typed
+ClipboardPermissionDenied with is_permission_denied, and update runner
+assertions.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ .../src/tests/clipboard.rs                    | 70 +++++++++++-----
+ .../example-ohos-runner/src/tests/window.rs   |  4 +-
+ packages/desktop/src/clipboard.rs             | 82 +++++++++++++++----
+ packages/desktop/src/config.rs                |  3 +-
+ packages/desktop/src/desktop_context.rs       | 74 +++++++++++++----
+ packages/desktop/src/document.rs              | 11 ++-
+ packages/desktop/src/file_dialog.rs           | 27 +++++-
+ packages/desktop/src/file_upload.rs           | 27 +++++-
+ 8 files changed, 240 insertions(+), 58 deletions(-)
+
+diff --git a/examples/ohos/example-ohos-runner/src/tests/clipboard.rs b/examples/ohos/example-ohos-runner/src/tests/clipboard.rs
+index be053b4cf8e93e150a3343accc3dccc364b430ed..14799448d8fd7ada4fd4836b4bf3aa5593d6826c 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/clipboard.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/clipboard.rs
+@@ -1,9 +1,10 @@
+ //! Clipboard bridge tests (`dioxus_desktop::clipboard`).
+ //!
+ //! Reading needs `ohos.permission.READ_PASTEBOARD` (or a signing-profile ACL).
+-//! Writes are expected to succeed regardless; when a read comes back empty the
+-//! case degrades to `Skip` with the reason instead of a false `Fail`.
+-//! Cross-app paste stays manual.
++//! Writes are expected to succeed regardless; when a read is refused with
++//! `ClipboardPermissionDenied` or comes back empty, the case degrades to
++//! `Skip` with the reason instead of a false `Fail`. Cross-app paste stays
++//! manual.
+ 
+ use crate::harness::{TestFuture, TestOutcome};
+ 
+@@ -40,15 +41,22 @@ pub fn write_read_text() -> TestFuture {
+                 platform::clipboard::write_text(TEXT)
+                     .await
+                     .map_err(|error| error.to_string())?;
+-                match platform::clipboard::read_text()
+-                    .await
+-                    .map_err(|error| error.to_string())?
+-                {
++                let text = match platform::clipboard::read_text().await {
++                    Ok(value) => value,
++                    Err(error) if platform::clipboard::is_permission_denied(&error) => {
++                        return Ok(Step::Degraded(format!(
++                            "clipboard read permission denied: {error}; grant READ_PASTEBOARD \
++                             to run the read-back checks"
++                        )))
++                    }
++                    Err(error) => return Err(error.to_string()),
++                };
++                match text {
+                     Some(text) if text == TEXT => {}
+                     Some(text) => return Err(format!("text mismatch: {text:?}")),
+                     None => {
+                         return Ok(Step::Degraded(
+-                            "clipboard read degraded to empty: grant READ_PASTEBOARD to run \
++                            "clipboard read returned empty: grant READ_PASTEBOARD to run \
+                              the read-back checks"
+                                 .to_string(),
+                         ))
+@@ -58,15 +66,21 @@ pub fn write_read_text() -> TestFuture {
+                 platform::clipboard::write_html(HTML)
+                     .await
+                     .map_err(|error| error.to_string())?;
+-                match platform::clipboard::read_html()
+-                    .await
+-                    .map_err(|error| error.to_string())?
+-                {
++                let html = match platform::clipboard::read_html().await {
++                    Ok(value) => value,
++                    Err(error) if platform::clipboard::is_permission_denied(&error) => {
++                        return Ok(Step::Degraded(format!(
++                            "clipboard HTML read permission denied: {error}"
++                        )))
++                    }
++                    Err(error) => return Err(error.to_string()),
++                };
++                match html {
+                     Some(html) if html.contains("example-ohos-runner") => {}
+                     Some(html) => return Err(format!("html mismatch: {html:?}")),
+                     None => {
+                         return Ok(Step::Degraded(
+-                            "clipboard HTML read degraded to empty".to_string(),
++                            "clipboard HTML read returned empty".to_string(),
+                         ))
+                     }
+                 }
+@@ -74,15 +88,21 @@ pub fn write_read_text() -> TestFuture {
+                 platform::clipboard::write_image_rgba(&[255, 0, 0, 255], 1, 1)
+                     .await
+                     .map_err(|error| error.to_string())?;
+-                match platform::clipboard::read_image_png()
+-                    .await
+-                    .map_err(|error| error.to_string())?
+-                {
++                let png = match platform::clipboard::read_image_png().await {
++                    Ok(value) => value,
++                    Err(error) if platform::clipboard::is_permission_denied(&error) => {
++                        return Ok(Step::Degraded(format!(
++                            "clipboard image read permission denied: {error}"
++                        )))
++                    }
++                    Err(error) => return Err(error.to_string()),
++                };
++                match png {
+                     Some(png) if !png.is_empty() => {}
+                     Some(_) => return Err("clipboard image read back empty PNG".to_string()),
+                     None => {
+                         return Ok(Step::Degraded(
+-                            "clipboard image read degraded to empty".to_string(),
++                            "clipboard image read returned empty".to_string(),
+                         ))
+                     }
+                 }
+@@ -90,10 +110,16 @@ pub fn write_read_text() -> TestFuture {
+                 platform::clipboard::clear()
+                     .await
+                     .map_err(|error| error.to_string())?;
+-                match platform::clipboard::read_text()
+-                    .await
+-                    .map_err(|error| error.to_string())?
+-                {
++                let text = match platform::clipboard::read_text().await {
++                    Ok(value) => value,
++                    Err(error) if platform::clipboard::is_permission_denied(&error) => {
++                        return Ok(Step::Degraded(format!(
++                            "clipboard read permission denied after clear: {error}"
++                        )))
++                    }
++                    Err(error) => return Err(error.to_string()),
++                };
++                match text {
+                     None => {}
+                     Some(text) => {
+                         return Err(format!("clipboard still holds text after clear: {text:?}"))
+diff --git a/examples/ohos/example-ohos-runner/src/tests/window.rs b/examples/ohos/example-ohos-runner/src/tests/window.rs
+index 3e7e448aaa776c65250f68eb9b1267238161c2c5..e61dc57a4b0eb15a6bd70fd1de22693a53d2f22d 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/window.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/window.rs
+@@ -133,7 +133,7 @@ async fn resolve_pending(
+     pending: dioxus::mobile::PendingDesktopContext,
+     wait: Duration,
+ ) -> Result<dioxus::mobile::DesktopContext, String> {
+-    match timeout::with_timeout(wait, pending.try_resolve()).await {
++    match timeout::with_timeout(wait, pending.resolve()).await {
+         Some(Ok(context)) => Ok(context),
+         Some(Err(_canceled)) => Err("new_window resolved with Err(Canceled)".to_string()),
+         None => Err(format!(
+@@ -417,7 +417,7 @@ pub fn visible() -> TestFuture {
+             .with_ohos_window_label("   ")
+             .with_ohos_window_kind(WindowKind::SubWindow);
+         let pending = dioxus::mobile::window().new_window(VirtualDom::new(popup), blank_cfg);
+-        match timeout::with_timeout(Duration::from_secs(2), pending.try_resolve()).await {
++        match timeout::with_timeout(Duration::from_secs(2), pending.resolve()).await {
+             Some(Err(_canceled)) => {}
+             Some(Ok(_context)) => {
+                 return TestOutcome::Fail(
+diff --git a/packages/desktop/src/clipboard.rs b/packages/desktop/src/clipboard.rs
+index e480f901cd33ae0efa6fca1daf6dc265aa94d95a..6595159752feb46a217b6cd9a11f8754559e21fb 100644
+--- a/packages/desktop/src/clipboard.rs
++++ b/packages/desktop/src/clipboard.rs
+@@ -1,10 +1,48 @@
+-//! OHOS system clipboard: text, HTML and image read/write, clear, and graceful
++//! OHOS system clipboard: text, HTML and image read/write, clear, and typed
+ //! degradation when the read permission is missing.
+ //!
+ //! Built on the `ohos.clipboard` bridge plugin. Reading requires
+ //! `ohos.permission.READ_PASTEBOARD` (or a matching signing-profile ACL); when
+-//! the native read is refused for that reason the read APIs return `Ok(None)`
+-//! instead of an error, so callers can treat the clipboard as empty.
++//! the native read is refused for that reason the read APIs return an error
++//! whose payload downcasts to [`ClipboardPermissionDenied`], so callers can
++//! distinguish missing permission from other failures with
++//! [`is_permission_denied`].
++
++use std::fmt;
++
++/// Error returned when a clipboard read is refused for missing permission.
++///
++/// Match on this type (or call [`is_permission_denied`]) to treat the
++/// clipboard as unavailable rather than failing hard.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct ClipboardPermissionDenied {
++    /// Human-readable platform message explaining the refusal.
++    pub message: String,
++}
++
++impl fmt::Display for ClipboardPermissionDenied {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str(&self.message)
++    }
++}
++
++impl std::error::Error for ClipboardPermissionDenied {}
++
++/// Returns `true` when the error payload is a [`ClipboardPermissionDenied`].
++pub fn is_permission_denied(error: &anyhow::Error) -> bool {
++    error.downcast_ref::<ClipboardPermissionDenied>().is_some()
++}
++
++/// Builds a clipboard read error, using [`ClipboardPermissionDenied`] for
++/// permission-class messages and a plain `anyhow` error otherwise.
++pub fn clipboard_read_error(message: impl Into<String>) -> anyhow::Error {
++    let message = message.into();
++    if read_error_degrades(&message) {
++        anyhow::Error::new(ClipboardPermissionDenied { message })
++    } else {
++        anyhow::anyhow!(message)
++    }
++}
+ 
+ /// Validates RGBA image dimensions against the byte length.
+ ///
+@@ -49,24 +87,19 @@ pub use imp::*;
+ mod imp {
+     use openharmony_ability_plugin_clipboard::ClipboardClient;
+ 
+-    use super::read_error_degrades;
++    use super::clipboard_read_error;
+ 
+     fn client() -> anyhow::Result<ClipboardClient> {
+         let app = crate::launch::ohos_app()
+             .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
+-        ClipboardClient::new(app).map_err(|error| anyhow::anyhow!(error.to_string()))
++        ClipboardClient::new(&app).map_err(|error| anyhow::anyhow!(error.to_string()))
+     }
+ 
+-    /// Converts a read error into `Ok(None)` when it indicates a missing
+-    /// permission, otherwise propagates it.
+-    fn degrade_or_err<T>(error: impl std::fmt::Display) -> anyhow::Result<Option<T>> {
++    /// Converts a read error into a typed error without panicking; permission
++    /// refusals become [`crate::clipboard::ClipboardPermissionDenied`].
++    fn degrade_or_err<T>(error: impl std::fmt::Display) -> anyhow::Result<T> {
+         let message = error.to_string();
+-        if read_error_degrades(&message) {
+-            tracing::warn!("OHOS clipboard read degraded to empty: {message}");
+-            Ok(None)
+-        } else {
+-            Err(anyhow::anyhow!(message))
+-        }
++        Err(clipboard_read_error(message))
+     }
+ 
+     /// Reads plain text from the system clipboard.
+@@ -172,4 +205,25 @@ mod tests {
+             assert!(!read_error_degrades(message), "{message}");
+         }
+     }
++
++    /// UT for `clipboard_read_error` and `is_permission_denied`.
++    /// # Brief: permission-class messages downcast to `ClipboardPermissionDenied`; other messages do not.
++    #[test]
++    fn ut_clipboard_read_error_downcast_positive_and_negative() {
++        let denied = clipboard_read_error("Permission denied while reading pasteboard");
++        assert!(is_permission_denied(&denied));
++        assert!(denied.downcast_ref::<ClipboardPermissionDenied>().is_some());
++        assert_eq!(
++            denied.to_string(),
++            "Permission denied while reading pasteboard"
++        );
++
++        let other = clipboard_read_error("native clipboard requires OpenHarmony API 18");
++        assert!(!is_permission_denied(&other));
++        assert!(other.downcast_ref::<ClipboardPermissionDenied>().is_none());
++        assert_eq!(
++            other.to_string(),
++            "native clipboard requires OpenHarmony API 18"
++        );
++    }
+ }
+diff --git a/packages/desktop/src/config.rs b/packages/desktop/src/config.rs
+index b3d40c7f82a16886efe23632f674c9d3e6ea54d0..7c0e2a1ffa290f2a64e36357ddb18b6f6debe212 100644
+--- a/packages/desktop/src/config.rs
++++ b/packages/desktop/src/config.rs
+@@ -167,7 +167,8 @@ impl Config {
+     /// creating a `UIAbility` child window requires a desktop form device, a
+     /// non-empty label/title, and the app's `module_name`. A label that is
+     /// empty or whitespace-only is rejected and makes
+-    /// `PendingDesktopContext::try_resolve()` return `Err(Canceled)`.
++    /// `PendingDesktopContext::resolve().await` (and awaiting the pending
++    /// context directly) return `Err(Canceled)`.
+     #[cfg(target_env = "ohos")]
+     pub fn with_ohos_window_label(mut self, label: impl Into<String>) -> Self {
+         self.ohos_window_label = Some(label.into());
+diff --git a/packages/desktop/src/desktop_context.rs b/packages/desktop/src/desktop_context.rs
+index aaea043791ce774810222dcffe0761b30cd3555b..41cef5acd090cc8afd1f72d5e41bdee3ef6c3327 100644
+--- a/packages/desktop/src/desktop_context.rs
++++ b/packages/desktop/src/desktop_context.rs
+@@ -122,8 +122,8 @@ impl DesktopService {
+     /// `new_window` default to `SubWindow`; explicitly creating a `UIAbility`
+     /// child window requires a desktop form device, a non-empty label/title and
+     /// the app's `module_name`. Invalid configuration or window/webview build
+-    /// failure does not crash the app: `PendingDesktopContext::try_resolve()`
+-    /// returns `Err(Canceled)` (while `IntoFuture`/`resolve()` panic instead).
++    /// failure does not crash the app: `PendingDesktopContext::resolve()`
++    /// and `IntoFuture` return `Err(Canceled)`.
+     /// On OpenHarmony window state persistence is disabled, the main window
+     /// cannot be hidden at the window level, and undecorated windows do not
+     /// display a title.
+@@ -142,7 +142,10 @@ impl DesktopService {
+     /// // Create a new window with a component that will be rendered in the new window.
+     /// let dom = VirtualDom::new(popup);
+     /// // Create and wait for the window
+-    /// let window = dioxus::desktop::window().new_window(dom, Default::default()).await;
++    /// let window = dioxus::desktop::window()
++    ///     .new_window(dom, Default::default())
++    ///     .await
++    ///     .expect("window creation was canceled");
+     /// // Fullscreen the new window
+     /// window.set_fullscreen(true);
+     /// # }
+@@ -177,7 +180,7 @@ impl DesktopService {
+     /// ```
+     pub fn drag(&self) {
+         if self.window.fullscreen().is_none() {
+-            _ = self.window.drag_window();
++            handle_drag_result(self.window.drag_window());
+         }
+     }
+ 
+@@ -376,7 +379,7 @@ fn is_main_thread() -> bool {
+ /// let pending_context = dioxus::desktop::window().new_window(dom, Default::default());
+ ///
+ /// // Wait for the context to be created
+-/// let window = pending_context.await;
++/// let window = pending_context.await.expect("window creation was canceled");
+ ///
+ /// // Now control the window
+ /// window.set_fullscreen(true);
+@@ -387,21 +390,16 @@ pub struct PendingDesktopContext {
+ }
+ 
+ impl PendingDesktopContext {
+-    /// Resolve the pending context into a [`DesktopContext`].
+-    pub async fn resolve(self) -> DesktopContext {
+-        self.try_resolve()
+-            .await
+-            .expect("Failed to resolve pending desktop context")
+-    }
+-
+-    /// Try to resolve the pending context into a [`DesktopContext`].
+-    pub async fn try_resolve(self) -> Result<DesktopContext, futures_channel::oneshot::Canceled> {
++    /// Resolves the pending context into a [`DesktopContext`].
++    ///
++    /// Returns `Err(Canceled)` when the window creation was canceled.
++    pub async fn resolve(self) -> Result<DesktopContext, futures_channel::oneshot::Canceled> {
+         self.receiver.await
+     }
+ }
+ 
+ impl IntoFuture for PendingDesktopContext {
+-    type Output = DesktopContext;
++    type Output = Result<DesktopContext, futures_channel::oneshot::Canceled>;
+ 
+     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
+ 
+@@ -409,3 +407,49 @@ impl IntoFuture for PendingDesktopContext {
+         Box::pin(self.resolve())
+     }
+ }
++
++/// Logs a window drag error without failing the caller.
++fn handle_drag_result(result: Result<(), impl std::fmt::Display>) {
++    if let Err(err) = result {
++        tracing::debug!("failed to drag window: {err}");
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::task::{Context, Poll};
++
++    fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
++        let waker = futures_util::task::noop_waker_ref();
++        let mut context = Context::from_waker(waker);
++        let mut future = Box::pin(future);
++        future.as_mut().poll(&mut context)
++    }
++
++    /// UT for `PendingDesktopContext::resolve` and `IntoFuture` on a dropped sender.
++    /// # Brief: canceled window creation resolves to `Err(Canceled)` without panic.
++    #[test]
++    fn ut_pending_desktop_context_resolve_returns_err_when_canceled() {
++        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
++        drop(sender);
++        let pending = PendingDesktopContext { receiver };
++        assert!(matches!(poll_once(pending.resolve()), Poll::Ready(Err(_))));
++
++        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
++        drop(sender);
++        let pending = PendingDesktopContext { receiver };
++        assert!(matches!(
++            poll_once(pending.into_future()),
++            Poll::Ready(Err(_))
++        ));
++    }
++
++    /// UT for the drag error logging helper.
++    /// # Brief: both success and error results are handled without panicking.
++    #[test]
++    fn ut_drag_error_log_does_not_panic() {
++        handle_drag_result(Ok::<(), &str>(()));
++        handle_drag_result(Err::<(), &str>("drag failed"));
++    }
++}
+diff --git a/packages/desktop/src/document.rs b/packages/desktop/src/document.rs
+index ac632cf570f4bf7970abc279b09079d1222a0f4c..fc8b3892ac99e57fa91b97361981060f42a860d7 100644
+--- a/packages/desktop/src/document.rs
++++ b/packages/desktop/src/document.rs
+@@ -35,7 +35,16 @@ impl Document for DesktopDocument {
+ 
+     fn set_title(&self, title: String) {
+         if let Some(ctx) = self.desktop_ctx.upgrade() {
+-            ctx.set_title(&title);
++            #[cfg(target_env = "ohos")]
++            {
++                if let Err(error) = crate::window_ops::set_title(&ctx.window, &title) {
++                    tracing::warn!("failed to set window title: {error}");
++                }
++            }
++            #[cfg(not(target_env = "ohos"))]
++            {
++                ctx.set_title(&title);
++            }
+         }
+     }
+ 
+diff --git a/packages/desktop/src/file_dialog.rs b/packages/desktop/src/file_dialog.rs
+index db511e796eff7a1bb07575ed1ee38040500a5df1..1b5014bb00b17083f4671a57d4283fe360fa0f5b 100644
+--- a/packages/desktop/src/file_dialog.rs
++++ b/packages/desktop/src/file_dialog.rs
+@@ -63,10 +63,20 @@ pub struct FileDialogOptions {
+     pub default_location: Option<String>,
+     /// Suffix filters.
+     pub filters: Vec<FileDialogFilter>,
+-    /// Owning window id; only validated, never sent to the OHOS picker.
++    /// Owning window id passed to the OHOS picker; must not be negative.
+     pub parent_window_id: i32,
+ }
+ 
++/// Converts the owning window id into the plugin-facing `Option<i64>`.
++///
++/// Negative ids are rejected by [`FileDialogOptions::validate`] and map to
++/// `None`; non-negative ids (including `0`) are forwarded as `Some(id)`.
++#[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
++pub(crate) fn plugin_parent_window_id(options: &FileDialogOptions) -> Option<i64> {
++    let id = i64::from(options.parent_window_id);
++    (id >= 0).then_some(id)
++}
++
+ impl FileDialogOptions {
+     /// Validates the option combination before any bridge call.
+     ///
+@@ -219,6 +229,8 @@ mod imp {
+     /// without opening the picker.
+     pub async fn show(options: FileDialogOptions) -> anyhow::Result<FileDialogSelection> {
+         options.validate().map_err(anyhow::Error::msg)?;
++        let parent_window_id = super::plugin_parent_window_id(&options)
++            .ok_or_else(|| anyhow::anyhow!("parent_window_id must not be negative"))?;
+ 
+         let app = crate::launch::ohos_app()
+             .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
+@@ -243,6 +255,7 @@ mod imp {
+         if let Some(default_location) = options.default_location {
+             request = request.default_location(default_location);
+         }
++        request = request.parent_window_id(parent_window_id);
+ 
+         let response = app
+             .show_file_dialog(request)
+@@ -379,6 +392,18 @@ mod tests {
+         assert_eq!(opts.validate(), Ok(()));
+     }
+ 
++    /// UT for `plugin_parent_window_id`.
++    /// # Brief: non-negative ids pass through unchanged and negative ids map to None.
++    #[test]
++    fn ut_plugin_parent_window_id_maps_non_negative_and_negative() {
++        let mut opts = options(FileDialogType::OpenFile);
++        assert_eq!(plugin_parent_window_id(&opts), Some(0));
++        opts.parent_window_id = 42;
++        assert_eq!(plugin_parent_window_id(&opts), Some(42));
++        opts.parent_window_id = -1;
++        assert_eq!(plugin_parent_window_id(&opts), None);
++    }
++
+     #[test]
+     fn valid_save_options_pass_validation() {
+         let mut opts = options(FileDialogType::SaveFile);
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index 87bd830f2b8d0c32faa7b0dcea043f221e1b6b20..6a50ea9ab5e308d8d05070462d1e85e100974dae 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -2,7 +2,7 @@
+ 
+ use std::{any::Any, collections::HashMap};
+ 
+-#[cfg(feature = "tokio_runtime")]
++#[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+ use tokio::{fs::File, io::AsyncReadExt};
+ 
+ use dioxus_html::{
+@@ -253,6 +253,10 @@ impl FileDialogRequest {
+         } else {
+             FileDialogType::OpenFile
+         };
++        // HTML `<input type=file>` has no tao window context here, so there is
++        // no parent window to forward; keep the explicit 0 default (and no
++        // suggested name/default location) without changing rejection
++        // semantics.
+         let options = FileDialogOptions {
+             dialog_type,
+             allow_many: self.multiple,
+@@ -477,7 +481,10 @@ pub struct DesktopFileData(pub(crate) PathBuf);
+ 
+ impl NativeFileData for DesktopFileData {
+     fn name(&self) -> String {
+-        self.0.file_name().unwrap().to_string_lossy().into_owned()
++        self.0
++            .file_name()
++            .map(|name| name.to_string_lossy().into_owned())
++            .unwrap_or_else(|| self.0.to_string_lossy().into_owned())
+     }
+ 
+     fn size(&self) -> u64 {
+@@ -548,3 +555,19 @@ impl NativeFileData for DesktopFileData {
+ }
+ 
+ pub struct DesktopDataTransfer {}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// UT for `DesktopFileData::name` on normal and root paths.
++    /// # Brief: normal paths return the file name; root paths fall back to the full path without panicking.
++    #[test]
++    fn ut_desktop_file_data_name_handles_root_path() {
++        let file = DesktopFileData(PathBuf::from("/tmp/example.txt"));
++        assert_eq!(file.name(), "example.txt");
++
++        let root = DesktopFileData(PathBuf::from("/"));
++        assert_eq!(root.name(), "/");
++    }
++}

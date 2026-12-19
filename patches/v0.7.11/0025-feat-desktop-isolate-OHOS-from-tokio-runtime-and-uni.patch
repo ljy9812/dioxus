@@ -1,0 +1,358 @@
+From 94312164a0c8568616c93989c20614d5fc01b68b Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 15:44:14 +0800
+Subject: [PATCH 25/28] feat(desktop): isolate OHOS from tokio runtime and
+ unify URL opening
+
+Use target-specific dioxus-desktop features so OHOS does not enable
+tokio_runtime while non-OHOS keeps it, gate tokio uses in webview and
+file_upload, unify external URL opening behind url::open_url_detached,
+and restrict Windows drag events/callback branches to Windows.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ packages/desktop/src/ipc.rs     |   8 +--
+ packages/desktop/src/launch.rs  |   4 ++
+ packages/desktop/src/url.rs     | 108 +++++++++++++++++++++++++++++---
+ packages/desktop/src/webview.rs |  30 +++++----
+ packages/dioxus/Cargo.toml      |  15 +++--
+ 5 files changed, 135 insertions(+), 30 deletions(-)
+
+diff --git a/packages/desktop/src/ipc.rs b/packages/desktop/src/ipc.rs
+index 9536b0d78f88104452319699f11a47a0995846a9..d3696ee859342c86ea2e5cadd1e9e9b08d746da8 100644
+--- a/packages/desktop/src/ipc.rs
++++ b/packages/desktop/src/ipc.rs
+@@ -51,18 +51,18 @@ pub enum UserWindowEvent {
+     Poll(WindowId),
+ 
+     /// Handle an ipc message eminating from the window.postMessage of a given webview
+-    Ipc {
+-        id: WindowId,
+-        msg: IpcMessage,
+-    },
++    Ipc { id: WindowId, msg: IpcMessage },
+ 
+     /// Handle a hotreload event, basically telling us to update our templates
+     #[cfg(all(feature = "devtools", debug_assertions))]
+     HotReloadEvent(dioxus_devtools::DevserverMsg),
+ 
+     // Windows-only drag-n-drop fix events.
++    #[cfg(target_os = "windows")]
+     WindowsDragDrop(WindowId),
++    #[cfg(target_os = "windows")]
+     WindowsDragOver(WindowId, i32, i32),
++    #[cfg(target_os = "windows")]
+     WindowsDragLeave(WindowId),
+ 
+     /// Create a new window
+diff --git a/packages/desktop/src/launch.rs b/packages/desktop/src/launch.rs
+index 72c5307207ea922dfb59db366e7c771323b943c5..71f795fc9f94c58e87003ae35f9965d7128ef263 100644
+--- a/packages/desktop/src/launch.rs
++++ b/packages/desktop/src/launch.rs
+@@ -4,6 +4,7 @@ use crate::{
+     ipc::{IpcMethod, UserWindowEvent},
+ };
+ use dioxus_core::*;
++#[cfg(target_os = "windows")]
+ use dioxus_document::eval;
+ use std::any::Any;
+ use tao::event::{Event, StartCause, WindowEvent};
+@@ -59,6 +60,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+                 UserWindowEvent::HotReloadEvent(msg) => app.handle_hot_reload_msg(msg),
+ 
+                 // Windows-only drag-n-drop fix events. We need to call the interpreter drag-n-drop code.
++                #[cfg(target_os = "windows")]
+                 UserWindowEvent::WindowsDragDrop(id) => {
+                     if let Some(webview) = app.webviews.get(&id) {
+                         webview.dom.in_scope(ScopeId::ROOT, || {
+@@ -66,6 +68,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+                         });
+                     }
+                 }
++                #[cfg(target_os = "windows")]
+                 UserWindowEvent::WindowsDragLeave(id) => {
+                     if let Some(webview) = app.webviews.get(&id) {
+                         webview.dom.in_scope(ScopeId::ROOT, || {
+@@ -73,6 +76,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+                         });
+                     }
+                 }
++                #[cfg(target_os = "windows")]
+                 UserWindowEvent::WindowsDragOver(id, x_pos, y_pos) => {
+                     if let Some(webview) = app.webviews.get(&id) {
+                         webview.dom.in_scope(ScopeId::ROOT, || {
+diff --git a/packages/desktop/src/url.rs b/packages/desktop/src/url.rs
+index 01ac054c3e8ee56c2013415717ad170fb35a40e3..0e7987c5ff509bd2bbf4a1cca66d420c7bda2c3c 100644
+--- a/packages/desktop/src/url.rs
++++ b/packages/desktop/src/url.rs
+@@ -1,8 +1,9 @@
+-//! OHOS external URL handling: open a URL in the system handler and reveal a
+-//! directory in the file manager.
++//! External URL handling shared by desktop platforms: open a URL with the
++//! system handler and, on OpenHarmony, reveal a directory in the file manager.
+ //!
+ //! Validation mirrors the `ohos.url` bridge plugin so bad input fails on the
+-//! caller side before any system intent is started.
++//! caller side before any system intent is started. OHOS routes opening through
++//! the URL bridge plugin; other platforms use the `webbrowser` crate.
+ 
+ /// Validates that `url` is an absolute URL with a scheme and no whitespace.
+ ///
+@@ -33,16 +34,81 @@ pub fn validate_url(url: &str) -> Result<(), String> {
+     Ok(())
+ }
+ 
+-/// Validates a reveal path: it must not be empty or whitespace-only.
++/// Validates an absolute reveal path for the file manager.
++///
++/// The path must be non-empty, contain no NUL or ASCII control characters,
++/// start with `/`, and contain no `..` path component.
+ pub fn validate_reveal_path(path: &str) -> Result<(), String> {
+     if path.trim().is_empty() {
+         return Err("path must not be empty".into());
+     }
++    // ASCII control characters include NUL (`\0`).
++    if path.chars().any(|c| c.is_ascii_control()) {
++        return Err("path must not contain control characters".into());
++    }
++    if !path.starts_with('/') {
++        return Err("path must be an absolute path starting with '/'".into());
++    }
++    if path.split('/').any(|component| component == "..") {
++        return Err("path must not contain '..' components".into());
++    }
+     Ok(())
+ }
+ 
++/// Opens `url` with the platform's default URL handler.
++///
++/// The URL is validated before dispatch. On OpenHarmony the URL bridge plugin
++/// handles the request; on other desktop platforms `webbrowser` is used.
++pub async fn open_url(url: impl Into<String>) -> anyhow::Result<()> {
++    let url = url.into();
++    validate_url(&url).map_err(anyhow::Error::msg)?;
++
++    #[cfg(target_env = "ohos")]
++    {
++        imp::open_validated_url(url).await
++    }
++    #[cfg(not(target_env = "ohos"))]
++    {
++        webbrowser::open(&url)
++            .map(|_| ())
++            .map_err(|error| anyhow::anyhow!(error.to_string()))
++    }
++}
++
++/// Validates `url` and opens it without blocking the caller for the handle
++/// result.
++///
++/// On OpenHarmony the validated URL is handed to a named background thread
++/// (`dioxus-open-url`) that drives the bridge future with
++/// `futures::executor::block_on`; failures are logged. On other desktop
++/// platforms `webbrowser::open` runs synchronously. Invalid URLs return `Err`
++/// before any platform dispatch.
++pub fn open_url_detached(url: impl Into<String>) -> Result<(), String> {
++    let url = url.into();
++    validate_url(&url)?;
++
++    #[cfg(target_env = "ohos")]
++    {
++        std::thread::Builder::new()
++            .name("dioxus-open-url".into())
++            .spawn(move || {
++                if let Err(error) = futures::executor::block_on(open_url(url)) {
++                    tracing::error!("failed to open URL: {error}");
++                }
++            })
++            .map(|_| ())
++            .map_err(|error| error.to_string())
++    }
++    #[cfg(not(target_env = "ohos"))]
++    {
++        webbrowser::open(&url)
++            .map(|_| ())
++            .map_err(|error| error.to_string())
++    }
++}
++
+ #[cfg(target_env = "ohos")]
+-pub use imp::*;
++pub use imp::reveal_in_dir;
+ 
+ #[cfg(target_env = "ohos")]
+ mod imp {
+@@ -50,14 +116,12 @@ mod imp {
+     use openharmony_ability_plugin_files::FilesExt;
+     use openharmony_ability_plugin_url::UrlExt;
+ 
+-    fn app() -> anyhow::Result<&'static openharmony_ability::OpenHarmonyApp> {
++    fn app() -> anyhow::Result<openharmony_ability::OpenHarmonyApp> {
+         crate::launch::ohos_app()
+             .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))
+     }
+ 
+-    /// Opens `url` with the system URL handler.
+-    pub async fn open_url(url: impl Into<String>) -> anyhow::Result<()> {
+-        let url = url.into();
++    pub(super) async fn open_validated_url(url: String) -> anyhow::Result<()> {
+         validate_url(&url).map_err(anyhow::Error::msg)?;
+         app()?
+             .open_url(url)
+@@ -115,4 +179,30 @@ mod tests {
+             Ok(())
+         );
+     }
++
++    #[test]
++    fn reveal_path_rejects_control_chars_relative_and_parent_components() {
++        for path in [
++            "relative/dir",
++            "storage/dir",
++            "/a/../b",
++            "/..",
++            "/storage/\0dir",
++            "/storage/\u{1}dir",
++            "/storage/dir\n",
++        ] {
++            assert!(validate_reveal_path(path).is_err(), "{path:?}");
++        }
++        assert_eq!(
++            validate_reveal_path("/storage/Users/currentUser/Documents/..hidden"),
++            Ok(())
++        );
++    }
++
++    #[test]
++    fn open_url_detached_rejects_invalid_url_before_dispatch() {
++        for url in ["", "example.com", "https:", "https://exa mple.com"] {
++            assert!(open_url_detached(url).is_err(), "{url}");
++        }
++    }
+ }
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index fcd31e1b94af52f23943f5ad628358c842523937..8777e3a2df5b62fa130bf2d39adf6c0da81ccc4a 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -368,11 +368,11 @@ impl WebviewInstance {
+                 edits
+             ];
+ 
+-            #[cfg(feature = "tokio_runtime")]
++            #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+             let tokio_rt = tokio::runtime::Handle::current();
+ 
+             move |_id: WebViewId, request, responder: RequestAsyncResponder| {
+-                #[cfg(feature = "tokio_runtime")]
++                #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+                 let _guard = tokio_rt.enter();
+ 
+                 protocol::desktop_handler(
+@@ -402,13 +402,11 @@ impl WebviewInstance {
+ 
+         let file_drop_handler = {
+             to_owned![file_hover];
++            #[cfg(target_os = "windows")]
+             let (proxy, window_id) = (shared.proxy.to_owned(), window.id());
+             move |evt: DragDropEvent| {
+-                if cfg!(not(windows)) {
+-                    // Update the most recent file drop event - when the event comes in from the webview we can use the
+-                    // most recent event to build a new event with the files in it.
+-                    file_hover.set(evt);
+-                } else {
++                #[cfg(target_os = "windows")]
++                {
+                     // Windows webview blocks HTML-native events when the drop handler is provided.
+                     // The problem is that the HTML-native events don't provide the file, so we need this.
+                     // Solution: this glue code to mimic drag drop events.
+@@ -431,6 +429,12 @@ impl WebviewInstance {
+                         _ => {}
+                     }
+                 }
++                #[cfg(not(target_os = "windows"))]
++                {
++                    // Update the most recent file drop event - when the event comes in from the webview we can use the
++                    // most recent event to build a new event with the files in it.
++                    file_hover.set(evt);
++                }
+ 
+                 false
+             }
+@@ -466,7 +470,9 @@ impl WebviewInstance {
+                     || var.starts_with("https://")
+                     || var.starts_with("mailto:")
+                 {
+-                    _ = webbrowser::open(&var);
++                    if let Err(err) = crate::url::open_url_detached(&var) {
++                        tracing::error!("failed to open external URL {var}: {err}");
++                    }
+                     return false;
+                 }
+ 
+@@ -517,22 +523,22 @@ impl WebviewInstance {
+         }
+ 
+         for (name, handler) in cfg.protocols.drain(..) {
+-            #[cfg(feature = "tokio_runtime")]
++            #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+             let tokio_rt = tokio::runtime::Handle::current();
+ 
+             webview = webview.with_custom_protocol(name, move |a, b| {
+-                #[cfg(feature = "tokio_runtime")]
++                #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+                 let _guard = tokio_rt.enter();
+                 handler(a, b)
+             });
+         }
+ 
+         for (name, handler) in cfg.asynchronous_protocols.drain(..) {
+-            #[cfg(feature = "tokio_runtime")]
++            #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+             let tokio_rt = tokio::runtime::Handle::current();
+ 
+             webview = webview.with_asynchronous_custom_protocol(name, move |a, b, c| {
+-                #[cfg(feature = "tokio_runtime")]
++                #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+                 let _guard = tokio_rt.enter();
+                 handler(a, b, c)
+             });
+diff --git a/packages/dioxus/Cargo.toml b/packages/dioxus/Cargo.toml
+index 72bd68c9316a764f35335e532c72281b69adec7c..12a9a9da5fde9e1b24f668f301a6692942845f82 100644
+--- a/packages/dioxus/Cargo.toml
++++ b/packages/dioxus/Cargo.toml
+@@ -23,10 +23,6 @@ dioxus-hooks = { workspace = true, optional = true }
+ dioxus-signals = { workspace = true, optional = true }
+ dioxus-router = { workspace = true, optional = true }
+ dioxus-web = { workspace = true, default-features = false, optional = true }
+-# Default features stay off at the dependency level: OHOS apps launch through the
+-# `mobile` feature without a tokio runtime (see packages/desktop/src/launch.rs).
+-# The `desktop` feature re-enables them explicitly below.
+-dioxus-desktop = { workspace = true, default-features = false, optional = true }
+ dioxus-liveview = { workspace = true, optional = true }
+ dioxus-ssr = { workspace = true, optional = true }
+ dioxus-native = { workspace = true, optional = true }
+@@ -96,7 +92,7 @@ fullstack = [
+   "dioxus-web?/mounted",
+   "dioxus-web?/document"
+ ]
+-desktop = ["dep:dioxus-desktop", "dioxus-desktop/default", "dioxus-config-macro/desktop"]
++desktop = ["dep:dioxus-desktop", "dioxus-desktop/transparent", "dioxus-desktop/devtools", "dioxus-config-macro/desktop"]
+ mobile = ["dep:dioxus-desktop", "dioxus-config-macro/mobile"]
+ web = [
+   "dep:dioxus-web",
+@@ -122,6 +118,15 @@ third-party-renderer = []
+ # OHOS autotest-only hooks forwarded to the desktop/mobile renderer.
+ autotest = ["dioxus-desktop?/autotest"]
+ 
++[target.'cfg(target_env = "ohos")'.dependencies]
++# OHOS launches without a tokio runtime; the desktop runtime path is gated in
++# packages/desktop/src/{webview.rs,file_upload.rs}.
++dioxus-desktop = { workspace = true, default-features = false, optional = true }
++
++[target.'cfg(not(target_env = "ohos"))'.dependencies]
++# Non-OHOS desktops keep the tokio runtime for async webview/protocol support.
++dioxus-desktop = { workspace = true, default-features = false, features = ["tokio_runtime"], optional = true }
++
+ [dev-dependencies]
+ futures-util = { workspace = true }
+ tracing = { workspace = true }

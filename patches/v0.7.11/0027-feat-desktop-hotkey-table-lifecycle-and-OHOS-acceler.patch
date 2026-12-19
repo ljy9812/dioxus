@@ -1,0 +1,958 @@
+From 9b3f6b33a4d9831be2039e9f2ce8e01a842dd9e1 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 15:44:18 +0800
+Subject: [PATCH 27/28] feat(desktop): hotkey table lifecycle and OHOS
+ accelerator key mapping
+
+Introduce HotkeyTable/HotkeyBackend with failure-preserving unregister
+and remove_all semantics, map numpad/pause/capslock/clear keys with OHOS
+keycodes (documenting the Clear/Numpad5 approximation), and keep
+HotKeyState Pressed-only on OHOS.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ packages/desktop/src/accelerator.rs |  93 ++++
+ packages/desktop/src/shortcut.rs    | 686 +++++++++++++++++++++++-----
+ 2 files changed, 667 insertions(+), 112 deletions(-)
+
+diff --git a/packages/desktop/src/accelerator.rs b/packages/desktop/src/accelerator.rs
+index cab68c96a0040f352d2090804a26535debfa03d4..2cb4ce259b69e4cc21ac5ca698429ef247a4c019 100644
+--- a/packages/desktop/src/accelerator.rs
++++ b/packages/desktop/src/accelerator.rs
+@@ -109,6 +109,33 @@ pub enum AcceleratorKey {
+     Digit8,
+     /// Digit `9`.
+     Digit9,
++    /// Numeric keypad digit `0` (`KEYCODE_NUMPAD_0` = 2103).
++    Numpad0,
++    /// Numeric keypad digit `1` (`KEYCODE_NUMPAD_1` = 2104).
++    Numpad1,
++    /// Numeric keypad digit `2` (`KEYCODE_NUMPAD_2` = 2105).
++    Numpad2,
++    /// Numeric keypad digit `3` (`KEYCODE_NUMPAD_3` = 2106).
++    Numpad3,
++    /// Numeric keypad digit `4` (`KEYCODE_NUMPAD_4` = 2107).
++    Numpad4,
++    /// Numeric keypad digit `5` (`KEYCODE_NUMPAD_5` = 2108).
++    Numpad5,
++    /// Numeric keypad digit `6` (`KEYCODE_NUMPAD_6` = 2109).
++    Numpad6,
++    /// Numeric keypad digit `7` (`KEYCODE_NUMPAD_7` = 2110).
++    Numpad7,
++    /// Numeric keypad digit `8` (`KEYCODE_NUMPAD_8` = 2111).
++    Numpad8,
++    /// Numeric keypad digit `9` (`KEYCODE_NUMPAD_9` = 2112).
++    Numpad9,
++    /// Pause key (`KEYCODE_BREAK` = 2080).
++    Pause,
++    /// Caps Lock key (`KEYCODE_CAPS_LOCK` = 2074).
++    CapsLock,
++    /// Clear key. OHOS has no dedicated keycode; maps to `KEYCODE_NUMPAD_5`
++    /// (2108), which is Clear when NumLock is off (approximation).
++    Clear,
+     /// Function key `F1`.
+     F1,
+     /// Function key `F2`.
+@@ -228,6 +255,24 @@ const ACCELERATOR_KEY_INFO: &[(AcceleratorKey, &str, i32)] = &[
+     (AcceleratorKey::Digit7, "7", 2007),
+     (AcceleratorKey::Digit8, "8", 2008),
+     (AcceleratorKey::Digit9, "9", 2009),
++    // OHOS KeyCode constants from `@ohos.multimodalInput.keyCode.d.ts`:
++    // KEYCODE_NUMPAD_0..9 = 2103..2112, KEYCODE_BREAK = 2080,
++    // KEYCODE_CAPS_LOCK = 2074.
++    (AcceleratorKey::Numpad0, "numpad0", 2103),
++    (AcceleratorKey::Numpad1, "numpad1", 2104),
++    (AcceleratorKey::Numpad2, "numpad2", 2105),
++    (AcceleratorKey::Numpad3, "numpad3", 2106),
++    (AcceleratorKey::Numpad4, "numpad4", 2107),
++    (AcceleratorKey::Numpad5, "numpad5", 2108),
++    (AcceleratorKey::Numpad6, "numpad6", 2109),
++    (AcceleratorKey::Numpad7, "numpad7", 2110),
++    (AcceleratorKey::Numpad8, "numpad8", 2111),
++    (AcceleratorKey::Numpad9, "numpad9", 2112),
++    (AcceleratorKey::Pause, "pause", 2080),
++    (AcceleratorKey::CapsLock, "capslock", 2074),
++    // Approximation: OHOS has no dedicated Clear keycode; KEYCODE_NUMPAD_5
++    // (2108) is Clear when NumLock is off.
++    (AcceleratorKey::Clear, "clear", 2108),
+     (AcceleratorKey::F1, "f1", 2090),
+     (AcceleratorKey::F2, "f2", 2091),
+     (AcceleratorKey::F3, "f3", 2092),
+@@ -914,6 +959,19 @@ mod tests {
+             Digit7,
+             Digit8,
+             Digit9,
++            Numpad0,
++            Numpad1,
++            Numpad2,
++            Numpad3,
++            Numpad4,
++            Numpad5,
++            Numpad6,
++            Numpad7,
++            Numpad8,
++            Numpad9,
++            Pause,
++            CapsLock,
++            Clear,
+             F1,
+             F2,
+             F3,
+@@ -958,10 +1016,45 @@ mod tests {
+         wire_names.sort_unstable();
+         wire_names.dedup();
+         assert_eq!(wire_names.len(), all.len());
++        let mut keycodes: Vec<i32> = all.iter().map(|key| ohos_keycode(*key)).collect();
++        keycodes.sort_unstable();
++        let unique_keycodes = keycodes
++            .windows(2)
++            .filter(|pair| pair[0] == pair[1])
++            .count();
++        // `Clear` intentionally borrows `KEYCODE_NUMPAD_5` (2108) when NumLock is off.
++        assert_eq!(unique_keycodes, 1);
++        assert_eq!(ohos_keycode(Clear), ohos_keycode(Numpad5));
+         for key in all {
+             assert_eq!(AcceleratorKey::parse_token(key.wire_name()), Some(key));
+             assert!(ohos_keycode(key) > 0);
+             assert!(ohos_keycode(key) < 65536);
+         }
+     }
++
++    /// UT for the newly added accelerator keys and their exact OHOS keycodes.
++    /// # Brief: numpad0..9, pause, capslock and clear map to the documented constants.
++    #[test]
++    fn ut_new_accelerator_keys_match_ohos_constants() {
++        let expected: &[(AcceleratorKey, &str, i32)] = &[
++            (AcceleratorKey::Numpad0, "numpad0", 2103),
++            (AcceleratorKey::Numpad1, "numpad1", 2104),
++            (AcceleratorKey::Numpad2, "numpad2", 2105),
++            (AcceleratorKey::Numpad3, "numpad3", 2106),
++            (AcceleratorKey::Numpad4, "numpad4", 2107),
++            (AcceleratorKey::Numpad5, "numpad5", 2108),
++            (AcceleratorKey::Numpad6, "numpad6", 2109),
++            (AcceleratorKey::Numpad7, "numpad7", 2110),
++            (AcceleratorKey::Numpad8, "numpad8", 2111),
++            (AcceleratorKey::Numpad9, "numpad9", 2112),
++            (AcceleratorKey::Pause, "pause", 2080),
++            (AcceleratorKey::CapsLock, "capslock", 2074),
++            (AcceleratorKey::Clear, "clear", 2108),
++        ];
++        for (key, wire, code) in expected {
++            assert_eq!(key.wire_name(), *wire);
++            assert_eq!(AcceleratorKey::parse_token(wire), Some(*key));
++            assert_eq!(ohos_keycode(*key), *code);
++        }
++    }
+ }
+diff --git a/packages/desktop/src/shortcut.rs b/packages/desktop/src/shortcut.rs
+index 0dbbb2715c53b3bfed1390ac1a3f536e12429a17..6ffc6fe2240d531870c59fda8766bff6b9570177 100644
+--- a/packages/desktop/src/shortcut.rs
++++ b/packages/desktop/src/shortcut.rs
+@@ -28,6 +28,7 @@ pub mod ohos_model {
+         Accelerator, AcceleratorError, AcceleratorKey, AcceleratorModifiers, ShortcutFailure,
+     };
+     use dioxus_html::input_data::keyboard_types::Modifiers;
++    use std::collections::HashMap;
+     use std::fmt;
+     use std::str::FromStr;
+     use std::sync::{Arc, Mutex};
+@@ -145,11 +146,16 @@ pub mod ohos_model {
+     }
+ 
+     /// State of a hotkey event.
++    ///
++    /// On OpenHarmony the InputKit plugin only provides trigger callbacks, so
++    /// the runtime backend emits [`HotKeyState::Pressed`] only and never
++    /// synthesizes [`HotKeyState::Released`]. Manually constructed `Released`
++    /// values are preserved unchanged by [`GlobalHotKeyEvent::dispatch`].
+     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+     pub enum HotKeyState {
+         /// The hotkey is pressed.
+         Pressed,
+-        /// The hotkey is released.
++        /// The hotkey is released (never emitted by the OHOS backend).
+         Released,
+     }
+ 
+@@ -213,62 +219,11 @@ pub mod ohos_model {
+         HotkeyError::HotKeyParseError(err.to_string())
+     }
+ 
+-    type Handler = Arc<dyn Fn(GlobalHotKeyEvent) + Send + Sync>;
+-
+-    static EVENT_HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
+-
+-    /// A global hotkey event delivered to the application.
+-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-    pub struct GlobalHotKeyEvent {
+-        /// Hotkey id.
+-        pub id: u32,
+-        /// Hotkey state (OHOS only reports `Pressed`).
+-        pub state: HotKeyState,
+-    }
+-
+-    impl GlobalHotKeyEvent {
+-        /// Installs or clears the process-wide hotkey event handler.
+-        pub fn set_event_handler(handler: Option<Box<dyn Fn(GlobalHotKeyEvent) + Send + Sync>>) {
+-            let handler: Option<Handler> = handler.map(Arc::from);
+-            let mut guard = EVENT_HANDLER.lock().unwrap_or_else(|e| e.into_inner());
+-            *guard = handler;
+-        }
+-
+-        /// Dispatches an event to the installed handler, if any.
+-        pub fn dispatch(event: GlobalHotKeyEvent) {
+-            let handler = {
+-                let guard = EVENT_HANDLER.lock().unwrap_or_else(|e| e.into_inner());
+-                guard.clone()
+-            };
+-            if let Some(handler) = handler {
+-                handler(event);
+-            }
+-        }
+-    }
+-}
+-
+-#[cfg(target_env = "ohos")]
+-pub use ohos_model::*;
+-
+-#[cfg(target_env = "ohos")]
+-mod ohos_impls {
+-    use super::ohos_model::{modifiers_from_dioxus, HotKey};
+-    use super::IntoAccelerator;
+-    use crate::accelerator::{AcceleratorKey, AcceleratorModifiers, Code};
+-    use dioxus_html::input_data::keyboard_types::Modifiers;
+-    use std::str::FromStr;
+-    use tao::keyboard::ModifiersState;
+-
+-    fn modifiers_from_state(state: ModifiersState) -> AcceleratorModifiers {
+-        AcceleratorModifiers {
+-            ctrl: state.control_key(),
+-            shift: state.shift_key(),
+-            alt: state.alt_key(),
+-            super_key: state.super_key(),
+-        }
+-    }
+-
+-    fn key_from_dioxus(key: dioxus_html::KeyCode) -> Option<AcceleratorKey> {
++    /// Maps a `dioxus_html` key code to an [`AcceleratorKey`].
++    ///
++    /// This pure helper only depends on `dioxus_html` and the accelerator key
++    /// table, so it can be unit tested on the host without OHOS/tao types.
++    pub fn key_from_dioxus(key: dioxus_html::KeyCode) -> Option<AcceleratorKey> {
+         use dioxus_html::KeyCode as K;
+         let table: &[(K, AcceleratorKey)] = &[
+             (K::A, AcceleratorKey::A),
+@@ -307,6 +262,19 @@ mod ohos_impls {
+             (K::Num7, AcceleratorKey::Digit7),
+             (K::Num8, AcceleratorKey::Digit8),
+             (K::Num9, AcceleratorKey::Digit9),
++            (K::Numpad0, AcceleratorKey::Numpad0),
++            (K::Numpad1, AcceleratorKey::Numpad1),
++            (K::Numpad2, AcceleratorKey::Numpad2),
++            (K::Numpad3, AcceleratorKey::Numpad3),
++            (K::Numpad4, AcceleratorKey::Numpad4),
++            (K::Numpad5, AcceleratorKey::Numpad5),
++            (K::Numpad6, AcceleratorKey::Numpad6),
++            (K::Numpad7, AcceleratorKey::Numpad7),
++            (K::Numpad8, AcceleratorKey::Numpad8),
++            (K::Numpad9, AcceleratorKey::Numpad9),
++            (K::Pause, AcceleratorKey::Pause),
++            (K::CapsLock, AcceleratorKey::CapsLock),
++            (K::Clear, AcceleratorKey::Clear),
+             (K::F1, AcceleratorKey::F1),
+             (K::F2, AcceleratorKey::F2),
+             (K::F3, AcceleratorKey::F3),
+@@ -352,6 +320,139 @@ mod ohos_impls {
+             .map(|(_, to)| *to)
+     }
+ 
++    /// Platform backend used by [`HotkeyTable`] to register and release hotkeys.
++    pub trait HotkeyBackend {
++        /// Registers hotkey `id` on the backend.
++        fn register(&mut self, id: u32, hotkey: &HotKey) -> Result<(), HotkeyError>;
++        /// Releases hotkey `id` on the backend.
++        fn release(&mut self, id: u32) -> Result<(), HotkeyError>;
++    }
++
++    /// Pure active-hotkey table kept consistent with a [`HotkeyBackend`].
++    ///
++    /// Entries are inserted only after a successful backend registration and
++    /// removed only after a successful backend release, so a failed backend
++    /// operation never leaves the table out of sync with the monitor.
++    pub struct HotkeyTable<B> {
++        active: HashMap<u32, HotKey>,
++        backend: B,
++    }
++
++    impl<B: HotkeyBackend> HotkeyTable<B> {
++        /// Creates an empty table backed by `backend`.
++        pub fn new(backend: B) -> Self {
++            Self {
++                active: HashMap::new(),
++                backend,
++            }
++        }
++
++        /// Registers `hotkey`, inserting it only after the backend succeeds.
++        pub fn register(&mut self, hotkey: HotKey) -> Result<(), HotkeyError> {
++            let id = hotkey.id();
++            if self.active.contains_key(&id) {
++                return Err(HotkeyError::AlreadyRegistered(id));
++            }
++            self.backend.register(id, &hotkey)?;
++            self.active.insert(id, hotkey);
++            Ok(())
++        }
++
++        /// Unregisters the hotkey with `id`, keeping it on backend failure.
++        pub fn unregister(&mut self, id: u32) -> Result<(), HotkeyError> {
++            if !self.active.contains_key(&id) {
++                return Err(HotkeyError::NotRegistered(id));
++            }
++            self.backend.release(id)?;
++            self.active.remove(&id);
++            Ok(())
++        }
++
++        /// Unregisters the hotkey identified by `hotkey`.
++        pub fn unregister_hotkey(&mut self, hotkey: &HotKey) -> Result<(), HotkeyError> {
++            self.unregister(hotkey.id())
++        }
++
++        /// Unregisters every id in `ids` without stopping at the first error.
++        ///
++        /// Successful entries are removed; failed or missing entries stay and
++        /// the first error is returned.
++        pub fn unregister_all(&mut self, ids: &[u32]) -> Result<(), HotkeyError> {
++            let mut first_error = None;
++            for &id in ids {
++                if let Err(err) = self.unregister(id) {
++                    if first_error.is_none() {
++                        first_error = Some(err);
++                    }
++                }
++            }
++            match first_error {
++                Some(err) => Err(err),
++                None => Ok(()),
++            }
++        }
++
++        /// Returns whether `id` is currently active in the table.
++        pub fn contains(&self, id: u32) -> bool {
++            self.active.contains_key(&id)
++        }
++    }
++
++    type Handler = Arc<dyn Fn(GlobalHotKeyEvent) + Send + Sync>;
++
++    static EVENT_HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
++
++    /// A global hotkey event delivered to the application.
++    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
++    pub struct GlobalHotKeyEvent {
++        /// Hotkey id.
++        pub id: u32,
++        /// Hotkey state (OHOS only reports `Pressed`).
++        pub state: HotKeyState,
++    }
++
++    impl GlobalHotKeyEvent {
++        /// Installs or clears the process-wide hotkey event handler.
++        pub fn set_event_handler(handler: Option<Box<dyn Fn(GlobalHotKeyEvent) + Send + Sync>>) {
++            let handler: Option<Handler> = handler.map(Arc::from);
++            let mut guard = EVENT_HANDLER.lock().unwrap_or_else(|e| e.into_inner());
++            *guard = handler;
++        }
++
++        /// Dispatches an event to the installed handler, if any.
++        pub fn dispatch(event: GlobalHotKeyEvent) {
++            let handler = {
++                let guard = EVENT_HANDLER.lock().unwrap_or_else(|e| e.into_inner());
++                guard.clone()
++            };
++            if let Some(handler) = handler {
++                handler(event);
++            }
++        }
++    }
++}
++
++#[cfg(target_env = "ohos")]
++pub use ohos_model::*;
++
++#[cfg(target_env = "ohos")]
++mod ohos_impls {
++    use super::ohos_model::{key_from_dioxus, modifiers_from_dioxus, HotKey};
++    use super::IntoAccelerator;
++    use crate::accelerator::{AcceleratorModifiers, Code};
++    use dioxus_html::input_data::keyboard_types::Modifiers;
++    use std::str::FromStr;
++    use tao::keyboard::ModifiersState;
++
++    fn modifiers_from_state(state: ModifiersState) -> AcceleratorModifiers {
++        AcceleratorModifiers {
++            ctrl: state.control_key(),
++            shift: state.shift_key(),
++            alt: state.alt_key(),
++            super_key: state.super_key(),
++        }
++    }
++
+     impl IntoAccelerator for (Code, AcceleratorModifiers) {
+         fn accelerator(&self) -> HotKey {
+             HotKey::from_parts(self.1, self.0)
+@@ -407,36 +508,21 @@ mod ohos_impls {
+ #[cfg(target_env = "ohos")]
+ mod ohos_runtime {
+     use super::ohos_model::{
+-        hotkey_error_from_failure, GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyError,
++        hotkey_error_from_failure, GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyBackend,
++        HotkeyError, HotkeyTable,
+     };
+     use crate::accelerator::{failure_from_input_error, HotkeySpecData};
+     use ohos_multi_modal_input_binding::{HotkeyMonitor, HotkeySpec};
+     use std::collections::HashMap;
+     use std::sync::Mutex;
+ 
+-    /// Manages OHOS global hotkeys backed by InputKit monitors.
+-    pub struct GlobalHotKeyManager {
+-        monitors: Mutex<HashMap<u32, HotkeyMonitor>>,
++    /// InputKit-backed hotkey backend owning one monitor per active id.
++    struct MonitorBackend {
++        monitors: HashMap<u32, HotkeyMonitor>,
+     }
+ 
+-    impl GlobalHotKeyManager {
+-        /// Creates an empty manager.
+-        pub fn new() -> Result<Self, HotkeyError> {
+-            Ok(Self {
+-                monitors: Mutex::new(HashMap::new()),
+-            })
+-        }
+-
+-        /// Registers a global hotkey and emits `Pressed` events for its id.
+-        pub fn register(&self, hotkey: HotKey) -> Result<(), HotkeyError> {
+-            hotkey.validate()?;
+-            let id = hotkey.id();
+-            {
+-                let monitors = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
+-                if monitors.contains_key(&id) {
+-                    return Err(HotkeyError::AlreadyRegistered(id));
+-                }
+-            }
++    impl HotkeyBackend for MonitorBackend {
++        fn register(&mut self, id: u32, hotkey: &HotKey) -> Result<(), HotkeyError> {
+             let accelerator = hotkey
+                 .accelerator()
+                 .ok_or_else(|| HotkeyError::Invalid("invalid shortcut".to_string()))?;
+@@ -449,32 +535,60 @@ mod ohos_runtime {
+                 });
+             })
+             .map_err(|err| hotkey_error_from_failure(failure_from_input_error(err)))?;
+-            let mut monitors = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
+-            monitors.insert(id, monitor);
++            self.monitors.insert(id, monitor);
+             Ok(())
+         }
+ 
+-        /// Unregisters a global hotkey.
+-        pub fn unregister(&self, hotkey: HotKey) -> Result<(), HotkeyError> {
+-            let id = hotkey.id();
+-            let monitor = {
+-                let mut monitors = self.monitors.lock().unwrap_or_else(|e| e.into_inner());
+-                monitors.remove(&id)
+-            };
+-            let Some(monitor) = monitor else {
++        fn release(&mut self, id: u32) -> Result<(), HotkeyError> {
++            let Some(monitor) = self.monitors.remove(&id) else {
+                 return Err(HotkeyError::NotRegistered(id));
+             };
+             monitor
+                 .unregister()
+                 .map_err(|err| hotkey_error_from_failure(failure_from_input_error(err)))
+         }
++    }
+ 
+-        /// Unregisters all given hotkeys, returning the first error.
++    /// Manages OHOS global hotkeys backed by InputKit monitors.
++    pub struct GlobalHotKeyManager {
++        table: Mutex<HotkeyTable<MonitorBackend>>,
++    }
++
++    impl GlobalHotKeyManager {
++        /// Creates an empty manager.
++        pub fn new() -> Result<Self, HotkeyError> {
++            Ok(Self {
++                table: Mutex::new(HotkeyTable::new(MonitorBackend {
++                    monitors: HashMap::new(),
++                })),
++            })
++        }
++
++        /// Registers a global hotkey and emits `Pressed` events for its id.
++        pub fn register(&self, hotkey: HotKey) -> Result<(), HotkeyError> {
++            hotkey.validate()?;
++            let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
++            table.register(hotkey)
++        }
++
++        /// Unregisters a global hotkey.
++        pub fn unregister(&self, hotkey: HotKey) -> Result<(), HotkeyError> {
++            let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
++            table.unregister_hotkey(&hotkey)
++        }
++
++        /// Unregisters all given hotkeys, continuing past failures and returning
++        /// the first error.
+         pub fn unregister_all(&self, hotkeys: &[HotKey]) -> Result<(), HotkeyError> {
+-            for hotkey in hotkeys {
+-                self.unregister(hotkey.clone())?;
+-            }
+-            Ok(())
++            let ids: Vec<u32> = hotkeys.iter().map(HotKey::id).collect();
++            let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
++            table.unregister_all(&ids)
++        }
++
++        /// Returns whether the given hotkey id is still registered.
++        pub(crate) fn contains(&self, id: u32) -> bool {
++            let table = self.table.lock().unwrap_or_else(|e| e.into_inner());
++            table.contains(id)
+         }
+     }
+ }
+@@ -544,6 +658,78 @@ struct ShortcutInner {
+     callbacks: Slab<Box<dyn FnMut(HotKeyState)>>,
+ }
+ 
++/// Returns a detached hotkey value for backend unregistration.
++///
++/// On desktop targets `HotKey` is `Copy`; on OHOS it carries an optional
++/// validation message and must be cloned.
++#[cfg(not(target_env = "ohos"))]
++fn hotkey_for_unregister(hotkey: &HotKey) -> HotKey {
++    *hotkey
++}
++
++#[cfg(target_env = "ohos")]
++fn hotkey_for_unregister(hotkey: &HotKey) -> HotKey {
++    hotkey.clone()
++}
++
++/// Removes one shortcut callback and unregisters the chord only after its last
++/// callback is removed and the backend unregistration succeeds.
++///
++/// If unregistration fails the entry is kept (with its callbacks already
++/// updated) so the backend and registry stay in sync.
++fn remove_shortcut_entry<T, E: std::fmt::Display>(
++    shortcuts: &mut HashMap<u32, T>,
++    id: u32,
++    remove_callback: impl FnOnce(&mut T),
++    has_callbacks: impl Fn(&T) -> bool,
++    unregister: impl FnOnce(&T) -> Result<(), E>,
++) {
++    let Some(entry) = shortcuts.get_mut(&id) else {
++        return;
++    };
++    remove_callback(entry);
++    if has_callbacks(entry) {
++        return;
++    }
++    match unregister(entry) {
++        Ok(()) => {
++            shortcuts.remove(&id);
++        }
++        Err(err) => {
++            tracing::error!("failed to unregister global shortcut {id}: {err}");
++        }
++    }
++}
++
++/// Removes all shortcut entries, retaining entries that the backend still
++/// reports as registered and clearing their callbacks so they can no longer
++/// fire.
++#[cfg(any(test, target_env = "ohos"))]
++fn remove_all_shortcut_entries<T, E: std::fmt::Display>(
++    shortcuts: &mut HashMap<u32, T>,
++    unregister_all: impl FnOnce(&HashMap<u32, T>) -> Result<(), E>,
++    is_registered: impl Fn(u32) -> bool,
++    clear_callbacks: impl Fn(&mut T),
++) {
++    if shortcuts.is_empty() {
++        return;
++    }
++    if let Err(err) = unregister_all(shortcuts) {
++        tracing::error!("failed to unregister all global shortcuts: {err}");
++    }
++    shortcuts.retain(|id, entry| {
++        if is_registered(*id) {
++            clear_callbacks(entry);
++            tracing::error!(
++                "global shortcut {id} remains registered after unregister_all; keeping entry"
++            );
++            true
++        } else {
++            false
++        }
++    });
++}
++
+ impl ShortcutRegistry {
+     pub fn new() -> Self {
+         Self {
+@@ -630,20 +816,45 @@ impl ShortcutRegistry {
+ 
+     pub(crate) fn remove_shortcut(&self, id: ShortcutHandle) {
+         let mut shortcuts = self.shortcuts.borrow_mut();
+-        if let Some(callbacks) = shortcuts.get_mut(&id.id) {
+-            let _ = callbacks.callbacks.remove(id.number);
+-            if callbacks.callbacks.is_empty() {
+-                if let Some(_shortcut) = shortcuts.remove(&id.id) {
+-                    let _ = self.manager.unregister(_shortcut.shortcut);
+-                }
+-            }
+-        }
++        let manager = &self.manager;
++        remove_shortcut_entry(
++            &mut shortcuts,
++            id.id,
++            |entry| {
++                let _ = entry.callbacks.remove(id.number);
++            },
++            |entry| !entry.callbacks.is_empty(),
++            |entry| manager.unregister(hotkey_for_unregister(&entry.shortcut)),
++        );
+     }
+ 
+     pub(crate) fn remove_all(&self) {
+         let mut shortcuts = self.shortcuts.borrow_mut();
+-        let hotkeys: Vec<_> = shortcuts.drain().map(|(_, v)| v.shortcut).collect();
+-        let _ = self.manager.unregister_all(&hotkeys);
++        #[cfg(target_env = "ohos")]
++        {
++            let manager = &self.manager;
++            remove_all_shortcut_entries(
++                &mut shortcuts,
++                |entries| {
++                    let hotkeys: Vec<_> = entries
++                        .values()
++                        .map(|entry| entry.shortcut.clone())
++                        .collect();
++                    manager.unregister_all(&hotkeys)
++                },
++                |id| manager.contains(id),
++                |entry| {
++                    entry.callbacks.clear();
++                },
++            );
++        }
++        #[cfg(not(target_env = "ohos"))]
++        {
++            let hotkeys: Vec<_> = shortcuts.drain().map(|(_, v)| v.shortcut).collect();
++            if let Err(err) = self.manager.unregister_all(&hotkeys) {
++                tracing::error!("failed to unregister all global shortcuts: {err}");
++            }
++        }
+     }
+ }
+ 
+@@ -835,14 +1046,15 @@ impl IntoKeyCode for dioxus_html::KeyCode {
+ #[cfg(test)]
+ mod tests {
+     use super::ohos_model::{
+-        hotkey_error_from_failure, hotkey_parse_error, GlobalHotKeyEvent, HotKey, HotKeyState,
+-        HotkeyError,
++        hotkey_error_from_failure, hotkey_parse_error, key_from_dioxus, GlobalHotKeyEvent, HotKey,
++        HotKeyState, HotkeyBackend, HotkeyError, HotkeyTable,
+     };
+-    use super::ShortcutRegistryError;
++    use super::{remove_all_shortcut_entries, remove_shortcut_entry, ShortcutRegistryError};
+     use crate::accelerator::{
+-        classify_common_input_error, classify_input_error_code, Accelerator, AcceleratorKey,
+-        AcceleratorModifiers,
++        classify_common_input_error, classify_input_error_code, ohos_keycode, Accelerator,
++        AcceleratorKey, AcceleratorModifiers,
+     };
++    use std::collections::HashMap;
+     use std::str::FromStr;
+     use std::sync::{Arc, Mutex};
+ 
+@@ -967,7 +1179,7 @@ mod tests {
+     }
+ 
+     /// UT for hotkey event handler dispatch.
+-    /// # Brief: only Pressed events are dispatched and handler sees each dispatch once.
++    /// # Brief: Pressed events are dispatched; manually constructed Released events pass unchanged; handler removal stops delivery.
+     #[test]
+     fn ut_hotkey_callback_emits_pressed_only() {
+         let states: Arc<Mutex<Vec<(u32, HotKeyState)>>> = Arc::new(Mutex::new(Vec::new()));
+@@ -982,8 +1194,15 @@ mod tests {
+             id: 7,
+             state: HotKeyState::Pressed,
+         });
++        GlobalHotKeyEvent::dispatch(GlobalHotKeyEvent {
++            id: 7,
++            state: HotKeyState::Released,
++        });
+         let captured = states.lock().unwrap_or_else(|e| e.into_inner());
+-        assert_eq!(captured.as_slice(), &[(7, HotKeyState::Pressed)]);
++        assert_eq!(
++            captured.as_slice(),
++            &[(7, HotKeyState::Pressed), (7, HotKeyState::Released)]
++        );
+         drop(captured);
+         GlobalHotKeyEvent::set_event_handler(None);
+         GlobalHotKeyEvent::dispatch(GlobalHotKeyEvent {
+@@ -992,7 +1211,250 @@ mod tests {
+         });
+         assert_eq!(
+             states.lock().unwrap_or_else(|e| e.into_inner()).as_slice(),
+-            &[(7, HotKeyState::Pressed)]
++            &[(7, HotKeyState::Pressed), (7, HotKeyState::Released)]
++        );
++    }
++
++    #[derive(Default)]
++    struct MockBackendState {
++        fail_register: bool,
++        fail_release: Vec<u32>,
++        registered: Vec<u32>,
++        released: Vec<u32>,
++    }
++
++    struct MockBackend {
++        state: Arc<Mutex<MockBackendState>>,
++    }
++
++    impl MockBackend {
++        fn new() -> (Self, Arc<Mutex<MockBackendState>>) {
++            let state = Arc::new(Mutex::new(MockBackendState::default()));
++            (
++                Self {
++                    state: Arc::clone(&state),
++                },
++                state,
++            )
++        }
++    }
++
++    impl HotkeyBackend for MockBackend {
++        fn register(&mut self, id: u32, _hotkey: &HotKey) -> Result<(), HotkeyError> {
++            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
++            if state.fail_register {
++                return Err(HotkeyError::Backend {
++                    code: Some(1),
++                    message: "register failed".to_string(),
++                });
++            }
++            state.registered.push(id);
++            Ok(())
++        }
++
++        fn release(&mut self, id: u32) -> Result<(), HotkeyError> {
++            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
++            if state.fail_release.contains(&id) {
++                return Err(HotkeyError::Backend {
++                    code: Some(2),
++                    message: "release failed".to_string(),
++                });
++            }
++            state.released.push(id);
++            Ok(())
++        }
++    }
++
++    /// UT for HotkeyTable registration failure and duplicate handling.
++    /// # Brief: a failed backend register is not inserted; duplicate register is rejected without backend calls.
++    #[test]
++    fn ut_hotkey_table_register_failure_does_not_insert() {
++        let (backend, state) = MockBackend::new();
++        let mut table = HotkeyTable::new(backend);
++        let hotkey = HotKey::from_str("ctrl+a").unwrap();
++        state
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .fail_register = true;
++        assert!(matches!(
++            table.register(hotkey.clone()),
++            Err(HotkeyError::Backend { .. })
++        ));
++        assert!(!table.contains(hotkey.id()));
++
++        state
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .fail_register = false;
++        assert!(table.register(hotkey.clone()).is_ok());
++        assert!(table.contains(hotkey.id()));
++        assert!(matches!(
++            table.register(hotkey.clone()),
++            Err(HotkeyError::AlreadyRegistered(_))
++        ));
++        let state = state.lock().unwrap_or_else(|e| e.into_inner());
++        assert_eq!(state.registered, vec![hotkey.id()]);
++    }
++
++    /// UT for HotkeyTable release failure retention.
++    /// # Brief: a failed backend release keeps the active entry.
++    #[test]
++    fn ut_hotkey_table_unregister_failure_keeps_entry() {
++        let (backend, state) = MockBackend::new();
++        let mut table = HotkeyTable::new(backend);
++        let hotkey = HotKey::from_str("ctrl+a").unwrap();
++        assert!(table.register(hotkey.clone()).is_ok());
++        state
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .fail_release
++            .push(hotkey.id());
++        assert!(matches!(
++            table.unregister(hotkey.id()),
++            Err(HotkeyError::Backend { .. })
++        ));
++        assert!(table.contains(hotkey.id()));
++        assert!(matches!(
++            table.unregister(999),
++            Err(HotkeyError::NotRegistered(999))
++        ));
++    }
++
++    /// UT for HotkeyTable bulk unregistration.
++    /// # Brief: unregister_all continues past the first error, removes successful entries and retains failed ones.
++    #[test]
++    fn ut_hotkey_table_unregister_all_continues_after_failure() {
++        let (backend, state) = MockBackend::new();
++        let mut table = HotkeyTable::new(backend);
++        let first = HotKey::from_str("ctrl+a").unwrap();
++        let second = HotKey::from_str("ctrl+b").unwrap();
++        let third = HotKey::from_str("ctrl+c").unwrap();
++        assert!(table.register(first.clone()).is_ok());
++        assert!(table.register(second.clone()).is_ok());
++        assert!(table.register(third.clone()).is_ok());
++        state
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .fail_release
++            .push(second.id());
++        let ids = [first.id(), second.id(), third.id()];
++        assert!(matches!(
++            table.unregister_all(&ids),
++            Err(HotkeyError::Backend { .. })
++        ));
++        assert!(!table.contains(first.id()));
++        assert!(table.contains(second.id()));
++        assert!(!table.contains(third.id()));
++        let state = state.lock().unwrap_or_else(|e| e.into_inner());
++        assert_eq!(state.released, vec![first.id(), third.id()]);
++    }
++
++    /// UT for the registry single-entry removal helper.
++    /// # Brief: callbacks remaining keep the entry; a failed unregister retains it with updated callbacks; success removes it.
++    #[test]
++    fn ut_remove_shortcut_entry_handles_partial_callbacks_and_failures() {
++        let mut entries: HashMap<u32, Vec<u32>> = HashMap::from([(1, vec![10, 11])]);
++        let mut unregister_calls = 0;
++        remove_shortcut_entry(
++            &mut entries,
++            1,
++            |entry| entry.retain(|callback| *callback != 10),
++            |entry| !entry.is_empty(),
++            |_| {
++                unregister_calls += 1;
++                Ok::<(), &'static str>(())
++            },
++        );
++        assert_eq!(entries.get(&1), Some(&vec![11]));
++        assert_eq!(unregister_calls, 0);
++
++        remove_shortcut_entry(
++            &mut entries,
++            1,
++            |entry| entry.retain(|callback| *callback != 11),
++            |entry| !entry.is_empty(),
++            |_| {
++                unregister_calls += 1;
++                Err::<(), &'static str>("boom")
++            },
++        );
++        assert_eq!(entries.get(&1), Some(&Vec::new()));
++        assert_eq!(unregister_calls, 1);
++
++        remove_shortcut_entry(
++            &mut entries,
++            1,
++            |entry| entry.retain(|callback| *callback != 11),
++            |entry| !entry.is_empty(),
++            |_| {
++                unregister_calls += 1;
++                Ok::<(), &'static str>(())
++            },
++        );
++        assert!(!entries.contains_key(&1));
++        assert_eq!(unregister_calls, 2);
++    }
++
++    /// UT for the registry bulk removal helper.
++    /// # Brief: entries still registered after unregister_all are retained with cleared callbacks.
++    #[test]
++    fn ut_remove_all_shortcut_entries_retains_failed_entries_without_callbacks() {
++        let mut entries: HashMap<u32, bool> = HashMap::from([(1, true), (2, true)]);
++        remove_all_shortcut_entries(
++            &mut entries,
++            |_| Err::<(), &'static str>("boom"),
++            |id| id == 2,
++            |has_callbacks| *has_callbacks = false,
++        );
++        assert!(!entries.contains_key(&1));
++        assert_eq!(entries.get(&2), Some(&false));
++
++        let mut empty: HashMap<u32, bool> = HashMap::new();
++        remove_all_shortcut_entries(
++            &mut empty,
++            |_| Ok::<(), &'static str>(()),
++            |_| false,
++            |has_callbacks| *has_callbacks = false,
++        );
++        assert!(empty.is_empty());
++    }
++
++    /// UT for dioxus KeyCode to AcceleratorKey mapping.
++    /// # Brief: numpad, pause, caps lock and clear map to their expected keys and OHOS keycodes.
++    #[test]
++    fn ut_key_from_dioxus_maps_numpad_and_named_keys() {
++        use dioxus_html::KeyCode as K;
++        let pairs: [(K, AcceleratorKey, i32); 13] = [
++            (K::Numpad0, AcceleratorKey::Numpad0, 2103),
++            (K::Numpad1, AcceleratorKey::Numpad1, 2104),
++            (K::Numpad2, AcceleratorKey::Numpad2, 2105),
++            (K::Numpad3, AcceleratorKey::Numpad3, 2106),
++            (K::Numpad4, AcceleratorKey::Numpad4, 2107),
++            (K::Numpad5, AcceleratorKey::Numpad5, 2108),
++            (K::Numpad6, AcceleratorKey::Numpad6, 2109),
++            (K::Numpad7, AcceleratorKey::Numpad7, 2110),
++            (K::Numpad8, AcceleratorKey::Numpad8, 2111),
++            (K::Numpad9, AcceleratorKey::Numpad9, 2112),
++            (K::Pause, AcceleratorKey::Pause, 2080),
++            (K::CapsLock, AcceleratorKey::CapsLock, 2074),
++            (K::Clear, AcceleratorKey::Clear, 2108),
++        ];
++        for (code, expected, keycode) in pairs {
++            let mapped = key_from_dioxus(code);
++            assert_eq!(mapped, Some(expected));
++            assert_eq!(mapped.map(ohos_keycode), Some(keycode));
++        }
++        assert_eq!(key_from_dioxus(K::Num0), Some(AcceleratorKey::Digit0));
++        assert_eq!(key_from_dioxus(K::A), Some(AcceleratorKey::A));
++    }
++
++    /// UT for rejecting empty shortcut segments such as `ctrl++`.
++    /// # Brief: HotKey parsing returns the accelerator error instead of accepting a doubled plus.
++    #[test]
++    fn ut_hotkey_rejects_empty_segment_ctrl_plus_plus() {
++        assert_eq!(
++            HotKey::from_str("ctrl++").unwrap_err().to_string(),
++            "empty modifier segment"
+         );
+     }
+ 

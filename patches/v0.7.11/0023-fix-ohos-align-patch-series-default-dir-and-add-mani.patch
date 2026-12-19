@@ -1,7 +1,7 @@
 From 96e98ccad66e2e44963900f0c9f5e5b4d2b5025d Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 09:59:52 +0800
-Subject: [PATCH 23/23] fix(ohos): align patch series default dir and add
+Subject: [PATCH 23/28] fix(ohos): align patch series default dir and add
  manifest contract UT
 
 - generate-patches.ps1 defaults SeriesDir to patches/v<X.Y.Z> matching
