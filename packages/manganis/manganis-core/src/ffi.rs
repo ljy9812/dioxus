@@ -25,6 +25,9 @@ pub enum SymbolData {
 
     /// Swift package metadata (SPM location + product)
     SwiftPackage(SwiftPackageMetadata),
+
+    /// OpenHarmony ArkTS FFI plugin metadata
+    OhosPlugin(OhosPluginMetadata),
 }
 
 /// Platform categories for permission mapping
@@ -34,6 +37,7 @@ pub enum Platform {
     Android,
     Ios,
     Macos,
+    Ohos,
 }
 
 /// Bit flags for supported platforms
@@ -63,11 +67,11 @@ impl PlatformFlags {
     }
 
     pub const fn all() -> Self {
-        Self(0b000111) // Android + iOS + macOS
+        Self(0b001111) // Android + iOS + macOS + OHOS
     }
 
     pub const fn mobile() -> Self {
-        Self(0b000011) // Android + iOS
+        Self(0b001011) // Android + iOS + OHOS
     }
 }
 
@@ -77,6 +81,7 @@ pub struct PlatformIdentifiers {
     pub android: Option<ConstStr>,
     pub ios: Option<ConstStr>,
     pub macos: Option<ConstStr>,
+    pub ohos: Option<ConstStr>,
 }
 
 /// Metadata describing an Android plugin artifact (.aar) that must be copied into the host Gradle project.
@@ -119,6 +124,55 @@ impl SwiftPackageMetadata {
             plugin_name: ConstStr::new(plugin_name),
             package_path: ConstStr::new(package_path),
             product: ConstStr::new(product),
+        }
+    }
+}
+
+/// Metadata for an OpenHarmony ArkTS FFI plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, SerializeConst, Serialize, Deserialize)]
+pub struct OhosPluginMetadata {
+    pub plugin_name: ConstStr,
+    pub source_path: ConstStr,
+}
+
+impl OhosPluginMetadata {
+    pub const fn new(plugin_name: &'static str, source_path: &'static str) -> Self {
+        Self {
+            plugin_name: ConstStr::new(plugin_name),
+            source_path: ConstStr::new(source_path),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ohos_platform_flags_and_mobile_set() {
+        assert_eq!(PlatformFlags::all().0, 0b001111);
+        assert_eq!(PlatformFlags::mobile().0, 0b001011);
+        assert!(PlatformFlags::mobile().supports(Platform::Ohos));
+        assert!(!PlatformFlags::mobile().supports(Platform::Macos));
+        let flags = PlatformFlags::new()
+            .with_platform(Platform::Macos)
+            .with_platform(Platform::Ohos);
+        assert!(flags.supports(Platform::Macos));
+        assert!(flags.supports(Platform::Ohos));
+    }
+
+    #[test]
+    fn ohos_plugin_metadata_const_new_fields() {
+        const META: OhosPluginMetadata = OhosPluginMetadata::new("echo", "/src/ohos");
+        assert_eq!(META.plugin_name.as_str(), "echo");
+        assert_eq!(META.source_path.as_str(), "/src/ohos");
+        let data = SymbolData::OhosPlugin(META);
+        match data {
+            SymbolData::OhosPlugin(meta) => {
+                assert_eq!(meta.plugin_name.as_str(), "echo");
+                assert_eq!(meta.source_path.as_str(), "/src/ohos");
+            }
+            _ => panic!("expected OhosPlugin variant"),
         }
     }
 }

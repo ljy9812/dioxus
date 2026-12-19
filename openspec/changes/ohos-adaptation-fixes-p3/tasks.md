@@ -12,9 +12,9 @@
 
 ## 1. manganis-core OHOS 平台模型与元数据
 
-- [ ] 1.1 在 `packages/manganis/manganis-core/src/ffi.rs` 末尾新增 `#[cfg(test)] mod tests`，先写 `ohos_platform_flags_and_mobile_set` 与 `ohos_plugin_metadata_const_new_fields`（期望值按 design Test Design 映射表：`all()==0b001111`、`mobile()==0b001011`、`mobile().supports(Ohos)` true/`supports(Macos)` false、`new().with_platform(Macos).with_platform(Ohos)` 两者支持；`const META` 中 `plugin_name.as_str()=="echo"`、`source_path.as_str()=="/src/ohos"`、`SymbolData::OhosPlugin(meta)` 模式匹配字段一致）。`anchor: packages/manganis/manganis-core/src/ffi.rs::tests`
-- [ ] 1.2 新增 `Platform::Ohos`（索引 3），更新 `PlatformFlags::all()`→`0b001111`、`mobile()`→`0b001011`；`PlatformIdentifiers` 新增 `pub ohos: Option<ConstStr>`；新增 `OhosPluginMetadata { plugin_name: ConstStr, source_path: ConstStr }`（derive `Debug, Clone, Copy, PartialEq, Eq, SerializeConst, Serialize, Deserialize`，`pub const fn new(plugin_name: &'static str, source_path: &'static str)` 内部 `ConstStr::new`）；`SymbolData` 新增 `OhosPlugin(OhosPluginMetadata)`。`anchor: packages/manganis/manganis-core/src/ffi.rs::OhosPluginMetadata`
-- [ ] 1.3 运行 `cargo test -p manganis-core ffi`；记录 `PlatformFlags`/`OhosPluginMetadata`/`SymbolData` 增量覆盖率。
+- [x] 1.1 在 `packages/manganis/manganis-core/src/ffi.rs` 末尾新增 `#[cfg(test)] mod tests`，先写 `ohos_platform_flags_and_mobile_set` 与 `ohos_plugin_metadata_const_new_fields`（期望值按 design Test Design 映射表：`all()==0b001111`、`mobile()==0b001011`、`mobile().supports(Ohos)` true/`supports(Macos)` false、`new().with_platform(Macos).with_platform(Ohos)` 两者支持；`const META` 中 `plugin_name.as_str()=="echo"`、`source_path.as_str()=="/src/ohos"`、`SymbolData::OhosPlugin(meta)` 模式匹配字段一致）。`anchor: packages/manganis/manganis-core/src/ffi.rs::tests`
+- [x] 1.2 新增 `Platform::Ohos`（索引 3），更新 `PlatformFlags::all()`→`0b001111`、`mobile()`→`0b001011`；`PlatformIdentifiers` 新增 `pub ohos: Option<ConstStr>`；新增 `OhosPluginMetadata { plugin_name: ConstStr, source_path: ConstStr }`（derive `Debug, Clone, Copy, PartialEq, Eq, SerializeConst, Serialize, Deserialize`，`pub const fn new(plugin_name: &'static str, source_path: &'static str)` 内部 `ConstStr::new`）；`SymbolData` 新增 `OhosPlugin(OhosPluginMetadata)`。`anchor: packages/manganis/manganis-core/src/ffi.rs::OhosPluginMetadata`
+- [x] 1.3 运行 `cargo test -p manganis-core ffi`；记录 `PlatformFlags`/`OhosPluginMetadata`/`SymbolData` 增量覆盖率。
 
 ## 2. manganis OHOS 运行时异步 invoker
 
