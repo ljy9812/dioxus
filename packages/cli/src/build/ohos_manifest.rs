@@ -18,6 +18,52 @@ use crate::DioxusConfig;
 /// The permission every generated app declares exactly once.
 const INTERNET_PERMISSION: &str = "ohos.permission.INTERNET";
 
+/// Default `compatibleSdkVersion` rendered into `build-profile.json5`.
+pub(crate) const DEFAULT_OHOS_COMPATIBLE_SDK_VERSION: &str = "5.0.0(12)";
+
+/// Default `runtimeOS` rendered into `build-profile.json5`.
+pub(crate) const DEFAULT_OHOS_RUNTIME_OS: &str = "HarmonyOS";
+
+/// Validated `[ohos]` settings rendered into `build-profile.json5`.
+#[derive(Debug)]
+pub(crate) struct OhosTemplateSettings {
+    pub(crate) compatible_sdk_version: String,
+    pub(crate) runtime_os: String,
+}
+
+/// Resolves and validates the SDK version and runtime OS template variables.
+pub(crate) fn ohos_template_settings(config: &DioxusConfig) -> Result<OhosTemplateSettings> {
+    Ok(OhosTemplateSettings {
+        compatible_sdk_version: resolve_ohos_setting(
+            "compatible_sdk_version",
+            config.ohos.compatible_sdk_version.as_deref(),
+            DEFAULT_OHOS_COMPATIBLE_SDK_VERSION,
+        )?,
+        runtime_os: resolve_ohos_setting(
+            "runtime_os",
+            config.ohos.runtime_os.as_deref(),
+            DEFAULT_OHOS_RUNTIME_OS,
+        )?,
+    })
+}
+
+fn resolve_ohos_setting(field: &str, configured: Option<&str>, default: &str) -> Result<String> {
+    let Some(raw) = configured else {
+        return Ok(default.to_string());
+    };
+    let value = raw.trim();
+    if value.is_empty()
+        || value.contains('"')
+        || value.contains('\'')
+        || value.chars().any(char::is_control)
+    {
+        bail!(
+            "invalid [ohos] {field}: value must be non-empty and contain no quotes or control characters"
+        );
+    }
+    Ok(value.to_string())
+}
+
 /// Resolves the ordered, deduplicated list of `requestPermissions` names.
 ///
 /// The result always starts with `ohos.permission.INTERNET`. Each configured

@@ -1579,6 +1579,25 @@ pub struct OhosConfig {
     /// written into the generated ability's `skills` as browsable URIs.
     #[serde(default)]
     pub url_schemes: Vec<String>,
+
+    /// Bundle identifier written into the generated OHOS project.
+    ///
+    /// Falls back to `[bundle] identifier`, then to the default
+    /// `com.example.<lowercase underscored executable>`.
+    #[serde(default)]
+    pub identifier: Option<String>,
+
+    /// `compatibleSdkVersion` written into the generated `build-profile.json5`.
+    ///
+    /// Defaults to `5.0.0(12)` when unset.
+    #[serde(default)]
+    pub compatible_sdk_version: Option<String>,
+
+    /// `runtimeOS` written into the generated `build-profile.json5`.
+    ///
+    /// Defaults to `HarmonyOS` when unset.
+    #[serde(default)]
+    pub runtime_os: Option<String>,
 }
 
 #[cfg(test)]

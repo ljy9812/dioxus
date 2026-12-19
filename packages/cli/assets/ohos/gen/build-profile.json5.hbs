@@ -1,12 +1,12 @@
 {
   "app": {
-    "signingConfigs": [],
+    "signingConfigs": {{signing_configs_json}},
     "products": [
       {
         "name": "default",
-        "signingConfig": "default",
-        "compatibleSdkVersion": "5.0.0(12)",
-        "runtimeOS": "HarmonyOS",
+        {{#if signing_config}}"signingConfig": "{{signing_config}}",{{/if}}
+        "compatibleSdkVersion": "{{compatible_sdk_version}}",
+        "runtimeOS": "{{runtime_os}}",
         "buildOption": {
           "strictMode": {
             "caseSensitiveCheck": true,

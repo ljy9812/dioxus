@@ -2423,41 +2423,33 @@ impl BuildRequest {
         if let BundleFormat::Ohos = self.bundle {
             ctx.status_running_ohpm();
 
+            let root = self.root_dir();
+            let abi = super::ohos_lib_dir(&self.triple)?;
+            super::ohos_project::ohos_clean_stale_artifacts(&root, abi)?;
+
             let tools = self.workspace.ohos_tools()?;
             let ohpm = tools.ohpm()?;
             let hvigorw = tools.hvigorw()?;
 
             // `ohpm install` only has to re-run when the generated dependency
-            // set changed; `oh_modules` existing is not enough, because the
-            // registry/vendored package list changes between baselines and a
-            // stale install then fails the ArkTS compile ("Cannot find module
-            // '@ohos-rs/ability-plugin-…'"). The last installed manifest is
-            // kept in `oh_modules` for the comparison.
-            let oh_modules = self.root_dir().join("oh_modules");
-            let entry_manifest = self.root_dir().join("entry").join("oh-package.json5");
-            let manifest_stamp = oh_modules.join(".dioxus-entry-package.json5");
-            let manifest = std::fs::read_to_string(&entry_manifest).unwrap_or_default();
-            let install_up_to_date = oh_modules.exists()
-                && std::fs::read_to_string(&manifest_stamp)
-                    .map(|installed| installed == manifest)
-                    .unwrap_or(false);
-            if !install_up_to_date {
-                if oh_modules.exists() {
-                    std::fs::remove_dir_all(&oh_modules).with_context(|| {
-                        format!("failed to reset stale {}", oh_modules.display())
-                    })?;
-                }
-                // The lockfile was computed for the previous dependency set.
-                for lock in [
-                    self.root_dir().join("oh-package-lock.json5"),
-                    self.root_dir().join("entry").join("oh-package-lock.json5"),
-                ] {
-                    let _ = std::fs::remove_file(lock);
-                }
+            // set changed. The last installed fingerprint is kept inside
+            // `oh_modules` and compared against the current manifests.
+            let manifests = super::ohos_project::collect_ohos_dependency_manifests(&root)?;
+            let fingerprint = super::ohos_project::ohos_dependency_fingerprint(&manifests);
+            let oh_modules = root.join("oh_modules");
+            let fingerprint_path = oh_modules.join(".dioxus-deps-fingerprint");
+            let installed_fingerprint = std::fs::read_to_string(&fingerprint_path).ok();
+            let install_needed = super::ohos_project::ohos_install_needed(
+                oh_modules.exists(),
+                installed_fingerprint.as_deref(),
+                &fingerprint,
+            );
+            if install_needed {
+                super::ohos_project::clean_ohos_ohpm_state(&root)?;
 
                 let output = Command::new(&ohpm)
                     .arg("install")
-                    .current_dir(self.root_dir())
+                    .current_dir(&root)
                     .output()
                     .await
                     .context("Failed to run ohpm install")?;
@@ -2470,9 +2462,15 @@ impl BuildRequest {
                     );
                 }
 
-                // Best effort: a missing stamp only costs one extra install.
-                let _ = std::fs::create_dir_all(&oh_modules);
-                let _ = std::fs::write(&manifest_stamp, &manifest);
+                std::fs::create_dir_all(&oh_modules).with_context(|| {
+                    format!("failed to create OHOS dependency state {}", oh_modules.display())
+                })?;
+                std::fs::write(&fingerprint_path, &fingerprint).with_context(|| {
+                    format!(
+                        "failed to write OHOS dependency fingerprint {}",
+                        fingerprint_path.display()
+                    )
+                })?;
             }
 
             let build_mode = if self.release { "release" } else { "debug" };
@@ -2484,7 +2482,7 @@ impl BuildRequest {
                     "-p",
                     &format!("buildMode={build_mode}"),
                 ])
-                .current_dir(self.root_dir())
+                .current_dir(&root)
                 .output()
                 .await
                 .context("Failed to run hvigorw assembleApp")?;
@@ -2529,7 +2527,11 @@ impl BuildRequest {
 
         let success = initializer.get_or_init(|| {
             if ctx.is_primary_build() {
-                _ = remove_dir_all(self.exe_dir()?);
+                if self.bundle == BundleFormat::Ohos {
+                    super::ohos_project::ohos_reset_ohos_build_outputs(&self.root_dir())?;
+                } else {
+                    _ = remove_dir_all(self.exe_dir()?);
+                }
             }
 
             create_dir_all(self.root_dir())?;
@@ -3051,22 +3053,6 @@ impl BuildRequest {
     fn build_ohos_app_dir(&self) -> Result<()> {
         use std::fs::{create_dir_all, write};
 
-        #[derive(serde::Serialize)]
-        struct OhosHandlebarsObjects {
-            app_name: String,
-            bundle_name: String,
-            description: String,
-            library_name: String,
-            module_name: String,
-            project_name: String,
-            version: String,
-            version_code: u64,
-            ability_deps: Vec<OhosAbilityDep>,
-            ability_modules: Vec<OhosAbilityModule>,
-            request_permissions: Vec<String>,
-            url_schemes: Vec<String>,
-        }
-
         let root = self.root_dir();
         let hvigor_dir = root.join("hvigor");
         let app_scope = root.join("AppScope");
@@ -3075,8 +3061,6 @@ impl BuildRequest {
         let app_scope_media = app_scope_resources.join("media");
 
         let entry = self.ohos_entry_dir();
-        let entry_cpp = entry.join("src").join("main").join("cpp");
-        let entry_types = entry_cpp.join("types").join(self.platform_exe_name());
         let entry_ets = entry.join("src").join("main").join("ets");
         let entry_resources = entry
             .join("src")
@@ -3092,8 +3076,6 @@ impl BuildRequest {
         create_dir_all(&hvigor_dir)?;
         create_dir_all(&entry)?;
         create_dir_all(entry.join("libs"))?;
-        create_dir_all(&entry_cpp)?;
-        create_dir_all(&entry_types)?;
         create_dir_all(entry_ets.join("entryability"))?;
         create_dir_all(entry_ets.join("entrybackupability"))?;
         create_dir_all(entry_ets.join("pages"))?;
@@ -3109,7 +3091,15 @@ impl BuildRequest {
         let (ability_deps, ability_modules) = Self::ohos_ability_setup(&root)?;
         let request_permissions = super::ohos_request_permissions(&self.config)?;
         let url_schemes = super::ohos_url_schemes(&self.config)?;
-        let hbs_data = OhosHandlebarsObjects {
+        let settings = super::ohos_manifest::ohos_template_settings(&self.config)?;
+        let (signing_configs_json, signing_config) =
+            match super::ohos_project::previous_ohos_signing_profile(
+                &root.join("build-profile.json5"),
+            )? {
+                Some((json, name)) => (json, Some(name)),
+                None => ("[]".to_string(), None),
+            };
+        let hbs_data = super::ohos_project::OhosHandlebarsObjects {
             app_name: self.bundled_app_name(),
             bundle_name: self.bundle_identifier(),
             description,
@@ -3122,18 +3112,18 @@ impl BuildRequest {
             ability_modules,
             request_permissions,
             url_schemes,
+            signing_configs_json,
+            signing_config,
+            compatible_sdk_version: settings.compatible_sdk_version,
+            runtime_os: settings.runtime_os,
         };
-        let hbs = handlebars::Handlebars::new();
 
         write(
             root.join("build-profile.json5"),
-            Self::merge_ohos_signing_configs(
-                &hbs.render_template(
-                    include_str!("../../assets/ohos/gen/build-profile.json5.hbs"),
-                    &hbs_data,
-                )?,
-                &root.join("build-profile.json5"),
-            ),
+            super::ohos_project::render_ohos_template(
+                include_str!("../../assets/ohos/gen/build-profile.json5.hbs"),
+                &hbs_data,
+            )?,
         )?;
         write(
             root.join("code-linter.json5"),
@@ -3149,7 +3139,7 @@ impl BuildRequest {
         )?;
         write(
             root.join("oh-package.json5"),
-            hbs.render_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/oh-package.json5.hbs"),
                 &hbs_data,
             )?,
@@ -3157,14 +3147,14 @@ impl BuildRequest {
 
         write(
             app_scope.join("app.json5"),
-            hbs.render_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/AppScope/app.json5.hbs"),
                 &hbs_data,
             )?,
         )?;
         write(
             app_scope_element.join("string.json"),
-            hbs.render_template(
+            super::ohos_project::render_ohos_template(
                 include_str!(
                     "../../assets/ohos/gen/AppScope/resources/base/element/string.json.hbs"
                 ),
@@ -3177,8 +3167,8 @@ impl BuildRequest {
                 "../../assets/ohos/gen/AppScope/resources/base/media/layered_image.json"
             ),
         )?;
-        Self::write_ohos_placeholder_png(&app_scope_media.join("background.png"))?;
-        Self::write_ohos_placeholder_png(&app_scope_media.join("foreground.png"))?;
+        super::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("background.png"))?;
+        super::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("foreground.png"))?;
 
         write(
             entry.join("build-profile.json5"),
@@ -3194,45 +3184,21 @@ impl BuildRequest {
         )?;
         write(
             entry.join("oh-package.json5"),
-            hbs.render_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/entry/oh-package.json5.hbs"),
                 &hbs_data,
             )?,
         )?;
         write(
             entry.join("src").join("main").join("module.json5"),
-            hbs.render_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/entry/src/main/module.json5.hbs"),
                 &hbs_data,
             )?,
         )?;
         write(
-            entry_cpp.join("CMakeLists.txt"),
-            hbs.render_template(
-                include_str!("../../assets/ohos/gen/entry/src/main/cpp/CMakeLists.txt.hbs"),
-                &hbs_data,
-            )?,
-        )?;
-        write(
-            entry_cpp.join("napi_init.cpp"),
-            include_bytes!("../../assets/ohos/gen/entry/src/main/cpp/napi_init.cpp"),
-        )?;
-        write(
-            entry_types.join("Index.d.ts"),
-            include_bytes!("../../assets/ohos/gen/entry/src/main/cpp/types/libentry/Index.d.ts"),
-        )?;
-        write(
-            entry_types.join("oh-package.json5"),
-            hbs.render_template(
-                include_str!(
-                    "../../assets/ohos/gen/entry/src/main/cpp/types/libentry/oh-package.json5.hbs"
-                ),
-                &hbs_data,
-            )?,
-        )?;
-        write(
             entry_ets.join("entryability").join("EntryAbility.ets"),
-            hbs.render_template(
+            super::ohos_project::render_ohos_template(
                 include_str!(
                     "../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs"
                 ),
@@ -3249,7 +3215,7 @@ impl BuildRequest {
         )?;
         write(
             entry_ets.join("pages").join("Index.ets"),
-            hbs.render_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs"),
                 &hbs_data,
             )?,
@@ -3262,14 +3228,8 @@ impl BuildRequest {
             ),
         )?;
         write(
-            entry_element.join("float.json"),
-            include_bytes!(
-                "../../assets/ohos/gen/entry/src/main/resources/base/element/float.json"
-            ),
-        )?;
-        write(
             entry_element.join("string.json"),
-            hbs.render_template(
+            super::ohos_project::render_ohos_template(
                 include_str!(
                     "../../assets/ohos/gen/entry/src/main/resources/base/element/string.json.hbs"
                 ),
@@ -3294,91 +3254,10 @@ impl BuildRequest {
                 "../../assets/ohos/gen/entry/src/main/resources/base/media/layered_image.json"
             ),
         )?;
-        Self::write_ohos_placeholder_png(&entry_media.join("background.png"))?;
-        Self::write_ohos_placeholder_png(&entry_media.join("foreground.png"))?;
-        Self::write_ohos_placeholder_png(&entry_media.join("startIcon.png"))?;
+        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("background.png"))?;
+        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("foreground.png"))?;
+        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("startIcon.png"))?;
 
-        Ok(())
-    }
-
-    /// Copy DevEco's auto-generated `signingConfigs` into a freshly rendered
-    /// `build-profile.json5`.
-    ///
-    /// `dx` regenerates the whole OHOS project on every build, and DevEco's
-    /// "Automatically generate signature" writes a bundle-specific debug profile
-    /// into `app.signingConfigs`. Dropping it would make `hvigorw assembleApp`
-    /// emit an unsigned HAP that the device refuses to install, forcing a trip
-    /// through the IDE on every build.
-    fn merge_ohos_signing_configs(rendered: &str, previous_path: &Path) -> String {
-        let Ok(previous) = std::fs::read_to_string(previous_path) else {
-            return rendered.to_string();
-        };
-
-        let Some(existing) = Self::extract_json_array_field(&previous, "signingConfigs") else {
-            return rendered.to_string();
-        };
-        if existing.trim() == "[]" {
-            return rendered.to_string();
-        }
-
-        let Some((start, end)) = Self::extract_json_array_span(rendered, "signingConfigs") else {
-            return rendered.to_string();
-        };
-
-        format!("{}{}{}", &rendered[..start], existing, &rendered[end..])
-    }
-
-    /// Find the byte span of the `"<field>": [ ... ]` array in JSON5-ish text,
-    /// balancing brackets while skipping string literals.
-    fn extract_json_array_span(source: &str, field: &str) -> Option<(usize, usize)> {
-        let pattern = format!("\"{field}\"");
-        let key_at = source.find(&pattern)?;
-        let colon = source[key_at + pattern.len()..].find(':')? + key_at + pattern.len();
-        let start = source[colon..].find('[')? + colon;
-
-        let mut depth = 0usize;
-        let mut in_string = false;
-        let mut escaped = false;
-        for (offset, byte) in source.as_bytes()[start..].iter().enumerate() {
-            if in_string {
-                if escaped {
-                    escaped = false;
-                } else if *byte == b'\\' {
-                    escaped = true;
-                } else if *byte == b'"' {
-                    in_string = false;
-                }
-                continue;
-            }
-            match byte {
-                b'"' => in_string = true,
-                b'[' | b'{' => depth += 1,
-                b']' | b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some((start, start + offset + 1));
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
-    }
-
-    fn extract_json_array_field<'a>(source: &'a str, field: &str) -> Option<&'a str> {
-        Self::extract_json_array_span(source, field).map(|(start, end)| &source[start..end])
-    }
-
-    fn write_ohos_placeholder_png(path: &Path) -> Result<()> {
-        const PLACEHOLDER_PNG: &[u8] = &[
-            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
-            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
-            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78,
-            0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99,
-            0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-        ];
-
-        std::fs::write(path, PLACEHOLDER_PNG)?;
         Ok(())
     }
 
@@ -3986,18 +3865,18 @@ impl BuildRequest {
 
 /// One `@ohos-rs/ability*` package pinned in the generated `entry/oh-package.json5`.
 #[derive(serde::Serialize)]
-struct OhosAbilityDep {
-    name: &'static str,
-    spec: String,
+pub(crate) struct OhosAbilityDep {
+    pub(crate) name: &'static str,
+    pub(crate) spec: String,
 }
 
 /// One local ability package declared as a source module in the project-level
 /// `build-profile.json5`. hvigor only resolves `file:` dependencies whose
 /// package is listed there.
 #[derive(serde::Serialize)]
-struct OhosAbilityModule {
-    name: &'static str,
-    src_path: &'static str,
+pub(crate) struct OhosAbilityModule {
+    pub(crate) name: &'static str,
+    pub(crate) src_path: &'static str,
 }
 
 /// The ArkTS packages the generated ability needs: (path relative to the
@@ -4169,7 +4048,7 @@ impl BuildRequest {
             let dst = root.join("vendor").join(relative);
             copy_ohos_package_dir(&src, &dst)?;
             ensure_ohos_har_hvigorfile(&dst)?;
-            skip_arkts_api11_check(&dst)?;
+            super::ohos_project::skip_arkts_api11_check(&dst)?;
             rewrite_ohos_workspace_spec(&dst)?;
             deps.push(OhosAbilityDep {
                 name,
@@ -4224,14 +4103,6 @@ fn ensure_ohos_har_hvigorfile(module_dir: &Path) -> Result<()> {
     .with_context(|| format!("failed to write {}", hvigorfile.display()))
 }
 
-/// Opt a vendored ability module out of the API 11+ ArkTS linter.
-///
-/// `openharmony-ability`'s ArkTS layer predates (and is not clean under) the
-/// strict ArkTS rules that newer SDKs apply to API >= 11 source modules:
-/// compiling it as a local module produced 161 `arkts-*` errors and no build.
-/// Packaged HARs are not linted, which is why the published packages build;
-/// `Api11ArkTSCheck` is the ets-loader-supported way to get the same behavior
-/// for a source module.
 /// Validate the OpenHarmony toolchain binaries that `dx` invokes directly.
 ///
 /// The check is ordered so the first missing tool is reported explicitly; on
@@ -4271,31 +4142,6 @@ fn is_executable_path(path: &Path) -> bool {
     {
         path.is_file()
     }
-}
-
-fn skip_arkts_api11_check(module_dir: &Path) -> Result<()> {
-    let manifest = module_dir.join("src").join("main").join("module.json5");
-    let Ok(source) = std::fs::read_to_string(&manifest) else {
-        return Ok(());
-    };
-    if source.contains("Api11ArkTSCheck") {
-        return Ok(());
-    }
-    let Some(module_key) = source.find("\"module\"") else {
-        return Ok(());
-    };
-    let Some(open_brace) = source[module_key..].find('{').map(|i| module_key + i) else {
-        return Ok(());
-    };
-
-    let metadata = "\n    \"metadata\": [\n      { \"name\": \"Api11ArkTSCheck\", \"value\": \"SkipArkTSCheckInApi11\" }\n    ],";
-    let mut patched = String::with_capacity(source.len() + metadata.len());
-    patched.push_str(&source[..=open_brace]);
-    patched.push_str(metadata);
-    patched.push_str(&source[open_brace + 1..]);
-
-    std::fs::write(&manifest, patched)
-        .with_context(|| format!("failed to patch {}", manifest.display()))
 }
 
 /// Recursively copy one ArkTS package directory, skipping build outputs and
@@ -4658,17 +4504,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    const MERGE_RENDERED: &str = "// header\n{\n  \"app\": {\n    \"signingConfigs\": [],\n    \"products\": []\n  }\n}\n// footer\n";
-
-    fn merge_with_previous(previous: Option<&str>, rendered: &str) -> String {
-        let dir = tempfile::tempdir().unwrap();
-        let previous_path = dir.path().join("build-profile.json5");
-        if let Some(previous) = previous {
-            std::fs::write(&previous_path, previous).unwrap();
-        }
-        BuildRequest::merge_ohos_signing_configs(rendered, &previous_path)
-    }
-
     /// UT: OHOS default bundle id is lower-case and underscores dashes.
     #[test]
     fn bundle_identifier_default_ohos_is_lowercase_underscored() {
@@ -4725,80 +4560,6 @@ mod tests {
         }
         assert!(valid_bundle_identifier("com.acme.app"));
         assert!(valid_bundle_identifier("a.b"));
-    }
-
-    /// UT: missing previous build-profile keeps the rendered text.
-    #[test]
-    fn merge_signing_configs_keeps_rendered_when_previous_missing() {
-        let rendered = "{\n  \"signingConfigs\": [{\"name\": \"rendered\"}]\n}\n";
-        assert_eq!(merge_with_previous(None, rendered), rendered);
-    }
-
-    /// UT: an empty previous signingConfigs array does not overwrite rendered.
-    #[test]
-    fn merge_signing_configs_keeps_rendered_when_previous_empty_array() {
-        let previous = "{\n  \"signingConfigs\": [],\n  \"products\": []\n}\n";
-        let rendered =
-            "{\n  \"signingConfigs\": [{\"name\": \"rendered\"}],\n  \"products\": []\n}\n";
-        assert_eq!(merge_with_previous(Some(previous), rendered), rendered);
-    }
-
-    /// UT: a non-empty previous array replaces the rendered span while
-    /// preserving surrounding text byte-for-byte.
-    #[test]
-    fn merge_signing_configs_replaces_rendered_array() {
-        let previous_array = "[{\"name\": \"previous\", \"storeFile\": \"a.p12\"}]";
-        let previous = format!(
-            "{{\n  \"app\": {{\n    \"signingConfigs\": {previous_array},\n    \"products\": []\n  }}\n}}\n"
-        );
-        let merged = merge_with_previous(Some(&previous), MERGE_RENDERED);
-        let expected = MERGE_RENDERED.replace(
-            "\"signingConfigs\": []",
-            &format!("\"signingConfigs\": {previous_array}"),
-        );
-        assert_eq!(merged, expected);
-        assert!(merged.starts_with("// header\n"));
-        assert!(merged.ends_with("// footer\n"));
-    }
-
-    /// UT: bracket balancing skips escaped quotes and strings containing `]`
-    /// inside nested objects.
-    #[test]
-    fn merge_signing_configs_handles_escaped_strings_and_nested_brackets() {
-        let previous = r#"{
-  "app": {
-    "signingConfigs": [
-      {
-        "name": "default",
-        "material": {
-          "certpath": "C:\\sign\\a]b\\app.cer",
-          "storePassword": "pa\"ss]word"
-        }
-      }
-    ],
-    "products": []
-  }
-}
-"#;
-        let merged = merge_with_previous(Some(previous), MERGE_RENDERED);
-        assert!(merged.contains(r#""storePassword": "pa\"ss]word""#));
-        assert!(merged.contains(r#""certpath": "C:\\sign\\a]b\\app.cer""#));
-        assert!(!merged.contains("\"signingConfigs\": []"));
-        assert!(merged.contains("// footer\n"));
-    }
-
-    /// UT: both previous and rendered must contain signingConfigs.
-    #[test]
-    fn merge_signing_configs_requires_field_in_both() {
-        let rendered = "// rendered\n{\n  \"products\": []\n}\n";
-        let previous = "{\n  \"signingConfigs\": [{\"name\": \"previous\"}]\n}\n";
-        assert_eq!(merge_with_previous(Some(previous), rendered), rendered);
-
-        let previous_no_field = "{\n  \"products\": []\n}\n";
-        assert_eq!(
-            merge_with_previous(Some(previous_no_field), MERGE_RENDERED),
-            MERGE_RENDERED
-        );
     }
 
     /// UT: Windows compiler flags keep defaults and append user flags.
