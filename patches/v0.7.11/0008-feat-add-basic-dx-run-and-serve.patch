@@ -1,0 +1,581 @@
+From f22ad88367845baafcfe8f30b6dcf83b50bc5302 Mon Sep 17 00:00:00 2001
+From: richerfu <southorange0929@foxmail.com>
+Date: Sun, 15 Mar 2026 22:22:03 +0800
+Subject: [PATCH 08/23] feat: add basic dx/run and serve
+
+---
+ packages/asset-resolver/src/native.rs         |   2 +-
+ packages/cli-config/src/lib.rs                |   9 ++
+ .../harness-mobile-cdylib/Cargo.toml          |  17 +++
+ .../harness-mobile-cdylib/src/lib.rs          |   5 +
+ packages/cli/src/build/builder.rs             | 110 +++++++++++++-
+ packages/cli/src/build/ohos.rs                |  83 ++++++++++
+ packages/cli/src/build/request.rs             | 142 +++++++++++++++++-
+ packages/desktop/src/launch_ohos.rs           |  24 +++
+ 8 files changed, 385 insertions(+), 7 deletions(-)
+ create mode 100644 packages/cli-harnesses/harness-mobile-cdylib/Cargo.toml
+ create mode 100644 packages/cli-harnesses/harness-mobile-cdylib/src/lib.rs
+
+diff --git a/packages/asset-resolver/src/native.rs b/packages/asset-resolver/src/native.rs
+index c164ec2252268cfb758030d51a0a8ade0476fe81..aa29ee0fa44ad99a64f0e6d02632ffa35b728147 100644
+--- a/packages/asset-resolver/src/native.rs
++++ b/packages/asset-resolver/src/native.rs
+@@ -286,7 +286,7 @@ fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
+         return None;
+     }
+ 
+-    let resource_manager = openharmony_ability::OpenHarmonyApp::current_resource_manager()?;
++    let resource_manager = openharmony_ability::resource_manager()?;
+     let raw_dir = resource_manager.open_dir("", true).ok()?;
+     let raw_path = [normalized.to_string(), format!("assets/{normalized}")]
+         .into_iter()
+diff --git a/packages/cli-config/src/lib.rs b/packages/cli-config/src/lib.rs
+index da3e77b44d5528304f3b9ec60bbc11e30b93ec3e..acc299fd4adf8bccf6298b00e1de130ca60c9240 100644
+--- a/packages/cli-config/src/lib.rs
++++ b/packages/cli-config/src/lib.rs
+@@ -305,6 +305,10 @@ pub fn session_cache_dir() -> Option<PathBuf> {
+         return Some(android_session_cache_dir());
+     }
+ 
++    if cfg!(target_env = "ohos") {
++        return Some(ohos_session_cache_dir());
++    }
++
+     std::env::var(SESSION_CACHE_DIR).ok().map(PathBuf::from)
+ }
+ 
+@@ -313,6 +317,11 @@ pub fn android_session_cache_dir() -> PathBuf {
+     PathBuf::from("/data/local/tmp/dx/")
+ }
+ 
++/// The session cache directory for OpenHarmony
++pub fn ohos_session_cache_dir() -> PathBuf {
++    PathBuf::from("/data/local/tmp/dx/")
++}
++
+ /// The unique build id for this application, used to disambiguate between different builds of the same
+ /// application.
+ pub fn build_id() -> u64 {
+diff --git a/packages/cli-harnesses/harness-mobile-cdylib/Cargo.toml b/packages/cli-harnesses/harness-mobile-cdylib/Cargo.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..eeae55a98dc79c059b4cf20e70471da9ce3d473d
+--- /dev/null
++++ b/packages/cli-harnesses/harness-mobile-cdylib/Cargo.toml
+@@ -0,0 +1,17 @@
++[package]
++name = "harness-mobile-cdylib"
++version = "0.0.1"
++edition = "2021"
++license = "MIT OR Apache-2.0"
++publish = false
++
++[lib]
++crate-type = ["cdylib"]
++
++[dependencies]
++dioxus = { workspace = true, features = ["mobile"] }
++
++
++[features]
++
++    
+\ No newline at end of file
+diff --git a/packages/cli-harnesses/harness-mobile-cdylib/src/lib.rs b/packages/cli-harnesses/harness-mobile-cdylib/src/lib.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..655219014faa0c8475011fae83f5dbe70ed64f9a
+--- /dev/null
++++ b/packages/cli-harnesses/harness-mobile-cdylib/src/lib.rs
+@@ -0,0 +1,5 @@
++use dioxus::prelude::*;
++
++pub fn dioxus_mobile_entry() {
++    let _ = rsx! { "hello world!" };
++}
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index 8fb9b2be06dbfabbf7359bdd9a3c3399f407901a..769f917c0898dc4fcdffc06b4ded532b97881f1a 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -696,7 +696,7 @@ impl AppBuilder {
+                     .await?;
+             }
+             BundleFormat::Ohos => {
+-                bail!("`dx serve --ohos` is not implemented yet");
++                self.open_ohos(devserver_ip, envs).await?;
+             }
+ 
+             // These are all just basically running the main exe, but with slightly different resource dir paths
+@@ -1586,6 +1586,114 @@ impl AppBuilder {
+         Ok(())
+     }
+ 
++    async fn open_ohos(
++        &mut self,
++        devserver_socket: SocketAddr,
++        envs: Vec<(String, String)>,
++    ) -> Result<()> {
++        let hap_path = self.build.ohos_hap_path();
++        let session_cache = self.build.session_cache_dir();
++        let application_id = self.build.bundle_identifier();
++        let hdc = self.build.workspace.ohos_tools()?.hdc()?;
++
++        let task = tokio::task::spawn(async move {
++            let port = devserver_socket.port();
++
++            if let Err(err) = Command::new(&hdc)
++                .arg("rport")
++                .arg(format!("tcp:{port}"))
++                .arg(format!("tcp:{port}"))
++                .output()
++                .await
++            {
++                tracing::error!("Failed to reverse-forward OpenHarmony port {port}: {err}");
++            }
++
++            let remote_cache = dioxus_cli_config::ohos_session_cache_dir();
++            _ = std::fs::create_dir_all(&session_cache);
++            let env_file = session_cache.join(".env");
++            _ = std::fs::write(
++                &env_file,
++                envs.iter()
++                    .map(|(key, value)| format!("{key}={value}"))
++                    .collect::<Vec<_>>()
++                    .join("\n"),
++            );
++
++            let mkdir = Command::new(&hdc)
++                .arg("shell")
++                .arg("mkdir")
++                .arg("-p")
++                .arg(&remote_cache)
++                .output()
++                .await
++                .context("Failed to create OpenHarmony session cache directory")?;
++            if !mkdir.status.success() {
++                bail!(
++                    "Failed to create OpenHarmony session cache directory: {}{}",
++                    String::from_utf8_lossy(&mkdir.stdout),
++                    String::from_utf8_lossy(&mkdir.stderr)
++                );
++            }
++
++            let push = Command::new(&hdc)
++                .arg("file")
++                .arg("send")
++                .arg(&env_file)
++                .arg(remote_cache.join(".env"))
++                .output()
++                .await
++                .context("Failed to push OpenHarmony env file")?;
++            if !push.status.success() {
++                bail!(
++                    "Failed to push OpenHarmony env file: {}{}",
++                    String::from_utf8_lossy(&push.stdout),
++                    String::from_utf8_lossy(&push.stderr)
++                );
++            }
++
++            let install = Command::new(&hdc)
++                .arg("install")
++                .arg("-r")
++                .arg(&hap_path)
++                .output()
++                .await
++                .context("Failed to install OpenHarmony hap")?;
++            if !install.status.success() {
++                bail!(
++                    "Failed to install OpenHarmony hap: {}{}",
++                    String::from_utf8_lossy(&install.stdout),
++                    String::from_utf8_lossy(&install.stderr)
++                );
++            }
++
++            let launch = Command::new(&hdc)
++                .arg("shell")
++                .arg("aa")
++                .arg("start")
++                .arg("-a")
++                .arg("EntryAbility")
++                .arg("-b")
++                .arg(&application_id)
++                .output()
++                .await
++                .context("Failed to start OpenHarmony ability")?;
++            if !launch.status.success() {
++                bail!(
++                    "Failed to start OpenHarmony ability: {}{}",
++                    String::from_utf8_lossy(&launch.stdout),
++                    String::from_utf8_lossy(&launch.stderr)
++                );
++            }
++
++            Ok::<(), Error>(())
++        });
++
++        self.spawn_handle = Some(task);
++
++        Ok(())
++    }
++
+     fn make_entropy_path(exe: &PathBuf) -> PathBuf {
+         let id = uuid::Uuid::new_v4();
+         let name = id.to_string();
+diff --git a/packages/cli/src/build/ohos.rs b/packages/cli/src/build/ohos.rs
+index fd251f996a6911d27d4cdf535de81e9a8dd84e0c..5f591ed71c9ee63c09840d8e05121eb83c3facfd 100644
+--- a/packages/cli/src/build/ohos.rs
++++ b/packages/cli/src/build/ohos.rs
+@@ -109,6 +109,37 @@ impl OhosTools {
+             .join(format!("{}-clang++", triple.to_string()))
+     }
+ 
++    /// Locate the `hdc` device bridge, preferring the copy bundled with the SDK.
++    pub(crate) fn hdc(&self) -> Result<PathBuf> {
++        let toolchains = self.sdk_root.join("toolchains");
++        for name in ["hdc", "hdc.exe"] {
++            let bundled = toolchains.join(name);
++            if bundled.exists() {
++                return Ok(bundled);
++            }
++        }
++
++        which::which("hdc").context("Failed to find `hdc` in PATH")
++    }
++
++    /// Locate DevEco Studio's `hvigorw` build tool.
++    pub(crate) fn hvigorw(&self) -> Result<PathBuf> {
++        deveco_tool(&["tools", "hvigor", "bin"], &["hvigorw.bat", "hvigorw"])
++            .or_else(|| which::which("hvigorw").ok())
++            .context(
++                "Failed to find `hvigorw`. Set `DEVECO_HOME` to your DevEco Studio installation.",
++            )
++    }
++
++    /// Locate DevEco Studio's `ohpm` package manager.
++    pub(crate) fn ohpm(&self) -> Result<PathBuf> {
++        deveco_tool(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"])
++            .or_else(|| which::which("ohpm").ok())
++            .context(
++                "Failed to find `ohpm`. Set `DEVECO_HOME` to your DevEco Studio installation.",
++            )
++    }
++
+     pub(crate) fn ar_path(&self) -> PathBuf {
+         self.llvm_bin().join("llvm-ar")
+     }
+@@ -205,6 +236,34 @@ fn autodetect_ohos_native_root() -> Option<PathBuf> {
+         .find(|path| path.join("llvm").join("bin").exists())
+ }
+ 
++/// The DevEco Studio installation directory, if it can be found.
++fn deveco_home() -> Option<PathBuf> {
++    var_or_debug("DEVECO_HOME")
++        .or_else(|| var_or_debug("DEVECO_STUDIO_HOME"))
++        .or_else(|| {
++            std::env::var_os("LOCALAPPDATA")
++                .map(PathBuf::from)
++                .map(|path| path.join("Programs").join("DevEco Studio"))
++                .filter(|path| path.exists())
++        })
++        .or_else(|| {
++            let mac = PathBuf::from("/Applications/DevEco-Studio.app/Contents");
++            mac.exists().then_some(mac)
++        })
++}
++
++/// Look for a DevEco-bundled tool at `<home>/<relative_dir>/<name>`.
++fn deveco_tool(relative_dir: &[&str], names: &[&str]) -> Option<PathBuf> {
++    let home = deveco_home()?;
++    let dir = relative_dir
++        .iter()
++        .fold(home, |path, part| path.join(part));
++    names
++        .iter()
++        .map(|name| dir.join(name))
++        .find(|path| path.exists())
++}
++
+ fn var_or_debug(name: &str) -> Option<PathBuf> {
+     use std::env::var;
+ 
+@@ -213,3 +272,27 @@ fn var_or_debug(name: &str) -> Option<PathBuf> {
+         .ok()
+         .map(PathBuf::from)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn ohos_tools_prefers_bundled_hdc() {
++        let temp = tempfile::tempdir().unwrap();
++        let sdk_root = temp.path().join("sdk");
++        let native_root = sdk_root.join("native");
++        let bundled_hdc = sdk_root.join("toolchains").join("hdc");
++
++        std::fs::create_dir_all(bundled_hdc.parent().unwrap()).unwrap();
++        std::fs::create_dir_all(native_root.join("llvm/bin")).unwrap();
++        std::fs::write(&bundled_hdc, b"").unwrap();
++
++        let tools = OhosTools {
++            sdk_root,
++            native_root,
++        };
++
++        assert_eq!(tools.hdc().unwrap(), bundled_hdc);
++    }
++}
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 8c71cd36aa8a718e26243ce9aa272c744c427e8e..a60afeaa39367e871f03bd636d45f1d1775a4a49 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -397,6 +397,21 @@ impl BuildRequest {
+                     return Some(default_run.to_string());
+                 }
+ 
++                if matches!(
++                    args.platform,
++                    Platform::Ios | Platform::Android | Platform::Ohos
++                ) {
++                    let mobile_libraries = main_package
++                        .targets
++                        .iter()
++                        .filter(|target| target.kind.contains(&TargetKind::CDyLib))
++                        .collect::<Vec<_>>();
++
++                    if mobile_libraries.len() == 1 {
++                        return Some(mobile_libraries[0].name.clone());
++                    }
++                }
++
+                 let bin_count = main_package
+                     .targets
+                     .iter()
+@@ -1218,8 +1233,38 @@ impl BuildRequest {
+         // Load the captured rustc args from the rustc_workspace_wrapper
+         let workspace_rustc_args = self.load_rustc_argset()?;
+ 
+-        // Ensure the final exe exists - throw if it doesn't
+-        let exe = output_location.context("Cargo build failed - no output location. Toggle tracing mode (press `t`) for more information.")?;
++        let prefer_raw_ohos_cdylib = self.bundle == BundleFormat::Ohos
++            && matches!(self.executable_type(), TargetKind::Lib | TargetKind::CDyLib)
++            && matches!(ctx.mode, BuildMode::Base { .. });
++
++        let direct_output = || {
++            if matches!(self.executable_type(), TargetKind::Lib | TargetKind::CDyLib) {
++                let profile_dir = self
++                    .target_dir
++                    .join(self.triple.to_string())
++                    .join(&self.profile);
++                let direct = profile_dir.join(self.platform_exe_name());
++                if direct.exists() {
++                    return Some(direct);
++                }
++
++                let in_deps = profile_dir.join("deps").join(self.platform_exe_name());
++                if in_deps.exists() {
++                    return Some(in_deps);
++                }
++            }
++
++            None
++        };
++
++        let exe = if prefer_raw_ohos_cdylib {
++            direct_output().or(output_location)
++        } else {
++            output_location.or_else(direct_output)
++        }
++        .context(
++            "Cargo build failed - no output location. Toggle tracing mode (press `t`) for more information.",
++        )?;
+ 
+         // Fat builds need to be linked with the fat linker. Would also like to link here for thin builds
+         if matches!(ctx.mode, BuildMode::Fat) {
+@@ -1535,13 +1580,23 @@ impl BuildRequest {
+     }
+ 
+     fn verify_tooling_ohos(&self) -> Result<()> {
+-        let linker = self.workspace.ohos_tools()?.ohos_cc(&self.triple);
++        let tools = self.workspace.ohos_tools()?;
++        let linker = tools.ohos_cc(&self.triple);
+         if !linker.exists() {
+             anyhow::bail!(
+                 "OpenHarmony linker not found at {}. Please set `OHOS_SDK_NATIVE`, `OHOS_NDK_HOME`, or `DEVECO_SDK_HOME`.",
+                 linker.display()
+             );
+         }
++
++        let hdc = tools.hdc()?;
++        if !hdc.exists() {
++            anyhow::bail!("OpenHarmony `hdc` not found at {}.", hdc.display());
++        }
++
++        _ = tools.hvigorw()?;
++        _ = tools.ohpm()?;
++
+         Ok(())
+     }
+ 
+@@ -1872,8 +1927,16 @@ impl BuildRequest {
+         // dx links android, thin builds, and fat builds with a custom linker.
+         // Note: We don't intercept Darwin Base builds since Swift plugins are compiled as dynamic
+         // frameworks that load at runtime, not linked statically into the binary.
+-        let use_dx_linker = self.custom_linker.is_some()
+-            || matches!(build_mode, BuildMode::Thin { .. } | BuildMode::Fat);
++        //
++        // OpenHarmony Base builds should use the platform clang directly. Wrapping them through
++        // the dx linker currently produces a relinked `.so` that differs from Cargo's raw cdylib
++        // output and drops the NAPI registration glue needed by `openharmony-ability`.
++        let use_dx_linker = if self.bundle == BundleFormat::Ohos {
++            matches!(build_mode, BuildMode::Thin { .. } | BuildMode::Fat)
++        } else {
++            self.custom_linker.is_some()
++                || matches!(build_mode, BuildMode::Thin { .. } | BuildMode::Fat)
++        };
+ 
+         if use_dx_linker {
+             cargo_args.push(format!(
+@@ -2255,6 +2318,7 @@ impl BuildRequest {
+             | BundleFormat::Linux
+             | BundleFormat::Ios
+             | BundleFormat::Android
++            | BundleFormat::Ohos
+             | BundleFormat::Server => {}
+         }
+ 
+@@ -2271,6 +2335,53 @@ impl BuildRequest {
+             self.assemble_android(ctx).await?;
+         }
+ 
++        if let BundleFormat::Ohos = self.bundle {
++            ctx.status_running_gradle();
++
++            let tools = self.workspace.ohos_tools()?;
++            let ohpm = tools.ohpm()?;
++            let hvigorw = tools.hvigorw()?;
++
++            if !self.root_dir().join("oh_modules").exists() {
++                let output = Command::new(&ohpm)
++                    .arg("install")
++                    .current_dir(self.root_dir())
++                    .output()
++                    .await
++                    .context("Failed to run ohpm install")?;
++
++                if !output.status.success() {
++                    bail!(
++                        "Failed to install OpenHarmony dependencies: {}{}",
++                        String::from_utf8_lossy(&output.stdout),
++                        String::from_utf8_lossy(&output.stderr)
++                    );
++                }
++            }
++
++            let build_mode = if self.release { "release" } else { "debug" };
++            let output = Command::new(&hvigorw)
++                .args([
++                    "assembleApp",
++                    "-p",
++                    "product=default",
++                    "-p",
++                    &format!("buildMode={build_mode}"),
++                ])
++                .current_dir(self.root_dir())
++                .output()
++                .await
++                .context("Failed to run hvigorw assembleApp")?;
++
++            if !output.status.success() {
++                bail!(
++                    "Failed to assemble OpenHarmony app: {}{}",
++                    String::from_utf8_lossy(&output.stdout),
++                    String::from_utf8_lossy(&output.stderr)
++                );
++            }
++        }
++
+         // if the triple is a ios or macos target, we need to codesign the binary
+         if self.is_apple_target() && self.should_codesign {
+             self.codesign_apple(ctx).await?;
+@@ -2324,6 +2435,8 @@ impl BuildRequest {
+             // by writing them here.
+             if self.bundle == BundleFormat::Android {
+                 self.build_android_app_dir()?;
++            } else if self.bundle == BundleFormat::Ohos {
++                self.build_ohos_app_dir()?;
+             }
+ 
+             Ok(())
+@@ -2359,6 +2472,7 @@ impl BuildRequest {
+             BundleFormat::Web => self.verify_web_tooling().await?,
+             BundleFormat::Ios => self.verify_ios_tooling().await?,
+             BundleFormat::Android => self.verify_android_tooling().await?,
++            BundleFormat::Ohos => self.verify_tooling_ohos()?,
+             BundleFormat::Linux => self.verify_linux_tooling().await?,
+             BundleFormat::MacOS | BundleFormat::Windows | BundleFormat::Server => {}
+         }
+@@ -2803,6 +2917,24 @@ impl BuildRequest {
+         self.root_dir().join("entry")
+     }
+ 
++    pub(crate) fn ohos_hap_path(&self) -> PathBuf {
++        let output_dir = self
++            .ohos_entry_dir()
++            .join("build")
++            .join("default")
++            .join("outputs")
++            .join("default");
++
++        for candidate in ["entry-default-signed.hap", "entry-default-unsigned.hap"] {
++            let path = output_dir.join(candidate);
++            if path.exists() {
++                return path;
++            }
++        }
++
++        output_dir.join("entry-default-signed.hap")
++    }
++
+     pub(crate) fn platform_exe_name(&self) -> String {
+         match self.bundle {
+             // mac/ios are unixy and dont have an exe extension
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+index 18f8787d35a35b88937ad35fee677ab88a1a4e09..6941f1dbe3ae7084b7688bae78ab48d370e5bebd 100644
+--- a/packages/desktop/src/launch_ohos.rs
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -8,11 +8,35 @@ use dioxus_document::eval;
+ use std::any::Any;
+ use tao::event::{Event, StartCause, WindowEvent};
+ 
++fn load_debug_env_file() {
++    if !cfg!(debug_assertions) {
++        return;
++    }
++
++    let Some(session_dir) = dioxus_cli_config::session_cache_dir() else {
++        return;
++    };
++
++    let env_file = session_dir.join(".env");
++    let env_contents = match std::fs::read_to_string(env_file) {
++        std::result::Result::Ok(contents) => contents,
++        Err(_) => return,
++    };
++
++    for entry in env_contents.lines() {
++        if let Some((key, value)) = entry.trim().split_once('=') {
++            unsafe { std::env::set_var(key, value) };
++        }
++    }
++}
++
+ /// Launch the WebView and run the event loop, with configuration and root props.
+ ///
+ /// This will block the main thread, and *must* be spawned on the main thread. This function does not assume any runtime
+ /// and is equivalent to calling launch_with_props with the tokio feature disabled.
+ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) -> () {
++    load_debug_env_file();
++
+     let mut custom_event_handler = desktop_config.custom_event_handler.take();
+     let (event_loop, app) = App::new(desktop_config, virtual_dom);
+     let app = Box::leak(Box::new(app));

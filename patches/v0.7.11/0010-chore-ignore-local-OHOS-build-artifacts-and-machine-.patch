@@ -1,0 +1,33 @@
+From fbf918a41bcf1b71d79ec727e93ac14c31f77fd9 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 16 Dec 2026 09:56:49 +0800
+Subject: [PATCH 10/23] chore: ignore local OHOS build artifacts and
+ machine-specific config
+
+The OHOS spike generates a 8 MiB test asset and build logs, and the
+cross-compile linker config hardcodes per-machine SDK paths. Keep them out
+of the shared baseline.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ .gitignore | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/.gitignore b/.gitignore
+index cdbfec4a032d7d798643674779e0b8d6dedb474d..f9ad010a3bc4f8411a98ba79b425b2e1e398e669 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -41,3 +41,13 @@ tmp/
+ 
+ # in debugging we frequently dump wasm to wat with `wasm-tools print`
+ *.wat
++
++# RustBot project brain (generated index)
++/.botbrain/
++
++# Local OHOS cross-compile config with absolute SDK paths
++/.cargo/config.toml
++
++# Generated OHOS example artifacts
++/examples/ohos/hello-ohos/assets/large-8mb.bin
++/examples/ohos/hello-ohos/build-ohos.log

@@ -1,0 +1,812 @@
+From 11f097184b39ab01544159a97ef137455ff915ad Mon Sep 17 00:00:00 2001
+From: richerfu <southorange0929@foxmail.com>
+Date: Mon, 4 Aug 2025 20:25:36 +0800
+Subject: [PATCH 01/23] feat: add ohos support
+
+(cherry picked from commit d79ade4f2d0fb9c44b485c2277dce179bfe88120)
+---
+ Cargo.toml                          |   8 +-
+ packages/desktop/Cargo.toml         |   6 +-
+ packages/desktop/src/app.rs         |  57 ++++++++--
+ packages/desktop/src/file_upload.rs |  51 ++++-----
+ packages/desktop/src/hooks.rs       |  30 ++++-
+ packages/desktop/src/ipc.rs         |  22 +++-
+ packages/desktop/src/launch_ohos.rs | 169 ++++++++++++++++++++++++++++
+ packages/desktop/src/lib.rs         |  17 ++-
+ packages/desktop/src/menubar.rs     |  12 +-
+ packages/desktop/src/shortcut.rs    |  26 +++--
+ packages/desktop/src/trayicon.rs    |  29 +++--
+ packages/desktop/src/webview.rs     |  21 +++-
+ 12 files changed, 358 insertions(+), 90 deletions(-)
+ create mode 100644 packages/desktop/src/launch_ohos.rs
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 9ad102dec4965edf8da762c0043b07398326808b..46b1f7f1ff323c37328b32ba7afa6fbd2fea351b 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -338,8 +338,12 @@ form_urlencoded = "1.2.1"
+ winnow = "0.7.14"
+ 
+ # desktop
+-wry = { version = "0.53.5", default-features = false }
+-tao = { version = "0.34.0", features = ["rwh_05"] }
++wry = { git = "https://github.com/richerfu/wry.git", default-features = false }
++tao = { git = "https://github.com/richerfu/tao.git", branch = "feat-ohos-webview", features = ["rwh_06"] }
++
++# wry = { path = "../wry", default-features = false }
++# tao = { path = "../tao", features = ["rwh_06"] }
++
+ infer = "0.19.0"
+ dunce = "1.0.5"
+ percent-encoding = "2.3.1"
+diff --git a/packages/desktop/Cargo.toml b/packages/desktop/Cargo.toml
+index 5385075e96c7da7a3749bfeb6bbf3e8c48339ae8..566f515e0adcb1c3c20762783ad836bf3fbf6903 100644
+--- a/packages/desktop/Cargo.toml
++++ b/packages/desktop/Cargo.toml
+@@ -58,15 +58,15 @@ webbrowser = { workspace = true }
+ [target.'cfg(unix)'.dependencies]
+ signal-hook = "0.3.18"
+ 
+-[target.'cfg(target_os = "linux")'.dependencies]
++[target.'cfg(any(target_os = "linux", not(target_env = "ohos")))'.dependencies]
+ wry = { workspace = true, features = ["os-webview", "protocol", "drag-drop", "linux-body"] }
+ 
+-[target.'cfg(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies]
++[target.'cfg(all(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"), not(target_env = "ohos")))'.dependencies]
+ global-hotkey = "0.7.0"
+ rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
+ muda = { workspace = true }
+ 
+-[target.'cfg(any(target_os = "windows",target_os = "macos",target_os = "linux"))'.dependencies]
++[target.'cfg(all(any(target_os = "windows",target_os = "macos",target_os = "linux"), not(target_env = "ohos")))'.dependencies]
+ tray-icon = { workspace = true }
+ 
+ [target.'cfg(target_os = "ios")'.dependencies]
+diff --git a/packages/desktop/src/app.rs b/packages/desktop/src/app.rs
+index 6b13961712a54d62f5c597475431739a49e1d963..18403a6ade2f11da80b8b9fd4b9854d582767452 100644
+--- a/packages/desktop/src/app.rs
++++ b/packages/desktop/src/app.rs
+@@ -88,15 +88,24 @@ impl App {
+         dioxus_html::set_event_converter(Box::new(crate::events::SerializedHtmlEventConverter));
+ 
+         // Wire up the global hotkey handler
+-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++        #[cfg(all(
++            any(target_os = "windows", target_os = "linux", target_os = "macos"),
++            not(target_env = "ohos")
++        ))]
+         app.set_global_hotkey_handler();
+ 
+         // Wire up the menubar receiver - this way any component can key into the menubar actions
+-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++        #[cfg(all(
++            any(target_os = "windows", target_os = "linux", target_os = "macos"),
++            not(target_env = "ohos")
++        ))]
+         app.set_menubar_receiver();
+ 
+         // Wire up the tray icon receiver - this way any component can key into the menubar actions
+-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++        #[cfg(all(
++            any(target_os = "windows", target_os = "linux", target_os = "macos"),
++            not(target_env = "ohos")
++        ))]
+         app.set_tray_icon_receiver();
+ 
+         // Allow hotreloading to work - but only in debug mode
+@@ -104,7 +113,10 @@ impl App {
+         app.connect_hotreload();
+ 
+         #[cfg(debug_assertions)]
+-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++        #[cfg(all(
++            any(target_os = "windows", target_os = "linux", target_os = "macos"),
++            not(target_env = "ohos")
++        ))]
+         app.connect_preserve_window_state_handler();
+ 
+         // Make sure to disable DMA buffer rendering on Linux Wayland sessions
+@@ -120,12 +132,18 @@ impl App {
+             .apply_event(window_event, &self.shared.target);
+     }
+ 
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     pub fn handle_global_hotkey(&self, event: global_hotkey::GlobalHotKeyEvent) {
+         self.shared.shortcut_manager.call_handlers(event);
+     }
+ 
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     pub fn handle_menu_event(&mut self, event: muda::MenuEvent) {
+         match event.id().0.as_str() {
+             "dioxus-float-top" => {
+@@ -151,12 +169,18 @@ impl App {
+             _ => (),
+         }
+     }
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     pub fn handle_tray_menu_event(&mut self, event: tray_icon::menu::MenuEvent) {
+         _ = event;
+     }
+ 
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     pub fn handle_tray_icon_event(&mut self, event: tray_icon::TrayIconEvent) {
+         if let tray_icon::TrayIconEvent::Click {
+             id: _,
+@@ -424,7 +448,10 @@ impl App {
+         view.poll_vdom();
+     }
+ 
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     fn set_global_hotkey_handler(&self) {
+         let receiver = self.shared.proxy.clone();
+ 
+@@ -438,7 +465,10 @@ impl App {
+         }));
+     }
+ 
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     fn set_menubar_receiver(&self) {
+         let receiver = self.shared.proxy.clone();
+ 
+@@ -452,7 +482,10 @@ impl App {
+         }));
+     }
+ 
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     fn set_tray_icon_receiver(&self) {
+         let receiver = self.shared.proxy.clone();
+ 
+@@ -543,7 +576,7 @@ impl App {
+         explicit_window_position: Option<tao::dpi::Position>,
+     ) {
+         // We only want to do this on desktop
+-        if cfg!(target_os = "android") || cfg!(target_os = "ios") {
++        if cfg!(target_os = "android") || cfg!(target_os = "ios") || cfg!(target_env = "ohos") {
+             return;
+         }
+ 
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index e4a1e47285fc8338694e2dbbc6689cd79db9596d..80407818868d8aa7379441a4f0d4a2e0d028d114 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -41,40 +41,33 @@ pub(crate) struct FileDialogRequest {
+ 
+ #[allow(unused)]
+ impl FileDialogRequest {
+-    #[cfg(not(any(
+-        target_os = "windows",
+-        target_os = "macos",
+-        target_os = "linux",
+-        target_os = "dragonfly",
+-        target_os = "freebsd",
+-        target_os = "netbsd",
+-        target_os = "openbsd"
++    #[cfg(not(all(
++        any(
++            target_os = "windows",
++            target_os = "macos",
++            target_os = "linux",
++            target_os = "dragonfly",
++            target_os = "freebsd",
++            target_os = "netbsd",
++            target_os = "openbsd"
++        ),
++        not(target_env = "ohos")
+     )))]
+     pub(crate) fn get_file_event(&self) -> Vec<PathBuf> {
+         vec![]
+     }
+ 
+-    #[cfg(not(any(
+-        target_os = "windows",
+-        target_os = "macos",
+-        target_os = "linux",
+-        target_os = "dragonfly",
+-        target_os = "freebsd",
+-        target_os = "netbsd",
+-        target_os = "openbsd"
+-    )))]
+-    pub(crate) async fn get_file_event_async(&self) -> Vec<PathBuf> {
+-        vec![]
+-    }
+-
+-    #[cfg(any(
+-        target_os = "windows",
+-        target_os = "macos",
+-        target_os = "linux",
+-        target_os = "dragonfly",
+-        target_os = "freebsd",
+-        target_os = "netbsd",
+-        target_os = "openbsd"
++    #[cfg(all(
++        any(
++            target_os = "windows",
++            target_os = "macos",
++            target_os = "linux",
++            target_os = "dragonfly",
++            target_os = "freebsd",
++            target_os = "netbsd",
++            target_os = "openbsd"
++        ),
++        not(target_env = "ohos")
+     ))]
+     pub(crate) fn get_file_event_sync(&self) -> Vec<PathBuf> {
+         let dialog = rfd::FileDialog::new();
+diff --git a/packages/desktop/src/hooks.rs b/packages/desktop/src/hooks.rs
+index c641b0131e47931f604c9fe4d3766c95e1f9e507..be8a5ca47b7af7aed45a901b7a525e0702181704 100644
+--- a/packages/desktop/src/hooks.rs
++++ b/packages/desktop/src/hooks.rs
+@@ -38,9 +38,15 @@ pub fn use_wry_event_handler(
+ /// Register an event handler that runs when a muda event is processed.
+ #[cfg_attr(
+     docsrs,
+-    doc(cfg(any(target_os = "windows", target_os = "linux", target_os = "macos")))
++    doc(cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    )))
+ )]
+-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++#[cfg(all(
++    any(target_os = "windows", target_os = "linux", target_os = "macos"),
++    not(target_env = "ohos")
++))]
+ pub fn use_muda_event_handler(
+     mut handler: impl FnMut(&muda::MenuEvent) + 'static,
+ ) -> WryEventHandler {
+@@ -54,9 +60,15 @@ pub fn use_muda_event_handler(
+ /// Register an event handler that runs when a tray icon menu event is processed.
+ #[cfg_attr(
+     docsrs,
+-    doc(cfg(any(target_os = "windows", target_os = "linux", target_os = "macos")))
++    doc(cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    )))
+ )]
+-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++#[cfg(all(
++    any(target_os = "windows", target_os = "linux", target_os = "macos"),
++    not(target_env = "ohos")
++))]
+ pub fn use_tray_menu_event_handler(
+     mut handler: impl FnMut(&tray_icon::menu::MenuEvent) + 'static,
+ ) -> WryEventHandler {
+@@ -72,9 +84,15 @@ pub fn use_tray_menu_event_handler(
+ /// If you want to register tray icon menus handler use `use_tray_menu_event_handler` instead.
+ #[cfg_attr(
+     docsrs,
+-    doc(cfg(any(target_os = "windows", target_os = "linux", target_os = "macos")))
++    doc(cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    )))
+ )]
+-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++#[cfg(all(
++    any(target_os = "windows", target_os = "linux", target_os = "macos"),
++    not(target_env = "ohos")
++))]
+ pub fn use_tray_icon_event_handler(
+     mut handler: impl FnMut(&tray_icon::TrayIconEvent) + 'static,
+ ) -> WryEventHandler {
+diff --git a/packages/desktop/src/ipc.rs b/packages/desktop/src/ipc.rs
+index 52908f74a0312aa72eb3521765885cb00341da87..6391eaf5369927d3834735b74a2117f643234805 100644
+--- a/packages/desktop/src/ipc.rs
++++ b/packages/desktop/src/ipc.rs
+@@ -1,3 +1,5 @@
++#![allow(missing_docs)]
++
+ use serde::{Deserialize, Serialize};
+ use tao::window::WindowId;
+ 
+@@ -5,16 +7,28 @@ use tao::window::WindowId;
+ #[derive(Debug, Clone)]
+ pub enum UserWindowEvent {
+     /// A global hotkey event
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     GlobalHotKeyEvent(global_hotkey::GlobalHotKeyEvent),
+ 
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     MudaMenuEvent(muda::MenuEvent),
+ 
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     TrayIconEvent(tray_icon::TrayIconEvent),
+ 
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     TrayMenuEvent(tray_icon::menu::MenuEvent),
+ 
+     /// Poll the virtualdom
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..26d5e8892a099fcdeeb6fceed1961a14f536de72
+--- /dev/null
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -0,0 +1,169 @@
++use crate::Config;
++use crate::{
++    app::App,
++    ipc::{IpcMethod, UserWindowEvent},
++};
++use dioxus_core::*;
++use dioxus_document::eval;
++use std::any::Any;
++use tao::event::{Event, StartCause, WindowEvent};
++
++/// Launch the WebView and run the event loop, with configuration and root props.
++///
++/// This will block the main thread, and *must* be spawned on the main thread. This function does not assume any runtime
++/// and is equivalent to calling launch_with_props with the tokio feature disabled.
++pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) -> () {
++    let mut custom_event_handler = desktop_config.custom_event_handler.take();
++    let (event_loop, mut inner_app) = App::new(desktop_config, virtual_dom);
++
++    let app = Box::leak(Box::new(inner_app));
++
++    event_loop.run(move |window_event, event_loop, control_flow| {
++        // Set the control flow and check if any events need to be handled in the app itself
++        app.tick(&window_event);
++
++        if let Some(ref mut f) = custom_event_handler {
++            f(&window_event, event_loop)
++        }
++
++        match window_event {
++            // For harmony, we can't use the start cause init event, so we need to handle it manually.
++            // Create a new webview need a UIContext, so we need to handle it manually.
++            Event::Resumed => app.handle_start_cause_init(),
++            Event::LoopDestroyed => app.handle_loop_destroyed(),
++            Event::WindowEvent {
++                event, window_id, ..
++            } => match event {
++                WindowEvent::CloseRequested => app.handle_close_requested(window_id),
++                WindowEvent::Destroyed { .. } => app.window_destroyed(window_id),
++                WindowEvent::Resized(new_size) => app.resize_window(window_id, new_size),
++                _ => {}
++            },
++
++            Event::UserEvent(event) => match event {
++                UserWindowEvent::Poll(id) => app.poll_vdom(id),
++                UserWindowEvent::NewWindow => app.handle_new_window(),
++                UserWindowEvent::CloseWindow(id) => app.handle_close_msg(id),
++                UserWindowEvent::Shutdown => app.control_flow = tao::event_loop::ControlFlow::Exit,
++
++                #[cfg(all(
++                    any(target_os = "windows", target_os = "linux", target_os = "macos"),
++                    not(target_env = "ohos")
++                ))]
++                UserWindowEvent::GlobalHotKeyEvent(evnt) => app.handle_global_hotkey(evnt),
++
++                #[cfg(all(
++                    any(target_os = "windows", target_os = "linux", target_os = "macos"),
++                    not(target_env = "ohos")
++                ))]
++                UserWindowEvent::MudaMenuEvent(evnt) => app.handle_menu_event(evnt),
++
++                #[cfg(all(
++                    any(target_os = "windows", target_os = "linux", target_os = "macos"),
++                    not(target_env = "ohos")
++                ))]
++                UserWindowEvent::TrayMenuEvent(evnt) => app.handle_tray_menu_event(evnt),
++
++                #[cfg(all(
++                    any(target_os = "windows", target_os = "linux", target_os = "macos"),
++                    not(target_env = "ohos")
++                ))]
++                UserWindowEvent::TrayIconEvent(evnt) => app.handle_tray_icon_event(evnt),
++
++                #[cfg(all(feature = "devtools", debug_assertions))]
++                UserWindowEvent::HotReloadEvent(msg) => app.handle_hot_reload_msg(msg),
++
++                // Windows-only drag-n-drop fix events. We need to call the interpreter drag-n-drop code.
++                UserWindowEvent::WindowsDragDrop(id) => {
++                    if let Some(webview) = app.webviews.get(&id) {
++                        webview.dom.in_runtime(|| {
++                            ScopeId::ROOT.in_runtime(|| {
++                                eval("window.interpreter.handleWindowsDragDrop();");
++                            });
++                        });
++                    }
++                }
++                UserWindowEvent::WindowsDragLeave(id) => {
++                    if let Some(webview) = app.webviews.get(&id) {
++                        webview.dom.in_runtime(|| {
++                            ScopeId::ROOT.in_runtime(|| {
++                                eval("window.interpreter.handleWindowsDragLeave();");
++                            });
++                        });
++                    }
++                }
++                UserWindowEvent::WindowsDragOver(id, x_pos, y_pos) => {
++                    if let Some(webview) = app.webviews.get(&id) {
++                        webview.dom.in_runtime(|| {
++                            ScopeId::ROOT.in_runtime(|| {
++                                let e = eval(
++                                    r#"
++                                    const xPos = await dioxus.recv();
++                                    const yPos = await dioxus.recv();
++                                    window.interpreter.handleWindowsDragOver(xPos, yPos)
++                                    "#,
++                                );
++
++                                _ = e.send(x_pos);
++                                _ = e.send(y_pos);
++                            });
++                        });
++                    }
++                }
++
++                UserWindowEvent::Ipc { id, msg } => match msg.method() {
++                    IpcMethod::Initialize => app.handle_initialize_msg(id),
++                    IpcMethod::FileDialog => app.handle_file_dialog_msg(msg, id),
++                    IpcMethod::UserEvent => {}
++                    IpcMethod::Query => app.handle_query_msg(msg, id),
++                    IpcMethod::BrowserOpen => app.handle_browser_open(msg),
++                    IpcMethod::Other(_) => {}
++                },
++            },
++            _ => {}
++        }
++
++        *control_flow = app.control_flow;
++    })
++}
++
++/// Launches the WebView and runs the event loop, with configuration and root props.
++pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) -> () {
++    // #[cfg(feature = "tokio_runtime")]
++    // {
++    //     tokio::runtime::Builder::new_multi_thread()
++    //         .enable_all()
++    //         .build()
++    //         .unwrap()
++    //         .block_on(tokio::task::unconstrained(async move {
++    //             launch_virtual_dom_blocking(virtual_dom, desktop_config)
++    //         }));
++
++    //     unreachable!("The desktop launch function will never exit")
++    // }
++
++    // #[cfg(not(feature = "tokio_runtime"))]
++    {
++        launch_virtual_dom_blocking(virtual_dom, desktop_config);
++    }
++}
++
++/// Launches the WebView and runs the event loop, with configuration and root props.
++pub fn launch(
++    root: fn() -> Element,
++    contexts: Vec<Box<dyn Fn() -> Box<dyn Any> + Send + Sync>>,
++    platform_config: Vec<Box<dyn Any>>,
++) -> () {
++    let mut virtual_dom = VirtualDom::new(root);
++
++    for context in contexts {
++        virtual_dom.insert_any_root_context(context());
++    }
++
++    let platform_config = *platform_config
++        .into_iter()
++        .find_map(|cfg| cfg.downcast::<Config>().ok())
++        .unwrap_or_default();
++
++    launch_virtual_dom(virtual_dom, platform_config)
++}
+diff --git a/packages/desktop/src/lib.rs b/packages/desktop/src/lib.rs
+index 8d91e5cb73b498c494f0514ee4674ee87f03b605..b7556541b96269ea0301357770c3cf301e0d9c82 100644
+--- a/packages/desktop/src/lib.rs
++++ b/packages/desktop/src/lib.rs
+@@ -28,10 +28,17 @@ mod waker;
+ mod webview;
+ 
+ // mobile shortcut is only supported on mobile platforms
+-#[cfg(any(target_os = "ios", target_os = "android"))]
++#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+ mod mobile_shortcut;
+ 
+ /// The main entrypoint for this crate
++#[cfg(not(target_env = "ohos"))]
++#[path = "launch.rs"]
++pub mod launch;
++
++/// The main entrypoint for this crate on OHOS
++#[cfg(target_env = "ohos")]
++#[path = "launch_ohos.rs"]
+ pub mod launch;
+ 
+ // Reexport tao and wry, might want to re-export other important things
+@@ -41,11 +48,14 @@ pub use tao::event::WindowEvent;
+ pub use tao::window::WindowBuilder;
+ pub use wry;
+ // Reexport muda only if we are on desktop platforms that support menus
+-#[cfg(not(any(target_os = "ios", target_os = "android")))]
++#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ pub use muda;
+ 
+ // Tray icon
+-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++#[cfg(all(
++    any(target_os = "windows", target_os = "linux", target_os = "macos"),
++    not(target_env = "ohos")
++))]
+ pub mod trayicon;
+ 
+ // Public exports
+@@ -57,5 +67,6 @@ pub use desktop_context::{
+ };
+ pub use event_handlers::WryEventHandler;
+ pub use hooks::*;
++pub use ipc::UserWindowEvent;
+ pub use shortcut::{HotKeyState, ShortcutHandle, ShortcutRegistryError};
+ pub use wry::RequestAsyncResponder;
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index 0817bd6f48da2d947f392cdc086df5d69d8995e0..ab3ccadb9eeba87efbb079e1efd3f4daad24e692 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -1,8 +1,8 @@
+ use tao::window::Window;
+ 
+-#[cfg(not(any(target_os = "ios", target_os = "android")))]
++#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ pub type DioxusMenu = muda::Menu;
+-#[cfg(any(target_os = "ios", target_os = "android"))]
++#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+ pub type DioxusMenu = ();
+ 
+ #[cfg(not(any(target_os = "ios", target_os = "android")))]
+@@ -13,7 +13,7 @@ pub type DioxusMenuIcon = ();
+ /// Initializes the menu bar for the window.
+ #[allow(unused)]
+ pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) {
+-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
++    #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+     {
+         desktop_platforms::init_menu_bar(menu, window);
+     }
+@@ -26,13 +26,13 @@ pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) {
+ /// > by [`MenuItem`](muda::MenuItem).
+ #[allow(unused)]
+ pub fn default_menu_bar() -> DioxusMenu {
+-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
++    #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+     {
+         desktop_platforms::default_menu_bar()
+     }
+ }
+ 
+-#[cfg(not(any(target_os = "ios", target_os = "android")))]
++#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ mod desktop_platforms {
+     use super::*;
+     use muda::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+@@ -45,7 +45,7 @@ mod desktop_platforms {
+             menu.init_for_hwnd(window.hwnd());
+         }
+ 
+-        #[cfg(target_os = "linux")]
++        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+         {
+             use tao::platform::unix::WindowExtUnix;
+             menu.init_for_gtk_window(window.gtk_window(), window.default_vbox())
+diff --git a/packages/desktop/src/shortcut.rs b/packages/desktop/src/shortcut.rs
+index 3993012b24d10a41b619c094d75b041ff98eafb4..9e2b55b4f5d608ea9acfce27b8d44caf67ca5434 100644
+--- a/packages/desktop/src/shortcut.rs
++++ b/packages/desktop/src/shortcut.rs
+@@ -1,18 +1,21 @@
+-#[cfg(any(
+-    target_os = "windows",
+-    target_os = "macos",
+-    target_os = "linux",
+-    target_os = "dragonfly",
+-    target_os = "freebsd",
+-    target_os = "netbsd",
+-    target_os = "openbsd"
++#[cfg(all(
++    any(
++        target_os = "windows",
++        target_os = "macos",
++        target_os = "linux",
++        target_os = "dragonfly",
++        target_os = "freebsd",
++        target_os = "netbsd",
++        target_os = "openbsd"
++    ),
++    not(target_env = "ohos")
+ ))]
+ pub use global_hotkey::{
+     hotkey::{Code, HotKey},
+     Error as HotkeyError, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
+ };
+ 
+-#[cfg(any(target_os = "ios", target_os = "android"))]
++#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+ pub use crate::mobile_shortcut::*;
+ 
+ use crate::window;
+@@ -64,7 +67,10 @@ impl ShortcutRegistry {
+         }
+     }
+ 
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     pub(crate) fn call_handlers(&self, id: GlobalHotKeyEvent) {
+         if let Some(ShortcutInner { callbacks, .. }) = self.shortcuts.borrow_mut().get_mut(&id.id) {
+             for (_, callback) in callbacks.iter_mut() {
+diff --git a/packages/desktop/src/trayicon.rs b/packages/desktop/src/trayicon.rs
+index 41170a98e2326073201da1ede71d929947d0e067..3b93716ebb2addde074fce61a49f49af73b85890 100644
+--- a/packages/desktop/src/trayicon.rs
++++ b/packages/desktop/src/trayicon.rs
+@@ -2,31 +2,34 @@
+ 
+ use dioxus_core::{provide_context, try_consume_context, use_hook};
+ 
+-#[cfg(not(any(target_os = "ios", target_os = "android")))]
++#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ pub use tray_icon::*;
+ 
+ /// tray icon menu type trait
+-#[cfg(not(any(target_os = "ios", target_os = "android")))]
++#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ pub type DioxusTrayMenu = tray_icon::menu::Menu;
+-#[cfg(any(target_os = "ios", target_os = "android"))]
++#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+ pub type DioxusTrayMenu = ();
+ 
+ /// tray icon icon type trait
+-#[cfg(not(any(target_os = "ios", target_os = "android")))]
++#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ pub type DioxusTrayIcon = tray_icon::Icon;
+-#[cfg(any(target_os = "ios", target_os = "android"))]
++#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+ pub type DioxusTrayIcon = ();
+ 
+ /// tray icon type trait
+-#[cfg(not(any(target_os = "ios", target_os = "android")))]
++#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ pub type DioxusTray = tray_icon::TrayIcon;
+-#[cfg(any(target_os = "ios", target_os = "android"))]
++#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+ pub type DioxusTray = ();
+ 
+ /// initializes a tray icon
+ #[allow(unused)]
+ pub fn init_tray_icon(menu: DioxusTrayMenu, icon: Option<DioxusTrayIcon>) -> DioxusTray {
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     {
+         let icon = icon.map(Ok).unwrap_or_else(crate::default_icon);
+ 
+@@ -48,7 +51,10 @@ pub fn init_tray_icon(menu: DioxusTrayMenu, icon: Option<DioxusTrayIcon>) -> Dio
+ 
+ /// Returns a default tray icon menu
+ pub fn default_tray_icon() -> DioxusTrayMenu {
+-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++    #[cfg(all(
++        any(target_os = "windows", target_os = "linux", target_os = "macos"),
++        not(target_env = "ohos")
++    ))]
+     {
+         use tray_icon::menu::{Menu, PredefinedMenuItem};
+         let tray_menu = Menu::new();
+@@ -60,7 +66,10 @@ pub fn default_tray_icon() -> DioxusTrayMenu {
+ }
+ 
+ /// Provides a hook to the tray icon
+-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
++#[cfg(all(
++    any(target_os = "windows", target_os = "linux", target_os = "macos"),
++    not(target_env = "ohos")
++))]
+ pub fn use_tray_icon() -> Option<tray_icon::TrayIcon> {
+     use_hook(try_consume_context)
+ }
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index a86a0b30fb6931c569a27105d497cdf57f318ca8..3af22e1cacd9bfe3cb1411b70da56241b395337c 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -225,7 +225,7 @@ impl WebviewInstance {
+         //
+         // on mobile, we want them to be `None` so tao makes them the size of the screen. Otherwise we
+         // get a window that is not the size of the screen and weird black bars.
+-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
++        #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+         {
+             if cfg.window.window.inner_size.is_none() {
+                 window = window.with_inner_size(tao::dpi::LogicalSize::new(800.0, 600.0));
+@@ -458,7 +458,11 @@ impl WebviewInstance {
+             webview = webview.with_devtools(true);
+         }
+ 
+-        let menu = if cfg!(not(any(target_os = "android", target_os = "ios"))) {
++        let menu = if cfg!(not(any(
++            target_os = "android",
++            target_os = "ios",
++            target_env = "ohos"
++        ))) {
+             let menu_option = cfg.menu.into();
+             if let Some(menu) = &menu_option {
+                 crate::menubar::init_menu_bar(menu, &window);
+@@ -480,7 +484,8 @@ impl WebviewInstance {
+             target_os = "windows",
+             target_os = "macos",
+             target_os = "ios",
+-            target_os = "android"
++            target_os = "android",
++            target_env = "ohos"
+         ))]
+         let webview = if cfg.as_child_window {
+             webview.build_as_child(&window)
+@@ -492,7 +497,8 @@ impl WebviewInstance {
+             target_os = "windows",
+             target_os = "macos",
+             target_os = "ios",
+-            target_os = "android"
++            target_os = "android",
++            target_env = "ohos"
+         )))]
+         let webview = {
+             use tao::platform::unix::WindowExtUnix;
+@@ -500,7 +506,12 @@ impl WebviewInstance {
+             let vbox = window.default_vbox().unwrap();
+             webview.build_gtk(vbox)
+         };
+-        let webview = webview.unwrap();
++        let webview = webview
++            .map_err(|e| {
++                let s = e.to_string();
++                println!("Error building webview: {s}");
++            })
++            .unwrap();
+ 
+         let desktop_context = Rc::from(DesktopService::new(
+             webview,

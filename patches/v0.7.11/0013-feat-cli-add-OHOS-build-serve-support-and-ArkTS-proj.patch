@@ -1,0 +1,907 @@
+From bc62b294464b63e7a6b4d71a85ff8dff95d7920f Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 16 Dec 2026 09:57:19 +0800
+Subject: [PATCH 13/23] feat(cli): add OHOS build/serve support and ArkTS
+ project templates
+
+dx build --platform ohos locates the DevEco/OpenHarmony SDK, generates the
+ArkTS project (EntryAbility, Index page, module.json5, bridge plugins),
+vendors the openharmony-ability modules, copies the cdylib and extra shared
+libraries into entry/libs/<abi>, and runs hvigorw assembleApp. Signing
+configs written by DevEco are merged back on every regeneration.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ .../assets/ohos/gen/build-profile.json5.hbs   |   6 +-
+ .../assets/ohos/gen/entry/build-profile.json5 |   8 +-
+ .../ohos/gen/entry/oh-package.json5.hbs       |   3 +-
+ .../ets/entryability/EntryAbility.ets.hbs     |  38 +-
+ .../gen/entry/src/main/ets/pages/Index.ets    |  15 -
+ .../entry/src/main/ets/pages/Index.ets.hbs    |  24 ++
+ packages/cli/src/build/ohos.rs                | 126 +++++-
+ packages/cli/src/build/request.rs             | 360 +++++++++++++++++-
+ packages/cli/src/cli/bundle.rs                |   3 +-
+ packages/cli/src/cli/create.rs                |  13 +-
+ packages/cli/src/main.rs                      |  16 +-
+ 11 files changed, 550 insertions(+), 62 deletions(-)
+ delete mode 100644 packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets
+ create mode 100644 packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs
+
+diff --git a/packages/cli/assets/ohos/gen/build-profile.json5.hbs b/packages/cli/assets/ohos/gen/build-profile.json5.hbs
+index 72aa73e11f1851453fc5e8b5307b5d93bfee4122..265252b5e25921f63ffe52b8f8c13467ae8ceac2 100644
+--- a/packages/cli/assets/ohos/gen/build-profile.json5.hbs
++++ b/packages/cli/assets/ohos/gen/build-profile.json5.hbs
+@@ -36,6 +36,10 @@
+           ]
+         }
+       ]
+-    }
++    }{{#each ability_modules}},
++    {
++      "name": "{{name}}",
++      "srcPath": "./vendor/{{src_path}}"
++    }{{/each}}
+   ]
+ }
+diff --git a/packages/cli/assets/ohos/gen/entry/build-profile.json5 b/packages/cli/assets/ohos/gen/entry/build-profile.json5
+index ead913da1997cdbd0833d719699ff75e36cb6a7b..d1146d2c9cd2e4019f777c30994949444ab31f1b 100644
+--- a/packages/cli/assets/ohos/gen/entry/build-profile.json5
++++ b/packages/cli/assets/ohos/gen/entry/build-profile.json5
+@@ -1,12 +1,6 @@
+ {
+   "apiType": "stageMode",
+-  "buildOption": {
+-    "externalNativeOptions": {
+-      "path": "./src/main/cpp/CMakeLists.txt",
+-      "arguments": "",
+-      "cppFlags": ""
+-    }
+-  },
++  "buildOption": {},
+   "buildOptionSet": [
+     {
+       "name": "release",
+diff --git a/packages/cli/assets/ohos/gen/entry/oh-package.json5.hbs b/packages/cli/assets/ohos/gen/entry/oh-package.json5.hbs
+index fac07236d11bf181d015ec487972c12002c70db2..dba5b0a5a19c7e244e4ab3802428c59aedbf2531 100644
+--- a/packages/cli/assets/ohos/gen/entry/oh-package.json5.hbs
++++ b/packages/cli/assets/ohos/gen/entry/oh-package.json5.hbs
+@@ -7,6 +7,7 @@
+   "license": "",
+   "dependencies": {
+     "{{library_name}}": "file:./src/main/cpp/types/{{library_name}}",
+-    "@ohos-rs/ability": "0.4.0-beta.5"
++    {{#each ability_deps}}"{{name}}": "{{spec}}",
++    {{/each}}
+   }
+ }
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs b/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
+index 8165025a95e2ef19ab1b5d59ac18a900a619c845..dffdf32b4682a26f759080f1b4ccd9ed60631bbf 100644
+--- a/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
++++ b/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
+@@ -1,11 +1,37 @@
+-import { NativeAbility } from '@ohos-rs/ability'
+-import Want from '@ohos.app.ability.Want'
+-import { AbilityConstant } from '@kit.AbilityKit';
++import { LazyPlugin, NativeAbility } from '@ohos-rs/ability'
++import window from '@ohos.window'
++import { AppControlPlugin } from '@ohos-rs/ability-plugin-app-control'
++import { ResourcePlugin } from '@ohos-rs/ability-plugin-resource'
++import { WebviewPlugin, WebviewUrlPlugin } from '@ohos-rs/ability-plugin-webview'
++import { WebviewCookiePlugin } from '@ohos-rs/ability-plugin-webview-cookie'
++import { WindowPlugin } from '@ohos-rs/ability-plugin-window'
++
++// Every DefaultXComponent in this ability needs its own native module.
++const MODULE_NAME = "{{module_name}}"
+ 
+ export default class EntryAbility extends NativeAbility {
+-  public moduleName: string = "{{module_name}}"
++  public moduleName: string[] = [MODULE_NAME]
++  // `NativeAbility.onWindowStageCreate` loads `loadWindowStageContent` (which
++  // mounts pages/Index, the DefaultXComponent host) only when this is true.
++  public defaultPage: boolean = true
++  // ArkTS counterparts of the Rust bridge plugins: wry registers the WebView
++  // bridge, dioxus registers the rawfile resource bridge, and tao registers the
++  // window/app-control bridges. Missing factories disable those plugins.
++  public bridgePlugins = [
++    new LazyPlugin(() => new WindowPlugin()),
++    new LazyPlugin(() => new AppControlPlugin()),
++    new LazyPlugin(() => new WebviewPlugin()),
++    new LazyPlugin(() => new WebviewUrlPlugin()),
++    new LazyPlugin(() => new WebviewCookiePlugin()),
++    new LazyPlugin(() => new ResourcePlugin()),
++  ]
+ 
+-  async onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): Promise<void> {
+-    await super.onCreate(want, launchParam);
++  protected override async loadWindowStageContent(windowStage: window.WindowStage): Promise<void> {
++    const mainWindow = windowStage.getMainWindowSync()
++    // The Dioxus WebView draws edge-to-edge; keep the page under the system bars.
++    // Best-effort: on PC free-window mode (102) awaiting this call leaves the
++    // later loadContent mount pending (SetUIContent timeout), so do not await.
++    mainWindow.setWindowLayoutFullScreen(true).catch(() => {})
++    await windowStage.loadContent("pages/Index")
+   }
+ }
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets b/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets
+deleted file mode 100644
+index 77f8b3cf18543a33369ad650e955d27030b4fe4c..0000000000000000000000000000000000000000
+--- a/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets
++++ /dev/null
+@@ -1,15 +0,0 @@
+-@Entry
+-@Component
+-struct Index {
+-  build() {
+-    Row() {
+-      Column() {
+-        Text('Dioxus OHOS')
+-          .fontSize($r('app.float.page_text_font_size'))
+-          .fontWeight(FontWeight.Bold)
+-      }
+-      .width('100%')
+-    }
+-    .height('100%')
+-  }
+-}
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs b/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs
+new file mode 100644
+index 0000000000000000000000000000000000000000..975d924282b29082b67c7b872980c8423d84beb3
+--- /dev/null
++++ b/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs
+@@ -0,0 +1,24 @@
++import { DefaultXComponent } from '@ohos-rs/ability'
++
++const MODULE_NAME = "{{module_name}}"
++
++@Entry
++@Component
++struct Index {
++  // NativeAbility publishes its bridge session id to AppStorage during
++  // onCreate, before this page loads; DefaultXComponent refuses to render
++  // until it receives one.
++  @StorageProp("bridgeSessionId") bridgeSessionId: string = ""
++
++  build() {
++    Column() {
++      // Mounts the Rust XComponent surface and the component root that native
++      // WebView frame nodes are appended to. Must cover the whole page.
++      DefaultXComponent({ moduleName: MODULE_NAME, bridgeSessionId: this.bridgeSessionId })
++        .width('100%')
++        .height('100%')
++    }
++    .width('100%')
++    .height('100%')
++  }
++}
+diff --git a/packages/cli/src/build/ohos.rs b/packages/cli/src/build/ohos.rs
+index 5f591ed71c9ee63c09840d8e05121eb83c3facfd..21ccd75bada5f3e641fe1aa7b1bf69ce425a4c83 100644
+--- a/packages/cli/src/build/ohos.rs
++++ b/packages/cli/src/build/ohos.rs
+@@ -100,15 +100,61 @@ impl OhosTools {
+     }
+ 
+     pub(crate) fn ohos_cc(&self, triple: &Triple) -> PathBuf {
+-        self.llvm_bin()
+-            .join(format!("{}-clang", triple.to_string()))
++        // The SDK's `<triple>-clang` driver is a POSIX shell script. It cannot be
++        // executed on Windows, so use the plain driver and pass `--target` via
++        // CFLAGS/CFLAGS_<triple> there.
++        if cfg!(windows) {
++            return self.llvm_bin().join("clang.exe");
++        }
++
++        self.llvm_bin().join(format!("{}-clang", triple.to_string()))
+     }
+ 
+     pub(crate) fn ohos_cxx(&self, triple: &Triple) -> PathBuf {
++        if cfg!(windows) {
++            return self.llvm_bin().join("clang++.exe");
++        }
++
+         self.llvm_bin()
+             .join(format!("{}-clang++", triple.to_string()))
+     }
+ 
++    /// The linker driver for the target.
++    ///
++    /// On Unix the SDK's target-prefixed `clang` wrapper bakes in
++    /// `--target`/`--sysroot`. On Windows those wrappers are shell scripts, so
++    /// generate an equivalent `.cmd` shim that forwards all arguments to
++    /// `clang.exe`.
++    pub(crate) fn ohos_linker(&self, triple: &Triple) -> Result<PathBuf> {
++        if !cfg!(windows) {
++            return Ok(self
++                .llvm_bin()
++                .join(format!("{}-clang", triple.to_string())));
++        }
++
++        let shim = crate::Workspace::dioxus_data_dir()
++            .join("ohos-toolchain")
++            .join(format!("{}-clang.cmd", triple));
++        let contents = format!(
++            "@echo off\r\n\"{}\" --target={} --sysroot=\"{}\" %*\r\n",
++            self.llvm_bin().join("clang.exe").display(),
++            Self::sysroot_target(triple),
++            self.sysroot().display(),
++        );
++
++        let current = std::fs::read_to_string(&shim).ok();
++        if current.as_deref() != Some(contents.as_str()) {
++            if let Some(parent) = shim.parent() {
++                std::fs::create_dir_all(parent)
++                    .with_context(|| format!("failed to create {}", parent.display()))?;
++            }
++            std::fs::write(&shim, contents)
++                .with_context(|| format!("failed to write {}", shim.display()))?;
++        }
++
++        Ok(shim)
++    }
++
+     /// Locate the `hdc` device bridge, preferring the copy bundled with the SDK.
+     pub(crate) fn hdc(&self) -> Result<PathBuf> {
+         let toolchains = self.sdk_root.join("toolchains");
+@@ -140,12 +186,84 @@ impl OhosTools {
+             )
+     }
+ 
++    /// Probe the first connected OHOS device and map its CPU ABI to a Rust triple.
++    ///
++    /// Most Windows/Linux hosts are x86_64 while real OHOS devices are arm64, so
++    /// defaulting the target to the host architecture produces .so files the
++    /// device cannot load. Returns `None` when no device is connected.
++    pub(crate) fn autodetect_device_triple(&self) -> Option<Triple> {
++        // `HOS_HDC_SERVER_PORT`-style noise is harmless; any parse failure just
++        // falls back to the host architecture.
++        let hdc = self.hdc().ok()?;
++        let targets = std::process::Command::new(&hdc)
++            .args(["list", "targets"])
++            .output()
++            .ok()?;
++        let stdout = String::from_utf8_lossy(&targets.stdout);
++        let serial = stdout
++            .lines()
++            .map(str::trim)
++            .find(|line| !line.is_empty() && !line.eq_ignore_ascii_case("[empty]"))?;
++
++        let abi = std::process::Command::new(&hdc)
++            .args([
++                "-t",
++                serial,
++                "shell",
++                "param",
++                "get",
++                "const.product.cpu.abilist",
++            ])
++            .output()
++            .ok()?;
++        let abi = String::from_utf8_lossy(&abi.stdout).to_lowercase();
++
++        let triple = if abi.contains("arm64") {
++            "aarch64-unknown-linux-ohos"
++        } else if abi.contains("armeabi") {
++            "armv7-unknown-linux-ohos"
++        } else if abi.contains("x86_64") {
++            "x86_64-unknown-linux-ohos"
++        } else {
++            return None;
++        };
++
++        triple.parse().ok()
++    }
++
++    /// Serial of the first connected OHOS device, if any.
++    pub(crate) fn first_device_serial(&self) -> Option<String> {
++        let hdc = self.hdc().ok()?;
++        let targets = std::process::Command::new(&hdc)
++            .args(["list", "targets"])
++            .output()
++            .ok()?;
++        let stdout = String::from_utf8_lossy(&targets.stdout);
++        stdout
++            .lines()
++            .map(str::trim)
++            .find(|line| !line.is_empty() && !line.eq_ignore_ascii_case("[empty]"))
++            .map(str::to_string)
++    }
++
+     pub(crate) fn ar_path(&self) -> PathBuf {
+-        self.llvm_bin().join("llvm-ar")
++        let name = if cfg!(windows) {
++            "llvm-ar.exe"
++        } else {
++            "llvm-ar"
++        };
++
++        self.llvm_bin().join(name)
+     }
+ 
+     pub(crate) fn ranlib(&self) -> PathBuf {
+-        self.llvm_bin().join("llvm-ranlib")
++        let name = if cfg!(windows) {
++            "llvm-ranlib.exe"
++        } else {
++            "llvm-ranlib"
++        };
++
++        self.llvm_bin().join(name)
+     }
+ 
+     pub(crate) fn sysroot_target(triple: &Triple) -> &'static str {
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index a60afeaa39367e871f03bd636d45f1d1775a4a49..ae1cb05250a5e2cdc3ec0d72b316f30e74a9c094 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -716,13 +716,24 @@ impl BuildRequest {
+ 
+                 renderer = renderer.or(Some(Renderer::Webview));
+                 bundle_format = bundle_format.or(Some(BundleFormat::Ohos));
+-                triple = triple.or(Some(match Triple::host().architecture {
+-                    Architecture::X86_32(_) => "x86_64-unknown-linux-ohos".parse()?,
+-                    Architecture::X86_64 => "x86_64-unknown-linux-ohos".parse()?,
+-                    Architecture::Arm(_) => "armv7-unknown-linux-ohos".parse()?,
+-                    Architecture::Aarch64(_) => "aarch64-unknown-linux-ohos".parse()?,
+-                    _ => "aarch64-unknown-linux-ohos".parse()?,
+-                }));
++                // Prefer the connected device's CPU ABI: hosts are usually
++                // x86_64 while OHOS phones are arm64. Fall back to the host
++                // architecture (emulator on x86_64) when no device is attached.
++                triple = triple
++                    .or_else(|| {
++                        super::get_ohos_tools()
++                            .and_then(|tools| tools.autodetect_device_triple())
++                    })
++                    .or_else(|| {
++                        let host_target = match Triple::host().architecture {
++                            Architecture::X86_32(_) | Architecture::X86_64 => {
++                                "x86_64-unknown-linux-ohos"
++                            }
++                            Architecture::Arm(_) => "armv7-unknown-linux-ohos",
++                            _ => "aarch64-unknown-linux-ohos",
++                        };
++                        host_target.parse().ok()
++                    });
+             }
+             Platform::Server => {
+                 if main_package.features.contains_key("server") && renderer.is_none() {
+@@ -894,7 +905,7 @@ impl BuildRequest {
+         }
+ 
+         if custom_linker.is_none() && bundle == BundleFormat::Ohos {
+-            custom_linker = Some(workspace.ohos_tools()?.ohos_cc(&triple));
++            custom_linker = Some(workspace.ohos_tools()?.ohos_linker(&triple)?);
+         }
+ 
+         let target_dir = std::env::var("CARGO_TARGET_DIR")
+@@ -1581,7 +1592,7 @@ impl BuildRequest {
+ 
+     fn verify_tooling_ohos(&self) -> Result<()> {
+         let tools = self.workspace.ohos_tools()?;
+-        let linker = tools.ohos_cc(&self.triple);
++        let linker = tools.ohos_linker(&self.triple)?;
+         if !linker.exists() {
+             anyhow::bail!(
+                 "OpenHarmony linker not found at {}. Please set `OHOS_SDK_NATIVE`, `OHOS_NDK_HOME`, or `DEVECO_SDK_HOME`.",
+@@ -2110,8 +2121,16 @@ impl BuildRequest {
+         // If we're either zero-linking or using a custom linker, make `dx` itself do the linking.
+         // Note: We don't intercept Darwin Base builds since Swift plugins are compiled as dynamic
+         // frameworks that load at runtime, not linked statically into the binary.
+-        let use_dx_linker = self.custom_linker.is_some()
+-            || matches!(build_mode, BuildMode::Thin { .. } | BuildMode::Fat);
++        //
++        // OpenHarmony Base builds link directly with the platform clang; going through the dx
++        // linker relinks the cdylib and drops the NAPI registration glue (see
++        // `cargo_build_arguments`).
++        let use_dx_linker = if self.bundle == BundleFormat::Ohos {
++            matches!(build_mode, BuildMode::Thin { .. } | BuildMode::Fat)
++        } else {
++            self.custom_linker.is_some()
++                || matches!(build_mode, BuildMode::Thin { .. } | BuildMode::Fat)
++        };
+ 
+         if use_dx_linker {
+             // For Android, we pass the actual linker so cargo can still link normally.
+@@ -2210,6 +2229,10 @@ impl BuildRequest {
+             // er.... maybe even all the kotlin/java/gradle stuff?
+             BundleFormat::Android => {}
+ 
++            // The OpenHarmony project has no plist/manifest to emit here; the HAP
++            // metadata lives in the generated build-profile/module.json5 files.
++            BundleFormat::Ohos => {}
++
+             // Probably some custom format or a plist file (haha)
+             // When we do the proper bundle, we'll need to do something with wix templates, I think?
+             BundleFormat::Windows => {}
+@@ -2615,7 +2638,7 @@ impl BuildRequest {
+ 
+         let mut env_vars: Vec<(Cow<'static, str>, OsString)> = vec![];
+         let tools = self.workspace.ohos_tools()?;
+-        let linker = tools.ohos_cc(&self.triple);
++        let linker = tools.ohos_linker(&self.triple)?;
+         let target_cc = tools.ohos_cc(&self.triple);
+         let target_cxx = tools.ohos_cxx(&self.triple);
+         let target_ar = tools.ar_path();
+@@ -2679,13 +2702,33 @@ impl BuildRequest {
+             .or_else(|| std::env::var_os("OPENSSL_LIBS"))
+             .unwrap_or_else(|| OsString::from("ssl:crypto"));
+ 
++        // On Windows `clang.exe` is a generic driver, so crates compiled through
++        // the `cc` crate need the target/sysroot flags passed explicitly. Unix
++        // setups use the SDK's target-prefixed wrapper scripts instead.
++        let default_target_flags = if cfg!(windows) {
++            format!(
++                "--target={} --sysroot=\"{}\"",
++                crate::OhosTools::sysroot_target(&self.triple),
++                sysroot.display()
++            )
++        } else {
++            String::new()
++        };
++
+         env_vars.extend([
+             (cc_key.into(), target_cc.clone().into_os_string()),
+-            (cflags_key.into(), cflags_value.unwrap_or_default().into()),
++            (
++                cflags_key.into(),
++                cflags_value
++                    .unwrap_or_else(|| default_target_flags.clone())
++                    .into(),
++            ),
+             (cxx_key.into(), target_cxx.clone().into_os_string()),
+             (
+                 cxxflags_key.into(),
+-                cxxflags_value.unwrap_or_default().into(),
++                cxxflags_value
++                    .unwrap_or_else(|| default_target_flags.clone())
++                    .into(),
+             ),
+             (ar_key.into(), target_ar.clone().into_os_string()),
+             (ranlib_key.into(), target_ranlib.clone().into_os_string()),
+@@ -2971,7 +3014,7 @@ impl BuildRequest {
+     fn build_ohos_app_dir(&self) -> Result<()> {
+         use std::fs::{create_dir_all, write};
+ 
+-        #[derive(Serialize)]
++        #[derive(serde::Serialize)]
+         struct OhosHandlebarsObjects {
+             app_name: String,
+             bundle_name: String,
+@@ -2981,6 +3024,8 @@ impl BuildRequest {
+             project_name: String,
+             version: String,
+             version_code: u64,
++            ability_deps: Vec<OhosAbilityDep>,
++            ability_modules: Vec<OhosAbilityModule>,
+         }
+ 
+         let root = self.root_dir();
+@@ -3022,6 +3067,7 @@ impl BuildRequest {
+             .description
+             .clone()
+             .unwrap_or_else(|| "Please describe the basic information.".to_string());
++        let (ability_deps, ability_modules) = Self::ohos_ability_setup(&root)?;
+         let hbs_data = OhosHandlebarsObjects {
+             app_name: self.bundled_app_name(),
+             bundle_name: self.bundle_identifier(),
+@@ -3031,15 +3077,20 @@ impl BuildRequest {
+             project_name: self.package().name.replace('-', "_"),
+             version: self.crate_version(),
+             version_code: self.ohos_version_code(),
++            ability_deps,
++            ability_modules,
+         };
+         let hbs = handlebars::Handlebars::new();
+ 
+         write(
+             root.join("build-profile.json5"),
+-            hbs.render_template(
+-                include_str!("../../assets/ohos/gen/build-profile.json5.hbs"),
+-                &hbs_data,
+-            )?,
++            Self::merge_ohos_signing_configs(
++                &hbs.render_template(
++                    include_str!("../../assets/ohos/gen/build-profile.json5.hbs"),
++                    &hbs_data,
++                )?,
++                &root.join("build-profile.json5"),
++            ),
+         )?;
+         write(
+             root.join("code-linter.json5"),
+@@ -3151,7 +3202,10 @@ impl BuildRequest {
+         )?;
+         write(
+             entry_ets.join("pages").join("Index.ets"),
+-            include_bytes!("../../assets/ohos/gen/entry/src/main/ets/pages/Index.ets"),
++            hbs.render_template(
++                include_str!("../../assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs"),
++                &hbs_data,
++            )?,
+         )?;
+ 
+         write(
+@@ -3200,6 +3254,74 @@ impl BuildRequest {
+         Ok(())
+     }
+ 
++    /// Copy DevEco's auto-generated `signingConfigs` into a freshly rendered
++    /// `build-profile.json5`.
++    ///
++    /// `dx` regenerates the whole OHOS project on every build, and DevEco's
++    /// "Automatically generate signature" writes a bundle-specific debug profile
++    /// into `app.signingConfigs`. Dropping it would make `hvigorw assembleApp`
++    /// emit an unsigned HAP that the device refuses to install, forcing a trip
++    /// through the IDE on every build.
++    fn merge_ohos_signing_configs(rendered: &str, previous_path: &Path) -> String {
++        let Ok(previous) = std::fs::read_to_string(previous_path) else {
++            return rendered.to_string();
++        };
++
++        let Some(existing) = Self::extract_json_array_field(&previous, "signingConfigs") else {
++            return rendered.to_string();
++        };
++        if existing.trim() == "[]" {
++            return rendered.to_string();
++        }
++
++        let Some((start, end)) = Self::extract_json_array_span(rendered, "signingConfigs") else {
++            return rendered.to_string();
++        };
++
++        format!("{}{}{}", &rendered[..start], existing, &rendered[end..])
++    }
++
++    /// Find the byte span of the `"<field>": [ ... ]` array in JSON5-ish text,
++    /// balancing brackets while skipping string literals.
++    fn extract_json_array_span(source: &str, field: &str) -> Option<(usize, usize)> {
++        let pattern = format!("\"{field}\"");
++        let key_at = source.find(&pattern)?;
++        let colon = source[key_at + pattern.len()..].find(':')? + key_at + pattern.len();
++        let start = source[colon..].find('[')? + colon;
++
++        let mut depth = 0usize;
++        let mut in_string = false;
++        let mut escaped = false;
++        for (offset, byte) in source.as_bytes()[start..].iter().enumerate() {
++            if in_string {
++                if escaped {
++                    escaped = false;
++                } else if *byte == b'\\' {
++                    escaped = true;
++                } else if *byte == b'"' {
++                    in_string = false;
++                }
++                continue;
++            }
++            match byte {
++                b'"' => in_string = true,
++                b'[' | b'{' => depth += 1,
++                b']' | b'}' => {
++                    depth -= 1;
++                    if depth == 0 {
++                        return Some((start, start + offset + 1));
++                    }
++                }
++                _ => {}
++            }
++        }
++        None
++    }
++
++    fn extract_json_array_field<'a>(source: &'a str, field: &str) -> Option<&'a str> {
++        Self::extract_json_array_span(source, field).map(|(start, end)| &source[start..end])
++    }
++
+     fn write_ohos_placeholder_png(path: &Path) -> Result<()> {
+         const PLACEHOLDER_PNG: &[u8] = &[
+             0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+@@ -3369,6 +3491,12 @@ impl BuildRequest {
+             }
+         }
+ 
++        if matches!(self.bundle, BundleFormat::Ohos) {
++            // HarmonyOS bundle names are lower-case package identifiers; the
++            // generic PascalCase default can fail bundle validation and signing.
++            return format!("com.example.{}", self.ohos_module_name().to_lowercase());
++        }
++
+         format!("com.example.{}", self.bundled_app_name())
+     }
+ 
+@@ -3614,6 +3742,15 @@ impl BuildRequest {
+                     .join("jniLibs")
+                     .join(arch)
+             }
++            // OHOS packs everything under `entry/libs/<abi>/` into the HAP, so
++            // extra shared libraries (e.g. the prebuilt OpenSSL `libssl.so` /
++            // `libcrypto.so`) must land next to the app cdylib. Copying them to
++            // the project root leaves them out of the HAP and the native module
++            // fails to load on device.
++            OperatingSystem::Linux if self.bundle == BundleFormat::Ohos => self
++                .ohos_entry_dir()
++                .join("libs")
++                .join(ohos_lib_dir(&self.triple)),
+             OperatingSystem::Linux | OperatingSystem::Windows => self.root_dir(),
+             _ => self.root_dir(),
+         }
+@@ -3809,3 +3946,186 @@ impl BuildRequest {
+         deps
+     }
+ }
++
++/// One `@ohos-rs/ability*` package pinned in the generated `entry/oh-package.json5`.
++#[derive(serde::Serialize)]
++struct OhosAbilityDep {
++    name: &'static str,
++    spec: String,
++}
++
++/// One local ability package declared as a source module in the project-level
++/// `build-profile.json5`. hvigor only resolves `file:` dependencies whose
++/// package is listed there.
++#[derive(serde::Serialize)]
++struct OhosAbilityModule {
++    name: &'static str,
++    src_path: &'static str,
++}
++
++/// Version of the published `@ohos-rs/ability` packages used when no local
++/// ability checkout is configured.
++const OHOS_ABILITY_REGISTRY_VERSION: &str = "1.0.0-beta.5";
++
++/// The ArkTS packages the generated ability needs: (path relative to the
++/// ability repository root, package name, hvigor module name).
++const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
++    ("native_ability", "@ohos-rs/ability", "native_ability"),
++    (
++        "plugins/app-control",
++        "@ohos-rs/ability-plugin-app-control",
++        "plugin_app_control",
++    ),
++    (
++        "plugins/resource",
++        "@ohos-rs/ability-plugin-resource",
++        "plugin_resource",
++    ),
++    (
++        "plugins/webview",
++        "@ohos-rs/ability-plugin-webview",
++        "plugin_webview",
++    ),
++    (
++        "plugins/webview-cookie",
++        "@ohos-rs/ability-plugin-webview-cookie",
++        "plugin_webview_cookie",
++    ),
++    (
++        "plugins/window",
++        "@ohos-rs/ability-plugin-window",
++        "plugin_window",
++    ),
++];
++
++impl BuildRequest {
++    /// Dependencies and local source modules for the generated ability.
++    ///
++    /// By default the published `@ohos-rs/ability*` packages are used. Setting
++    /// `DIOXUS_OHOS_ABILITY_SRC` to an `openharmony-ability` checkout vendors
++    /// its ArkTS layer (`native_ability/` plus the plugins above) into the
++    /// generated project and wires `file:` dependencies at it instead. The
++    /// native bridge protocol must match the `openharmony-ability` crate the
++    /// cdylib links against, so a path-pinned tao/wry needs the matching
++    /// checkout here as well.
++    fn ohos_ability_setup(root: &Path) -> Result<(Vec<OhosAbilityDep>, Vec<OhosAbilityModule>)> {
++        let Some(source) = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC").map(PathBuf::from) else {
++            return Ok((
++                OHOS_ABILITY_PACKAGES
++                    .iter()
++                    .map(|(_, name, _)| OhosAbilityDep {
++                        name,
++                        spec: OHOS_ABILITY_REGISTRY_VERSION.to_string(),
++                    })
++                    .collect(),
++                Vec::new(),
++            ));
++        };
++
++        anyhow::ensure!(
++            source.join("native_ability").is_dir(),
++            "DIOXUS_OHOS_ABILITY_SRC={} does not contain `native_ability`",
++            source.display()
++        );
++
++        let mut deps = Vec::new();
++        let mut modules = Vec::new();
++        for (relative, name, module) in OHOS_ABILITY_PACKAGES {
++            let src = source.join(relative);
++            let dst = root.join("vendor").join(relative);
++            copy_ohos_package_dir(&src, &dst)?;
++            ensure_ohos_har_hvigorfile(&dst)?;
++            skip_arkts_api11_check(&dst)?;
++            deps.push(OhosAbilityDep {
++                name,
++                spec: format!("file:../vendor/{relative}"),
++            });
++            modules.push(OhosAbilityModule {
++                name: module,
++                src_path: relative,
++            });
++        }
++        Ok((deps, modules))
++    }
++}
++
++/// Hvigor requires a `hvigorfile.ts` in every source module. Some upstream
++/// plugin packages (e.g. `plugins/webview-cookie` at 396896d) omit it, so the
++/// vendored copy gets the standard HAR task file when the source lacks one.
++fn ensure_ohos_har_hvigorfile(module_dir: &Path) -> Result<()> {
++    let hvigorfile = module_dir.join("hvigorfile.ts");
++    if hvigorfile.exists() {
++        return Ok(());
++    }
++    std::fs::write(
++        &hvigorfile,
++        "import { harTasks } from \"@ohos/hvigor-ohos-plugin\";\n\nexport default {\n  system: harTasks,\n  plugins: [],\n};\n",
++    )
++    .with_context(|| format!("failed to write {}", hvigorfile.display()))
++}
++
++/// Opt a vendored ability module out of the API 11+ ArkTS linter.
++///
++/// `openharmony-ability`'s ArkTS layer predates (and is not clean under) the
++/// strict ArkTS rules that newer SDKs apply to API >= 11 source modules:
++/// compiling it as a local module produced 161 `arkts-*` errors and no build.
++/// Packaged HARs are not linted, which is why the published packages build;
++/// `Api11ArkTSCheck` is the ets-loader-supported way to get the same behavior
++/// for a source module.
++fn skip_arkts_api11_check(module_dir: &Path) -> Result<()> {
++    let manifest = module_dir.join("src").join("main").join("module.json5");
++    let Ok(source) = std::fs::read_to_string(&manifest) else {
++        return Ok(());
++    };
++    if source.contains("Api11ArkTSCheck") {
++        return Ok(());
++    }
++    let Some(module_key) = source.find("\"module\"") else {
++        return Ok(());
++    };
++    let Some(open_brace) = source[module_key..].find('{').map(|i| module_key + i) else {
++        return Ok(());
++    };
++
++    let metadata = "\n    \"metadata\": [\n      { \"name\": \"Api11ArkTSCheck\", \"value\": \"SkipArkTSCheckInApi11\" }\n    ],";
++    let mut patched = String::with_capacity(source.len() + metadata.len());
++    patched.push_str(&source[..=open_brace]);
++    patched.push_str(metadata);
++    patched.push_str(&source[open_brace + 1..]);
++
++    std::fs::write(&manifest, patched)
++        .with_context(|| format!("failed to patch {}", manifest.display()))
++}
++
++/// Recursively copy one ArkTS package directory, skipping build outputs and
++/// installed dependencies so the vendored copy stays deterministic.
++fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
++    fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
++        std::fs::create_dir_all(dst)?;
++        for entry in std::fs::read_dir(src)? {
++            let entry = entry?;
++            let name = entry.file_name();
++            if matches!(
++                name.to_string_lossy().as_ref(),
++                "oh_modules" | "node_modules" | "build" | ".hvigor"
++            ) {
++                continue;
++            }
++            let ty = entry.file_type()?;
++            if ty.is_dir() {
++                copy_dir(&entry.path(), &dst.join(&name))?;
++            } else if ty.is_file() {
++                std::fs::copy(entry.path(), dst.join(&name))?;
++            }
++        }
++        Ok(())
++    }
++
++    copy_dir(src, dst).with_context(|| {
++        format!(
++            "failed to vendor OpenHarmony ability package {} to {}",
++            src.display(),
++            dst.display()
++        )
++    })
++}
+diff --git a/packages/cli/src/cli/bundle.rs b/packages/cli/src/cli/bundle.rs
+index b8fb16acd35ddc58f53333094c7e048cec9c0632..adb20322bce31fe52ab9e8244b166fc5eba449fc 100644
+--- a/packages/cli/src/cli/bundle.rs
++++ b/packages/cli/src/cli/bundle.rs
+@@ -197,6 +197,7 @@ impl Bundle {
+             BundleFormat::Linux => vec![PackageType::AppImage],
+             BundleFormat::Ios => vec![PackageType::Ipa],
+             BundleFormat::Android => vec![PackageType::Aab],
++            BundleFormat::Ohos => Vec::new(),
+         }
+     }
+ 
+@@ -246,7 +247,7 @@ impl Bundle {
+                     matches!(package_type, PackageType::Apk | PackageType::Aab)
+                 }
+                 BundleFormat::Ios => matches!(package_type, PackageType::IosApp | PackageType::Ipa),
+-                BundleFormat::Web | BundleFormat::Server => false,
++                BundleFormat::Web | BundleFormat::Server | BundleFormat::Ohos => false,
+             }
+         };
+ 
+diff --git a/packages/cli/src/cli/create.rs b/packages/cli/src/cli/create.rs
+index df132abbc5ecb991ad54a11b8c5fdf143fe5fa9b..69fb4638cb89a0f9b4f32119eec1383973b60a25 100644
+--- a/packages/cli/src/cli/create.rs
++++ b/packages/cli/src/cli/create.rs
+@@ -7,7 +7,9 @@ use std::{fs, path::Path};
+ 
+ pub(crate) static DEFAULT_TEMPLATE: &str = "gh:dioxuslabs/dioxus-template";
+ const OHOS_ABILITY_REPO: &str = "https://github.com/harmony-contrib/openharmony-ability.git";
+-const OHOS_NAPI_VERSION: &str = "=1.1.6";
++// must match the napi version used by openharmony-ability itself, or the
++// scaffolded cdylib links a second, incompatible napi runtime
++const OHOS_NAPI_VERSION: &str = "1.2";
+ const OHOS_README_SECTION: &str = r#"
+ ## OpenHarmony
+ 
+@@ -275,10 +277,7 @@ fn update_ohos_cargo_toml(path: &Path) -> Result<()> {
+     upsert_inline_dep(
+         ohos_dependencies,
+         "openharmony-ability",
+-        &[
+-            ("git", toml_edit::Value::from(OHOS_ABILITY_REPO)),
+-            ("features", array_value(["webview"])),
+-        ],
++        &[("git", toml_edit::Value::from(OHOS_ABILITY_REPO))],
+     );
+     upsert_inline_dep(
+         ohos_dependencies,
+@@ -287,6 +286,8 @@ fn update_ohos_cargo_toml(path: &Path) -> Result<()> {
+     );
+     upsert_string_dep(ohos_dependencies, "napi-ohos", OHOS_NAPI_VERSION);
+     upsert_string_dep(ohos_dependencies, "napi-derive-ohos", OHOS_NAPI_VERSION);
++    // `#[ability]` expands to code that calls `log::info!`/`log::error!`
++    upsert_string_dep(ohos_dependencies, "log", "0.4");
+ 
+     let build_dependencies = ensure_table(&mut doc["build-dependencies"]);
+     upsert_string_dep(build_dependencies, "napi-build-ohos", OHOS_NAPI_VERSION);
+@@ -348,7 +349,7 @@ use openharmony_ability::OpenHarmonyApp;
+ use openharmony_ability_derive::ability;
+ 
+ #[cfg(target_env = "ohos")]
+-#[ability(webview, protocol = "dioxus")]
++#[ability]
+ fn openharmony(app: OpenHarmonyApp) {
+     let event_loop = EventLoopBuilder::<UserWindowEvent>::with_user_event()
+         .with_openharmony_app(app)
+diff --git a/packages/cli/src/main.rs b/packages/cli/src/main.rs
+index eee5833ca39c122f428363a7c7e91ae96d6d062c..2965ff7f652953a2da43ecc8614414fa9ae1bccd 100644
+--- a/packages/cli/src/main.rs
++++ b/packages/cli/src/main.rs
+@@ -43,8 +43,22 @@ pub(crate) use tailwind::*;
+ pub(crate) use wasm_bindgen::*;
+ pub(crate) use workspace::*;
+ 
++fn main() -> ExitCode {
++    // `dx` is normally distributed as a release binary, but local debug builds
++    // use much larger stack frames. Loading the workspace builds a `globset`
++    // matcher from the ignore patterns and exhausts the 1 MiB Windows
++    // main-thread stack, so run the CLI on a generously sized thread.
++    std::thread::Builder::new()
++        .name("dx-main".into())
++        .stack_size(64 * 1024 * 1024)
++        .spawn(async_main)
++        .expect("failed to spawn the dx main thread")
++        .join()
++        .expect("the dx main thread panicked")
++}
++
+ #[tokio::main]
+-async fn main() -> ExitCode {
++async fn async_main() -> ExitCode {
+     // The CLI uses dx as a rustcwrapper in some instances (like binary patching)
+     if rustcwrapper::is_wrapping_rustc() {
+         return rustcwrapper::run_rustc();

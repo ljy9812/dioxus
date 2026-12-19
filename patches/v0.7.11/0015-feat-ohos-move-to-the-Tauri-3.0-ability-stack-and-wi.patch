@@ -1,0 +1,1468 @@
+From ffb0b809b82ecb2868a360d9561c419a9036a95f Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 16 Dec 2026 11:28:52 +0800
+Subject: [PATCH 15/23] feat(ohos): move to the Tauri 3.0 ability stack and
+ wire notifications
+
+- tao/wry/ability now point at deps-tauri3 (tao 52d816ecb, wry 9c3e64ce5,
+  ability c89f971ba / ArkTS beta.8); the Eulogize and richerfu baselines stay
+  on disk as rollback points.
+- CLI vendors the matching ArkTS ability layer from
+  DIOXUS_OHOS_ABILITY_SRC, merging known packages in place and pruning stale
+  ones while preserving each module's ohpm-installed oh_modules.
+- EntryAbility template registers WebviewSyncPlugin (wry's synchronous
+  ohos.webview-sync bridge) and NotificationPlugin({ scheme: "dioxus" });
+  pages/Index only passes moduleName (beta.8's DefaultXComponent declares
+  @StorageProp("bridgeSessionId") itself).
+- desktop: notification module (show / dismiss / dismiss_all / set_badge /
+  parse_response) over the ohos.notification bridge, registered next to the
+  window, app-control and resource plugins.
+- runner: notification.parse_response (auto) and notification.dismiss
+  (side-effect, idempotent on OHOS 1600007) cases; notification.show stays
+  manual because the first show raises the permission dialog.
+- docs and skills updated; p3 acceptance recorded in the roadmap
+  (device run: total=10 passed=7 failed=0 skipped=3).
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ Cargo.lock                                    | 185 ++++++++++++---
+ Cargo.toml                                    |  12 +-
+ examples/08-apis/notification.rs              | 102 ++++++++
+ examples/ohos/example-ohos-runner/Cargo.toml  |   4 +-
+ .../ohos/example-ohos-runner/src/catalog.rs   |   6 +
+ .../example-ohos-runner/src/examples/mod.rs   |   5 +
+ .../ohos/example-ohos-runner/src/tests/mod.rs |  37 +++
+ .../src/tests/notification.rs                 | 102 ++++++++
+ .../example-ohos-runner/src/views/example.rs  |   1 +
+ examples/ohos/hello-ohos/Cargo.toml           |   4 +-
+ packages/asset-resolver/Cargo.toml            |   2 +-
+ .../ets/entryability/EntryAbility.ets.hbs     |  18 +-
+ .../entry/src/main/ets/pages/Index.ets.hbs    |  10 +-
+ packages/cli/src/build/request.rs             | 224 +++++++++++++++++-
+ packages/desktop/Cargo.toml                   |   7 +-
+ packages/desktop/src/launch_ohos.rs           |  45 +++-
+ packages/desktop/src/lib.rs                   |   1 +
+ packages/desktop/src/notification.rs          | 193 +++++++++++++++
+ 18 files changed, 890 insertions(+), 68 deletions(-)
+ create mode 100644 examples/08-apis/notification.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/tests/notification.rs
+ create mode 100644 packages/desktop/src/notification.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 7fbb208f7006b93917cd5c97ecb0fbf08a8c96ab..742a5cd96e32e5ee466e7ccbcb4452665a3f3afd 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3586,7 +3586,10 @@ dependencies = [
+  "objc",
+  "objc_id",
+  "openharmony-ability",
++ "openharmony-ability-plugin-app-control",
++ "openharmony-ability-plugin-notification",
+  "openharmony-ability-plugin-resource",
++ "openharmony-ability-plugin-window",
+  "percent-encoding",
+  "rand 0.9.4",
+  "reqwest",
+@@ -9647,6 +9650,18 @@ dependencies = [
+  "wasmparser 0.236.1",
+ ]
+ 
++[[package]]
++name = "ohos-accessibility-binding"
++version = "0.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b800bc49aee1baaca065f88b855afba6428ae0c4a8f87722a074cc2716952be3"
++dependencies = [
++ "bitflags 2.11.1",
++ "ohos-accessibility-sys",
++ "ohos-arkui-input-sys",
++ "ohos-enum-derive",
++]
++
+ [[package]]
+ name = "ohos-accessibility-sys"
+ version = "0.0.7"
+@@ -9658,11 +9673,12 @@ dependencies = [
+ 
+ [[package]]
+ name = "ohos-arkui-binding"
+-version = "0.2.5"
++version = "0.6.7"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "97c3e8aef542bff511eac2faa06c3d7c0c37fe18e19e866fca337c2e351867e2"
++checksum = "472fea7fa0996630cb986221a163931fc924394e719bea37b7f141086bd38e76"
+ dependencies = [
+  "bitflags 2.11.1",
++ "log",
+  "napi-ohos",
+  "napi-sys-ohos",
+  "ohos-arkui-input-binding",
+@@ -9674,9 +9690,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "ohos-arkui-input-binding"
+-version = "0.1.6"
++version = "0.2.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "efd9080257b8ad912f3cf3ddaea08bb102009201891a5ea6f642973e700981f4"
++checksum = "5a408a0c69b298e58549205fd471f2f7268185fd3cec12eecbb299980baca411"
+ dependencies = [
+  "ohos-arkui-input-sys",
+  "ohos-enum-derive",
+@@ -9690,22 +9706,37 @@ checksum = "22d658c88d3692ded92e2dc17912483950b8f3abee189c8a215a8e6e63dbdf29"
+ 
+ [[package]]
+ name = "ohos-arkui-sys"
+-version = "0.1.7"
++version = "0.1.8"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6eec1dc201dc1351f7876200dffd66b380a235589b2a03b7df2bae1481a44681"
++checksum = "066381b4a1187f3ce23e868bf0cd62a44a8389998a8f58ece5153a4e8f49bb50"
+ dependencies = [
+  "napi-sys-ohos",
+  "ohos-arkui-input-sys",
+- "ohos-image-native-sys 0.0.5",
++ "ohos-image-native-sys",
+  "ohos-native-drawing-sys",
+  "ohos-udmf-sys",
+ ]
+ 
++[[package]]
++name = "ohos-device-binding"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d1e79e623b0d9eacee56d9968b66b4f586477201fd5fb234cccf05b5d6979baa"
++dependencies = [
++ "ohos-device-sys",
++]
++
++[[package]]
++name = "ohos-device-sys"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "be3125873f2c81c78eccc7b2f2a32e37943e1d2a35132848173ad783d5320b14"
++
+ [[package]]
+ name = "ohos-display-binding"
+-version = "0.1.6"
++version = "0.2.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a04568d9fef331b00bf2287b0dd618ae0b9977382b77d11097a15d5afbe7a2f4"
++checksum = "a9cf91200042b54f6fff99ebce9eb3b2d137aac393a069cd3181b7c7df69bbbd"
+ dependencies = [
+  "ohos-display-sys",
+  "ohos-enum-derive",
+@@ -9746,12 +9777,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "186ff2f4c7c551fdc3497d2e814744e723850651ceba1fdcf988bcf9b29cf7cb"
+ 
+ [[package]]
+-name = "ohos-image-native-sys"
+-version = "0.0.5"
++name = "ohos-image-native-binding"
++version = "0.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5ec4c6bbd3d73f0240554856df008ae23e36329dc8c3b01679ca6a01590fd56c"
++checksum = "8fb3a092294783240dccaf2167b101b1bf2d383a44b3c5ca5fee45635354886c"
+ dependencies = [
++ "libc",
+  "napi-sys-ohos",
++ "ohos-enum-derive",
++ "ohos-image-native-sys",
++ "ohos-native-buffer-binding",
+  "ohos-native-buffer-sys",
+  "ohos-resource-manager-sys",
+ ]
+@@ -9779,20 +9814,56 @@ dependencies = [
+ 
+ [[package]]
+ name = "ohos-ime-binding"
+-version = "0.2.1"
++version = "0.4.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a09e0a0b3844744535309aaf246df1e8c52fb1107631b3f7ddbfc275a0314bd3"
++checksum = "2bb185df931a150e509cf639be6d7a8ce905cbbc7fc41b4f6659c2f06534b79c"
+ dependencies = [
++ "log",
+  "ohos-enum-derive",
+  "ohos-input-method-sys",
++ "rustc-hash 2.1.2",
++]
++
++[[package]]
++name = "ohos-init-binding"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4196292a03732a0e6451f0bdf2e11452187b0030cf3a9d30d86e9b420a6b811a"
++dependencies = [
++ "ohos-init-sys",
+ ]
+ 
++[[package]]
++name = "ohos-init-sys"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2268ec3fe2db7f5a1b5a226aa5ae5376e7f540ee27b1f397211149df6ae83fb3"
++
+ [[package]]
+ name = "ohos-input-method-sys"
+ version = "0.2.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "8cf38704ff06be3ca77de9595511c6462dc3c4f3cc02ebe0c0b5fa10aecc3357"
+ 
++[[package]]
++name = "ohos-multi-modal-input-sys"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "74b643cfc1d62e5f3eba8effd4b6f93cd360cd28e7c9e59ce0314f12e57ba1db"
++dependencies = [
++ "ohos-image-native-sys",
++]
++
++[[package]]
++name = "ohos-native-buffer-binding"
++version = "0.2.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "04a8de72f2e89b851a59856bb9540d4890e5c9e58c42b2387d7a8affdab8edeb"
++dependencies = [
++ "ohos-native-buffer-sys",
++ "ohos-native-window-sys",
++]
++
+ [[package]]
+ name = "ohos-native-buffer-sys"
+ version = "0.1.4"
+@@ -9805,10 +9876,28 @@ version = "0.2.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "cd7f1da47e1fec4c0418438135ba47dd9fc28b9adc77ca91e2aa4e1e46448331"
+ dependencies = [
+- "ohos-image-native-sys 0.0.6",
++ "ohos-image-native-sys",
+  "ohos-image-sys",
+ ]
+ 
++[[package]]
++name = "ohos-native-window-manager-sys"
++version = "0.1.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e5ece4511afcda2a0612d665665c52d2118dd5bd7a8d34b5e5863e34da50f566"
++dependencies = [
++ "ohos-multi-modal-input-sys",
++]
++
++[[package]]
++name = "ohos-native-window-sys"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2a41aaf0b64c8f0caa005ac1e2775cf8385f886667b62dacbc6441bf10d1d066"
++dependencies = [
++ "ohos-native-buffer-sys",
++]
++
+ [[package]]
+ name = "ohos-resource-manager-binding"
+ version = "0.3.7"
+@@ -9832,18 +9921,18 @@ dependencies = [
+ 
+ [[package]]
+ name = "ohos-udmf-sys"
+-version = "0.0.5"
++version = "0.0.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "bb0fbdf76430b57da06eee20dd9e8197acce4c561006ddc1f438979b67b04a66"
++checksum = "bf00261d3d3fd5c7adebf8561c5f2febbf032d943225c73754fbddd431b242e4"
+ dependencies = [
+- "ohos-image-native-sys 0.0.5",
++ "ohos-image-native-sys",
+ ]
+ 
+ [[package]]
+ name = "ohos-web-binding"
+-version = "0.2.4"
++version = "0.3.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "caafb5d75f9e5fa6455b569c24f41f6bc9fda7970a8f629b9479426548a155a2"
++checksum = "1ac11ba42daa86be8b5c7b439ce57d60a235d2b52e41ee2ef382430c2bc7e48a"
+ dependencies = [
+  "bitflags 2.11.1",
+  "ohos-enum-derive",
+@@ -9856,26 +9945,40 @@ version = "0.1.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "73adcdcaf4b87350273fc1eb4fff459923b983717f494037293d283a89885c26"
+ 
++[[package]]
++name = "ohos-window-manager-binding"
++version = "0.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a4bf5bd0c3ede6a21c21202dbf29b6ff5d541553fe1a4c6f9120f97ba3efae30"
++dependencies = [
++ "ohos-enum-derive",
++ "ohos-image-native-binding",
++ "ohos-multi-modal-input-sys",
++ "ohos-native-window-manager-sys",
++]
++
+ [[package]]
+ name = "ohos-xcomponent-binding"
+-version = "0.3.2"
++version = "0.6.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "90274819d67adc39bde757ddee3ad0b6d3e68efd2ebe9cbc258b56e6146e1ab3"
++checksum = "0843a69b6f8304c92b0700bd290f3425452ab7b917b0d7c09e66b1164e73cd58"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+  "napi-sys-ohos",
++ "ohos-accessibility-binding",
+  "ohos-arkui-input-binding",
+  "ohos-enum-derive",
++ "ohos-hilog-binding",
+  "ohos-xcomponent-sys",
+  "raw-window-handle",
+ ]
+ 
+ [[package]]
+ name = "ohos-xcomponent-sys"
+-version = "0.1.7"
++version = "0.1.8"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b21c83d6ca2661dee4dc2be822e318abbe5ded07ca3ba745ca8089ee24f91ece"
++checksum = "f9321a352ea180c47f68532a130d1f2eabd8a5ca04e77af18dc46e3fc1cd135e"
+ dependencies = [
+  "ohos-accessibility-sys",
+  "ohos-arkui-input-sys",
+@@ -9922,29 +10025,26 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability"
+-version = "1.0.0-beta.0"
++version = "1.0.0-beta.6"
+ dependencies = [
+  "futures-channel",
+  "log",
+  "napi-derive-ohos",
+  "napi-ohos",
+  "ohos-arkui-binding",
+- "ohos-arkui-sys",
++ "ohos-device-binding",
+  "ohos-display-binding",
++ "ohos-image-native-binding",
+  "ohos-ime-binding",
++ "ohos-init-binding",
+  "ohos-resource-manager-binding",
++ "ohos-window-manager-binding",
+  "ohos-xcomponent-binding",
+- "ohos-xcomponent-sys",
+- "png 0.17.16",
+- "serde",
+- "serde_json",
+- "tokio",
+- "uuid",
+ ]
+ 
+ [[package]]
+ name = "openharmony-ability-derive"
+-version = "1.0.0-beta.0"
++version = "1.0.0-beta.5"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+@@ -9953,7 +10053,17 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-app-control"
+-version = "1.0.0-beta.0"
++version = "1.0.0-beta.6"
++dependencies = [
++ "futures-channel",
++ "napi-derive-ohos",
++ "napi-ohos",
++ "openharmony-ability",
++]
++
++[[package]]
++name = "openharmony-ability-plugin-notification"
++version = "1.0.0-beta.8"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+@@ -9962,18 +10072,17 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-resource"
+-version = "1.0.0-beta.0"
++version = "1.0.0-beta.6"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+  "ohos-resource-manager-binding",
+- "ohos-resource-manager-sys",
+  "openharmony-ability",
+ ]
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-webview"
+-version = "1.0.0-beta.0"
++version = "1.0.0-beta.9"
+ dependencies = [
+  "crossbeam-channel",
+  "http",
+@@ -9986,7 +10095,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-window"
+-version = "1.0.0-beta.0"
++version = "1.0.0-beta.8"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+diff --git a/Cargo.toml b/Cargo.toml
+index c1ed7e34808371a5e2ddf4f4aa7c89cc8d97ae33..b5c147aa7c32326edb9f69f372b53c9b00d58bb1 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -342,9 +342,9 @@ form_urlencoded = "1.2.1"
+ winnow = "0.7.14"
+ 
+ # desktop
+-# Spike: pinned Eulogizethesun ohdev-git checkouts (see deps-eulogize/).
+-wry = { path = "../deps-eulogize/wry", default-features = false }
+-tao = { path = "../deps-eulogize/tao", features = ["rwh_06"] }
++# OHOS stack: Tauri 3.0 checkouts (tao/wry/openharmony-ability, beta.8; see deps-tauri3/).
++wry = { path = "../deps-tauri3/wry", default-features = false }
++tao = { path = "../deps-tauri3/tao", features = ["rwh_06"] }
+ 
+ infer = "0.19.0"
+ dunce = "1.0.5"
+@@ -1000,6 +1000,12 @@ name = "eval"
+ path = "examples/08-apis/eval.rs"
+ doc-scrape-examples = true
+ 
++[[example]]
++name = "notification"
++required-features = ["desktop"]
++path = "examples/08-apis/notification.rs"
++doc-scrape-examples = true
++
+ [[example]]
+ name = "shortcut"
+ required-features = ["desktop"]
+diff --git a/examples/08-apis/notification.rs b/examples/08-apis/notification.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a589bb1094e39a084d5714fea478e0562d659c59
+--- /dev/null
++++ b/examples/08-apis/notification.rs
+@@ -0,0 +1,102 @@
++//! This example posts system notifications on OpenHarmony.
++//!
++//! The bridge is set up by `dioxus::launch` (the `ohos.notification` plugin is
++//! registered on both sides automatically). The first `show` may raise the
++//! system permission dialog; afterwards notifications appear in the notification
++//! center and tapping one brings the app forward.
++
++use dioxus::prelude::*;
++
++fn main() {
++    dioxus::launch(app);
++}
++
++pub fn app() -> Element {
++    let status = use_signal(|| "idle".to_string());
++
++    rsx! {
++        div { style: "padding: 16px; font-family: sans-serif;",
++            h3 { "Notification" }
++            p { "status: {status}" }
++            {controls(status)}
++        }
++    }
++}
++
++#[cfg(all(target_env = "ohos", any(feature = "mobile", feature = "desktop")))]
++use ohos::controls;
++
++#[cfg(not(all(target_env = "ohos", any(feature = "mobile", feature = "desktop"))))]
++fn controls(_status: Signal<String>) -> Element {
++    rsx! {
++        p { style: "color: #666;", "System notifications are only available on OpenHarmony." }
++    }
++}
++
++#[cfg(all(target_env = "ohos", any(feature = "mobile", feature = "desktop")))]
++mod ohos {
++    use super::*;
++
++    // `dioxus::mobile` is the OHOS alias for `dioxus-desktop`; the runner
++    // enables it, the desktop example target uses `dioxus::desktop`.
++    #[cfg(feature = "mobile")]
++    use dioxus::mobile::notification::{self, Notification};
++    #[cfg(not(feature = "mobile"))]
++    use dioxus::desktop::notification::{self, Notification};
++
++    const TAG: &str = "example-notification";
++
++    pub(super) fn controls(mut status: Signal<String>) -> Element {
++        rsx! {
++            div { style: "display: flex; gap: 8px; flex-wrap: wrap;",
++                button {
++                    onclick: move |_| {
++                        let notification =
++                            Notification::new(TAG, "Dioxus", "Posted from a Dioxus OpenHarmony app");
++                        spawn(async move {
++                            status.set(match notification.show().await {
++                                Ok(true) => "shown".to_string(),
++                                Ok(false) => "not accepted".to_string(),
++                                Err(err) => format!("show failed: {err}"),
++                            });
++                        });
++                    },
++                    "Show notification"
++                }
++                button {
++                    onclick: move |_| {
++                        spawn(async move {
++                            status.set(match notification::dismiss(TAG).await {
++                                Ok(_) => "dismissed".to_string(),
++                                Err(err) => format!("dismiss failed: {err}"),
++                            });
++                        });
++                    },
++                    "Dismiss"
++                }
++                button {
++                    onclick: move |_| {
++                        spawn(async move {
++                            status.set(match notification::dismiss_all().await {
++                                Ok(_) => "all dismissed".to_string(),
++                                Err(err) => format!("dismiss-all failed: {err}"),
++                            });
++                        });
++                    },
++                    "Dismiss all"
++                }
++                button {
++                    onclick: move |_| {
++                        spawn(async move {
++                            status.set(match notification::set_badge(1).await {
++                                Ok(_) => "badge set".to_string(),
++                                Err(err) => format!("badge failed: {err}"),
++                            });
++                        });
++                    },
++                    "Set badge"
++                }
++            }
++        }
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/Cargo.toml b/examples/ohos/example-ohos-runner/Cargo.toml
+index 0c523d34f6de3ebdc120aad5a88d83ddc03bf7b2..7723b3f9d9ee5495f80f61ea7bf16d034cdf08c0 100644
+--- a/examples/ohos/example-ohos-runner/Cargo.toml
++++ b/examples/ohos/example-ohos-runner/Cargo.toml
+@@ -30,8 +30,8 @@ serde_json = { workspace = true }
+ async-std = "1.13.1"
+ 
+ [target.'cfg(target_env = "ohos")'.dependencies]
+-openharmony-ability = { path = "../../../../deps-eulogize/openharmony-ability/crates/ability" }
+-openharmony-ability-derive = { path = "../../../../deps-eulogize/openharmony-ability/crates/derive" }
++openharmony-ability = { path = "../../../../deps-tauri3/openharmony-ability/crates/ability" }
++openharmony-ability-derive = { path = "../../../../deps-tauri3/openharmony-ability/crates/derive" }
+ napi-ohos = "1.2"
+ napi-derive-ohos = "1.2"
+ # `#[ability]` expands to code that calls `log::info!`/`log::error!`
+diff --git a/examples/ohos/example-ohos-runner/src/catalog.rs b/examples/ohos/example-ohos-runner/src/catalog.rs
+index 257066fb6626fe9127d8f16fded3162353b01751..c50f60edcbea993b60387ab3438590b078df813b 100644
+--- a/examples/ohos/example-ohos-runner/src/catalog.rs
++++ b/examples/ohos/example-ohos-runner/src/catalog.rs
+@@ -48,6 +48,12 @@ pub const EXAMPLES: &[ExampleEntry] = &[
+         group: "08-apis",
+         note: "JS ↔ Rust 双向通道",
+     },
++    ExampleEntry {
++        id: "notification",
++        title: "Notification",
++        group: "08-apis",
++        note: "系统通知 / 角标（ohos.notification）",
++    },
+ ];
+ 
+ pub fn find(id: &str) -> Option<&'static ExampleEntry> {
+diff --git a/examples/ohos/example-ohos-runner/src/examples/mod.rs b/examples/ohos/example-ohos-runner/src/examples/mod.rs
+index 754f7c5164d45f899711e522961d17244fe7ff1d..16550de241cf32c1d603127d82856ebf0aecccff 100644
+--- a/examples/ohos/example-ohos-runner/src/examples/mod.rs
++++ b/examples/ohos/example-ohos-runner/src/examples/mod.rs
+@@ -33,6 +33,10 @@ pub mod drag_and_drop;
+ #[path = "../../../../08-apis/eval.rs"]
+ pub mod eval;
+ 
++#[allow(dead_code)]
++#[path = "../../../../08-apis/notification.rs"]
++pub mod notification;
++
+ macro_rules! example_view {
+     ($name:ident, $module:ident) => {
+         #[component]
+@@ -48,3 +52,4 @@ example_view!(ScrollToTopExample, scroll_to_top);
+ example_view!(ScrollToOffsetExample, scroll_to_offset);
+ example_view!(DragAndDropExample, drag_and_drop);
+ example_view!(EvalExample, eval);
++example_view!(NotificationExample, notification);
+diff --git a/examples/ohos/example-ohos-runner/src/tests/mod.rs b/examples/ohos/example-ohos-runner/src/tests/mod.rs
+index 5983ed82484c27f7aeea2c6b84fdb75d466b4adc..1077f574a8c8497575ebde615902d10bef9ef408 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/mod.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/mod.rs
+@@ -4,6 +4,7 @@
+ 
+ pub mod core;
+ pub mod harness;
++pub mod notification;
+ pub mod window;
+ 
+ use std::time::Duration;
+@@ -52,6 +53,42 @@ pub fn all() -> Vec<TestCase> {
+             run: window::inner_size,
+             manual_reason: None,
+         },
++        TestCase {
++            id: "notification.parse_response",
++            name: "notification response URI round trip",
++            category: Category::Auto,
++            timeout: Duration::from_secs(10),
++            run: notification::parse_response,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "notification.dismiss",
++            name: "notification dismiss / dismiss-all",
++            category: Category::SideEffect,
++            timeout: Duration::from_secs(10),
++            run: notification::dismiss,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "notification.show",
++            name: "notification publish runs unobstructed",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: || {
++                Box::pin(async {
++                    crate::harness::TestOutcome::Skip(
++                        "manual: needs the user to grant notification permission and confirm \
++                         the entry in the notification center"
++                            .to_string(),
++                    )
++                })
++            },
++            manual_reason: Some(
++                "manual: open the Notification example, allow notifications, tap Show, then \
++                 verify the entry in the notification center and that tapping it brings the \
++                 app forward (response URI)",
++            ),
++        },
+         TestCase {
+             id: "menu.runtime",
+             name: "menu runtime API (plugin-menu)",
+diff --git a/examples/ohos/example-ohos-runner/src/tests/notification.rs b/examples/ohos/example-ohos-runner/src/tests/notification.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a247d85b084f46b30c90f235c797046b6eb6224
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/tests/notification.rs
+@@ -0,0 +1,102 @@
++//! Notification bridge tests (`dioxus_desktop::notification`).
++//!
++//! `show` raises the system permission dialog the first time, so it is a
++//! `Manual` case; the URI round trip and dismissal need no permission and run
++//! automatically.
++
++use crate::harness::{TestFuture, TestOutcome};
++
++#[cfg(target_env = "ohos")]
++use std::time::Duration;
++
++#[cfg(target_env = "ohos")]
++use crate::harness::timeout;
++
++#[cfg(feature = "mobile")]
++#[allow(unused_imports)]
++use dioxus::mobile as platform;
++#[cfg(all(not(feature = "mobile"), feature = "desktop"))]
++#[allow(unused_imports)]
++use dioxus::desktop as platform;
++
++/// The EntryAbility template registers `NotificationPlugin({ scheme: "dioxus" })`;
++/// a tap response URI using that scheme must resolve back to its tag/action,
++/// and URIs from other schemes must not match.
++pub fn parse_response() -> TestFuture {
++    Box::pin(async {
++        #[cfg(target_env = "ohos")]
++        {
++            let parsed = timeout::with_timeout(Duration::from_secs(10), async {
++                let matched = platform::notification::parse_response(
++                    "dioxus://response?tag=demo-tag&action=open",
++                )
++                .await
++                .map_err(|error| error.to_string())?;
++                let other_scheme = platform::notification::parse_response(
++                    "other://response?tag=demo-tag",
++                )
++                .await
++                .map_err(|error| error.to_string())?;
++                Ok::<_, String>((matched, other_scheme))
++            })
++            .await;
++
++            match parsed {
++                Some(Ok((matched, other_scheme))) => {
++                    if !matched.matched || matched.tag != "demo-tag" || matched.action != "open" {
++                        return TestOutcome::Fail(format!(
++                            "response URI did not round trip: {matched:?}"
++                        ));
++                    }
++                    if other_scheme.matched {
++                        return TestOutcome::Fail(
++                            "a foreign response scheme must not match".to_string(),
++                        );
++                    }
++                    TestOutcome::Pass
++                }
++                Some(Err(error)) => TestOutcome::Fail(format!("parse-response error: {error}")),
++                None => {
++                    TestOutcome::Fail("parse-response did not return within 10s".to_string())
++                }
++            }
++        }
++        #[cfg(not(target_env = "ohos"))]
++        {
++            TestOutcome::Skip("the notification bridge is OHOS-only".to_string())
++        }
++    })
++}
++
++/// Cancelling the deterministic tag (and every tag) must be acknowledged even
++/// when nothing was posted.
++pub fn dismiss() -> TestFuture {
++    Box::pin(async {
++        #[cfg(target_env = "ohos")]
++        {
++            let result = timeout::with_timeout(Duration::from_secs(10), async {
++                let dismissed = platform::notification::dismiss("example-ohos-runner")
++                    .await
++                    .map_err(|error| error.to_string())?;
++                let all = platform::notification::dismiss_all()
++                    .await
++                    .map_err(|error| error.to_string())?;
++                Ok::<_, String>((dismissed, all))
++            })
++            .await;
++
++            match result {
++                Some(Ok((true, true))) => TestOutcome::Pass,
++                Some(Ok((dismissed, all))) => TestOutcome::Fail(format!(
++                    "dismiss acknowledgements were false: tag={dismissed} all={all}"
++                )),
++                Some(Err(error)) => TestOutcome::Fail(format!("dismiss error: {error}")),
++                None => TestOutcome::Fail("dismiss did not return within 10s".to_string()),
++            }
++        }
++        #[cfg(not(target_env = "ohos"))]
++        {
++            TestOutcome::Skip("the notification bridge is OHOS-only".to_string())
++        }
++    })
++}
+diff --git a/examples/ohos/example-ohos-runner/src/views/example.rs b/examples/ohos/example-ohos-runner/src/views/example.rs
+index 164e12987c094feee4592028ccffae367758eda1..2c3747984646f00eddebb816fb441a5f06010a08 100644
+--- a/examples/ohos/example-ohos-runner/src/views/example.rs
++++ b/examples/ohos/example-ohos-runner/src/views/example.rs
+@@ -29,6 +29,7 @@ pub fn ExamplePage(id: &'static str) -> Element {
+                 "scroll_to_offset" => rsx! { examples::ScrollToOffsetExample {} },
+                 "drag_and_drop" => rsx! { examples::DragAndDropExample {} },
+                 "eval" => rsx! { examples::EvalExample {} },
++                "notification" => rsx! { examples::NotificationExample {} },
+                 _ => rsx! { p { "该 example 尚未挂载。" } },
+             }}
+         }
+diff --git a/examples/ohos/hello-ohos/Cargo.toml b/examples/ohos/hello-ohos/Cargo.toml
+index 18ad557017ead98cac9f971908f42c29a2524d1e..5cf8815b5b2c1ce52f3ed9b6987806c0f84707b0 100644
+--- a/examples/ohos/hello-ohos/Cargo.toml
++++ b/examples/ohos/hello-ohos/Cargo.toml
+@@ -18,8 +18,8 @@ futures-util = { workspace = true }
+ serde_json = { workspace = true }
+ 
+ [target.'cfg(target_env = "ohos")'.dependencies]
+-openharmony-ability = { path = "../../../../deps-eulogize/openharmony-ability/crates/ability" }
+-openharmony-ability-derive = { path = "../../../../deps-eulogize/openharmony-ability/crates/derive" }
++openharmony-ability = { path = "../../../../deps-tauri3/openharmony-ability/crates/ability" }
++openharmony-ability-derive = { path = "../../../../deps-tauri3/openharmony-ability/crates/derive" }
+ napi-ohos = "1.2"
+ napi-derive-ohos = "1.2"
+ # `#[ability]` expands to code that calls `log::info!`/`log::error!`
+diff --git a/packages/asset-resolver/Cargo.toml b/packages/asset-resolver/Cargo.toml
+index ff3b4408a29f830d144d1d3690940f8221e6ff0a..1f87ce79f0e4cbd66a3461a180e824711cc13826 100644
+--- a/packages/asset-resolver/Cargo.toml
++++ b/packages/asset-resolver/Cargo.toml
+@@ -32,7 +32,7 @@ ndk-sys = { version = "0.6.0" }
+ ndk-context = { version = "0.1.1" }
+ 
+ [target.'cfg(target_env = "ohos")'.dependencies]
+-openharmony-ability-plugin-resource = { path = "../../../deps-eulogize/openharmony-ability/crates/plugin-resource" }
++openharmony-ability-plugin-resource = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-resource" }
+ 
+ [dev-dependencies]
+ dioxus = { workspace = true }
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs b/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
+index dffdf32b4682a26f759080f1b4ccd9ed60631bbf..382a1db74279f101aae98b37e79c7377a2d49a6d 100644
+--- a/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
++++ b/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
+@@ -1,9 +1,9 @@
+ import { LazyPlugin, NativeAbility } from '@ohos-rs/ability'
+ import window from '@ohos.window'
+ import { AppControlPlugin } from '@ohos-rs/ability-plugin-app-control'
++import { NotificationPlugin } from '@ohos-rs/ability-plugin-notification'
+ import { ResourcePlugin } from '@ohos-rs/ability-plugin-resource'
+-import { WebviewPlugin, WebviewUrlPlugin } from '@ohos-rs/ability-plugin-webview'
+-import { WebviewCookiePlugin } from '@ohos-rs/ability-plugin-webview-cookie'
++import { WebviewPlugin, WebviewSyncPlugin } from '@ohos-rs/ability-plugin-webview'
+ import { WindowPlugin } from '@ohos-rs/ability-plugin-window'
+ 
+ // Every DefaultXComponent in this ability needs its own native module.
+@@ -15,15 +15,21 @@ export default class EntryAbility extends NativeAbility {
+   // mounts pages/Index, the DefaultXComponent host) only when this is true.
+   public defaultPage: boolean = true
+   // ArkTS counterparts of the Rust bridge plugins: wry registers the WebView
+-  // bridge, dioxus registers the rawfile resource bridge, and tao registers the
+-  // window/app-control bridges. Missing factories disable those plugins.
++  // bridge, dioxus registers the rawfile resource and notification bridges,
++  // and tao registers the window/app-control bridges. Missing factories
++  // disable those plugins.
+   public bridgePlugins = [
+     new LazyPlugin(() => new WindowPlugin()),
+     new LazyPlugin(() => new AppControlPlugin()),
+     new LazyPlugin(() => new WebviewPlugin()),
+-    new LazyPlugin(() => new WebviewUrlPlugin()),
+-    new LazyPlugin(() => new WebviewCookiePlugin()),
++    // wry's `set_ohos_app` also registers the synchronous `ohos.webview-sync`
++    // bridge (main-thread `getUrl()`); an ability without this factory fails
++    // ability-create with "no matching ArkTS factory".
++    new LazyPlugin(() => new WebviewSyncPlugin()),
+     new LazyPlugin(() => new ResourcePlugin()),
++    // The scheme prefixes the response URI notification taps deliver; it must
++    // match the scheme the Rust side parses (`notification.parse_response`).
++    new LazyPlugin(() => new NotificationPlugin({ scheme: "dioxus" })),
+   ]
+ 
+   protected override async loadWindowStageContent(windowStage: window.WindowStage): Promise<void> {
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs b/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs
+index 975d924282b29082b67c7b872980c8423d84beb3..cb94e53e397bde63361373890ec3faf59ed2f79c 100644
+--- a/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs
++++ b/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs
+@@ -5,16 +5,14 @@ const MODULE_NAME = "{{module_name}}"
+ @Entry
+ @Component
+ struct Index {
+-  // NativeAbility publishes its bridge session id to AppStorage during
+-  // onCreate, before this page loads; DefaultXComponent refuses to render
+-  // until it receives one.
+-  @StorageProp("bridgeSessionId") bridgeSessionId: string = ""
+-
++  // DefaultXComponent reads the bridge session id NativeAbility publishes to
++  // AppStorage during onCreate (it declares @StorageProp("bridgeSessionId")
++  // itself, so callers must not pass it).
+   build() {
+     Column() {
+       // Mounts the Rust XComponent surface and the component root that native
+       // WebView frame nodes are appended to. Must cover the whole page.
+-      DefaultXComponent({ moduleName: MODULE_NAME, bridgeSessionId: this.bridgeSessionId })
++      DefaultXComponent({ moduleName: MODULE_NAME })
+         .width('100%')
+         .height('100%')
+     }
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index ae1cb05250a5e2cdc3ec0d72b316f30e74a9c094..e96cb0dfeb3400aa8127370b62c46a86ee1cf11d 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -2365,7 +2365,34 @@ impl BuildRequest {
+             let ohpm = tools.ohpm()?;
+             let hvigorw = tools.hvigorw()?;
+ 
+-            if !self.root_dir().join("oh_modules").exists() {
++            // `ohpm install` only has to re-run when the generated dependency
++            // set changed; `oh_modules` existing is not enough, because the
++            // registry/vendored package list changes between baselines and a
++            // stale install then fails the ArkTS compile ("Cannot find module
++            // '@ohos-rs/ability-plugin-…'"). The last installed manifest is
++            // kept in `oh_modules` for the comparison.
++            let oh_modules = self.root_dir().join("oh_modules");
++            let entry_manifest = self.root_dir().join("entry").join("oh-package.json5");
++            let manifest_stamp = oh_modules.join(".dioxus-entry-package.json5");
++            let manifest = std::fs::read_to_string(&entry_manifest).unwrap_or_default();
++            let install_up_to_date = oh_modules.exists()
++                && std::fs::read_to_string(&manifest_stamp)
++                    .map(|installed| installed == manifest)
++                    .unwrap_or(false);
++            if !install_up_to_date {
++                if oh_modules.exists() {
++                    std::fs::remove_dir_all(&oh_modules).with_context(|| {
++                        format!("failed to reset stale {}", oh_modules.display())
++                    })?;
++                }
++                // The lockfile was computed for the previous dependency set.
++                for lock in [
++                    self.root_dir().join("oh-package-lock.json5"),
++                    self.root_dir().join("entry").join("oh-package-lock.json5"),
++                ] {
++                    let _ = std::fs::remove_file(lock);
++                }
++
+                 let output = Command::new(&ohpm)
+                     .arg("install")
+                     .current_dir(self.root_dir())
+@@ -2380,6 +2407,10 @@ impl BuildRequest {
+                         String::from_utf8_lossy(&output.stderr)
+                     );
+                 }
++
++                // Best effort: a missing stamp only costs one extra install.
++                let _ = std::fs::create_dir_all(&oh_modules);
++                let _ = std::fs::write(&manifest_stamp, &manifest);
+             }
+ 
+             let build_mode = if self.release { "release" } else { "debug" };
+@@ -3965,7 +3996,7 @@ struct OhosAbilityModule {
+ 
+ /// Version of the published `@ohos-rs/ability` packages used when no local
+ /// ability checkout is configured.
+-const OHOS_ABILITY_REGISTRY_VERSION: &str = "1.0.0-beta.5";
++const OHOS_ABILITY_REGISTRY_VERSION: &str = "1.0.0-beta.8";
+ 
+ /// The ArkTS packages the generated ability needs: (path relative to the
+ /// ability repository root, package name, hvigor module name).
+@@ -3976,6 +4007,11 @@ const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
+         "@ohos-rs/ability-plugin-app-control",
+         "plugin_app_control",
+     ),
++    (
++        "plugins/notification",
++        "@ohos-rs/ability-plugin-notification",
++        "plugin_notification",
++    ),
+     (
+         "plugins/resource",
+         "@ohos-rs/ability-plugin-resource",
+@@ -3986,11 +4022,6 @@ const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
+         "@ohos-rs/ability-plugin-webview",
+         "plugin_webview",
+     ),
+-    (
+-        "plugins/webview-cookie",
+-        "@ohos-rs/ability-plugin-webview-cookie",
+-        "plugin_webview_cookie",
+-    ),
+     (
+         "plugins/window",
+         "@ohos-rs/ability-plugin-window",
+@@ -4028,6 +4059,17 @@ impl BuildRequest {
+             source.display()
+         );
+ 
++        // Drop packages from a previous checkout so the vendored set mirrors
++        // DIOXUS_OHOS_ABILITY_SRC exactly (stale modules would otherwise stay
++        // declared in build-profile.json5 from the previous generation).
++        // Known packages are merged in place instead of replaced: each source
++        // module owns an `ohpm`-installed `oh_modules/` inside `vendor/`, and
++        // wiping the tree would leave their `@ohos-rs/ability` import
++        // unresolved while the manifest stamp still reports the install as
++        // up to date.
++        let vendor_root = root.join("vendor");
++        prune_ohos_vendor(&vendor_root)?;
++
+         let mut deps = Vec::new();
+         let mut modules = Vec::new();
+         for (relative, name, module) in OHOS_ABILITY_PACKAGES {
+@@ -4036,6 +4078,7 @@ impl BuildRequest {
+             copy_ohos_package_dir(&src, &dst)?;
+             ensure_ohos_har_hvigorfile(&dst)?;
+             skip_arkts_api11_check(&dst)?;
++            rewrite_ohos_workspace_spec(&dst)?;
+             deps.push(OhosAbilityDep {
+                 name,
+                 spec: format!("file:../vendor/{relative}"),
+@@ -4049,6 +4092,26 @@ impl BuildRequest {
+     }
+ }
+ 
++/// Upstream plugin packages declare their `@ohos-rs/ability` dependency as
++/// `workspace:*` (an ohpm-workspace protocol older checkouts resolve via
++/// `file:` specs). The generated project has no workspace, so rewrite it to
++/// the sibling path inside `vendor/`.
++fn rewrite_ohos_workspace_spec(module_dir: &Path) -> Result<()> {
++    let manifest = module_dir.join("oh-package.json5");
++    let Ok(source) = std::fs::read_to_string(&manifest) else {
++        return Ok(());
++    };
++    if !source.contains("workspace:") {
++        return Ok(());
++    }
++    let rewritten = source.replace(
++        "\"@ohos-rs/ability\": \"workspace:*\"",
++        "\"@ohos-rs/ability\": \"file:../../native_ability\"",
++    );
++    std::fs::write(&manifest, rewritten)
++        .with_context(|| format!("failed to rewrite {}", manifest.display()))
++}
++
+ /// Hvigor requires a `hvigorfile.ts` in every source module. Some upstream
+ /// plugin packages (e.g. `plugins/webview-cookie` at 396896d) omit it, so the
+ /// vendored copy gets the standard HAR task file when the source lacks one.
+@@ -4099,6 +4162,49 @@ fn skip_arkts_api11_check(module_dir: &Path) -> Result<()> {
+ 
+ /// Recursively copy one ArkTS package directory, skipping build outputs and
+ /// installed dependencies so the vendored copy stays deterministic.
++/// Removes vendored ability packages that are no longer part of
++/// `OHOS_ABILITY_PACKAGES` (e.g. `plugins/webview-cookie` from an older
++/// checkout). Everything else is left untouched so each module keeps its
++/// `oh_modules/`.
++fn prune_ohos_vendor(vendor_root: &Path) -> Result<()> {
++    fn remove(path: &Path) -> Result<()> {
++        let result = if path.is_dir() {
++            std::fs::remove_dir_all(path)
++        } else {
++            std::fs::remove_file(path)
++        };
++        result.with_context(|| format!("failed to remove stale vendor entry {}", path.display()))
++    }
++
++    if !vendor_root.is_dir() {
++        return Ok(());
++    }
++
++    for entry in std::fs::read_dir(vendor_root)? {
++        let entry = entry?;
++        let name = entry.file_name().to_string_lossy().into_owned();
++        if name != "native_ability" && name != "plugins" {
++            remove(&entry.path())?;
++        }
++    }
++
++    let plugins_root = vendor_root.join("plugins");
++    if plugins_root.is_dir() {
++        for entry in std::fs::read_dir(&plugins_root)? {
++            let entry = entry?;
++            let relative = format!("plugins/{}", entry.file_name().to_string_lossy());
++            if !OHOS_ABILITY_PACKAGES
++                .iter()
++                .any(|(known, _, _)| *known == relative)
++            {
++                remove(&entry.path())?;
++            }
++        }
++    }
++
++    Ok(())
++}
++
+ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
+     fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+         std::fs::create_dir_all(dst)?;
+@@ -4129,3 +4235,107 @@ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
+         )
+     })
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const ENTRY_ABILITY_TEMPLATE: &str = include_str!(
++        "../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs"
++    );
++
++    /// Every vendored ArkTS package must appear in the EntryAbility template:
++    /// vendoring a package the template never imports silently disables that
++    /// bridge at runtime.
++    #[test]
++    fn every_vendored_package_is_imported_by_the_entry_ability() {
++        for (_, package, _) in OHOS_ABILITY_PACKAGES {
++            assert!(
++                ENTRY_ABILITY_TEMPLATE.contains(&format!("from '{package}'")),
++                "EntryAbility.ets.hbs does not import {package}"
++            );
++        }
++    }
++
++    /// The Rust side registers the matching `*BridgePlugin`s; each needs the
++    /// ArkTS factory to exist in the template's `bridgePlugins` list.
++    #[test]
++    fn every_bridge_factory_is_registered() {
++        for factory in [
++            "new WindowPlugin()",
++            "new AppControlPlugin()",
++            "new WebviewPlugin()",
++            // wry's `set_ohos_app` registers the sync webview bridge too.
++            "new WebviewSyncPlugin()",
++            "new ResourcePlugin()",
++            "new NotificationPlugin(",
++        ] {
++            assert!(
++                ENTRY_ABILITY_TEMPLATE.contains(factory),
++                "EntryAbility.ets.hbs does not register {factory}"
++            );
++        }
++    }
++
++    /// `notification::parse_response` on the Rust side and the
++    /// `notification.parse_response` runner test both use the `dioxus` scheme.
++    #[test]
++    fn notification_scheme_matches_the_rust_side() {
++        assert!(ENTRY_ABILITY_TEMPLATE.contains(r#"scheme: "dioxus""#));
++    }
++
++    /// Stale vendored packages (e.g. `plugins/webview-cookie` from an older
++    /// checkout) are dropped, while known modules and the `ohpm`-installed
++    /// `oh_modules/` inside them survive the re-vendor pass.
++    #[test]
++    fn prune_drops_stale_vendor_packages_only() {
++        let dir =
++            std::env::temp_dir().join(format!("dx-ohos-vendor-prune-{}", std::process::id()));
++        let vendor = dir.join("vendor");
++        let _ = std::fs::remove_dir_all(&dir);
++        let known = vendor.join("plugins").join("webview");
++        std::fs::create_dir_all(known.join("oh_modules").join("@ohos-rs")).unwrap();
++        let stale = vendor.join("plugins").join("webview-cookie");
++        std::fs::create_dir_all(&stale).unwrap();
++        std::fs::create_dir_all(vendor.join("native_ability")).unwrap();
++        std::fs::create_dir_all(vendor.join("legacy")).unwrap();
++
++        prune_ohos_vendor(&vendor).unwrap();
++
++        assert!(known.join("oh_modules").join("@ohos-rs").is_dir());
++        assert!(!stale.exists());
++        assert!(!vendor.join("legacy").exists());
++        assert!(vendor.join("native_ability").is_dir());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    /// Upstream plugin manifests declare `workspace:*`; the vendored copy must
++    /// resolve `@ohos-rs/ability` to its sibling in `vendor/`.
++    #[test]
++    fn workspace_specs_are_rewritten_for_vendored_plugins() {
++        let dir = std::env::temp_dir().join(format!("dx-ohos-workspace-{}", std::process::id()));
++        let manifest = dir.join("oh-package.json5");
++        std::fs::create_dir_all(&dir).unwrap();
++
++        std::fs::write(
++            &manifest,
++            "{\n  \"dependencies\": {\n    \"@ohos-rs/ability\": \"workspace:*\",\n  },\n}\n",
++        )
++        .unwrap();
++        rewrite_ohos_workspace_spec(&dir).unwrap();
++        let rewritten = std::fs::read_to_string(&manifest).unwrap();
++        assert!(rewritten.contains("\"@ohos-rs/ability\": \"file:../../native_ability\""));
++        assert!(!rewritten.contains("workspace:"));
++
++        let plain = "{\n  \"dependencies\": {\n    \"@ohos-rs/ability\": \"file:../../native_ability\",\n  },\n}\n";
++        std::fs::write(&manifest, plain).unwrap();
++        rewrite_ohos_workspace_spec(&dir).unwrap();
++        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), plain);
++
++        // Missing manifest: nothing to rewrite, not an error.
++        std::fs::remove_file(&manifest).unwrap();
++        rewrite_ohos_workspace_spec(&dir).unwrap();
++
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++}
+diff --git a/packages/desktop/Cargo.toml b/packages/desktop/Cargo.toml
+index 7ddecb6ab9626bb37deee7d5a2ec37b377e33cdb..372b655e1b25c820fd50defdbe093fda31e23099 100644
+--- a/packages/desktop/Cargo.toml
++++ b/packages/desktop/Cargo.toml
+@@ -62,8 +62,11 @@ signal-hook = "0.3.18"
+ wry = { workspace = true, features = ["os-webview", "protocol", "linux-body"] }
+ 
+ [target.'cfg(target_env = "ohos")'.dependencies]
+-openharmony-ability = { path = "../../../deps-eulogize/openharmony-ability/crates/ability" }
+-openharmony-ability-plugin-resource = { path = "../../../deps-eulogize/openharmony-ability/crates/plugin-resource" }
++openharmony-ability = { path = "../../../deps-tauri3/openharmony-ability/crates/ability" }
++openharmony-ability-plugin-app-control = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-app-control" }
++openharmony-ability-plugin-notification = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-notification" }
++openharmony-ability-plugin-resource = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-resource" }
++openharmony-ability-plugin-window = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-window" }
+ 
+ [target.'cfg(all(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"), not(target_env = "ohos")))'.dependencies]
+ global-hotkey = "0.7.0"
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+index 6e949e01382dd155a59b94f24903c5ba927b5d83..62b779a5c998c4bb32b07caa59be92949f1a1d81 100644
+--- a/packages/desktop/src/launch_ohos.rs
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -51,11 +51,37 @@ fn setup_ohos_runtime(desktop_config: &Config) {
+         ohos_app.registered_plugin::<wry::WebviewBridgePlugin>(),
+         std::result::Result::Ok(None)
+     ) {
+-        if let Err(err) = ohos_app.register_plugin(wry::WebviewBridgePlugin) {
++        if let Err(err) = ohos_app.register_plugin(wry::WebviewBridgePlugin::new()) {
+             tracing::error!("failed to register the OHOS webview bridge plugin: {err}");
+         }
+     }
+ 
++    // tao routes OHOS window operations through this plugin; the ArkTS
++    // counterpart (`WindowPlugin`) is in the EntryAbility template.
++    if matches!(
++        ohos_app.registered_plugin::<openharmony_ability_plugin_window::WindowBridgePlugin>(),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) = ohos_app
++            .register_plugin(openharmony_ability_plugin_window::WindowBridgePlugin)
++        {
++            tracing::error!("failed to register the OHOS window bridge plugin: {err}");
++        }
++    }
++
++    // tao's exit chain and lifecycle events route through this plugin.
++    if matches!(
++        ohos_app.registered_plugin::<openharmony_ability_plugin_app_control::AppControlBridgePlugin>(
++        ),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) =
++            ohos_app.register_plugin(openharmony_ability_plugin_app_control::AppControlBridgePlugin)
++        {
++            tracing::error!("failed to register the OHOS app-control bridge plugin: {err}");
++        }
++    }
++
+     // Serves bundled rawfile assets (`rawfile/assets/...`) at runtime.
+     if matches!(
+         ohos_app.registered_plugin::<ResourceBridgePlugin>(),
+@@ -65,6 +91,23 @@ fn setup_ohos_runtime(desktop_config: &Config) {
+             tracing::error!("failed to register the OHOS resource bridge plugin: {err}");
+         }
+     }
++
++    // System notifications (`crate::notification`); the ArkTS counterpart
++    // (`NotificationPlugin`) is in the EntryAbility template.
++    if matches!(
++        ohos_app.registered_plugin::<openharmony_ability_plugin_notification::NotificationBridgePlugin>(
++        ),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) = ohos_app
++            .register_plugin(openharmony_ability_plugin_notification::NotificationBridgePlugin)
++        {
++            tracing::error!("failed to register the OHOS notification bridge plugin: {err}");
++        }
++    }
++
++    #[cfg(target_env = "ohos")]
++    crate::notification::init(&ohos_app);
+     dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(move || {
+         ohos_app.resource_manager()
+     }));
+diff --git a/packages/desktop/src/lib.rs b/packages/desktop/src/lib.rs
+index b7556541b96269ea0301357770c3cf301e0d9c82..cb85faf54891f62e5f8e6b64472229011e464adf 100644
+--- a/packages/desktop/src/lib.rs
++++ b/packages/desktop/src/lib.rs
+@@ -21,6 +21,7 @@ mod hooks;
+ mod ipc;
+ mod menubar;
+ mod mobile;
++pub mod notification;
+ mod protocol;
+ mod query;
+ mod shortcut;
+diff --git a/packages/desktop/src/notification.rs b/packages/desktop/src/notification.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..dbadab3cf6558d855fce0e203e24cae84ef28dde
+--- /dev/null
++++ b/packages/desktop/src/notification.rs
+@@ -0,0 +1,193 @@
++//! System notifications on OpenHarmony.
++//!
++//! Built on the `ohos.notification` bridge plugin: the ArkTS counterpart
++//! (`NotificationPlugin`) is registered in the generated EntryAbility and the
++//! Rust `NotificationBridgePlugin` is registered by [`crate::launch`] before
++//! the event loop starts. The payload rules mirror the bridge plugin's own
++//! validation so bad input fails on the caller side with a clear error.
++
++/// Maximum icon size accepted by the notification bridge (16 MiB).
++const MAX_ICON_BYTES: usize = 16 * 1024 * 1024;
++
++/// A notification request accepted by the OHOS notification bridge.
++///
++/// Build one with [`Notification::new`], optionally attach an icon, then
++/// [`Notification::show`] it (on OHOS; awaiting it from a coroutine is the
++/// normal way to post one).
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Notification {
++    /// Stable tag identifying this notification; also used to dismiss it.
++    pub tag: String,
++    /// Notification title.
++    pub title: String,
++    /// Notification body text.
++    pub body: String,
++    /// Optional small icon (PNG bytes, at most 16 MiB).
++    pub icon: Option<Vec<u8>>,
++}
++
++impl Notification {
++    /// Creates a notification with the required text fields.
++    pub fn new(tag: impl Into<String>, title: impl Into<String>, body: impl Into<String>) -> Self {
++        Self {
++            tag: tag.into(),
++            title: title.into(),
++            body: body.into(),
++            icon: None,
++        }
++    }
++
++    /// Attaches a small icon (PNG bytes). Rejected by [`Self::validate`] over
++    /// 16 MiB.
++    pub fn with_icon(mut self, icon: impl Into<Vec<u8>>) -> Self {
++        self.icon = Some(icon.into());
++        self
++    }
++
++    /// Checks the fields against the notification bridge's contract.
++    ///
++    /// Returns a human readable reason when the payload would be rejected.
++    pub fn validate(&self) -> Result<(), String> {
++        if self.tag.trim().is_empty()
++            || self.title.trim().is_empty()
++            || self.body.trim().is_empty()
++        {
++            return Err("notification tag, title and body must not be empty".into());
++        }
++        if self
++            .icon
++            .as_ref()
++            .is_some_and(|icon| icon.len() > MAX_ICON_BYTES)
++        {
++            return Err("notification icon exceeds 16 MiB".into());
++        }
++        Ok(())
++    }
++}
++
++#[cfg(target_env = "ohos")]
++pub use imp::*;
++
++#[cfg(target_env = "ohos")]
++mod imp {
++    use super::{Notification, MAX_ICON_BYTES};
++    use openharmony_ability::OpenHarmonyApp;
++    use openharmony_ability_plugin_notification::{
++        NotificationClient, ShowNotificationRequest,
++    };
++    use std::sync::OnceLock;
++
++    static CLIENT: OnceLock<NotificationClient> = OnceLock::new();
++
++    /// Installs the notification bridge client. Called once during OHOS launch
++    /// setup, after the ability app exists and the plugin is registered.
++    pub(crate) fn init(app: &OpenHarmonyApp) {
++        match NotificationClient::new(app) {
++            Ok(client) => {
++                let _ = CLIENT.set(client);
++            }
++            Err(err) => {
++                tracing::error!("failed to create the OHOS notification client: {err}");
++            }
++        }
++    }
++
++    fn client() -> Result<&'static NotificationClient, String> {
++        CLIENT
++            .get()
++            .ok_or_else(|| "the OHOS notification bridge is not initialized".to_string())
++    }
++
++    /// Describes a response URI produced by tapping a notification action.
++    #[derive(Clone, Debug, Default, PartialEq, Eq)]
++    pub struct NotificationResponse {
++        /// Whether the URI matched a notification published by this app.
++        pub matched: bool,
++        /// Tag of the notification that produced the URI.
++        pub tag: String,
++        /// Action id, empty for a plain notification tap.
++        pub action: String,
++    }
++
++    impl Notification {
++        /// Posts the notification and waits for the system acknowledgement.
++        pub async fn show(&self) -> anyhow::Result<bool> {
++            self.validate().map_err(anyhow::Error::msg)?;
++            let mut request = ShowNotificationRequest::new(&self.tag, &self.title, &self.body);
++            if let Some(icon) = &self.icon {
++                debug_assert!(icon.len() <= MAX_ICON_BYTES);
++                request = request.avatar(icon.clone());
++            }
++            Ok(client().map_err(anyhow::Error::msg)?.show(request).await?)
++        }
++
++    }
++
++    /// Dismisses the notification with the given tag.
++    pub async fn dismiss(tag: impl Into<String>) -> anyhow::Result<bool> {
++        Ok(client().map_err(anyhow::Error::msg)?.dismiss(tag.into()).await?)
++    }
++
++    /// Dismisses every notification posted by this app.
++    pub async fn dismiss_all() -> anyhow::Result<bool> {
++        Ok(client().map_err(anyhow::Error::msg)?.dismiss_all().await?)
++    }
++
++    /// Updates the app badge number.
++    pub async fn set_badge(count: u32) -> anyhow::Result<bool> {
++        Ok(client().map_err(anyhow::Error::msg)?.set_badge(count).await?)
++    }
++
++    /// Resolves a response URI (delivered through `onNewWant`) back to the
++    /// notification tag and action that produced it.
++    pub async fn parse_response(uri: impl Into<String>) -> anyhow::Result<NotificationResponse> {
++        let response = client()
++            .map_err(anyhow::Error::msg)?
++            .parse_response(uri.into())
++            .await?;
++        Ok(NotificationResponse {
++            matched: response.matched,
++            tag: response.tag,
++            action: response.action,
++        })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::Notification;
++
++    #[test]
++    fn valid_payload_passes() {
++        let notification = Notification::new("tag", "Title", "Body");
++        assert_eq!(notification.validate(), Ok(()));
++        assert_eq!(
++            Notification::new("tag", "Title", "Body")
++                .with_icon(vec![1, 2, 3])
++                .validate(),
++            Ok(())
++        );
++    }
++
++    #[test]
++    fn empty_text_fields_are_rejected() {
++        for (tag, title, body) in [
++            ("", "Title", "Body"),
++            ("tag", "  ", "Body"),
++            ("tag", "Title", ""),
++        ] {
++            let notification = Notification::new(tag, title, body);
++            assert!(notification.validate().is_err(), "{notification:?}");
++        }
++    }
++
++    #[test]
++    fn oversized_icon_is_rejected() {
++        let icon = vec![0u8; 16 * 1024 * 1024 + 1];
++        let notification = Notification::new("tag", "Title", "Body").with_icon(icon);
++        assert_eq!(
++            notification.validate(),
++            Err("notification icon exceeds 16 MiB".to_string())
++        );
++    }
++}

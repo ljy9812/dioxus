@@ -1,0 +1,587 @@
+From 6664fa13161ffe4631718b232fcbd91d7924b4ce Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Thu, 17 Dec 2026 17:34:03 +0800
+Subject: [PATCH 18/23] fix(ohos): adapt to openharmony-ability #164 refactor
+
+- update tao/wry/ability integration: launch_ohos app accessor patch, webview/window_ops/url API updates, asset-resolver resource manager
+- refresh CLI OHOS templates, vendoring and plugin/version tables for the new ability layout
+- replay notification 1600007 idempotent dismiss patch in deps-tauri3
+
+Validated: host-check PASS; host tests 184 (CLI 125 / desktop 43 / runner 16); device runner 29=15/0/14 on 3QC0124C11000038
+---
+ Cargo.lock                                    | 39 ++++++--------
+ packages/asset-resolver/src/native.rs         | 20 ++++---
+ .../ets/entryability/EntryAbility.ets.hbs     | 14 +++--
+ .../entry/src/main/ets/pages/Index.ets.hbs    |  9 ++--
+ packages/cli/src/build/ohos_manifest.rs       |  2 +-
+ packages/cli/src/build/request.rs             | 54 +++++++++++++------
+ packages/desktop/src/launch_ohos.rs           |  4 +-
+ packages/desktop/src/url.rs                   |  1 +
+ packages/desktop/src/webview.rs               |  9 +++-
+ packages/desktop/src/window_ops.rs            | 42 ++++++++-------
+ 10 files changed, 116 insertions(+), 78 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index b6d4411f1379b22d7e5fbf7dedcd28faec642f83..8e7c8ce8b58fc9fc6361b759d96767553131323f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -9680,9 +9680,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "ohos-arkui-binding"
+-version = "0.6.7"
++version = "0.6.8"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "472fea7fa0996630cb986221a163931fc924394e719bea37b7f141086bd38e76"
++checksum = "072d33817660a3203fa8203b956154d3e9efc773c55ef444ab25a50866aeacfe"
+ dependencies = [
+  "bitflags 2.11.1",
+  "log",
+@@ -9991,15 +9991,14 @@ checksum = "a4bf5bd0c3ede6a21c21202dbf29b6ff5d541553fe1a4c6f9120f97ba3efae30"
+ dependencies = [
+  "ohos-enum-derive",
+  "ohos-image-native-binding",
+- "ohos-multi-modal-input-sys",
+  "ohos-native-window-manager-sys",
+ ]
+ 
+ [[package]]
+ name = "ohos-xcomponent-binding"
+-version = "0.6.3"
++version = "0.7.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0843a69b6f8304c92b0700bd290f3425452ab7b917b0d7c09e66b1164e73cd58"
++checksum = "ecef29a1e3b5956131ec48442cfe7169911c7e845374dd3af4bbbf306ac4aa49"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+@@ -10063,7 +10062,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability"
+-version = "1.0.0-beta.6"
++version = "1.0.0-beta.8"
+ dependencies = [
+  "futures-channel",
+  "log",
+@@ -10072,7 +10071,6 @@ dependencies = [
+  "ohos-arkui-binding",
+  "ohos-device-binding",
+  "ohos-display-binding",
+- "ohos-image-native-binding",
+  "ohos-ime-binding",
+  "ohos-init-binding",
+  "ohos-resource-manager-binding",
+@@ -10082,7 +10080,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-derive"
+-version = "1.0.0-beta.5"
++version = "1.0.0-beta.7"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+@@ -10091,7 +10089,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-app-control"
+-version = "1.0.0-beta.6"
++version = "1.0.0-beta.8"
+ dependencies = [
+  "futures-channel",
+  "napi-derive-ohos",
+@@ -10101,7 +10099,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-autostart"
+-version = "1.0.0-beta.6"
++version = "1.0.0-beta.8"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+@@ -10110,9 +10108,8 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-clipboard"
+-version = "1.0.0-beta.6"
++version = "1.0.0-beta.8"
+ dependencies = [
+- "napi-derive-ohos",
+  "napi-ohos",
+  "ohos-image-native-binding",
+  "ohos-pasteboard-binding",
+@@ -10123,7 +10120,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-deep-link"
+-version = "1.0.0-beta.6"
++version = "1.0.0-beta.8"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+@@ -10132,7 +10129,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-files"
+-version = "1.0.0-beta.7"
++version = "1.0.0-beta.9"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+@@ -10141,7 +10138,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-notification"
+-version = "1.0.0-beta.8"
++version = "1.0.0-beta.10"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+@@ -10150,7 +10147,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-permission"
+-version = "1.0.0-beta.6"
++version = "1.0.0-beta.8"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+@@ -10159,7 +10156,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-resource"
+-version = "1.0.0-beta.6"
++version = "1.0.0-beta.8"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+@@ -10169,7 +10166,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-url"
+-version = "1.0.0-beta.6"
++version = "1.0.0-beta.8"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+@@ -10178,11 +10175,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-webview"
+-version = "1.0.0-beta.9"
++version = "1.0.0-beta.11"
+ dependencies = [
+- "crossbeam-channel",
+  "http",
+- "log",
+  "napi-derive-ohos",
+  "napi-ohos",
+  "ohos-web-binding",
+@@ -10191,7 +10186,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "openharmony-ability-plugin-window"
+-version = "1.0.0-beta.8"
++version = "1.0.0-beta.10"
+ dependencies = [
+  "napi-derive-ohos",
+  "napi-ohos",
+diff --git a/packages/asset-resolver/src/native.rs b/packages/asset-resolver/src/native.rs
+index 3d440e13e97b2f60e79ddf86579b67013adc94a4..320401a6c3dd814302331de0049a2e561ac4632a 100644
+--- a/packages/asset-resolver/src/native.rs
++++ b/packages/asset-resolver/src/native.rs
+@@ -299,14 +299,18 @@ mod ohos_resource {
+         let provider = PROVIDER.get()?;
+         let manager = provider()?;
+         let _guard = READ_LOCK.lock().ok()?;
+-        let raw_dir = manager.open_dir("", true).ok()?;
+-        let raw_path = [normalized.to_string(), format!("assets/{normalized}")]
+-            .into_iter()
+-            .find(|candidate| raw_dir.files.contains_key(candidate))?;
+-
+-        let raw_file = raw_dir.open_file64(raw_path);
+-        let file_size = raw_file.file_size();
+-        (file_size >= 0).then(|| raw_file.read(file_size))
++        // `openharmony_ability_plugin_resource::ResourceManager` synchronizes access
++        // to the native manager internally; `with` exposes the binding manager.
++        manager.with(|manager| {
++            let raw_dir = manager.open_dir("", true).ok()?;
++            let raw_path = [normalized.to_string(), format!("assets/{normalized}")]
++                .into_iter()
++                .find(|candidate| raw_dir.files.contains_key(candidate))?;
++
++            let raw_file = raw_dir.open_file64(raw_path);
++            let file_size = raw_file.file_size();
++            (file_size >= 0).then(|| raw_file.read(file_size))
++        })
+     }
+ }
+ 
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs b/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
+index b782da5d1f703fed05cb1850174593150c596c79..b339a22cf4cc222743f3398e66bd9e2c0d1669c3 100644
+--- a/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
++++ b/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
+@@ -17,8 +17,8 @@ const MODULE_NAME = "{{module_name}}"
+ 
+ export default class EntryAbility extends NativeAbility {
+   public moduleName: string[] = [MODULE_NAME]
+-  // `NativeAbility.onWindowStageCreate` loads `loadWindowStageContent` (which
+-  // mounts pages/Index, the DefaultXComponent host) only when this is true.
++  // `NativeAbility.loadWindowStageContent` only mounts its default MainPage
++  // (route "NativeAbility", the DefaultXComponent host) when this is true.
+   public defaultPage: boolean = true
+   // ArkTS counterparts of the Rust bridge plugins: wry registers the WebView
+   // bridge, dioxus registers the rawfile resource and notification bridges,
+@@ -49,10 +49,14 @@ export default class EntryAbility extends NativeAbility {
+ 
+   protected override async loadWindowStageContent(windowStage: window.WindowStage): Promise<void> {
+     const mainWindow = windowStage.getMainWindowSync()
+-    // The Dioxus WebView draws edge-to-edge; keep the page under the system bars.
++    // The Dioxus WebView draws edge-to-edge; keep it under the system bars.
+     // Best-effort: on PC free-window mode (102) awaiting this call leaves the
+-    // later loadContent mount pending (SetUIContent timeout), so do not await.
++    // later content mount pending (SetUIContent timeout), so do not await.
+     mainWindow.setWindowLayoutFullScreen(true).catch(() => {})
+-    await windowStage.loadContent("pages/Index")
++    // Let NativeAbility mount its default MainPage (route "NativeAbility").
++    // MainPage owns the DefaultXComponent host, safe-area expansion, IME
++    // pre-key dispatch, cursor feed and the menu/navigation slot hosts; the
++    // module list in LocalStorage resolves the native module to render.
++    await super.loadWindowStageContent(windowStage)
+   }
+ }
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs b/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs
+index cb94e53e397bde63361373890ec3faf59ed2f79c..91c06b95939f6a90997bf975c25a8ae19fd46faf 100644
+--- a/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs
++++ b/packages/cli/assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs
+@@ -2,16 +2,15 @@ import { DefaultXComponent } from '@ohos-rs/ability'
+ 
+ const MODULE_NAME = "{{module_name}}"
+ 
++// Legacy custom page kept in the generated entry as the declared main_pages
++// entry. The EntryAbility template now mounts NativeAbility's default MainPage
++// (route "NativeAbility"), which provides the full DefaultXComponent host
++// (safe area, IME pre-key dispatch, cursor feed, menu/navigation slots).
+ @Entry
+ @Component
+ struct Index {
+-  // DefaultXComponent reads the bridge session id NativeAbility publishes to
+-  // AppStorage during onCreate (it declares @StorageProp("bridgeSessionId")
+-  // itself, so callers must not pass it).
+   build() {
+     Column() {
+-      // Mounts the Rust XComponent surface and the component root that native
+-      // WebView frame nodes are appended to. Must cover the whole page.
+       DefaultXComponent({ moduleName: MODULE_NAME })
+         .width('100%')
+         .height('100%')
+diff --git a/packages/cli/src/build/ohos_manifest.rs b/packages/cli/src/build/ohos_manifest.rs
+index 8da6c0363d5b740e7f43751a9f2b5df8dc2f34c3..9719779b36188d4ea3d3098c6d5fdf34008fc2fd 100644
+--- a/packages/cli/src/build/ohos_manifest.rs
++++ b/packages/cli/src/build/ohos_manifest.rs
+@@ -254,7 +254,7 @@ mod tests {
+         let source = std::path::PathBuf::from(source);
+ 
+         let mut checked = 0usize;
+-        for (relative, package, _) in super::super::request::OHOS_ABILITY_PACKAGES {
++        for (relative, package, _, _) in super::super::request::OHOS_ABILITY_PACKAGES {
+             if !relative.starts_with("plugins/") {
+                 continue;
+             }
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index ff42e1233029b83913ac57e179113dab5b08957f..b0f92e885461f3c62195c101bf6f7f9efbecd52a 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -3997,64 +3997,82 @@ struct OhosAbilityModule {
+     src_path: &'static str,
+ }
+ 
+-/// Version of the published `@ohos-rs/ability` packages used when no local
+-/// ability checkout is configured.
+-const OHOS_ABILITY_REGISTRY_VERSION: &str = "1.0.0-beta.8";
+-
+ /// The ArkTS packages the generated ability needs: (path relative to the
+-/// ability repository root, package name, hvigor module name).
+-pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
+-    ("native_ability", "@ohos-rs/ability", "native_ability"),
++/// ability repository root, package name, hvigor module name, published
++/// version). Versions mirror the matching `oh-package.json5` manifests in
++/// openharmony-ability (webview ships beta.11 while the rest are beta.10).
++pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str, &str)] = &[
++    (
++        "native_ability",
++        "@ohos-rs/ability",
++        "native_ability",
++        "1.0.0-beta.10",
++    ),
+     (
+         "plugins/app-control",
+         "@ohos-rs/ability-plugin-app-control",
+         "plugin_app_control",
++        "1.0.0-beta.10",
+     ),
+     (
+         "plugins/autostart",
+         "@ohos-rs/ability-plugin-autostart",
+         "plugin_autostart",
++        "1.0.0-beta.10",
+     ),
+     (
+         "plugins/clipboard",
+         "@ohos-rs/ability-plugin-clipboard",
+         "plugin_clipboard",
++        "1.0.0-beta.10",
+     ),
+     (
+         "plugins/deep-link",
+         "@ohos-rs/ability-plugin-deep-link",
+         "plugin_deep_link",
++        "1.0.0-beta.10",
+     ),
+     (
+         "plugins/files",
+         "@ohos-rs/ability-plugin-files",
+         "plugin_files",
++        "1.0.0-beta.10",
+     ),
+     (
+         "plugins/notification",
+         "@ohos-rs/ability-plugin-notification",
+         "plugin_notification",
++        "1.0.0-beta.10",
+     ),
+     (
+         "plugins/permission",
+         "@ohos-rs/ability-plugin-permission",
+         "plugin_permission",
++        "1.0.0-beta.10",
+     ),
+     (
+         "plugins/resource",
+         "@ohos-rs/ability-plugin-resource",
+         "plugin_resource",
++        "1.0.0-beta.10",
++    ),
++    (
++        "plugins/url",
++        "@ohos-rs/ability-plugin-url",
++        "plugin_url",
++        "1.0.0-beta.10",
+     ),
+-    ("plugins/url", "@ohos-rs/ability-plugin-url", "plugin_url"),
+     (
+         "plugins/webview",
+         "@ohos-rs/ability-plugin-webview",
+         "plugin_webview",
++        "1.0.0-beta.11",
+     ),
+     (
+         "plugins/window",
+         "@ohos-rs/ability-plugin-window",
+         "plugin_window",
++        "1.0.0-beta.10",
+     ),
+ ];
+ 
+@@ -4101,9 +4119,9 @@ impl BuildRequest {
+             return Ok((
+                 OHOS_ABILITY_PACKAGES
+                     .iter()
+-                    .map(|(_, name, _)| OhosAbilityDep {
++                    .map(|(_, name, _, version)| OhosAbilityDep {
+                         name,
+-                        spec: OHOS_ABILITY_REGISTRY_VERSION.to_string(),
++                        spec: (*version).to_string(),
+                     })
+                     .collect(),
+                 Vec::new(),
+@@ -4129,7 +4147,7 @@ impl BuildRequest {
+ 
+         let mut deps = Vec::new();
+         let mut modules = Vec::new();
+-        for (relative, name, module) in OHOS_ABILITY_PACKAGES {
++        for (relative, name, module, _) in OHOS_ABILITY_PACKAGES {
+             let src = source.join(relative);
+             let dst = root.join("vendor").join(relative);
+             copy_ohos_package_dir(&src, &dst)?;
+@@ -4252,7 +4270,7 @@ fn prune_ohos_vendor(vendor_root: &Path) -> Result<()> {
+             let relative = format!("plugins/{}", entry.file_name().to_string_lossy());
+             if !OHOS_ABILITY_PACKAGES
+                 .iter()
+-                .any(|(known, _, _)| *known == relative)
++                .any(|(known, _, _, _)| *known == relative)
+             {
+                 remove(&entry.path())?;
+             }
+@@ -4305,7 +4323,7 @@ mod tests {
+     /// bridge at runtime.
+     #[test]
+     fn every_vendored_package_is_imported_by_the_entry_ability() {
+-        for (_, package, _) in OHOS_ABILITY_PACKAGES {
++        for (_, package, _, _) in OHOS_ABILITY_PACKAGES {
+             assert!(
+                 ENTRY_ABILITY_TEMPLATE.contains(&format!("from '{package}'")),
+                 "EntryAbility.ets.hbs does not import {package}"
+@@ -4334,8 +4352,14 @@ mod tests {
+     /// would make the generated `build-profile.json5` ambiguous.
+     #[test]
+     fn ohos_ability_package_names_are_unique() {
+-        let packages: HashSet<&str> = OHOS_ABILITY_PACKAGES.iter().map(|(_, p, _)| *p).collect();
+-        let modules: HashSet<&str> = OHOS_ABILITY_PACKAGES.iter().map(|(_, _, m)| *m).collect();
++        let packages: HashSet<&str> = OHOS_ABILITY_PACKAGES
++            .iter()
++            .map(|(_, p, _, _)| *p)
++            .collect();
++        let modules: HashSet<&str> = OHOS_ABILITY_PACKAGES
++            .iter()
++            .map(|(_, _, m, _)| *m)
++            .collect();
+         assert_eq!(packages.len(), OHOS_ABILITY_PACKAGES.len());
+         assert_eq!(modules.len(), OHOS_ABILITY_PACKAGES.len());
+     }
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+index 241f3c88f5a9c4bda37175bbaca52c405badcdb8..13bfacb1b85dcb348471c584bc006b0493ebf7b9 100644
+--- a/packages/desktop/src/launch_ohos.rs
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -90,8 +90,8 @@ fn setup_ohos_runtime(desktop_config: &Config) {
+             .registered_plugin::<openharmony_ability_plugin_app_control::AppControlBridgePlugin>(),
+         std::result::Result::Ok(None)
+     ) {
+-        if let Err(err) =
+-            ohos_app.register_plugin(openharmony_ability_plugin_app_control::AppControlBridgePlugin)
++        if let Err(err) = ohos_app
++            .register_plugin(openharmony_ability_plugin_app_control::AppControlBridgePlugin::new())
+         {
+             tracing::error!("failed to register the OHOS app-control bridge plugin: {err}");
+         }
+diff --git a/packages/desktop/src/url.rs b/packages/desktop/src/url.rs
+index 098733477c5b23a6abfad4f6f8ad61cf07035c63..01ac054c3e8ee56c2013415717ad170fb35a40e3 100644
+--- a/packages/desktop/src/url.rs
++++ b/packages/desktop/src/url.rs
+@@ -47,6 +47,7 @@ pub use imp::*;
+ #[cfg(target_env = "ohos")]
+ mod imp {
+     use super::{validate_reveal_path, validate_url};
++    use openharmony_ability_plugin_files::FilesExt;
+     use openharmony_ability_plugin_url::UrlExt;
+ 
+     fn app() -> anyhow::Result<&'static openharmony_ability::OpenHarmonyApp> {
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index dc05f468f536a82ea7f14fd00e4f2b35f3e5565e..17f144c1adea871f41974b758b727f76c8038d80 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -239,13 +239,18 @@ fn normalize_ohos_child_config(cfg: &mut Config, shared: &SharedContext) -> Resu
+     let mut builder = cfg.window.clone();
+     builder = builder
+         .with_label(&mapped.name)
+-        .with_inner_size(PhysicalSize::new(mapped.width, mapped.height))
+-        .with_position(PhysicalPosition::new(mapped.x, mapped.y))
+         .with_visible(mapped.visible)
+         .with_maximized(mapped.maximized)
+         .with_resizable(mapped.resizable)
+         .with_decorations(mapped.decorations)
+         .with_transparent(mapped.transparent);
++    // Unspecified size/position stay unset so the system chooses them (#164).
++    if let (Some(width), Some(height)) = (mapped.width, mapped.height) {
++        builder = builder.with_inner_size(PhysicalSize::new(width, height));
++    }
++    if let (Some(x), Some(y)) = (mapped.x, mapped.y) {
++        builder = builder.with_position(PhysicalPosition::new(x, y));
++    }
+     if let Some(fullscreen) = attrs.fullscreen.clone() {
+         builder = builder.with_fullscreen(Some(fullscreen));
+     }
+diff --git a/packages/desktop/src/window_ops.rs b/packages/desktop/src/window_ops.rs
+index 2118557aed7be7e5509b948127bb7f0b9bfe398b..dce48adc04932845fb0e4f285f09e98c55e9c7c3 100644
+--- a/packages/desktop/src/window_ops.rs
++++ b/packages/desktop/src/window_ops.rs
+@@ -220,10 +220,12 @@ pub fn background_color_argb(transparent: bool, bg: Option<(u8, u8, u8, u8)>) ->
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub(crate) struct SubWindowConfig {
+     pub name: String,
+-    pub width: i32,
+-    pub height: i32,
+-    pub x: i32,
+-    pub y: i32,
++    /// Physical width/height, or `None` to keep system sizing (#164).
++    pub width: Option<i32>,
++    pub height: Option<i32>,
++    /// Physical x/y, or `None` for system placement (#164).
++    pub x: Option<i32>,
++    pub y: Option<i32>,
+     pub decorations: bool,
+     pub transparent: bool,
+     pub background_color: Option<u32>,
+@@ -267,20 +269,23 @@ pub(crate) fn map_child_window_config(
+     let (width, height) = match attrs.inner_size.as_ref() {
+         Some(size) => {
+             let physical = size.to_physical::<i32>(scale_factor);
+-            (physical.width, physical.height)
++            (Some(physical.width), Some(physical.height))
+         }
+-        None => (800, 600),
++        // Omitted size/position stay unset so the system chooses them (#164).
++        None => (None, None),
+     };
+-    if width <= 0 || height <= 0 {
+-        return Err("window width and height must be positive".to_string());
++    if let (Some(width), Some(height)) = (width, height) {
++        if width <= 0 || height <= 0 {
++            return Err("window width and height must be positive".to_string());
++        }
+     }
+ 
+     let (x, y) = match attrs.position.as_ref() {
+         Some(position) => {
+             let physical = position.to_physical::<i32>(scale_factor);
+-            (physical.x, physical.y)
++            (Some(physical.x), Some(physical.y))
+         }
+-        None => (100, 100),
++        None => (None, None),
+     };
+ 
+     Ok(SubWindowConfig {
+@@ -530,8 +535,8 @@ mod tests {
+             .with_position(LogicalPosition::new(10.0, 20.0))
+             .window;
+         let mapped = map_child_window_config(&attrs, 2.0, Some("logical")).unwrap();
+-        assert_eq!((mapped.width, mapped.height), (640, 480));
+-        assert_eq!((mapped.x, mapped.y), (20, 40));
++        assert_eq!((mapped.width, mapped.height), (Some(640), Some(480)));
++        assert_eq!((mapped.x, mapped.y), (Some(20), Some(40)));
+ 
+         let attrs = WindowBuilder::new()
+             .with_title("logical")
+@@ -539,7 +544,7 @@ mod tests {
+             .with_position(LogicalPosition::new(10.0, 20.0))
+             .window;
+         let mapped = map_child_window_config(&attrs, 1.5, Some("logical")).unwrap();
+-        assert_eq!((mapped.width, mapped.height), (300, 150));
++        assert_eq!((mapped.width, mapped.height), (Some(300), Some(150)));
+     }
+ 
+     #[test]
+@@ -550,16 +555,17 @@ mod tests {
+             .with_position(PhysicalPosition::new(30i32, 40i32))
+             .window;
+         let mapped = map_child_window_config(&attrs, 2.0, Some("physical")).unwrap();
+-        assert_eq!((mapped.width, mapped.height), (1280, 720));
+-        assert_eq!((mapped.x, mapped.y), (30, 40));
++        assert_eq!((mapped.width, mapped.height), (Some(1280), Some(720)));
++        assert_eq!((mapped.x, mapped.y), (Some(30), Some(40)));
+     }
+ 
+     #[test]
+-    fn child_window_config_defaults_match_tao() {
++    fn child_window_config_leaves_unset_bounds_to_the_system() {
+         let attrs = WindowBuilder::new().with_title("defaults").window;
+         let mapped = map_child_window_config(&attrs, 1.0, Some("defaults")).unwrap();
+-        assert_eq!((mapped.width, mapped.height), (800, 600));
+-        assert_eq!((mapped.x, mapped.y), (100, 100));
++        // Unspecified axes stay `None` so the OS picks size/placement (#164).
++        assert_eq!((mapped.width, mapped.height), (None, None));
++        assert_eq!((mapped.x, mapped.y), (None, None));
+         assert!(!mapped.fullscreen);
+     }
+ 

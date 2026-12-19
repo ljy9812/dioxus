@@ -1,0 +1,3718 @@
+From a92058f57d32c950fb077c2e18dc7888440383a7 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 16 Dec 2026 09:56:57 +0800
+Subject: [PATCH 11/23] chore(workspace): include OHOS examples and pin
+ Eulogize forks
+
+Add hello-ohos (runtime self-check app) and example-ohos-runner (device
+test carrier) to the workspace, and pin tao/wry to the deps-eulogize
+checkouts instead of the richerfu git revs so the whole OHOS stack can be
+switched together.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ Cargo.lock                                    | 1071 ++++++++++++-----
+ Cargo.toml                                    |   12 +-
+ examples/ohos/example-ohos-runner/Cargo.toml  |   43 +
+ examples/ohos/example-ohos-runner/build.rs    |    9 +
+ .../ohos/example-ohos-runner/src/catalog.rs   |   55 +
+ .../example-ohos-runner/src/examples/mod.rs   |   50 +
+ .../example-ohos-runner/src/harness/hilog.rs  |   47 +
+ .../example-ohos-runner/src/harness/mod.rs    |  374 ++++++
+ .../example-ohos-runner/src/harness/report.rs |  132 ++
+ .../src/harness/timeout.rs                    |   64 +
+ examples/ohos/example-ohos-runner/src/lib.rs  |   39 +
+ examples/ohos/example-ohos-runner/src/main.rs |   55 +
+ .../example-ohos-runner/src/tests/core.rs     |   64 +
+ .../example-ohos-runner/src/tests/harness.rs  |   41 +
+ .../ohos/example-ohos-runner/src/tests/mod.rs |   88 ++
+ .../example-ohos-runner/src/tests/window.rs   |   83 ++
+ .../example-ohos-runner/src/views/example.rs  |   36 +
+ .../example-ohos-runner/src/views/home.rs     |   35 +
+ .../ohos/example-ohos-runner/src/views/mod.rs |   74 ++
+ .../example-ohos-runner/src/views/tests.rs    |   62 +
+ examples/ohos/hello-ohos/Cargo.toml           |   31 +
+ examples/ohos/hello-ohos/build.rs             |   56 +
+ examples/ohos/hello-ohos/src/lib.rs           |   31 +
+ examples/ohos/hello-ohos/src/main.rs          |  216 ++++
+ 24 files changed, 2435 insertions(+), 333 deletions(-)
+ create mode 100644 examples/ohos/example-ohos-runner/Cargo.toml
+ create mode 100644 examples/ohos/example-ohos-runner/build.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/catalog.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/examples/mod.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/harness/hilog.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/harness/mod.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/harness/report.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/harness/timeout.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/lib.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/main.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/tests/core.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/tests/harness.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/tests/mod.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/tests/window.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/views/example.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/views/home.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/views/mod.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/views/tests.rs
+ create mode 100644 examples/ohos/hello-ohos/Cargo.toml
+ create mode 100644 examples/ohos/hello-ohos/build.rs
+ create mode 100644 examples/ohos/hello-ohos/src/lib.rs
+ create mode 100644 examples/ohos/hello-ohos/src/main.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index f4b3700a0fcf42b69e4ae393c31847dff6c43c53..7fbb208f7006b93917cd5c97ecb0fbf08a8c96ab 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -106,7 +106,7 @@ dependencies = [
+  "accesskit_macos",
+  "accesskit_unix",
+  "accesskit_windows",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "winit",
+ ]
+ 
+@@ -373,7 +373,7 @@ checksum = "5e2c6900aa6fa601379c17b824d0882c5c4ffd2f974124b273ba083b64f76077"
+ dependencies = [
+  "kurbo 0.12.0",
+  "peniko",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+ ]
+ 
+ [[package]]
+@@ -2439,12 +2439,6 @@ dependencies = [
+  "charset",
+ ]
+ 
+-[[package]]
+-name = "convert_case"
+-version = "0.4.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
+-
+ [[package]]
+ name = "convert_case"
+ version = "0.6.0"
+@@ -2472,6 +2466,15 @@ dependencies = [
+  "unicode-segmentation",
+ ]
+ 
++[[package]]
++name = "convert_case"
++version = "0.11.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "affbf0190ed2caf063e3def54ff444b449371d55c58e513a95ab98eca50adb49"
++dependencies = [
++ "unicode-segmentation",
++]
++
+ [[package]]
+ name = "cookie"
+ version = "0.18.1"
+@@ -2783,45 +2786,41 @@ dependencies = [
+ 
+ [[package]]
+ name = "cssparser"
+-version = "0.29.6"
++version = "0.33.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f93d03419cb5950ccfd3daf3ff1c7a36ace64609a1a8746d493df1ca0afde0fa"
++checksum = "9be934d936a0fbed5bcdc01042b770de1398bf79d0e192f49fa7faea0e99281e"
+ dependencies = [
+  "cssparser-macros",
+  "dtoa-short",
+  "itoa",
+- "matches",
+- "phf 0.10.1",
+- "proc-macro2",
+- "quote",
++ "phf 0.11.3",
+  "smallvec",
+- "syn 1.0.109",
+ ]
+ 
+ [[package]]
+ name = "cssparser"
+-version = "0.33.0"
++version = "0.35.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9be934d936a0fbed5bcdc01042b770de1398bf79d0e192f49fa7faea0e99281e"
++checksum = "4e901edd733a1472f944a45116df3f846f54d37e67e68640ac8bb69689aca2aa"
+ dependencies = [
+  "cssparser-macros",
+  "dtoa-short",
+  "itoa",
+  "phf 0.11.3",
++ "serde",
+  "smallvec",
+ ]
+ 
+ [[package]]
+ name = "cssparser"
+-version = "0.35.0"
++version = "0.36.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4e901edd733a1472f944a45116df3f846f54d37e67e68640ac8bb69689aca2aa"
++checksum = "dae61cf9c0abb83bd659dab65b7e4e38d8236824c85f0f804f173567bda257d2"
+ dependencies = [
+  "cssparser-macros",
+  "dtoa-short",
+  "itoa",
+- "phf 0.11.3",
+- "serde",
++ "phf 0.13.1",
+  "smallvec",
+ ]
+ 
+@@ -2844,6 +2843,15 @@ dependencies = [
+  "syn 2.0.117",
+ ]
+ 
++[[package]]
++name = "ctor"
++version = "1.0.14"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ea691ed9f36489d087419b8b2ba3ef27d89621380b4178c73e2445a379e4e0f4"
++dependencies = [
++ "link-section",
++]
++
+ [[package]]
+ name = "ctr"
+ version = "0.9.2"
+@@ -3177,19 +3185,6 @@ dependencies = [
+  "syn 2.0.117",
+ ]
+ 
+-[[package]]
+-name = "derive_more"
+-version = "0.99.20"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6edb4b64a43d977b8e99788fe3a04d483834fba1215a7e02caa415b626497f7f"
+-dependencies = [
+- "convert_case 0.4.0",
+- "proc-macro2",
+- "quote",
+- "rustc_version",
+- "syn 2.0.117",
+-]
+-
+ [[package]]
+ name = "derive_more"
+ version = "2.1.1"
+@@ -3299,6 +3294,7 @@ dependencies = [
+  "ndk",
+  "ndk-context",
+  "ndk-sys 0.6.0+11769913",
++ "openharmony-ability-plugin-resource",
+  "percent-encoding",
+  "serde_json",
+  "thiserror 2.0.18",
+@@ -3589,6 +3585,8 @@ dependencies = [
+  "ndk-sys 0.6.0+11769913",
+  "objc",
+  "objc_id",
++ "openharmony-ability",
++ "openharmony-ability-plugin-resource",
+  "percent-encoding",
+  "rand 0.9.4",
+  "reqwest",
+@@ -3732,7 +3730,7 @@ dependencies = [
+  "const-str 0.7.1",
+  "const_format",
+  "content_disposition",
+- "derive_more 2.1.1",
++ "derive_more",
+  "dioxus",
+  "dioxus-asset-resolver",
+  "dioxus-cli-config",
+@@ -4476,6 +4474,21 @@ dependencies = [
+  "litrs",
+ ]
+ 
++[[package]]
++name = "dom_query"
++version = "0.27.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "521e380c0c8afb8d9a1e83a1822ee03556fc3e3e7dbc1fd30be14e37f9cb3f89"
++dependencies = [
++ "bit-set 0.8.0",
++ "cssparser 0.36.0",
++ "foldhash 0.2.0",
++ "html5ever 0.38.0",
++ "precomputed-hash",
++ "selectors 0.36.1",
++ "tendril 0.5.1",
++]
++
+ [[package]]
+ name = "dotenvy"
+ version = "0.15.7"
+@@ -4797,6 +4810,25 @@ dependencies = [
+  "pin-project-lite",
+ ]
+ 
++[[package]]
++name = "example-ohos-runner"
++version = "0.1.0"
++dependencies = [
++ "async-std",
++ "dioxus",
++ "futures-timer",
++ "futures-util",
++ "log",
++ "napi-build-ohos",
++ "napi-derive-ohos",
++ "napi-ohos",
++ "ohos-hilog-binding",
++ "openharmony-ability",
++ "openharmony-ability-derive",
++ "serde",
++ "serde_json",
++]
++
+ [[package]]
+ name = "execute"
+ version = "0.2.15"
+@@ -5355,6 +5387,12 @@ version = "0.3.32"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "037711b3d59c33004d3856fbdc83b99d4ff37a24768fa1be9ce3538a1cde4393"
+ 
++[[package]]
++name = "futures-timer"
++version = "3.0.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
++
+ [[package]]
+ name = "futures-util"
+ version = "0.3.32"
+@@ -5372,15 +5410,6 @@ dependencies = [
+  "slab",
+ ]
+ 
+-[[package]]
+-name = "fxhash"
+-version = "0.2.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c31b6d751ae2c7f11320402d34e41349dd1016f8d5d45e48c4312bc8625af50c"
+-dependencies = [
+- "byteorder",
+-]
+-
+ [[package]]
+ name = "gdk"
+ version = "0.18.2"
+@@ -5517,17 +5546,6 @@ dependencies = [
+  "windows-link 0.2.1",
+ ]
+ 
+-[[package]]
+-name = "getrandom"
+-version = "0.1.16"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8fc3cb4d91f53b50155bdcfd23f6a4c39ae1969c2ae85982b135750cccaf5fce"
+-dependencies = [
+- "cfg-if",
+- "libc",
+- "wasi 0.9.0+wasi-snapshot-preview1",
+-]
+-
+ [[package]]
+ name = "getrandom"
+ version = "0.2.17"
+@@ -5537,7 +5555,7 @@ dependencies = [
+  "cfg-if",
+  "js-sys",
+  "libc",
+- "wasi 0.11.1+wasi-snapshot-preview1",
++ "wasi",
+  "wasm-bindgen",
+ ]
+ 
+@@ -6442,6 +6460,13 @@ dependencies = [
+  "tokio",
+ ]
+ 
++[[package]]
++name = "harness-mobile-cdylib"
++version = "0.0.1"
++dependencies = [
++ "dioxus",
++]
++
+ [[package]]
+ name = "harness-no-dioxus"
+ version = "0.0.1"
+@@ -6705,6 +6730,23 @@ version = "0.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+ 
++[[package]]
++name = "hello-ohos"
++version = "0.1.0"
++dependencies = [
++ "dioxus",
++ "futures-timer",
++ "futures-util",
++ "log",
++ "napi-build-ohos",
++ "napi-derive-ohos",
++ "napi-ohos",
++ "ohos-hilog-binding",
++ "openharmony-ability",
++ "openharmony-ability-derive",
++ "serde_json",
++]
++
+ [[package]]
+ name = "hermit-abi"
+ version = "0.5.2"
+@@ -6773,25 +6815,23 @@ dependencies = [
+ 
+ [[package]]
+ name = "html5ever"
+-version = "0.29.1"
++version = "0.35.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3b7410cae13cbc75623c98ac4cbfd1f0bedddf3227afc24f370cf0f50a44a11c"
++checksum = "55d958c2f74b664487a2035fe1dadb032c48718a03b63f3ab0b8537db8549ed4"
+ dependencies = [
+  "log",
+- "mac",
+- "markup5ever 0.14.1",
+- "match_token 0.1.0",
++ "markup5ever 0.35.0",
++ "match_token",
+ ]
+ 
+ [[package]]
+ name = "html5ever"
+-version = "0.35.0"
++version = "0.38.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "55d958c2f74b664487a2035fe1dadb032c48718a03b63f3ab0b8537db8549ed4"
++checksum = "1054432bae2f14e0061e33d23402fbaa67a921d319d56adc6bcf887ddad1cbc2"
+ dependencies = [
+  "log",
+- "markup5ever 0.35.0",
+- "match_token 0.35.0",
++ "markup5ever 0.38.0",
+ ]
+ 
+ [[package]]
+@@ -7831,18 +7871,6 @@ dependencies = [
+  "static_assertions",
+ ]
+ 
+-[[package]]
+-name = "kuchikiki"
+-version = "0.8.8-speedreader"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "02cb977175687f33fa4afa0c95c112b987ea1443e5a51c8f8ff27dc618270cc2"
+-dependencies = [
+- "cssparser 0.29.6",
+- "html5ever 0.29.1",
+- "indexmap 2.14.0",
+- "selectors 0.24.0",
+-]
+-
+ [[package]]
+ name = "kurbo"
+ version = "0.11.3"
+@@ -7997,6 +8025,16 @@ dependencies = [
+  "windows-link 0.2.1",
+ ]
+ 
++[[package]]
++name = "libloading"
++version = "0.9.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
++dependencies = [
++ "cfg-if",
++ "windows-link 0.2.1",
++]
++
+ [[package]]
+ name = "libm"
+ version = "0.2.16"
+@@ -8119,6 +8157,12 @@ version = "0.1.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
+ 
++[[package]]
++name = "link-section"
++version = "0.19.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c"
++
+ [[package]]
+ name = "linux-raw-sys"
+ version = "0.4.15"
+@@ -8349,20 +8393,6 @@ dependencies = [
+  "syn 2.0.117",
+ ]
+ 
+-[[package]]
+-name = "markup5ever"
+-version = "0.14.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c7a7213d12e1864c0f002f52c2923d4556935a43dec5e71355c2760e0f6e7a18"
+-dependencies = [
+- "log",
+- "phf 0.11.3",
+- "phf_codegen 0.11.3",
+- "string_cache",
+- "string_cache_codegen",
+- "tendril",
+-]
+-
+ [[package]]
+ name = "markup5ever"
+ version = "0.35.0"
+@@ -8370,19 +8400,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "311fe69c934650f8f19652b3946075f0fc41ad8757dbb68f1ca14e7900ecc1c3"
+ dependencies = [
+  "log",
+- "tendril",
+- "web_atoms",
++ "tendril 0.4.3",
++ "web_atoms 0.1.3",
+ ]
+ 
+ [[package]]
+-name = "match_token"
+-version = "0.1.0"
++name = "markup5ever"
++version = "0.38.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "88a9689d8d44bf9964484516275f5cd4c9b59457a6940c1d5d0ecbb94510a36b"
++checksum = "8983d30f2915feeaaab2d6babdd6bc7e9ed1a00b66b5e6d74df19aa9c0e91862"
+ dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.117",
++ "log",
++ "tendril 0.5.1",
++ "web_atoms 0.2.6",
+ ]
+ 
+ [[package]]
+@@ -8562,7 +8592,7 @@ checksum = "50b7e5b27aa02a74bac8c3f23f448f8d87ff11f92d3aac1a6ed369ee08cc56c1"
+ dependencies = [
+  "libc",
+  "log",
+- "wasi 0.11.1+wasi-snapshot-preview1",
++ "wasi",
+  "windows-sys 0.61.2",
+ ]
+ 
+@@ -8704,6 +8734,63 @@ dependencies = [
+  "rand 0.8.6",
+ ]
+ 
++[[package]]
++name = "napi-build-ohos"
++version = "1.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "617bcd176a3dc3d96c0acad112a482f592242d6fba6773a9eb8d90e042a35260"
++
++[[package]]
++name = "napi-derive-backend-ohos"
++version = "1.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5b06bf282ab442eed04c89f8a833bd06d4cf22f18654f50d848449db9e94438a"
++dependencies = [
++ "convert_case 0.11.0",
++ "proc-macro2",
++ "quote",
++ "semver",
++ "syn 2.0.117",
++]
++
++[[package]]
++name = "napi-derive-ohos"
++version = "1.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "419b1721d9f21d76c1a5cb38e2628211cb786b5efb9e1dd2fc049ba1cb938e47"
++dependencies = [
++ "convert_case 0.11.0",
++ "ctor",
++ "napi-derive-backend-ohos",
++ "proc-macro2",
++ "quote",
++ "syn 2.0.117",
++]
++
++[[package]]
++name = "napi-ohos"
++version = "1.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fe1a014105134b7889e85f5ab6f8ec5240db43ed37e6c4a38bd7b4a164b345e0"
++dependencies = [
++ "bitflags 2.11.1",
++ "ctor",
++ "futures",
++ "napi-build-ohos",
++ "napi-sys-ohos",
++ "nohash-hasher",
++ "rustc-hash 2.1.2",
++]
++
++[[package]]
++name = "napi-sys-ohos"
++version = "1.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "266964b97e57f3ca023ed13e7c78d4c8f3900aa00466bbeb8cb7746653cabc5f"
++dependencies = [
++ "libloading 0.9.1",
++]
++
+ [[package]]
+ name = "nasm-rs"
+ version = "0.3.2"
+@@ -8762,7 +8849,7 @@ dependencies = [
+  "log",
+  "ndk-sys 0.6.0+11769913",
+  "num_enum",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "thiserror 1.0.69",
+ ]
+ 
+@@ -8831,10 +8918,10 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "nodrop"
+-version = "0.1.14"
++name = "nohash-hasher"
++version = "0.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "72ef4a56884ca558e5ddb05a1d1e7e1bfd9a68d9ed024c21704cc98872dae1bb"
++checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
+ 
+ [[package]]
+ name = "nom"
+@@ -9149,10 +9236,10 @@ dependencies = [
+  "block2 0.5.1",
+  "libc",
+  "objc2 0.5.2",
+- "objc2-core-data",
+- "objc2-core-image",
++ "objc2-core-data 0.2.2",
++ "objc2-core-image 0.2.2",
+  "objc2-foundation 0.2.2",
+- "objc2-quartz-core",
++ "objc2-quartz-core 0.2.2",
+ ]
+ 
+ [[package]]
+@@ -9178,10 +9265,21 @@ dependencies = [
+  "bitflags 2.11.1",
+  "block2 0.5.1",
+  "objc2 0.5.2",
+- "objc2-core-location",
++ "objc2-core-location 0.2.2",
+  "objc2-foundation 0.2.2",
+ ]
+ 
++[[package]]
++name = "objc2-cloud-kit"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "73ad74d880bb43877038da939b7427bba67e9dd42004a18b809ba7d87cee241c"
++dependencies = [
++ "bitflags 2.11.1",
++ "objc2 0.6.4",
++ "objc2-foundation 0.3.2",
++]
++
+ [[package]]
+ name = "objc2-contacts"
+ version = "0.2.2"
+@@ -9216,6 +9314,16 @@ dependencies = [
+  "objc2-foundation 0.2.2",
+ ]
+ 
++[[package]]
++name = "objc2-core-data"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0b402a653efbb5e82ce4df10683b6b28027616a2715e90009947d50b8dd298fa"
++dependencies = [
++ "objc2 0.6.4",
++ "objc2-foundation 0.3.2",
++]
++
+ [[package]]
+ name = "objc2-core-foundation"
+ version = "0.3.2"
+@@ -9252,6 +9360,16 @@ dependencies = [
+  "objc2-metal",
+ ]
+ 
++[[package]]
++name = "objc2-core-image"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e5d563b38d2b97209f8e861173de434bd0214cf020e3423a52624cd1d989f006"
++dependencies = [
++ "objc2 0.6.4",
++ "objc2-foundation 0.3.2",
++]
++
+ [[package]]
+ name = "objc2-core-location"
+ version = "0.2.2"
+@@ -9264,6 +9382,16 @@ dependencies = [
+  "objc2-foundation 0.2.2",
+ ]
+ 
++[[package]]
++name = "objc2-core-location"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ca347214e24bc973fc025fd0d36ebb179ff30536ed1f80252706db19ee452009"
++dependencies = [
++ "objc2 0.6.4",
++ "objc2-foundation 0.3.2",
++]
++
+ [[package]]
+ name = "objc2-core-text"
+ version = "0.3.2"
+@@ -9271,7 +9399,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "0cde0dfb48d25d2b4862161a4d5fcc0e3c24367869ad306b0c9ec0073bfed92d"
+ dependencies = [
+  "bitflags 2.11.1",
++ "objc2 0.6.4",
+  "objc2-core-foundation",
++ "objc2-core-graphics",
+ ]
+ 
+ [[package]]
+@@ -9372,6 +9502,18 @@ dependencies = [
+  "objc2-metal",
+ ]
+ 
++[[package]]
++name = "objc2-quartz-core"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "96c1358452b371bf9f104e21ec536d37a650eb10f7ee379fff67d2e08d537f1f"
++dependencies = [
++ "bitflags 2.11.1",
++ "objc2 0.6.4",
++ "objc2-core-foundation",
++ "objc2-foundation 0.3.2",
++]
++
+ [[package]]
+ name = "objc2-symbols"
+ version = "0.2.2"
+@@ -9391,16 +9533,16 @@ dependencies = [
+  "bitflags 2.11.1",
+  "block2 0.5.1",
+  "objc2 0.5.2",
+- "objc2-cloud-kit",
+- "objc2-core-data",
+- "objc2-core-image",
+- "objc2-core-location",
++ "objc2-cloud-kit 0.2.2",
++ "objc2-core-data 0.2.2",
++ "objc2-core-image 0.2.2",
++ "objc2-core-location 0.2.2",
+  "objc2-foundation 0.2.2",
+  "objc2-link-presentation",
+- "objc2-quartz-core",
++ "objc2-quartz-core 0.2.2",
+  "objc2-symbols",
+  "objc2-uniform-type-identifiers",
+- "objc2-user-notifications",
++ "objc2-user-notifications 0.2.2",
+ ]
+ 
+ [[package]]
+@@ -9410,9 +9552,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d87d638e33c06f577498cbcc50491496a3ed4246998a7fbba7ccb98b1e7eab22"
+ dependencies = [
+  "bitflags 2.11.1",
++ "block2 0.6.2",
+  "objc2 0.6.4",
++ "objc2-cloud-kit 0.3.2",
++ "objc2-core-data 0.3.2",
+  "objc2-core-foundation",
++ "objc2-core-graphics",
++ "objc2-core-image 0.3.2",
++ "objc2-core-location 0.3.2",
++ "objc2-core-text",
+  "objc2-foundation 0.3.2",
++ "objc2-quartz-core 0.3.2",
++ "objc2-user-notifications 0.3.2",
+ ]
+ 
+ [[package]]
+@@ -9435,10 +9586,20 @@ dependencies = [
+  "bitflags 2.11.1",
+  "block2 0.5.1",
+  "objc2 0.5.2",
+- "objc2-core-location",
++ "objc2-core-location 0.2.2",
+  "objc2-foundation 0.2.2",
+ ]
+ 
++[[package]]
++name = "objc2-user-notifications"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
++dependencies = [
++ "objc2 0.6.4",
++ "objc2-foundation 0.3.2",
++]
++
+ [[package]]
+ name = "objc2-web-kit"
+ version = "0.3.2"
+@@ -9487,22 +9648,257 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "once_cell"
+-version = "1.21.4"
++name = "ohos-accessibility-sys"
++version = "0.0.7"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
++checksum = "2b0c98fcf8ba4538109d272a1136c39ecb5e71fffaeed85a9c03f0a6636a1c68"
+ dependencies = [
+- "portable-atomic",
++ "ohos-arkui-input-sys",
+ ]
+ 
+ [[package]]
+-name = "once_cell_polyfill"
+-version = "1.70.2"
++name = "ohos-arkui-binding"
++version = "0.2.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
++checksum = "97c3e8aef542bff511eac2faa06c3d7c0c37fe18e19e866fca337c2e351867e2"
++dependencies = [
++ "bitflags 2.11.1",
++ "napi-ohos",
++ "napi-sys-ohos",
++ "ohos-arkui-input-binding",
++ "ohos-arkui-sys",
++ "ohos-enum-derive",
++ "ohos-xcomponent-binding",
++ "ohos-xcomponent-sys",
++]
+ 
+ [[package]]
+-name = "oorandom"
++name = "ohos-arkui-input-binding"
++version = "0.1.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "efd9080257b8ad912f3cf3ddaea08bb102009201891a5ea6f642973e700981f4"
++dependencies = [
++ "ohos-arkui-input-sys",
++ "ohos-enum-derive",
++]
++
++[[package]]
++name = "ohos-arkui-input-sys"
++version = "0.1.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "22d658c88d3692ded92e2dc17912483950b8f3abee189c8a215a8e6e63dbdf29"
++
++[[package]]
++name = "ohos-arkui-sys"
++version = "0.1.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6eec1dc201dc1351f7876200dffd66b380a235589b2a03b7df2bae1481a44681"
++dependencies = [
++ "napi-sys-ohos",
++ "ohos-arkui-input-sys",
++ "ohos-image-native-sys 0.0.5",
++ "ohos-native-drawing-sys",
++ "ohos-udmf-sys",
++]
++
++[[package]]
++name = "ohos-display-binding"
++version = "0.1.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a04568d9fef331b00bf2287b0dd618ae0b9977382b77d11097a15d5afbe7a2f4"
++dependencies = [
++ "ohos-display-sys",
++ "ohos-enum-derive",
++]
++
++[[package]]
++name = "ohos-display-sys"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fa6cca5bbc6612f386af26a41f458913aa6b9a06b90bcff36fb8a436f6996e7c"
++
++[[package]]
++name = "ohos-enum-derive"
++version = "0.1.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0751bfcba57423d5550396ef59a1f8d740f89e091143136b89f4a5a023d600a1"
++dependencies = [
++ "convert_case 0.6.0",
++ "proc-macro2",
++ "quote",
++ "syn 2.0.117",
++]
++
++[[package]]
++name = "ohos-hilog-binding"
++version = "0.2.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2de3051922d923427c513ec67c132e6ed88ab6e2cb8c3fd3ff2cfb5ea289ef82"
++dependencies = [
++ "ohos-enum-derive",
++ "ohos-hilogs-sys",
++]
++
++[[package]]
++name = "ohos-hilogs-sys"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "186ff2f4c7c551fdc3497d2e814744e723850651ceba1fdcf988bcf9b29cf7cb"
++
++[[package]]
++name = "ohos-image-native-sys"
++version = "0.0.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5ec4c6bbd3d73f0240554856df008ae23e36329dc8c3b01679ca6a01590fd56c"
++dependencies = [
++ "napi-sys-ohos",
++ "ohos-native-buffer-sys",
++ "ohos-resource-manager-sys",
++]
++
++[[package]]
++name = "ohos-image-native-sys"
++version = "0.0.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7855f1b2890703d1249c154a8206a14ed1734618ac2177db4d319d80363c4ff0"
++dependencies = [
++ "napi-sys-ohos",
++ "ohos-native-buffer-sys",
++ "ohos-resource-manager-sys",
++]
++
++[[package]]
++name = "ohos-image-sys"
++version = "0.0.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cfb45fb8ec3a946a0910b0dc73fc334d99499e0682fa6562f38a2ec0b32201bf"
++dependencies = [
++ "napi-sys-ohos",
++ "ohos-resource-manager-sys",
++]
++
++[[package]]
++name = "ohos-ime-binding"
++version = "0.2.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a09e0a0b3844744535309aaf246df1e8c52fb1107631b3f7ddbfc275a0314bd3"
++dependencies = [
++ "ohos-enum-derive",
++ "ohos-input-method-sys",
++]
++
++[[package]]
++name = "ohos-input-method-sys"
++version = "0.2.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8cf38704ff06be3ca77de9595511c6462dc3c4f3cc02ebe0c0b5fa10aecc3357"
++
++[[package]]
++name = "ohos-native-buffer-sys"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b6ba945cd0cf39746f6f364709ac5a9f6850e59b6d226d7a0d970d65e5ebd2d5"
++
++[[package]]
++name = "ohos-native-drawing-sys"
++version = "0.2.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "cd7f1da47e1fec4c0418438135ba47dd9fc28b9adc77ca91e2aa4e1e46448331"
++dependencies = [
++ "ohos-image-native-sys 0.0.6",
++ "ohos-image-sys",
++]
++
++[[package]]
++name = "ohos-resource-manager-binding"
++version = "0.3.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2358ddcf48c4adb06213a4dd7df7a20a8f105cbafa6746d429d11686cc059b20"
++dependencies = [
++ "libc",
++ "napi-ohos",
++ "ohos-enum-derive",
++ "ohos-resource-manager-sys",
++]
++
++[[package]]
++name = "ohos-resource-manager-sys"
++version = "0.3.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f975fc2f533a962a33e68c7fe8ed28b332b7c8e84981865726f3e2429a06a5d2"
++dependencies = [
++ "napi-sys-ohos",
++]
++
++[[package]]
++name = "ohos-udmf-sys"
++version = "0.0.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "bb0fbdf76430b57da06eee20dd9e8197acce4c561006ddc1f438979b67b04a66"
++dependencies = [
++ "ohos-image-native-sys 0.0.5",
++]
++
++[[package]]
++name = "ohos-web-binding"
++version = "0.2.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "caafb5d75f9e5fa6455b569c24f41f6bc9fda7970a8f629b9479426548a155a2"
++dependencies = [
++ "bitflags 2.11.1",
++ "ohos-enum-derive",
++ "ohos-web-sys",
++]
++
++[[package]]
++name = "ohos-web-sys"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "73adcdcaf4b87350273fc1eb4fff459923b983717f494037293d283a89885c26"
++
++[[package]]
++name = "ohos-xcomponent-binding"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "90274819d67adc39bde757ddee3ad0b6d3e68efd2ebe9cbc258b56e6146e1ab3"
++dependencies = [
++ "napi-derive-ohos",
++ "napi-ohos",
++ "napi-sys-ohos",
++ "ohos-arkui-input-binding",
++ "ohos-enum-derive",
++ "ohos-xcomponent-sys",
++ "raw-window-handle",
++]
++
++[[package]]
++name = "ohos-xcomponent-sys"
++version = "0.1.7"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b21c83d6ca2661dee4dc2be822e318abbe5ded07ca3ba745ca8089ee24f91ece"
++dependencies = [
++ "ohos-accessibility-sys",
++ "ohos-arkui-input-sys",
++ "ohos-arkui-sys",
++]
++
++[[package]]
++name = "once_cell"
++version = "1.21.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
++dependencies = [
++ "portable-atomic",
++]
++
++[[package]]
++name = "once_cell_polyfill"
++version = "1.70.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
++
++[[package]]
++name = "oorandom"
+ version = "11.1.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
+@@ -9524,6 +9920,79 @@ dependencies = [
+  "pathdiff",
+ ]
+ 
++[[package]]
++name = "openharmony-ability"
++version = "1.0.0-beta.0"
++dependencies = [
++ "futures-channel",
++ "log",
++ "napi-derive-ohos",
++ "napi-ohos",
++ "ohos-arkui-binding",
++ "ohos-arkui-sys",
++ "ohos-display-binding",
++ "ohos-ime-binding",
++ "ohos-resource-manager-binding",
++ "ohos-xcomponent-binding",
++ "ohos-xcomponent-sys",
++ "png 0.17.16",
++ "serde",
++ "serde_json",
++ "tokio",
++ "uuid",
++]
++
++[[package]]
++name = "openharmony-ability-derive"
++version = "1.0.0-beta.0"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 2.0.117",
++]
++
++[[package]]
++name = "openharmony-ability-plugin-app-control"
++version = "1.0.0-beta.0"
++dependencies = [
++ "napi-derive-ohos",
++ "napi-ohos",
++ "openharmony-ability",
++]
++
++[[package]]
++name = "openharmony-ability-plugin-resource"
++version = "1.0.0-beta.0"
++dependencies = [
++ "napi-derive-ohos",
++ "napi-ohos",
++ "ohos-resource-manager-binding",
++ "ohos-resource-manager-sys",
++ "openharmony-ability",
++]
++
++[[package]]
++name = "openharmony-ability-plugin-webview"
++version = "1.0.0-beta.0"
++dependencies = [
++ "crossbeam-channel",
++ "http",
++ "log",
++ "napi-derive-ohos",
++ "napi-ohos",
++ "ohos-web-binding",
++ "openharmony-ability",
++]
++
++[[package]]
++name = "openharmony-ability-plugin-window"
++version = "1.0.0-beta.0"
++dependencies = [
++ "napi-derive-ohos",
++ "napi-ohos",
++ "openharmony-ability",
++]
++
+ [[package]]
+ name = "openssl"
+ version = "0.10.78"
+@@ -9894,26 +10363,6 @@ dependencies = [
+  "indexmap 2.14.0",
+ ]
+ 
+-[[package]]
+-name = "phf"
+-version = "0.8.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3dfb61232e34fcb633f43d12c58f83c1df82962dcdfa565a4e866ffc17dafe12"
+-dependencies = [
+- "phf_shared 0.8.0",
+-]
+-
+-[[package]]
+-name = "phf"
+-version = "0.10.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fabbf1ead8a5bcbc20f5f8b939ee3f5b0f6f281b6ad3468b84656b658b455259"
+-dependencies = [
+- "phf_macros 0.10.0",
+- "phf_shared 0.10.0",
+- "proc-macro-hack",
+-]
+-
+ [[package]]
+ name = "phf"
+ version = "0.11.3"
+@@ -9925,13 +10374,14 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "phf_codegen"
+-version = "0.8.0"
++name = "phf"
++version = "0.13.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cbffee61585b0411840d3ece935cce9cb6321f01c45477d30066498cd5e1a815"
++checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
+ dependencies = [
+- "phf_generator 0.8.0",
+- "phf_shared 0.8.0",
++ "phf_macros 0.13.1",
++ "phf_shared 0.13.1",
++ "serde",
+ ]
+ 
+ [[package]]
+@@ -9945,23 +10395,13 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "phf_generator"
+-version = "0.8.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "17367f0cc86f2d25802b2c26ee58a7b23faeccf78a396094c13dced0d0182526"
+-dependencies = [
+- "phf_shared 0.8.0",
+- "rand 0.7.3",
+-]
+-
+-[[package]]
+-name = "phf_generator"
+-version = "0.10.0"
++name = "phf_codegen"
++version = "0.13.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5d5285893bb5eb82e6aaf5d59ee909a06a16737a8970984dd7746ba9283498d6"
++checksum = "49aa7f9d80421bca176ca8dbfebe668cc7a2684708594ec9f3c0db0805d5d6e1"
+ dependencies = [
+- "phf_shared 0.10.0",
+- "rand 0.8.6",
++ "phf_generator 0.13.1",
++ "phf_shared 0.13.1",
+ ]
+ 
+ [[package]]
+@@ -9975,17 +10415,13 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "phf_macros"
+-version = "0.10.0"
++name = "phf_generator"
++version = "0.13.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "58fdf3184dd560f160dd73922bea2d5cd6e8f064bf4b13110abd81b03697b4e0"
++checksum = "135ace3a761e564ec88c03a77317a7c6b80bb7f7135ef2544dbe054243b89737"
+ dependencies = [
+- "phf_generator 0.10.0",
+- "phf_shared 0.10.0",
+- "proc-macro-hack",
+- "proc-macro2",
+- "quote",
+- "syn 1.0.109",
++ "fastrand",
++ "phf_shared 0.13.1",
+ ]
+ 
+ [[package]]
+@@ -10002,30 +10438,34 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "phf_shared"
+-version = "0.8.0"
++name = "phf_macros"
++version = "0.13.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c00cf8b9eafe68dde5e9eaa2cef8ee84a9336a47d566ec55ca16589633b65af7"
++checksum = "812f032b54b1e759ccd5f8b6677695d5268c588701effba24601f6932f8269ef"
+ dependencies = [
+- "siphasher 0.3.11",
++ "phf_generator 0.13.1",
++ "phf_shared 0.13.1",
++ "proc-macro2",
++ "quote",
++ "syn 2.0.117",
+ ]
+ 
+ [[package]]
+ name = "phf_shared"
+-version = "0.10.0"
++version = "0.11.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b6796ad771acdc0123d2a88dc428b5e38ef24456743ddb1744ed628f9815c096"
++checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
+ dependencies = [
+- "siphasher 0.3.11",
++ "siphasher",
+ ]
+ 
+ [[package]]
+ name = "phf_shared"
+-version = "0.11.3"
++version = "0.13.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
++checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
+ dependencies = [
+- "siphasher 1.0.2",
++ "siphasher",
+ ]
+ 
+ [[package]]
+@@ -10085,7 +10525,7 @@ checksum = "518d43cd70c5381d4c7bd4bf47ee344beee99b58b0587adcb198cc713ff0dfb5"
+ dependencies = [
+  "bytemuck",
+  "pollster 0.3.0",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "thiserror 1.0.69",
+  "ultraviolet",
+  "wgpu 0.19.4",
+@@ -10388,12 +10828,6 @@ dependencies = [
+  "version_check",
+ ]
+ 
+-[[package]]
+-name = "proc-macro-hack"
+-version = "0.5.20+deprecated"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "dc375e1527247fe1a97d8b7156678dfe7c1af2fc075c9a4db3690ecd2a148068"
+-
+ [[package]]
+ name = "proc-macro2"
+ version = "1.0.106"
+@@ -10667,20 +11101,6 @@ dependencies = [
+  "ptr_meta 0.3.1",
+ ]
+ 
+-[[package]]
+-name = "rand"
+-version = "0.7.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6a6b1679d49b24bbfe0c803429aa1874472f50d9b363131f0e89fc356b544d03"
+-dependencies = [
+- "getrandom 0.1.16",
+- "libc",
+- "rand_chacha 0.2.2",
+- "rand_core 0.5.1",
+- "rand_hc",
+- "rand_pcg",
+-]
+-
+ [[package]]
+ name = "rand"
+ version = "0.8.6"
+@@ -10702,16 +11122,6 @@ dependencies = [
+  "rand_core 0.9.5",
+ ]
+ 
+-[[package]]
+-name = "rand_chacha"
+-version = "0.2.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f4c8ed856279c9737206bf725bf36935d8666ead7aa69b52be55af369d193402"
+-dependencies = [
+- "ppv-lite86",
+- "rand_core 0.5.1",
+-]
+-
+ [[package]]
+ name = "rand_chacha"
+ version = "0.3.1"
+@@ -10732,15 +11142,6 @@ dependencies = [
+  "rand_core 0.9.5",
+ ]
+ 
+-[[package]]
+-name = "rand_core"
+-version = "0.5.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "90bde5296fc891b0cef12a6d03ddccc162ce7b2aff54160af9338f8d40df6d19"
+-dependencies = [
+- "getrandom 0.1.16",
+-]
+-
+ [[package]]
+ name = "rand_core"
+ version = "0.6.4"
+@@ -10759,24 +11160,6 @@ dependencies = [
+  "getrandom 0.3.4",
+ ]
+ 
+-[[package]]
+-name = "rand_hc"
+-version = "0.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ca3129af7b92a17112d59ad498c6f81eaf463253766b90396d39ea7a39d6613c"
+-dependencies = [
+- "rand_core 0.5.1",
+-]
+-
+-[[package]]
+-name = "rand_pcg"
+-version = "0.2.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "16abd0c1b639e9eb4d7c50c0b8100b0d0f849be2349829c740fe8e6eb4816429"
+-dependencies = [
+- "rand_core 0.5.1",
+-]
+-
+ [[package]]
+ name = "range-alloc"
+ version = "0.1.5"
+@@ -10854,12 +11237,6 @@ dependencies = [
+  "rgb",
+ ]
+ 
+-[[package]]
+-name = "raw-window-handle"
+-version = "0.5.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f2ff9a1f06a88b01621b7ae906ef0211290d1c8a168a15542486a8f61c0833b9"
+-
+ [[package]]
+ name = "raw-window-handle"
+ version = "0.6.2"
+@@ -11100,7 +11477,7 @@ dependencies = [
+  "objc2-foundation 0.3.2",
+  "percent-encoding",
+  "pollster 0.4.0",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "wasm-bindgen",
+  "wasm-bindgen-futures",
+  "web-sys",
+@@ -11617,41 +11994,42 @@ dependencies = [
+ 
+ [[package]]
+ name = "selectors"
+-version = "0.24.0"
++version = "0.32.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0c37578180969d00692904465fb7f6b3d50b9a2b952b87c23d0e2e5cb5013416"
++checksum = "09975d3195f34dce9c7b381cb0f00c3c13381d4d3735c0f1a9c894b283b302ab"
+ dependencies = [
+- "bitflags 1.3.2",
+- "cssparser 0.29.6",
+- "derive_more 0.99.20",
+- "fxhash",
++ "bitflags 2.11.1",
++ "cssparser 0.35.0",
++ "derive_more",
+  "log",
+- "phf 0.8.0",
+- "phf_codegen 0.8.0",
++ "new_debug_unreachable",
++ "phf 0.11.3",
++ "phf_codegen 0.11.3",
+  "precomputed-hash",
+- "servo_arc 0.2.0",
++ "rustc-hash 2.1.2",
++ "servo_arc",
+  "smallvec",
++ "to_shmem",
++ "to_shmem_derive",
+ ]
+ 
+ [[package]]
+ name = "selectors"
+-version = "0.32.0"
++version = "0.36.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "09975d3195f34dce9c7b381cb0f00c3c13381d4d3735c0f1a9c894b283b302ab"
++checksum = "c5d9c0c92a92d33f08817311cf3f2c29a3538a8240e94a6a3c622ce652d7e00c"
+ dependencies = [
+  "bitflags 2.11.1",
+- "cssparser 0.35.0",
+- "derive_more 2.1.1",
++ "cssparser 0.36.0",
++ "derive_more",
+  "log",
+  "new_debug_unreachable",
+- "phf 0.11.3",
+- "phf_codegen 0.11.3",
++ "phf 0.13.1",
++ "phf_codegen 0.13.1",
+  "precomputed-hash",
+  "rustc-hash 2.1.2",
+- "servo_arc 0.4.3",
++ "servo_arc",
+  "smallvec",
+- "to_shmem",
+- "to_shmem_derive",
+ ]
+ 
+ [[package]]
+@@ -11936,16 +12314,6 @@ dependencies = [
+  "serde",
+ ]
+ 
+-[[package]]
+-name = "servo_arc"
+-version = "0.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d52aa42f8fdf0fed91e5ce7f23d8138441002fa31dca008acf47e6fd4721f741"
+-dependencies = [
+- "nodrop",
+- "stable_deref_trait",
+-]
+-
+ [[package]]
+ name = "servo_arc"
+ version = "0.4.3"
+@@ -12115,12 +12483,6 @@ dependencies = [
+  "log",
+ ]
+ 
+-[[package]]
+-name = "siphasher"
+-version = "0.3.11"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "38b58827f4464d87d377d175e90bf58eb00fd8716ff0a62f80356b5e61555d0d"
+-
+ [[package]]
+ name = "siphasher"
+ version = "1.0.2"
+@@ -12608,6 +12970,18 @@ dependencies = [
+  "serde",
+ ]
+ 
++[[package]]
++name = "string_cache"
++version = "0.9.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a18596f8c785a729f2819c0f6a7eae6ebeebdfffbfe4214ae6b087f690e31901"
++dependencies = [
++ "new_debug_unreachable",
++ "parking_lot",
++ "phf_shared 0.13.1",
++ "precomputed-hash",
++]
++
+ [[package]]
+ name = "string_cache_codegen"
+ version = "0.5.4"
+@@ -12620,6 +12994,18 @@ dependencies = [
+  "quote",
+ ]
+ 
++[[package]]
++name = "string_cache_codegen"
++version = "0.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "585635e46db231059f76c5849798146164652513eb9e8ab2685939dd90f29b69"
++dependencies = [
++ "phf_generator 0.13.1",
++ "phf_shared 0.13.1",
++ "proc-macro2",
++ "quote",
++]
++
+ [[package]]
+ name = "stringprep"
+ version = "0.1.5"
+@@ -12671,7 +13057,7 @@ dependencies = [
+  "bitflags 2.11.1",
+  "byteorder",
+  "cssparser 0.35.0",
+- "derive_more 2.1.1",
++ "derive_more",
+  "encoding_rs",
+  "euclid",
+  "icu_segmenter",
+@@ -12695,11 +13081,11 @@ dependencies = [
+  "rustc-hash 2.1.2",
+  "selectors 0.32.0",
+  "serde",
+- "servo_arc 0.4.3",
++ "servo_arc",
+  "smallbitvec",
+  "smallvec",
+  "static_assertions",
+- "string_cache",
++ "string_cache 0.8.9",
+  "stylo_atoms",
+  "stylo_config",
+  "stylo_derive",
+@@ -12714,7 +13100,7 @@ dependencies = [
+  "url",
+  "void",
+  "walkdir",
+- "web_atoms",
++ "web_atoms 0.1.3",
+ ]
+ 
+ [[package]]
+@@ -12723,8 +13109,8 @@ version = "0.8.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f7d6ff15e6ed626c331663555af48b8f21bc46f729f45711597143dc1bf50fb5"
+ dependencies = [
+- "string_cache",
+- "string_cache_codegen",
++ "string_cache 0.8.9",
++ "string_cache_codegen 0.5.4",
+ ]
+ 
+ [[package]]
+@@ -12766,10 +13152,10 @@ dependencies = [
+  "cssparser 0.35.0",
+  "euclid",
+  "selectors 0.32.0",
+- "servo_arc 0.4.3",
++ "servo_arc",
+  "smallbitvec",
+  "smallvec",
+- "string_cache",
++ "string_cache 0.8.9",
+  "thin-vec",
+  "void",
+ ]
+@@ -12804,7 +13190,7 @@ dependencies = [
+  "malloc_size_of_derive",
+  "selectors 0.32.0",
+  "serde",
+- "servo_arc 0.4.3",
++ "servo_arc",
+  "stylo_atoms",
+  "stylo_malloc_size_of",
+  "thin-vec",
+@@ -12893,7 +13279,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "68c7541fff44b35860c1a7a47a7cadf3e4a304c457b58f9870d9706ece028afc"
+ dependencies = [
+  "kurbo 0.11.3",
+- "siphasher 1.0.2",
++ "siphasher",
+ ]
+ 
+ [[package]]
+@@ -13011,15 +13397,14 @@ dependencies = [
+ 
+ [[package]]
+ name = "tao"
+-version = "0.34.8"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9103edf55f2da3c82aea4c7fab7c4241032bfeea0e71fa557d98e00e7ce7cc20"
++version = "0.35.0"
+ dependencies = [
+  "bitflags 2.11.1",
+  "block2 0.6.2",
+  "core-foundation 0.10.1",
+  "core-graphics 0.25.0",
+  "crossbeam-channel",
++ "dbus",
+  "dispatch2",
+  "dlopen2",
+  "dpi",
+@@ -13030,16 +13415,21 @@ dependencies = [
+  "libc",
+  "log",
+  "ndk",
+- "ndk-context",
+  "ndk-sys 0.6.0+11769913",
+  "objc2 0.6.4",
+  "objc2-app-kit 0.3.2",
+  "objc2-foundation 0.3.2",
++ "objc2-ui-kit 0.3.2",
+  "once_cell",
++ "openharmony-ability",
++ "openharmony-ability-derive",
++ "openharmony-ability-plugin-app-control",
++ "openharmony-ability-plugin-window",
+  "parking_lot",
+- "raw-window-handle 0.5.2",
+- "raw-window-handle 0.6.2",
+- "tao-macros",
++ "percent-encoding",
++ "raw-window-handle",
++ "tao-macros 0.1.3",
++ "tokio",
+  "unicode-segmentation",
+  "url",
+  "windows 0.61.3",
+@@ -13048,6 +13438,15 @@ dependencies = [
+  "x11-dl",
+ ]
+ 
++[[package]]
++name = "tao-macros"
++version = "0.1.3"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 2.0.117",
++]
++
+ [[package]]
+ name = "tao-macros"
+ version = "0.1.3"
+@@ -13121,6 +13520,15 @@ dependencies = [
+  "utf-8",
+ ]
+ 
++[[package]]
++name = "tendril"
++version = "0.5.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
++dependencies = [
++ "new_debug_unreachable",
++]
++
+ [[package]]
+ name = "termcolor"
+ version = "1.4.1"
+@@ -13334,10 +13742,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "fb61262d1e7e4cc777e40cb2f101d5fa51f3eeac50c3a7355b2027b9274baa35"
+ dependencies = [
+  "cssparser 0.35.0",
+- "servo_arc 0.4.3",
++ "servo_arc",
+  "smallbitvec",
+  "smallvec",
+- "string_cache",
++ "string_cache 0.8.9",
+  "thin-vec",
+ ]
+ 
+@@ -13893,7 +14301,6 @@ dependencies = [
+  "log",
+  "native-tls",
+  "rand 0.9.4",
+- "rustls",
+  "sha1",
+  "thiserror 2.0.18",
+  "utf-8",
+@@ -14118,7 +14525,7 @@ dependencies = [
+  "roxmltree",
+  "rustybuzz",
+  "simplecss",
+- "siphasher 1.0.2",
++ "siphasher",
+  "strict-num",
+  "svgtypes",
+  "tiny-skia-path",
+@@ -14358,12 +14765,6 @@ dependencies = [
+  "syn 2.0.117",
+ ]
+ 
+-[[package]]
+-name = "wasi"
+-version = "0.9.0+wasi-snapshot-preview1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cccddf32554fecc6acb585f82a32a72e28b48f8c4c1883ddfeeeaa96f7d8e519"
+-
+ [[package]]
+ name = "wasi"
+ version = "0.11.1+wasi-snapshot-preview1"
+@@ -14779,8 +15180,20 @@ checksum = "57ffde1dc01240bdf9992e3205668b235e59421fd085e8a317ed98da0178d414"
+ dependencies = [
+  "phf 0.11.3",
+  "phf_codegen 0.11.3",
+- "string_cache",
+- "string_cache_codegen",
++ "string_cache 0.8.9",
++ "string_cache_codegen 0.5.4",
++]
++
++[[package]]
++name = "web_atoms"
++version = "0.2.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ba8b815c1b593dc0baf78dd0f4fc8fdb2de53198fb1163738093e9a311c33fb3"
++dependencies = [
++ "phf 0.13.1",
++ "phf_codegen 0.13.1",
++ "string_cache 0.9.0",
++ "string_cache_codegen 0.6.1",
+ ]
+ 
+ [[package]]
+@@ -14801,9 +15214,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "webkit2gtk"
+-version = "2.0.1"
++version = "2.0.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "76b1bc1e54c581da1e9f179d0b38512ba358fb1af2d634a1affe42e37172361a"
++checksum = "a1027150013530fb2eaf806408df88461ae4815a45c541c8975e61d6f2fc4793"
+ dependencies = [
+  "bitflags 1.3.2",
+  "cairo-rs",
+@@ -14825,9 +15238,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "webkit2gtk-sys"
+-version = "2.0.1"
++version = "2.0.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "62daa38afc514d1f8f12b8693d30d5993ff77ced33ce30cd04deebc267a6d57c"
++checksum = "916a5f65c2ef0dfe12fff695960a2ec3d4565359fdbb2e9943c974e06c734ea5"
+ dependencies = [
+  "bitflags 1.3.2",
+  "cairo-sys-rs",
+@@ -14917,7 +15330,7 @@ dependencies = [
+  "naga 0.19.2",
+  "parking_lot",
+  "profiling",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "smallvec",
+  "static_assertions",
+  "wasm-bindgen",
+@@ -14946,7 +15359,7 @@ dependencies = [
+  "parking_lot",
+  "portable-atomic",
+  "profiling",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "smallvec",
+  "static_assertions",
+  "wasm-bindgen",
+@@ -14974,7 +15387,7 @@ dependencies = [
+  "once_cell",
+  "parking_lot",
+  "profiling",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "rustc-hash 1.1.0",
+  "smallvec",
+  "thiserror 1.0.69",
+@@ -15003,7 +15416,7 @@ dependencies = [
+  "parking_lot",
+  "portable-atomic",
+  "profiling",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "rustc-hash 1.1.0",
+  "smallvec",
+  "thiserror 2.0.18",
+@@ -15075,7 +15488,7 @@ dependencies = [
+  "parking_lot",
+  "profiling",
+  "range-alloc",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "renderdoc-sys",
+  "rustc-hash 1.1.0",
+  "smallvec",
+@@ -15123,7 +15536,7 @@ dependencies = [
+  "portable-atomic-util",
+  "profiling",
+  "range-alloc",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "renderdoc-sys",
+  "smallvec",
+  "thiserror 2.0.18",
+@@ -15833,7 +16246,7 @@ dependencies = [
+  "orbclient",
+  "percent-encoding",
+  "pin-project",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "redox_syscall 0.4.1",
+  "rustix 0.38.44",
+  "sctk-adwaita",
+@@ -15984,24 +16397,22 @@ checksum = "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4"
+ 
+ [[package]]
+ name = "wry"
+-version = "0.53.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "728b7d4c8ec8d81cab295e0b5b8a4c263c0d41a785fb8f8c4df284e5411140a2"
++version = "0.55.0"
+ dependencies = [
+  "base64 0.22.1",
+  "block2 0.6.2",
+  "cookie",
+  "crossbeam-channel",
+  "dirs",
++ "dom_query",
+  "dpi",
+  "dunce",
+  "gtk",
+- "html5ever 0.29.1",
+  "http",
+  "javascriptcore-rs",
+  "jni 0.21.1",
+- "kuchikiki",
+  "libc",
++ "log",
+  "ndk",
+  "objc2 0.6.4",
+  "objc2-app-kit 0.3.2",
+@@ -16010,12 +16421,16 @@ dependencies = [
+  "objc2-ui-kit 0.3.2",
+  "objc2-web-kit",
+  "once_cell",
++ "openharmony-ability",
++ "openharmony-ability-derive",
++ "openharmony-ability-plugin-webview",
+  "percent-encoding",
+- "raw-window-handle 0.6.2",
++ "raw-window-handle",
+  "sha2",
+  "soup3",
+- "tao-macros",
++ "tao-macros 0.1.3 (registry+https://github.com/rust-lang/crates.io-index)",
+  "thiserror 2.0.18",
++ "tokio",
+  "url",
+  "webkit2gtk",
+  "webkit2gtk-sys",
+diff --git a/Cargo.toml b/Cargo.toml
+index 46b1f7f1ff323c37328b32ba7afa6fbd2fea351b..c1ed7e34808371a5e2ddf4f4aa7c89cc8d97ae33 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -105,6 +105,10 @@ members = [
+     "examples/07-fullstack/auth",
+     "examples/07-fullstack/ssr-only",
+ 
++    # OpenHarmony demo app (local OHOS adaptation workspace)
++    "examples/ohos/hello-ohos",
++    "examples/ohos/example-ohos-runner",
++
+     # Integrations
+     "examples/10-integrations/tailwind",
+     "examples/10-integrations/pwa",
+@@ -338,11 +342,9 @@ form_urlencoded = "1.2.1"
+ winnow = "0.7.14"
+ 
+ # desktop
+-wry = { git = "https://github.com/richerfu/wry.git", default-features = false }
+-tao = { git = "https://github.com/richerfu/tao.git", branch = "feat-ohos-webview", features = ["rwh_06"] }
+-
+-# wry = { path = "../wry", default-features = false }
+-# tao = { path = "../tao", features = ["rwh_06"] }
++# Spike: pinned Eulogizethesun ohdev-git checkouts (see deps-eulogize/).
++wry = { path = "../deps-eulogize/wry", default-features = false }
++tao = { path = "../deps-eulogize/tao", features = ["rwh_06"] }
+ 
+ infer = "0.19.0"
+ dunce = "1.0.5"
+diff --git a/examples/ohos/example-ohos-runner/Cargo.toml b/examples/ohos/example-ohos-runner/Cargo.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c523d34f6de3ebdc120aad5a88d83ddc03bf7b2
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/Cargo.toml
+@@ -0,0 +1,43 @@
++[package]
++name = "example-ohos-runner"
++version = "0.1.0"
++edition = "2021"
++publish = false
++# `src/main.rs` is compiled only as `#[path]` module of the lib; it is not a
++# binary target (same layout as hello-ohos, but checked on the host too).
++autobins = false
++
++[lib]
++crate-type = ["cdylib"]
++
++[features]
++default = []
++# Enabled automatically by `dx build --platform ohos` when the package defines it.
++mobile = ["dioxus/mobile"]
++# Host-only: lets `cargo check --features desktop` exercise the window tests.
++desktop = ["dioxus/desktop"]
++# Compiles the automatic test start (DIOXUS_AUTOTEST) and future test hooks.
++# Release builds must stay without it.
++autotest = []
++
++[dependencies]
++dioxus = { workspace = true, features = ["launch"] }
++futures-timer = "3.0"
++futures-util = { workspace = true }
++serde = { workspace = true, features = ["derive"] }
++serde_json = { workspace = true }
++# Used by `08-apis/eval.rs`, which is mounted with `#[path]`.
++async-std = "1.13.1"
++
++[target.'cfg(target_env = "ohos")'.dependencies]
++openharmony-ability = { path = "../../../../deps-eulogize/openharmony-ability/crates/ability" }
++openharmony-ability-derive = { path = "../../../../deps-eulogize/openharmony-ability/crates/derive" }
++napi-ohos = "1.2"
++napi-derive-ohos = "1.2"
++# `#[ability]` expands to code that calls `log::info!`/`log::error!`
++log = "0.4"
++# Writes test results to hilog so they can be read with `hdc shell hilog`.
++ohos-hilog-binding = "0.2.6"
++
++[build-dependencies]
++napi-build-ohos = "1.2"
+diff --git a/examples/ohos/example-ohos-runner/build.rs b/examples/ohos/example-ohos-runner/build.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f98757733f99c719ce78122e376d90f8c8327e52
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/build.rs
+@@ -0,0 +1,9 @@
++use std::env;
++
++fn main() {
++    println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_ENV");
++
++    if env::var("CARGO_CFG_TARGET_ENV").ok().as_deref() == Some("ohos") {
++        napi_build_ohos::setup();
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/catalog.rs b/examples/ohos/example-ohos-runner/src/catalog.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..257066fb6626fe9127d8f16fded3162353b01751
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/catalog.rs
+@@ -0,0 +1,55 @@
++//! Example registry shown on the home page.
++//!
++//! Only examples that are actually mounted in `examples/mod.rs` are listed;
++//! the `views::example::ExamplePage` match is the source of truth for what can
++//! be rendered. Keep both in sync when adding entries.
++
++pub struct ExampleEntry {
++    pub id: &'static str,
++    pub title: &'static str,
++    pub group: &'static str,
++    pub note: &'static str,
++}
++
++pub const EXAMPLES: &[ExampleEntry] = &[
++    ExampleEntry {
++        id: "title",
++        title: "Title",
++        group: "08-apis",
++        note: "窗口 / 文档标题",
++    },
++    ExampleEntry {
++        id: "form",
++        title: "Form",
++        group: "08-apis",
++        note: "表单值与提交事件",
++    },
++    ExampleEntry {
++        id: "scroll_to_top",
++        title: "Scroll to top",
++        group: "08-apis",
++        note: "MountedData::scroll_to",
++    },
++    ExampleEntry {
++        id: "scroll_to_offset",
++        title: "Scroll to offset",
++        group: "08-apis",
++        note: "MountedData::scroll",
++    },
++    ExampleEntry {
++        id: "drag_and_drop",
++        title: "Drag and drop",
++        group: "08-apis",
++        note: "data_transfer API",
++    },
++    ExampleEntry {
++        id: "eval",
++        title: "Eval",
++        group: "08-apis",
++        note: "JS ↔ Rust 双向通道",
++    },
++];
++
++pub fn find(id: &str) -> Option<&'static ExampleEntry> {
++    EXAMPLES.iter().find(|entry| entry.id == id)
++}
+diff --git a/examples/ohos/example-ohos-runner/src/examples/mod.rs b/examples/ohos/example-ohos-runner/src/examples/mod.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..754f7c5164d45f899711e522961d17244fe7ff1d
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/examples/mod.rs
+@@ -0,0 +1,50 @@
++//! Mounts of `dioxus/examples/08-apis/*.rs` — no source is copied.
++//!
++//! Each example is wrapped in its own component (`*Example`) so switching
++//! examples unmounts one hook scope and mounts another; calling `app()`
++//! directly from the page component would merge hook lists and break the
++//! hooks order when the selection changes.
++//!
++//! Upstream change required per example: `fn app` -> `pub fn app`.
++
++use dioxus::prelude::*;
++
++#[allow(dead_code)]
++#[path = "../../../../08-apis/title.rs"]
++pub mod title;
++
++#[allow(dead_code)]
++#[path = "../../../../08-apis/form.rs"]
++pub mod form;
++
++#[allow(dead_code)]
++#[path = "../../../../08-apis/scroll_to_top.rs"]
++pub mod scroll_to_top;
++
++#[allow(dead_code)]
++#[path = "../../../../08-apis/scroll_to_offset.rs"]
++pub mod scroll_to_offset;
++
++#[allow(dead_code)]
++#[path = "../../../../08-apis/drag_and_drop.rs"]
++pub mod drag_and_drop;
++
++#[allow(dead_code)]
++#[path = "../../../../08-apis/eval.rs"]
++pub mod eval;
++
++macro_rules! example_view {
++    ($name:ident, $module:ident) => {
++        #[component]
++        pub fn $name() -> Element {
++            $module::app()
++        }
++    };
++}
++
++example_view!(TitleExample, title);
++example_view!(FormExample, form);
++example_view!(ScrollToTopExample, scroll_to_top);
++example_view!(ScrollToOffsetExample, scroll_to_offset);
++example_view!(DragAndDropExample, drag_and_drop);
++example_view!(EvalExample, eval);
+diff --git a/examples/ohos/example-ohos-runner/src/harness/hilog.rs b/examples/ohos/example-ohos-runner/src/harness/hilog.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..686d25af48e4af66bd41696b590c88c94a5f7b75
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/harness/hilog.rs
+@@ -0,0 +1,47 @@
++//! Device log markers. On OHOS results go to hilog (tag `DioxusRunner`) so a
++//! host script can follow a run without pulling the report file; elsewhere
++//! they go to stdout for local development.
++
++#[cfg(target_env = "ohos")]
++fn hilog() -> &'static ohos_hilog_binding::Hilog {
++    use ohos_hilog_binding::{Hilog, LogOptions};
++    use std::sync::OnceLock;
++
++    static HILOG: OnceLock<Hilog> = OnceLock::new();
++    HILOG.get_or_init(|| {
++        let hilog = Hilog::new();
++        hilog.with_options(LogOptions {
++            domain: 0x0000,
++            tag: "DioxusRunner",
++        });
++        hilog
++    })
++}
++
++pub fn info(message: &str) {
++    #[cfg(target_env = "ohos")]
++    {
++        // The binding passes the message as the printf format string.
++        hilog().info(message.replace('%', "%%"));
++    }
++    #[cfg(not(target_env = "ohos"))]
++    println!("[runner] {message}");
++}
++
++pub fn warn(message: &str) {
++    #[cfg(target_env = "ohos")]
++    {
++        hilog().warn(message.replace('%', "%%"));
++    }
++    #[cfg(not(target_env = "ohos"))]
++    println!("[runner:warn] {message}");
++}
++
++pub fn error(message: &str) {
++    #[cfg(target_env = "ohos")]
++    {
++        hilog().error(message.replace('%', "%%"));
++    }
++    #[cfg(not(target_env = "ohos"))]
++    println!("[runner:error] {message}");
++}
+diff --git a/examples/ohos/example-ohos-runner/src/harness/mod.rs b/examples/ohos/example-ohos-runner/src/harness/mod.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..300b83d2b2d15b0e684fdc30e51555e32eade6d4
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/harness/mod.rs
+@@ -0,0 +1,374 @@
++//! Minimal in-app test harness.
++//!
++//! Rust port of the Tauri OHOS `test-runner.ts` model: sequential execution,
++//! `auto` / `side-effect` / `manual` categories, per-test timeout, incrementally
++//! written results, and a summary JSON that the host pulls with `hdc file recv`.
++
++use std::future::Future;
++use std::path::PathBuf;
++use std::pin::Pin;
++use std::sync::OnceLock;
++use std::time::{Duration, Instant};
++
++pub mod hilog;
++pub mod report;
++pub mod timeout;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
++#[serde(rename_all = "kebab-case")]
++pub enum Category {
++    Auto,
++    SideEffect,
++    Manual,
++}
++
++impl Category {
++    pub fn label(self) -> &'static str {
++        match self {
++            Category::Auto => "auto",
++            Category::SideEffect => "side-effect",
++            Category::Manual => "manual",
++        }
++    }
++}
++
++/// Result of a single test. Unimplemented capabilities must be `Skip`, never
++/// a silent `Pass`.
++#[derive(Debug)]
++pub enum TestOutcome {
++    Pass,
++    Skip(String),
++    Fail(String),
++}
++
++pub type TestFuture = Pin<Box<dyn Future<Output = TestOutcome>>>;
++
++#[derive(Clone, Copy)]
++pub struct TestCase {
++    /// Stable id, e.g. `core.eval_roundtrip`.
++    pub id: &'static str,
++    /// Human readable name shown in the UI.
++    pub name: &'static str,
++    pub category: Category,
++    pub timeout: Duration,
++    pub run: fn() -> TestFuture,
++    /// Reason recorded for `Manual` cases. Their `run` future is never polled,
++    /// so the reason lives here instead of in the future.
++    pub manual_reason: Option<&'static str>,
++}
++
++impl TestCase {
++    /// Default per-test budget; large reads/writes can raise it per case.
++    #[allow(dead_code)]
++    pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
++#[serde(rename_all = "lowercase")]
++pub enum Status {
++    Pass,
++    Fail,
++    Skip,
++}
++
++impl Status {
++    pub fn label(self) -> &'static str {
++        match self {
++            Status::Pass => "pass",
++            Status::Fail => "fail",
++            Status::Skip => "skip",
++        }
++    }
++}
++
++#[derive(Clone, Debug, serde::Serialize)]
++pub struct TestResult {
++    pub id: &'static str,
++    pub name: &'static str,
++    pub category: Category,
++    pub status: Status,
++    pub duration_ms: u64,
++    pub error: Option<String>,
++}
++
++impl TestResult {
++    fn new(case: &TestCase, outcome: TestOutcome, elapsed: Duration) -> Self {
++        let (status, error) = match outcome {
++            TestOutcome::Pass => (Status::Pass, None),
++            TestOutcome::Skip(reason) => (Status::Skip, Some(reason)),
++            TestOutcome::Fail(error) => (Status::Fail, Some(error)),
++        };
++        Self {
++            id: case.id,
++            name: case.name,
++            category: case.category,
++            status,
++            duration_ms: elapsed.as_millis() as u64,
++            error,
++        }
++    }
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
++pub struct TestSummary {
++    pub total: usize,
++    pub passed: usize,
++    pub failed: usize,
++    pub skipped: usize,
++    pub duration_ms: u64,
++}
++
++impl TestSummary {
++    fn from_results(results: &[TestResult], elapsed: Duration) -> Self {
++        let mut summary = TestSummary {
++            total: results.len(),
++            duration_ms: elapsed.as_millis() as u64,
++            ..Default::default()
++        };
++        for result in results {
++            match result.status {
++                Status::Pass => summary.passed += 1,
++                Status::Fail => summary.failed += 1,
++                Status::Skip => summary.skipped += 1,
++            }
++        }
++        summary
++    }
++}
++
++#[derive(Clone, Debug, Default, serde::Serialize)]
++pub struct DeviceInfo {
++    pub hap_module: Option<String>,
++    pub sdk_api_version: Option<i32>,
++    pub platform: &'static str,
++}
++
++static BASE_PATH: OnceLock<PathBuf> = OnceLock::new();
++static DEVICE: OnceLock<DeviceInfo> = OnceLock::new();
++
++pub fn set_base_path(path: impl Into<PathBuf>) {
++    let _ = BASE_PATH.set(path.into());
++}
++
++pub fn device() -> &'static DeviceInfo {
++    DEVICE.get_or_init(|| DeviceInfo {
++        hap_module: None,
++        sdk_api_version: None,
++        platform: if cfg!(target_env = "ohos") {
++            "ohos"
++        } else {
++            "desktop"
++        },
++    })
++}
++
++/// Report directory: `{base_path}/ohos-autotest`, or a temp dir when the
++/// ability context was not available (host builds).
++pub fn report_dir() -> PathBuf {
++    BASE_PATH
++        .get()
++        .cloned()
++        .unwrap_or_else(|| std::env::temp_dir().join("example-ohos-runner"))
++        .join("ohos-autotest")
++}
++
++#[cfg(target_env = "ohos")]
++pub fn init_ability_context(app: &openharmony_ability::OpenHarmonyApp) {
++    if let Some(base) = app.base_path() {
++        set_base_path(base);
++    }
++
++    let _ = DEVICE.set(DeviceInfo {
++        hap_module: app.hap_module_name(),
++        sdk_api_version: Some(openharmony_ability::version::sdk_api_version()),
++        platform: "ohos",
++    });
++
++    report::ensure_dir();
++    hilog::info(&format!(
++        "OHOS_AUTOTEST report_dir={}",
++        report_dir().display()
++    ));
++}
++
++/// Run the selected tests sequentially. Manual tests are not executed; they are
++/// recorded as `Skip` so they stay visible in the report. `only` filters by
++/// category (UI buttons); `filter` keeps only ids starting with the given
++/// prefix (host `-Filter`, baked in via `DIOXUS_AUTOTEST_FILTER`).
++pub async fn run(
++    tests: &[TestCase],
++    only: Option<Category>,
++    filter: Option<&str>,
++    mut on_progress: impl FnMut(TestResult),
++) -> TestSummary {
++    let writer = report::ReportWriter::start();
++    hilog::info(&format!(
++        "OHOS_AUTOTEST report_dir={}",
++        writer.dir().display()
++    ));
++
++    let run_started = Instant::now();
++    let mut results = Vec::new();
++
++    for case in tests {
++        if !is_selected(case, only, filter) {
++            continue;
++        }
++
++        let started = Instant::now();
++        let outcome = if let Some(outcome) = manual_skip_outcome(case) {
++            outcome
++        } else {
++            match timeout::with_timeout(case.timeout, (case.run)()).await {
++                Some(outcome) => outcome,
++                None => TestOutcome::Fail(format!("timeout after {}ms", case.timeout.as_millis())),
++            }
++        };
++
++        let result = TestResult::new(case, outcome, started.elapsed());
++        log_result(&result);
++        writer.append(&result);
++        on_progress(result.clone());
++        results.push(result);
++    }
++
++    let summary = TestSummary::from_results(&results, run_started.elapsed());
++    writer.finish(&summary, &results);
++    hilog::info(&format!(
++        "TEST SUMMARY: total={} passed={} failed={} skipped={} duration={}ms",
++        summary.total, summary.passed, summary.failed, summary.skipped, summary.duration_ms
++    ));
++
++    summary
++}
++
++/// Category/prefix selection used by `run`.
++fn is_selected(case: &TestCase, only: Option<Category>, filter: Option<&str>) -> bool {
++    if only.is_some_and(|category| category != case.category) {
++        return false;
++    }
++    if filter.is_some_and(|prefix| !case.id.starts_with(prefix)) {
++        return false;
++    }
++    true
++}
++
++/// `Manual` cases are never executed; they are reported as `Skip` with the
++/// case's own reason so the report explains what a human must verify.
++pub(crate) fn manual_skip_reason(case: &TestCase) -> String {
++    case.manual_reason
++        .unwrap_or("manual test: verify by hand")
++        .to_string()
++}
++
++/// Returns the Skip outcome for manual cases, `None` for executed categories.
++pub(crate) fn manual_skip_outcome(case: &TestCase) -> Option<TestOutcome> {
++    (case.category == Category::Manual).then(|| TestOutcome::Skip(manual_skip_reason(case)))
++}
++
++fn log_result(result: &TestResult) {
++    let status = match result.status {
++        Status::Pass => "pass",
++        Status::Fail => "fail",
++        Status::Skip => "skip",
++    };
++    let line = match &result.error {
++        Some(error) => format!(
++            "TEST {status}: {} ({}ms) {error}",
++            result.id, result.duration_ms
++        ),
++        None => format!("TEST {status}: {} ({}ms)", result.id, result.duration_ms),
++    };
++    if result.status == Status::Fail {
++        hilog::error(&line);
++    } else {
++        hilog::info(&line);
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn case(
++        id: &'static str,
++        category: Category,
++        manual_reason: Option<&'static str>,
++    ) -> TestCase {
++        TestCase {
++            id,
++            name: id,
++            category,
++            timeout: Duration::from_secs(1),
++            run: || Box::pin(async { TestOutcome::Pass }),
++            manual_reason,
++        }
++    }
++
++    #[test]
++    fn manual_skip_uses_case_reason() {
++        let case = case("menu.runtime", Category::Manual, Some("open the menu by hand"));
++        assert_eq!(manual_skip_reason(&case), "open the menu by hand");
++        assert!(matches!(
++            manual_skip_outcome(&case),
++            Some(TestOutcome::Skip(reason)) if reason == "open the menu by hand"
++        ));
++    }
++
++    #[test]
++    fn manual_skip_falls_back_to_default_reason() {
++        let case = case("tray.statusbar", Category::Manual, None);
++        assert_eq!(manual_skip_reason(&case), "manual test: verify by hand");
++    }
++
++    #[test]
++    fn executed_categories_never_skip() {
++        for category in [Category::Auto, Category::SideEffect] {
++            assert!(manual_skip_outcome(&case("core.eval", category, None)).is_none());
++        }
++    }
++
++    #[test]
++    fn selection_filters_by_category_and_prefix() {
++        let window = case("window.title", Category::SideEffect, None);
++        let core = case("core.eval_roundtrip", Category::Auto, None);
++
++        assert!(is_selected(&window, None, None));
++        assert!(is_selected(&window, Some(Category::SideEffect), None));
++        assert!(!is_selected(&window, Some(Category::Auto), None));
++        assert!(is_selected(&window, None, Some("window.")));
++        assert!(!is_selected(&window, None, Some("core.")));
++        assert!(is_selected(&core, None, Some("core.")));
++    }
++
++    #[test]
++    fn summary_counts_each_status() {
++        let pass = TestResult::new(
++            &case("a", Category::Auto, None),
++            TestOutcome::Pass,
++            Duration::from_millis(3),
++        );
++        let fail = TestResult::new(
++            &case("b", Category::Auto, None),
++            TestOutcome::Fail("boom".into()),
++            Duration::from_millis(4),
++        );
++        let skip = TestResult::new(
++            &case("c", Category::Manual, Some("by hand")),
++            TestOutcome::Skip("by hand".into()),
++            Duration::from_millis(5),
++        );
++
++        let summary = TestSummary::from_results(&[pass, fail, skip], Duration::from_millis(12));
++        assert_eq!(
++            summary,
++            TestSummary {
++                total: 3,
++                passed: 1,
++                failed: 1,
++                skipped: 1,
++                duration_ms: 12,
++            }
++        );
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/harness/report.rs b/examples/ohos/example-ohos-runner/src/harness/report.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..dd4287c4592142f28499e46e489e9dedc3520ee4
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/harness/report.rs
+@@ -0,0 +1,132 @@
++//! Report files, written under `{base_path}/ohos-autotest/`.
++//!
++//! - `test-report.ndjson`: one line per finished test, appended incrementally so
++//!   a crash or hang does not lose results already produced.
++//! - `test-report.json`: summary + all results, written once at the end.
++
++use std::fs;
++use std::io::Write;
++use std::path::{Path, PathBuf};
++use std::time::{SystemTime, UNIX_EPOCH};
++
++use super::{device, hilog, DeviceInfo, TestResult, TestSummary};
++
++const NDJSON_FILE: &str = "test-report.ndjson";
++const SUMMARY_FILE: &str = "test-report.json";
++
++pub struct ReportWriter {
++    dir: PathBuf,
++}
++
++impl ReportWriter {
++    /// Creates the report directory and truncates the NDJSON file for this run.
++    pub fn start() -> Self {
++        let dir = ensure_dir();
++        let _ = fs::write(dir.join(NDJSON_FILE), "");
++        Self { dir }
++    }
++
++    pub fn dir(&self) -> &Path {
++        &self.dir
++    }
++
++    pub fn append(&self, result: &TestResult) {
++        let Ok(line) = serde_json::to_string(result) else {
++            return;
++        };
++        let path = self.dir.join(NDJSON_FILE);
++        match fs::OpenOptions::new().create(true).append(true).open(&path) {
++            Ok(mut file) => {
++                if let Err(error) = writeln!(file, "{line}") {
++                    hilog::warn(&format!("append {} failed: {error}", path.display()));
++                }
++            }
++            Err(error) => {
++                hilog::warn(&format!("open {} failed: {error}", path.display()));
++            }
++        }
++    }
++
++    pub fn finish(&self, summary: &TestSummary, results: &[TestResult]) {
++        let doc = ReportDoc {
++            timestamp_unix: SystemTime::now()
++                .duration_since(UNIX_EPOCH)
++                .map(|elapsed| elapsed.as_secs())
++                .unwrap_or_default(),
++            device: device().clone(),
++            summary: *summary,
++            results,
++        };
++
++        match serde_json::to_string_pretty(&doc) {
++            Ok(json) => {
++                let path = self.dir.join(SUMMARY_FILE);
++                if let Err(error) = fs::write(&path, json) {
++                    hilog::warn(&format!("write {} failed: {error}", path.display()));
++                }
++            }
++            Err(error) => hilog::warn(&format!("serialize report failed: {error}")),
++        }
++    }
++}
++
++pub fn ensure_dir() -> PathBuf {
++    let dir = super::report_dir();
++    if let Err(error) = fs::create_dir_all(&dir) {
++        hilog::warn(&format!("create {} failed: {error}", dir.display()));
++    }
++    dir
++}
++
++#[derive(serde::Serialize)]
++struct ReportDoc<'a> {
++    timestamp_unix: u64,
++    device: DeviceInfo,
++    #[serde(flatten)]
++    summary: TestSummary,
++    results: &'a [TestResult],
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::harness::{Category, Status};
++
++    #[test]
++    fn result_serializes_with_stable_fields() {
++        let result = TestResult {
++            id: "window.title",
++            name: "window title set/read",
++            category: Category::SideEffect,
++            status: Status::Skip,
++            duration_ms: 7,
++            error: Some("by hand".to_string()),
++        };
++
++        let json: serde_json::Value =
++            serde_json::from_str(&serde_json::to_string(&result).unwrap()).unwrap();
++        assert_eq!(json["id"], "window.title");
++        assert_eq!(json["category"], "side-effect");
++        assert_eq!(json["status"], "skip");
++        assert_eq!(json["duration_ms"], 7);
++        assert_eq!(json["error"], "by hand");
++    }
++
++    #[test]
++    fn ndjson_line_is_a_single_json_object() {
++        let result = TestResult {
++            id: "core.eval_roundtrip",
++            name: "eval",
++            category: Category::Auto,
++            status: Status::Pass,
++            duration_ms: 1,
++            error: None,
++        };
++        let line = serde_json::to_string(&result).unwrap();
++        assert!(!line.contains('\n'));
++        assert_eq!(
++            serde_json::from_str::<serde_json::Value>(&line).unwrap()["status"],
++            "pass"
++        );
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/harness/timeout.rs b/examples/ohos/example-ohos-runner/src/harness/timeout.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff07fc5a3310043b96bf7d189189c261795a4b64
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/harness/timeout.rs
+@@ -0,0 +1,64 @@
++//! `tokio::time` is not usable here: the OHOS launch path does not create a
++//! tokio runtime, so `Handle::current()` panics inside a Dioxus future.
++//! `futures-timer` only needs a std thread and works without a runtime.
++
++use std::future::Future;
++use std::time::Duration;
++
++use futures_timer::Delay;
++use futures_util::future::{select, Either};
++
++/// Returns `None` when `duration` elapses before `future` finishes.
++pub async fn with_timeout<F: Future>(duration: Duration, future: F) -> Option<F::Output> {
++    let mut future = Box::pin(future);
++    let mut delay = Box::pin(Delay::new(duration));
++    match select(future.as_mut(), delay.as_mut()).await {
++        Either::Left((output, _)) => Some(output),
++        Either::Right(_) => None,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::future::Future;
++    use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
++
++    /// Minimal executor: the OHOS launch path has no runtime to block on, and
++    /// the tests must not depend on tokio either.
++    fn block_on<F: Future>(future: F) -> F::Output {
++        fn clone(_: *const ()) -> RawWaker {
++            RawWaker::new(std::ptr::null(), &VTABLE)
++        }
++        fn wake(_: *const ()) {}
++        fn wake_by_ref(_: *const ()) {}
++        fn drop(_: *const ()) {}
++        static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, wake, wake_by_ref, drop);
++
++        let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
++        let mut cx = Context::from_waker(&waker);
++        let mut future = Box::pin(future);
++        loop {
++            match future.as_mut().poll(&mut cx) {
++                Poll::Ready(value) => return value,
++                Poll::Pending => std::thread::yield_now(),
++            }
++        }
++    }
++
++    #[test]
++    fn completes_before_timeout() {
++        let output = block_on(with_timeout(
++            Duration::from_secs(5),
++            std::future::ready(42u32),
++        ));
++        assert_eq!(output, Some(42));
++    }
++
++    #[test]
++    fn times_out_a_pending_future() {
++        let pending = std::future::poll_fn(|_cx| Poll::<()>::Pending);
++        let output = block_on(with_timeout(Duration::from_millis(20), pending));
++        assert!(output.is_none());
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/lib.rs b/examples/ohos/example-ohos-runner/src/lib.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1c58a44abb3c692e1af2fe1fb7b682a78ca1352
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/lib.rs
+@@ -0,0 +1,39 @@
++#![cfg_attr(not(target_env = "ohos"), allow(dead_code))]
++
++mod catalog;
++mod examples;
++mod harness;
++mod tests;
++mod views;
++
++#[path = "main.rs"]
++mod main_app;
++
++#[cfg(target_env = "ohos")]
++use dioxus::{
++    mobile::{
++        tao::event_loop::EventLoopBuilder, tao::platform::ohos::EventLoopBuilderExtOpenHarmony,
++        Config, UserWindowEvent,
++    },
++    LaunchBuilder,
++};
++#[cfg(target_env = "ohos")]
++use openharmony_ability::OpenHarmonyApp;
++#[cfg(target_env = "ohos")]
++use openharmony_ability_derive::ability;
++
++#[cfg(target_env = "ohos")]
++#[ability]
++fn openharmony(app: OpenHarmonyApp) {
++    // The harness needs the ability context (report directory, device info)
++    // before the app is moved into the event loop.
++    harness::init_ability_context(&app);
++
++    let event_loop = EventLoopBuilder::<UserWindowEvent>::with_user_event()
++        .with_openharmony_app(app)
++        .build();
++
++    let config = Config::new().with_event_loop(event_loop);
++
++    LaunchBuilder::new().with_cfg(config).launch(main_app::App);
++}
+diff --git a/examples/ohos/example-ohos-runner/src/main.rs b/examples/ohos/example-ohos-runner/src/main.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..15536a8e8b23d3653f7cb5485dfaca8bb742086e
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/main.rs
+@@ -0,0 +1,55 @@
++use std::time::Duration;
++
++use dioxus::prelude::*;
++use futures_timer::Delay;
++
++use crate::views::example::ExamplePage;
++use crate::views::home::Home;
++use crate::views::tests::TestsPage;
++use crate::views::{autostart, Page, RunnerState};
++
++#[component]
++pub fn App() -> Element {
++    // Outer None: no autostart at all. Inner: optional id-prefix filter baked
++    // in by `DIOXUS_AUTOTEST_FILTER`.
++    let autostart = autostart();
++    let is_autostart = autostart.is_some();
++    let autostart_filter = autostart.flatten();
++
++    let page = use_signal(|| if is_autostart { Page::Tests } else { Page::Home });
++    let running = use_signal(|| false);
++    let results = use_signal(Vec::new);
++    let summary = use_signal(|| None);
++
++    let state = use_context_provider(|| RunnerState {
++        page,
++        running,
++        results,
++        summary,
++    });
++
++    // `autotest` feature + DIOXUS_AUTOTEST: give the webview a moment to load,
++    // then run the suite without user interaction.
++    use_future(move || {
++        let filter = autostart_filter.clone();
++        async move {
++            if !is_autostart {
++                return;
++            }
++            Delay::new(Duration::from_millis(1000)).await;
++            state.start_filtered(None, filter);
++        }
++    });
++
++    let page = (state.page)();
++
++    rsx! {
++        div {
++            {match page {
++                Page::Home => rsx! { Home {} },
++                Page::Example(id) => rsx! { ExamplePage { id } },
++                Page::Tests => rsx! { TestsPage {} },
++            }}
++        }
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/core.rs b/examples/ohos/example-ohos-runner/src/tests/core.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e06d7b5786704dc1d14bfa0027bf7504e09d18d
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/tests/core.rs
+@@ -0,0 +1,64 @@
++use std::time::Duration;
++
++use dioxus::prelude::*;
++
++use crate::harness::{timeout, TestFuture, TestOutcome};
++
++/// Full round trip: Rust -> wry `evaluate_script` -> ArkWeb -> IPC return -> Rust.
++pub fn eval_roundtrip() -> TestFuture {
++    Box::pin(async {
++        let script = r#"return {
++            sum: 1 + 1,
++            readyState: document.readyState,
++            hasIpc: typeof window.ipc !== "undefined" && typeof window.ipc.postMessage === "function"
++        };"#;
++
++        match timeout::with_timeout(
++            Duration::from_secs(10),
++            document::eval(script).join::<serde_json::Value>(),
++        )
++        .await
++        {
++            Some(Ok(value)) => {
++                if value["sum"] == 2 && value["hasIpc"] == true {
++                    TestOutcome::Pass
++                } else {
++                    TestOutcome::Fail(format!("unexpected eval result: {value}"))
++                }
++            }
++            Some(Err(error)) => TestOutcome::Fail(format!("eval error: {error}")),
++            None => TestOutcome::Fail("eval did not return within 10s".to_string()),
++        }
++    })
++}
++
++/// Writing and reading back `document.title` proves the script channel works
++/// for state, not just a constant expression.
++pub fn document_title() -> TestFuture {
++    Box::pin(async {
++        const MARKER: &str = "example-ohos-runner-title";
++        let script = format!(
++            r#"document.title = "{MARKER}"; return {{
++                title: document.title,
++                href: location.href
++            }};"#
++        );
++
++        match timeout::with_timeout(
++            Duration::from_secs(10),
++            document::eval(&script).join::<serde_json::Value>(),
++        )
++        .await
++        {
++            Some(Ok(value)) => {
++                if value["title"].as_str() == Some(MARKER) {
++                    TestOutcome::Pass
++                } else {
++                    TestOutcome::Fail(format!("title mismatch: {value}"))
++                }
++            }
++            Some(Err(error)) => TestOutcome::Fail(format!("eval error: {error}")),
++            None => TestOutcome::Fail("eval did not return within 10s".to_string()),
++        }
++    })
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/harness.rs b/examples/ohos/example-ohos-runner/src/tests/harness.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..788fba1de63297e590517e7c00b366050cd2c9d7
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/tests/harness.rs
+@@ -0,0 +1,41 @@
++use std::time::Duration;
++
++use crate::harness::{manual_skip_outcome, Category, TestCase, TestFuture, TestOutcome};
++
++/// The manual skip contract: a `Manual` case is never executed and is reported
++/// as `Skip` carrying the case's own reason, so the report says what a human
++/// must verify. An executed category must never take the skip path.
++pub fn manual_reason() -> TestFuture {
++    Box::pin(async {
++        const REASON: &str = "custom manual reason: check the menu by hand";
++
++        let manual = TestCase {
++            id: "harness.__probe_manual",
++            name: "manual skip probe",
++            category: Category::Manual,
++            timeout: Duration::from_secs(1),
++            run: || {
++                Box::pin(async {
++                    TestOutcome::Fail("manual case must not be executed".to_string())
++                })
++            },
++            manual_reason: Some(REASON),
++        };
++        let auto = TestCase {
++            id: "harness.__probe_auto",
++            name: "auto probe",
++            category: Category::Auto,
++            timeout: Duration::from_secs(1),
++            run: || Box::pin(async { TestOutcome::Pass }),
++            manual_reason: None,
++        };
++
++        match (manual_skip_outcome(&manual), manual_skip_outcome(&auto)) {
++            (Some(TestOutcome::Skip(reason)), None) if reason == REASON => TestOutcome::Pass,
++            (Some(TestOutcome::Skip(reason)), None) => {
++                TestOutcome::Fail(format!("manual reason mismatch: {reason:?}"))
++            }
++            _ => TestOutcome::Fail("manual skip contract violated".to_string()),
++        }
++    })
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/mod.rs b/examples/ohos/example-ohos-runner/src/tests/mod.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5983ed82484c27f7aeea2c6b84fdb75d466b4adc
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/tests/mod.rs
+@@ -0,0 +1,88 @@
++//! First batch of automated tests (P0). Content is intentionally small: the
++//! point is to prove the harness loop (run -> assert -> report -> hilog) and
++//! the `document::eval` IPC round trip on device.
++
++pub mod core;
++pub mod harness;
++pub mod window;
++
++use std::time::Duration;
++
++use crate::harness::{Category, TestCase};
++
++pub fn all() -> Vec<TestCase> {
++    vec![
++        TestCase {
++            id: "core.eval_roundtrip",
++            name: "document::eval round trip",
++            category: Category::Auto,
++            timeout: Duration::from_secs(10),
++            run: core::eval_roundtrip,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "core.document_title",
++            name: "document.title write/read",
++            category: Category::Auto,
++            timeout: Duration::from_secs(10),
++            run: core::document_title,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "harness.manual_reason",
++            name: "manual skip carries the case reason",
++            category: Category::Auto,
++            timeout: Duration::from_secs(5),
++            run: harness::manual_reason,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "window.title",
++            name: "window title set/read",
++            category: Category::SideEffect,
++            timeout: Duration::from_secs(5),
++            run: window::title,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "window.inner_size",
++            name: "window inner size vs CSS viewport",
++            category: Category::SideEffect,
++            timeout: Duration::from_secs(10),
++            run: window::inner_size,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "menu.runtime",
++            name: "menu runtime API (plugin-menu)",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: || {
++                Box::pin(async {
++                    crate::harness::TestOutcome::Skip(
++                        "manual: requires plugin-menu wiring (p5)".to_string(),
++                    )
++                })
++            },
++            manual_reason: Some(
++                "manual: verify the menu bar renders and click events reach the app (p5)",
++            ),
++        },
++        TestCase {
++            id: "tray.statusbar",
++            name: "status bar tray icon (plugin-statusbar)",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: || {
++                Box::pin(async {
++                    crate::harness::TestOutcome::Skip(
++                        "manual: requires plugin-statusbar wiring (p5)".to_string(),
++                    )
++                })
++            },
++            manual_reason: Some(
++                "manual: verify the status bar icon/menu shows and reacts to clicks (p5)",
++            ),
++        },
++    ]
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/window.rs b/examples/ohos/example-ohos-runner/src/tests/window.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ada95c0083f51d655ec36be020da5b1c74ed1c9
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/tests/window.rs
+@@ -0,0 +1,83 @@
++#![allow(unused_imports)]
++
++use std::time::Duration;
++
++use dioxus::prelude::*;
++
++use crate::harness::{timeout, TestFuture, TestOutcome};
++
++#[cfg(all(not(feature = "mobile"), feature = "desktop"))]
++use dioxus::desktop as platform;
++#[cfg(feature = "mobile")]
++use dioxus::mobile as platform;
++
++/// `tao` on OHOS has no synchronous title query: `title()` returns the last
++/// `set_title` intent. This asserts the intent mirror, not the native bar text
++/// (that remains a manual check).
++pub fn title() -> TestFuture {
++    Box::pin(async {
++        #[cfg(any(feature = "mobile", feature = "desktop"))]
++        {
++            const MARKER: &str = "example-ohos-runner: title";
++            let window = platform::window();
++            let original = window.title();
++            window.set_title(MARKER);
++            let echoed = window.title();
++            window.set_title(&original);
++
++            if echoed == MARKER {
++                TestOutcome::Pass
++            } else {
++                TestOutcome::Fail(format!("title read-back mismatch: {echoed:?}"))
++            }
++        }
++        #[cfg(not(any(feature = "mobile", feature = "desktop")))]
++        {
++            TestOutcome::Skip("built without mobile/desktop renderer feature".to_string())
++        }
++    })
++}
++
++/// The tao window's physical inner size and the webview's CSS viewport must
++/// both be non-zero; a zero on either side means the window/geometry bridge is
++/// broken even though the DOM rendered.
++pub fn inner_size() -> TestFuture {
++    Box::pin(async {
++        #[cfg(any(feature = "mobile", feature = "desktop"))]
++        {
++            let physical = platform::window().inner_size();
++            let script = r#"return {
++                w: window.innerWidth,
++                h: window.innerHeight,
++                dpr: window.devicePixelRatio
++            };"#;
++
++            match timeout::with_timeout(
++                Duration::from_secs(10),
++                document::eval(script).join::<serde_json::Value>(),
++            )
++            .await
++            {
++                Some(Ok(value)) => {
++                    let css_width = value["w"].as_f64().unwrap_or(0.0);
++                    let css_height = value["h"].as_f64().unwrap_or(0.0);
++                    if physical.width > 0
++                        && physical.height > 0
++                        && css_width > 0.0
++                        && css_height > 0.0
++                    {
++                        TestOutcome::Pass
++                    } else {
++                        TestOutcome::Fail(format!("physical={physical:?} css={value}"))
++                    }
++                }
++                Some(Err(error)) => TestOutcome::Fail(format!("eval error: {error}")),
++                None => TestOutcome::Fail("eval did not return within 10s".to_string()),
++            }
++        }
++        #[cfg(not(any(feature = "mobile", feature = "desktop")))]
++        {
++            TestOutcome::Skip("built without mobile/desktop renderer feature".to_string())
++        }
++    })
++}
+diff --git a/examples/ohos/example-ohos-runner/src/views/example.rs b/examples/ohos/example-ohos-runner/src/views/example.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..164e12987c094feee4592028ccffae367758eda1
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/views/example.rs
+@@ -0,0 +1,36 @@
++use dioxus::prelude::*;
++
++use crate::examples;
++use crate::views::{Page, RunnerState};
++
++#[component]
++pub fn ExamplePage(id: &'static str) -> Element {
++    let mut state = use_context::<RunnerState>();
++    let entry = crate::catalog::find(id);
++    let title = entry.map(|entry| entry.title).unwrap_or(id);
++
++    rsx! {
++        div { style: "padding: 16px; font-family: sans-serif;",
++            button {
++                onclick: move |_| state.page.set(Page::Home),
++                "← 返回"
++            }
++            h2 { "{title}" }
++            if let Some(entry) = entry {
++                p { style: "color: #666;", "{entry.group} · {entry.note}" }
++            }
++
++            // Static match: each arm mounts a distinct component, so switching
++            // examples swaps hook scopes instead of reusing one.
++            {match id {
++                "title" => rsx! { examples::TitleExample {} },
++                "form" => rsx! { examples::FormExample {} },
++                "scroll_to_top" => rsx! { examples::ScrollToTopExample {} },
++                "scroll_to_offset" => rsx! { examples::ScrollToOffsetExample {} },
++                "drag_and_drop" => rsx! { examples::DragAndDropExample {} },
++                "eval" => rsx! { examples::EvalExample {} },
++                _ => rsx! { p { "该 example 尚未挂载。" } },
++            }}
++        }
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/views/home.rs b/examples/ohos/example-ohos-runner/src/views/home.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5041cb2c95ac44b48bed884c5f5e1dc675e6d1d5
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/views/home.rs
+@@ -0,0 +1,35 @@
++use dioxus::prelude::*;
++
++use crate::catalog;
++use crate::views::{Page, RunnerState};
++
++#[component]
++pub fn Home() -> Element {
++    let mut state = use_context::<RunnerState>();
++
++    rsx! {
++        div { style: "padding: 16px; font-family: sans-serif;",
++            h1 { "example-ohos-runner" }
++            p {
++                "OHOS 测试载体。点击进入后渲染 dioxus/examples/08-apis 对应 example 的根组件。"
++            }
++
++            h2 { "08-apis" }
++            for entry in catalog::EXAMPLES {
++                div { key: "{entry.id}", style: "margin: 8px 0;",
++                    button {
++                        onclick: move |_| state.page.set(Page::Example(entry.id)),
++                        "{entry.title}"
++                    }
++                    span { style: "margin-left: 8px; color: #666;", "{entry.note}" }
++                }
++            }
++
++            hr {}
++            button {
++                onclick: move |_| state.page.set(Page::Tests),
++                "测试套件 (Tests)"
++            }
++        }
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/views/mod.rs b/examples/ohos/example-ohos-runner/src/views/mod.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e71f90e87581ff453095e18d0a601cee4a3b7bb8
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/views/mod.rs
+@@ -0,0 +1,74 @@
++//! Pages and the shared runner UI state.
++
++pub mod example;
++pub mod home;
++pub mod tests;
++
++use dioxus::prelude::*;
++
++use crate::harness::{self, Category, TestResult, TestSummary};
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub enum Page {
++    Home,
++    Example(&'static str),
++    Tests,
++}
++
++/// UI state shared between the root component and the pages through context.
++#[derive(Clone, Copy)]
++pub struct RunnerState {
++    pub page: Signal<Page>,
++    pub running: Signal<bool>,
++    pub results: Signal<Vec<TestResult>>,
++    pub summary: Signal<Option<TestSummary>>,
++}
++
++impl RunnerState {
++    pub fn start(self, only: Option<Category>) {
++        self.start_filtered(only, None);
++    }
++
++    pub fn start_filtered(mut self, only: Option<Category>, filter: Option<String>) {
++        if *self.running.peek() {
++            return;
++        }
++        self.running.set(true);
++        self.results.set(Vec::new());
++        self.summary.set(None);
++
++        let mut running = self.running;
++        let mut results = self.results;
++        let mut summary = self.summary;
++
++        spawn(async move {
++            let cases = crate::tests::all();
++            let outcome = harness::run(&cases, only, filter.as_deref(), |result| {
++                results.write().push(result);
++            })
++            .await;
++            summary.set(Some(outcome));
++            running.set(false);
++        });
++    }
++}
++
++/// `autotest` feature + build-time `DIOXUS_AUTOTEST`: jump to the Tests page
++/// and run everything once the webview has had time to load.
++/// `DIOXUS_AUTOTEST_FILTER` (also build-time) narrows the run to test ids with
++/// that prefix; empty/unset means run everything.
++pub fn autostart() -> Option<Option<String>> {
++    #[cfg(feature = "autotest")]
++    {
++        option_env!("DIOXUS_AUTOTEST").map(|_| {
++            option_env!("DIOXUS_AUTOTEST_FILTER")
++                .map(str::trim)
++                .filter(|filter| !filter.is_empty())
++                .map(str::to_string)
++        })
++    }
++    #[cfg(not(feature = "autotest"))]
++    {
++        None
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/views/tests.rs b/examples/ohos/example-ohos-runner/src/views/tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..21da6377238806074b3c928f0b0e09a230b7463e
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/views/tests.rs
+@@ -0,0 +1,62 @@
++use dioxus::prelude::*;
++
++use crate::harness::Category;
++use crate::views::{Page, RunnerState};
++
++#[component]
++pub fn TestsPage() -> Element {
++    let mut state = use_context::<RunnerState>();
++    let running = (state.running)();
++
++    rsx! {
++        div { style: "padding: 16px; font-family: sans-serif;",
++            button {
++                onclick: move |_| state.page.set(Page::Home),
++                "← 返回"
++            }
++            h1 { "Tests" }
++            p { "顺序执行；Manual 项不执行，记为 skip。" }
++
++            div { style: "display: flex; gap: 8px; margin: 12px 0;",
++                button {
++                    disabled: running,
++                    onclick: move |_| state.start(None),
++                    "Run All"
++                }
++                button {
++                    disabled: running,
++                    onclick: move |_| state.start(Some(Category::Auto)),
++                    "Run Auto"
++                }
++                button {
++                    disabled: running,
++                    onclick: move |_| state.start(Some(Category::SideEffect)),
++                    "Run Side-Effect"
++                }
++            }
++
++            if running {
++                p { "running…" }
++            }
++
++            if let Some(summary) = (state.summary)() {
++                p {
++                    style: "font-weight: bold;",
++                    "total={summary.total} passed={summary.passed} failed={summary.failed} "
++                    "skipped={summary.skipped} · {summary.duration_ms}ms"
++                }
++            }
++
++            for result in state.results.read().iter() {
++                div { key: "{result.id}", style: "margin: 6px 0;",
++                    p {
++                        "{result.category.label()} · {result.id} · {result.status.label()} · {result.duration_ms}ms"
++                    }
++                    if let Some(error) = &result.error {
++                        p { style: "color: #a33;", "{error}" }
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/examples/ohos/hello-ohos/Cargo.toml b/examples/ohos/hello-ohos/Cargo.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..18ad557017ead98cac9f971908f42c29a2524d1e
+--- /dev/null
++++ b/examples/ohos/hello-ohos/Cargo.toml
+@@ -0,0 +1,31 @@
++[package]
++name = "hello-ohos"
++version = "0.1.0"
++edition = "2021"
++publish = false
++
++[lib]
++crate-type = ["cdylib"]
++
++[features]
++default = []
++mobile = ["dioxus/mobile"]
++
++[dependencies]
++dioxus = { workspace = true, features = ["launch"] }
++futures-timer = "3.0"
++futures-util = { workspace = true }
++serde_json = { workspace = true }
++
++[target.'cfg(target_env = "ohos")'.dependencies]
++openharmony-ability = { path = "../../../../deps-eulogize/openharmony-ability/crates/ability" }
++openharmony-ability-derive = { path = "../../../../deps-eulogize/openharmony-ability/crates/derive" }
++napi-ohos = "1.2"
++napi-derive-ohos = "1.2"
++# `#[ability]` expands to code that calls `log::info!`/`log::error!`
++log = "0.4"
++# Writes self-check results to hilog so they can be read with `hdc shell hilog`.
++ohos-hilog-binding = "0.2.6"
++
++[build-dependencies]
++napi-build-ohos = "1.2"
+diff --git a/examples/ohos/hello-ohos/build.rs b/examples/ohos/hello-ohos/build.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..331712aedcb6368982fa19c1a4182f2d62b7940a
+--- /dev/null
++++ b/examples/ohos/hello-ohos/build.rs
+@@ -0,0 +1,56 @@
++use std::env;
++use std::fs;
++use std::path::PathBuf;
++
++/// Size of the synthetic asset used by the resource-pipeline self-check.
++///
++/// The file is generated here instead of being checked in so the repository
++/// stays small; `asset!` reads it during compilation (after build scripts run),
++/// the CLI hashes it and copies it to `rawfile/assets/` for OHOS.
++const LARGE_ASSET_SIZE: usize = 8 * 1024 * 1024;
++
++fn generate_large_asset() {
++    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
++    let asset_dir = manifest_dir.join("assets");
++    let asset_path = asset_dir.join("large-8mb.bin");
++
++    println!("cargo:rerun-if-changed=build.rs");
++    println!("cargo:rerun-if-changed=assets/large-8mb.bin");
++
++    if fs::metadata(&asset_path)
++        .map(|meta| meta.len() as usize == LARGE_ASSET_SIZE)
++        .unwrap_or(false)
++    {
++        return;
++    }
++
++    fs::create_dir_all(&asset_dir).expect("create example assets dir");
++
++    let mut bytes = Vec::with_capacity(LARGE_ASSET_SIZE);
++    // Deterministic xorshift stream: not compressible enough for the HAP
++    // packager to shrink the asset to nothing, so the transfer is meaningful.
++    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
++    for _ in 0..LARGE_ASSET_SIZE {
++        state ^= state << 13;
++        state ^= state >> 7;
++        state ^= state << 17;
++        bytes.push(state as u8);
++    }
++
++    // Magic markers let the JS check prove the body arrived intact at both
++    // ends, not just that the response had the right length.
++    bytes[..8].copy_from_slice(b"DXOHOS01");
++    bytes[LARGE_ASSET_SIZE - 8..].copy_from_slice(b"ENDOHOS1");
++
++    fs::write(&asset_path, bytes).expect("write generated large asset");
++}
++
++fn main() {
++    println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_ENV");
++
++    generate_large_asset();
++
++    if env::var("CARGO_CFG_TARGET_ENV").ok().as_deref() == Some("ohos") {
++        napi_build_ohos::setup();
++    }
++}
+diff --git a/examples/ohos/hello-ohos/src/lib.rs b/examples/ohos/hello-ohos/src/lib.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d2e74aeb1863c2b7889a84a6245bfaefda445183
+--- /dev/null
++++ b/examples/ohos/hello-ohos/src/lib.rs
+@@ -0,0 +1,31 @@
++#![cfg_attr(not(target_env = "ohos"), allow(dead_code))]
++
++#[path = "main.rs"]
++mod main_app;
++
++#[cfg(target_env = "ohos")]
++use dioxus::{
++    mobile::{
++        tao::event_loop::EventLoopBuilder,
++        tao::platform::ohos::EventLoopBuilderExtOpenHarmony,
++        Config,
++        UserWindowEvent,
++    },
++    LaunchBuilder,
++};
++#[cfg(target_env = "ohos")]
++use openharmony_ability::OpenHarmonyApp;
++#[cfg(target_env = "ohos")]
++use openharmony_ability_derive::ability;
++
++#[cfg(target_env = "ohos")]
++#[ability]
++fn openharmony(app: OpenHarmonyApp) {
++    let event_loop = EventLoopBuilder::<UserWindowEvent>::with_user_event()
++        .with_openharmony_app(app)
++        .build();
++
++    let config = Config::new().with_event_loop(event_loop);
++
++    LaunchBuilder::new().with_cfg(config).launch(main_app::App);
++}
+diff --git a/examples/ohos/hello-ohos/src/main.rs b/examples/ohos/hello-ohos/src/main.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..becdbd4c4194bcd378659918a0b1db274ef15d0c
+--- /dev/null
++++ b/examples/ohos/hello-ohos/src/main.rs
+@@ -0,0 +1,216 @@
++use std::future::Future;
++use std::time::Duration;
++
++use dioxus::prelude::*;
++use futures_timer::Delay;
++use futures_util::future::{select, Either};
++
++/// `tokio::time` is not usable here: the OHOS launch path does not create a
++/// tokio runtime, so `Handle::current()` panics inside a Dioxus future.
++/// `futures-timer` only needs a std thread and works without a runtime.
++async fn with_timeout<F: Future>(duration: Duration, future: F) -> Option<F::Output> {
++    let mut future = Box::pin(future);
++    let mut delay = Box::pin(Delay::new(duration));
++    match select(future.as_mut(), delay.as_mut()).await {
++        Either::Left((output, _)) => Some(output),
++        Either::Right(_) => None,
++    }
++}
++
++/// Synthetic 8 MB asset produced by `build.rs`.
++const LARGE_ASSET: Asset = asset!("/assets/large-8mb.bin");
++
++fn main() {
++    dioxus::launch(App);
++}
++
++/// Emits a self-check line to hilog on device; falls back to stdout elsewhere.
++fn self_check_log(message: &str) {
++    #[cfg(target_env = "ohos")]
++    {
++        use ohos_hilog_binding::{Hilog, LogOptions};
++        use std::sync::OnceLock;
++
++        static HILOG: OnceLock<Hilog> = OnceLock::new();
++        let hilog = HILOG.get_or_init(|| {
++            let hilog = Hilog::new();
++            hilog.with_options(LogOptions {
++                domain: 0x0000,
++                tag: "DioxusSelfCheck",
++            });
++            hilog
++        });
++        // The binding passes the message as the printf format string.
++        hilog.info(message.replace('%', "%%"));
++    }
++    #[cfg(not(target_env = "ohos"))]
++    {
++        println!("{message}");
++    }
++}
++
++/// Exercises the full eval round trip:
++/// Rust -> wry `evaluate_script` -> ArkWeb -> IPC `query` return -> Rust.
++async fn run_eval_check(label: &str) -> String {
++    let script = r#"return {
++        sum: 1 + 1,
++        title: document.title,
++        href: location.href,
++        readyState: document.readyState,
++        hasIpc: typeof window.ipc !== "undefined" && typeof window.ipc.postMessage === "function",
++        ua: navigator.userAgent
++    };"#;
++
++    let result = with_timeout(
++        Duration::from_secs(10),
++        document::eval(script).join::<serde_json::Value>(),
++    )
++    .await;
++
++    let message = match result {
++        Some(Ok(value)) => format!("eval[{label}]: ok {value}"),
++        Some(Err(err)) => format!("eval[{label}]: error {err}"),
++        None => format!("eval[{label}]: timeout after 10s (no IPC return)"),
++    };
++    self_check_log(&message);
++    message
++}
++
++/// Exercises the custom-protocol asset pipeline:
++/// one 8 MB fetch, then four concurrent 8 MB fetches, with magic checks at
++/// both ends of the body and byte counts returned from JS.
++async fn run_asset_check(label: &str) -> String {
++    let url = serde_json::to_string(&LARGE_ASSET.to_string()).unwrap();
++    let script = format!(
++        r#"
++        const url = {url};
++        const t0 = performance.now();
++        const single = await fetch(url);
++        const singleBody = await single.arrayBuffer();
++        const singleMs = performance.now() - t0;
++        const bytes = new Uint8Array(singleBody);
++        const decoder = new TextDecoder();
++        const head = decoder.decode(bytes.slice(0, 8));
++        const tail = decoder.decode(bytes.slice(bytes.length - 8));
++        const t1 = performance.now();
++        const responses = await Promise.all([0, 1, 2, 3].map(() => fetch(url)));
++        const bodies = await Promise.all(responses.map((response) => response.arrayBuffer()));
++        const concurrentMs = performance.now() - t1;
++        return {{
++            url,
++            single: {{
++                status: single.status,
++                bytes: singleBody.byteLength,
++                ms: Math.round(singleMs),
++                head,
++                tail
++            }},
++            concurrent: {{
++                count: responses.length,
++                statuses: responses.map((response) => response.status),
++                bytes: bodies.map((body) => body.byteLength),
++                ms: Math.round(concurrentMs)
++            }}
++        }};
++        "#
++    );
++
++    let result = with_timeout(
++        Duration::from_secs(60),
++        document::eval(&script).join::<serde_json::Value>(),
++    )
++    .await;
++
++    let message = match result {
++        Some(Ok(value)) => format!("asset[{label}]: ok {value}"),
++        Some(Err(err)) => format!("asset[{label}]: error {err}"),
++        None => format!("asset[{label}]: timeout after 60s"),
++    };
++    self_check_log(&message);
++    message
++}
++
++#[component]
++pub fn App() -> Element {
++    let mut count = use_signal(|| 0);
++    let mut eval_status = use_signal(|| "eval: pending".to_string());
++    let mut asset_status = use_signal(|| "asset: pending".to_string());
++    let mut reload_status = use_signal(|| "reload: not run".to_string());
++
++    // Run both checks once on startup so a plain install/launch produces a
++    // complete hilog record without needing UI interaction.
++    //
++    // The reload phase runs automatically too: UI input injection is not
++    // reliable on this device, and what matters here is whether the IPC query
++    // bridge and the asset protocol survive `location.reload()`.
++    use_future(move || async move {
++        let message = run_eval_check("auto").await;
++        eval_status.set(message);
++        let message = run_asset_check("auto").await;
++        asset_status.set(message);
++
++        Delay::new(Duration::from_secs(3)).await;
++        reload_status.set("reload: calling location.reload()".to_string());
++        let _ = document::eval("location.reload();");
++        Delay::new(Duration::from_secs(5)).await;
++        let eval_message = run_eval_check("after-reload").await;
++        let asset_message = run_asset_check("after-reload").await;
++        reload_status.set(format!("reload: {eval_message}; {asset_message}"));
++    });
++
++    rsx! {
++        div {
++            style: "font-family: sans-serif; text-align: center; padding: 2rem;",
++            h1 { "Hello, Dioxus on OpenHarmony" }
++            p { "Rendered inside the OHOS ArkWeb WebView via wry + tao." }
++            button { onclick: move |_| count += 1, "Clicked {count}" }
++
++            hr {}
++
++            h2 { "eval / asset pipeline self-check" }
++            p { "eval: Rust -> wry evaluate_script -> ArkWeb -> IPC query return -> Rust." }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        eval_status.set("eval: running".to_string());
++                        let message = run_eval_check("manual").await;
++                        eval_status.set(message);
++                    });
++                },
++                "Run eval check"
++            }
++
++            p { "asset: dioxus:// custom protocol -> rawfile ResourceManager." }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        asset_status.set("asset: running".to_string());
++                        let message = run_asset_check("manual").await;
++                        asset_status.set(message);
++                    });
++                },
++                "Run 8 MB asset check (1 + 4 concurrent)"
++            }
++
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        reload_status.set("reload: calling location.reload()".to_string());
++                        let _ = document::eval("location.reload();");
++                        Delay::new(Duration::from_secs(3)).await;
++                        let eval_message = run_eval_check("after-reload").await;
++                        let asset_message = run_asset_check("after-reload").await;
++                        reload_status.set(format!(
++                            "reload: expected page reloaded; {eval_message}; {asset_message}"
++                        ));
++                    });
++                },
++                "Reload page, then re-run checks"
++            }
++
++            pre { style: "text-align: left; white-space: pre-wrap;", "{eval_status}" }
++            pre { style: "text-align: left; white-space: pre-wrap;", "{asset_status}" }
++            pre { style: "text-align: left; white-space: pre-wrap;", "{reload_status}" }
++        }
++    }
++}

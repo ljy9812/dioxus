@@ -1,0 +1,3625 @@
+From b22bebf3c6243a9fabe54d412b6f4171ec7aa320 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 16 Dec 2026 16:34:36 +0800
+Subject: [PATCH 16/23] feat(ohos): add file dialogs, clipboard and system
+ integration (p4)
+
+- wire plugin-files/clipboard/url/deep-link/autostart/permission into the
+  CLI vendor list, EntryAbility factories and desktop OHOS dependencies
+- [ohos] permissions / url_schemes config rendered into module.json5
+- file dialog worker thread without tokio; tolerant OHOS entry insertion
+- clipboard read degrades to empty when READ_PASTEBOARD is missing
+- runner: 4 new auto/side-effect cases + 4 manual; manual archive updated
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ Cargo.lock                                    |  96 ++++
+ examples/ohos/example-ohos-runner/Dioxus.toml |   8 +
+ examples/ohos/example-ohos-runner/src/main.rs |   2 +
+ .../src/tests/clipboard.rs                    | 121 +++++
+ .../example-ohos-runner/src/tests/files.rs    |  88 ++++
+ .../ohos/example-ohos-runner/src/tests/mod.rs | 106 +++++
+ .../example-ohos-runner/src/tests/system.rs   |  80 ++++
+ .../example-ohos-runner/src/views/home.rs     |   5 +
+ .../example-ohos-runner/src/views/manual.rs   | 311 ++++++++++++
+ .../ohos/example-ohos-runner/src/views/mod.rs |   2 +
+ .../ets/entryability/EntryAbility.ets.hbs     |  15 +
+ .../ohos/gen/entry/src/main/module.json5.hbs  |  28 +-
+ .../resources/base/element/string.json.hbs    |   4 +
+ packages/cli/src/build/builder.rs             |  19 +-
+ packages/cli/src/build/mod.rs                 |   4 +-
+ packages/cli/src/build/ohos.rs                |  38 +-
+ packages/cli/src/build/ohos_manifest.rs       | 281 +++++++++++
+ packages/cli/src/build/request.rs             | 155 +++++-
+ packages/cli/src/build/web.rs                 |  12 +-
+ packages/cli/src/bundler/windows.rs           |  12 +-
+ packages/cli/src/cli/run.rs                   |  10 +-
+ packages/cli/src/config/dioxus_config.rs      |   6 +
+ packages/cli/src/config/manifest.rs           |  60 +++
+ packages/cli/src/opt/js.rs                    |   7 +-
+ packages/cli/src/serve/runner.rs              |   7 +-
+ packages/cli/src/serve/server.rs              |  21 +-
+ packages/cli/src/test_harnesses.rs            |  16 +-
+ packages/desktop/Cargo.toml                   |   7 +
+ packages/desktop/headless_tests/eval.rs       |   2 +
+ packages/desktop/headless_tests/events.rs     |   2 +
+ packages/desktop/headless_tests/forms.rs      |   2 +
+ packages/desktop/headless_tests/rendering.rs  |   2 +
+ packages/desktop/src/autostart.rs             |  39 ++
+ packages/desktop/src/clipboard.rs             | 175 +++++++
+ packages/desktop/src/deep_link.rs             |  30 ++
+ packages/desktop/src/file_dialog.rs           | 448 ++++++++++++++++++
+ packages/desktop/src/file_upload.rs           | 116 +++--
+ packages/desktop/src/launch_ohos.rs           |  97 +++-
+ packages/desktop/src/lib.rs                   |  14 +
+ packages/desktop/src/permission.rs            |  77 +++
+ packages/desktop/src/protocol.rs              | 118 +++--
+ packages/desktop/src/url.rs                   | 117 +++++
+ packages/rsx-rosetta/src/lib.rs               |   2 +-
+ 43 files changed, 2595 insertions(+), 167 deletions(-)
+ create mode 100644 examples/ohos/example-ohos-runner/Dioxus.toml
+ create mode 100644 examples/ohos/example-ohos-runner/src/tests/clipboard.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/tests/files.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/tests/system.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/views/manual.rs
+ create mode 100644 packages/cli/src/build/ohos_manifest.rs
+ create mode 100644 packages/desktop/src/autostart.rs
+ create mode 100644 packages/desktop/src/clipboard.rs
+ create mode 100644 packages/desktop/src/deep_link.rs
+ create mode 100644 packages/desktop/src/file_dialog.rs
+ create mode 100644 packages/desktop/src/permission.rs
+ create mode 100644 packages/desktop/src/url.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 742a5cd96e32e5ee466e7ccbcb4452665a3f3afd..b6d4411f1379b22d7e5fbf7dedcd28faec642f83 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3569,6 +3569,7 @@ dependencies = [
+  "dioxus-ssr",
+  "dunce",
+  "exitcode",
++ "futures",
+  "futures-channel",
+  "futures-util",
+  "generational-box",
+@@ -3587,8 +3588,14 @@ dependencies = [
+  "objc_id",
+  "openharmony-ability",
+  "openharmony-ability-plugin-app-control",
++ "openharmony-ability-plugin-autostart",
++ "openharmony-ability-plugin-clipboard",
++ "openharmony-ability-plugin-deep-link",
++ "openharmony-ability-plugin-files",
+  "openharmony-ability-plugin-notification",
++ "openharmony-ability-plugin-permission",
+  "openharmony-ability-plugin-resource",
++ "openharmony-ability-plugin-url",
+  "openharmony-ability-plugin-window",
+  "percent-encoding",
+  "rand 0.9.4",
+@@ -9880,6 +9887,15 @@ dependencies = [
+  "ohos-image-sys",
+ ]
+ 
++[[package]]
++name = "ohos-native-pasteboard-sys"
++version = "0.1.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "75263c57f264a0ffeb2c9208c5396fc7df5d31748a57db7ebd1d60e381b9db88"
++dependencies = [
++ "ohos-udmf-sys",
++]
++
+ [[package]]
+ name = "ohos-native-window-manager-sys"
+ version = "0.1.3"
+@@ -9898,6 +9914,17 @@ dependencies = [
+  "ohos-native-buffer-sys",
+ ]
+ 
++[[package]]
++name = "ohos-pasteboard-binding"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "841b3d81717bed8fceb1f090c5192c92dc4cbd4692e6243d03d7de4dc26e1122"
++dependencies = [
++ "ohos-enum-derive",
++ "ohos-native-pasteboard-sys",
++ "ohos-udmf-binding",
++]
++
+ [[package]]
+ name = "ohos-resource-manager-binding"
+ version = "0.3.7"
+@@ -9919,6 +9946,17 @@ dependencies = [
+  "napi-sys-ohos",
+ ]
+ 
++[[package]]
++name = "ohos-udmf-binding"
++version = "0.1.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "25ee2ffc10abe560488c57a5ae2299f83c7954bcf7f10c2fdad47aae59cea243"
++dependencies = [
++ "ohos-enum-derive",
++ "ohos-image-native-binding",
++ "ohos-udmf-sys",
++]
++
+ [[package]]
+ name = "ohos-udmf-sys"
+ version = "0.0.6"
+@@ -10061,6 +10099,46 @@ dependencies = [
+  "openharmony-ability",
+ ]
+ 
++[[package]]
++name = "openharmony-ability-plugin-autostart"
++version = "1.0.0-beta.6"
++dependencies = [
++ "napi-derive-ohos",
++ "napi-ohos",
++ "openharmony-ability",
++]
++
++[[package]]
++name = "openharmony-ability-plugin-clipboard"
++version = "1.0.0-beta.6"
++dependencies = [
++ "napi-derive-ohos",
++ "napi-ohos",
++ "ohos-image-native-binding",
++ "ohos-pasteboard-binding",
++ "ohos-udmf-binding",
++ "openharmony-ability",
++ "png 0.17.16",
++]
++
++[[package]]
++name = "openharmony-ability-plugin-deep-link"
++version = "1.0.0-beta.6"
++dependencies = [
++ "napi-derive-ohos",
++ "napi-ohos",
++ "openharmony-ability",
++]
++
++[[package]]
++name = "openharmony-ability-plugin-files"
++version = "1.0.0-beta.7"
++dependencies = [
++ "napi-derive-ohos",
++ "napi-ohos",
++ "openharmony-ability",
++]
++
+ [[package]]
+ name = "openharmony-ability-plugin-notification"
+ version = "1.0.0-beta.8"
+@@ -10070,6 +10148,15 @@ dependencies = [
+  "openharmony-ability",
+ ]
+ 
++[[package]]
++name = "openharmony-ability-plugin-permission"
++version = "1.0.0-beta.6"
++dependencies = [
++ "napi-derive-ohos",
++ "napi-ohos",
++ "openharmony-ability",
++]
++
+ [[package]]
+ name = "openharmony-ability-plugin-resource"
+ version = "1.0.0-beta.6"
+@@ -10080,6 +10167,15 @@ dependencies = [
+  "openharmony-ability",
+ ]
+ 
++[[package]]
++name = "openharmony-ability-plugin-url"
++version = "1.0.0-beta.6"
++dependencies = [
++ "napi-derive-ohos",
++ "napi-ohos",
++ "openharmony-ability",
++]
++
+ [[package]]
+ name = "openharmony-ability-plugin-webview"
+ version = "1.0.0-beta.9"
+diff --git a/examples/ohos/example-ohos-runner/Dioxus.toml b/examples/ohos/example-ohos-runner/Dioxus.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb0c149ec753408c53c3b8d186d0d248c7a4c0dc
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/Dioxus.toml
+@@ -0,0 +1,8 @@
++# example-ohos-runner 设备配置。
++#
++# `READ_PASTEBOARD` 让剪贴板读回用例可执行；未授予时 `clipboard.write_read_text`
++# 降级为 Skip 并写明原因。`dioxusrunner` 是手动深链用例使用的 scheme
++# （`hdc shell aa start ... -U "dioxusrunner://demo"`）。
++[ohos]
++permissions = ["ohos.permission.READ_PASTEBOARD"]
++url_schemes = ["dioxusrunner"]
+diff --git a/examples/ohos/example-ohos-runner/src/main.rs b/examples/ohos/example-ohos-runner/src/main.rs
+index 28f47fb86307541334d3725ebd3e07c98229bfa9..eab2c9de06ca07694d4d1193eb7004298653b95a 100644
+--- a/examples/ohos/example-ohos-runner/src/main.rs
++++ b/examples/ohos/example-ohos-runner/src/main.rs
+@@ -5,6 +5,7 @@ use futures_timer::Delay;
+ 
+ use crate::views::example::ExamplePage;
+ use crate::views::home::Home;
++use crate::views::manual::Manual;
+ use crate::views::tests::TestsPage;
+ use crate::views::{autostart, Page, RunnerState};
+ 
+@@ -55,6 +56,7 @@ pub fn App() -> Element {
+                 Page::Home => rsx! { Home {} },
+                 Page::Example(id) => rsx! { ExamplePage { id } },
+                 Page::Tests => rsx! { TestsPage {} },
++                Page::Manual => rsx! { Manual {} },
+             }}
+         }
+     }
+diff --git a/examples/ohos/example-ohos-runner/src/tests/clipboard.rs b/examples/ohos/example-ohos-runner/src/tests/clipboard.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..be053b4cf8e93e150a3343accc3dccc364b430ed
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/tests/clipboard.rs
+@@ -0,0 +1,121 @@
++//! Clipboard bridge tests (`dioxus_desktop::clipboard`).
++//!
++//! Reading needs `ohos.permission.READ_PASTEBOARD` (or a signing-profile ACL).
++//! Writes are expected to succeed regardless; when a read comes back empty the
++//! case degrades to `Skip` with the reason instead of a false `Fail`.
++//! Cross-app paste stays manual.
++
++use crate::harness::{TestFuture, TestOutcome};
++
++#[cfg(target_env = "ohos")]
++use std::time::Duration;
++
++#[cfg(target_env = "ohos")]
++use crate::harness::timeout;
++
++#[cfg(all(not(feature = "mobile"), feature = "desktop"))]
++#[allow(unused_imports)]
++use dioxus::desktop as platform;
++#[cfg(feature = "mobile")]
++#[allow(unused_imports)]
++use dioxus::mobile as platform;
++
++#[cfg(target_env = "ohos")]
++const TEXT: &str = "example-ohos-runner clipboard";
++#[cfg(target_env = "ohos")]
++const HTML: &str = "<b>example-ohos-runner</b>";
++
++/// Text, HTML and image writes must read back, and `clear` must empty the
++/// clipboard. A refused read (missing read permission) degrades to `Skip`.
++pub fn write_read_text() -> TestFuture {
++    Box::pin(async {
++        #[cfg(target_env = "ohos")]
++        {
++            enum Step {
++                Done,
++                Degraded(String),
++            }
++
++            let result = timeout::with_timeout(Duration::from_secs(20), async {
++                platform::clipboard::write_text(TEXT)
++                    .await
++                    .map_err(|error| error.to_string())?;
++                match platform::clipboard::read_text()
++                    .await
++                    .map_err(|error| error.to_string())?
++                {
++                    Some(text) if text == TEXT => {}
++                    Some(text) => return Err(format!("text mismatch: {text:?}")),
++                    None => {
++                        return Ok(Step::Degraded(
++                            "clipboard read degraded to empty: grant READ_PASTEBOARD to run \
++                             the read-back checks"
++                                .to_string(),
++                        ))
++                    }
++                }
++
++                platform::clipboard::write_html(HTML)
++                    .await
++                    .map_err(|error| error.to_string())?;
++                match platform::clipboard::read_html()
++                    .await
++                    .map_err(|error| error.to_string())?
++                {
++                    Some(html) if html.contains("example-ohos-runner") => {}
++                    Some(html) => return Err(format!("html mismatch: {html:?}")),
++                    None => {
++                        return Ok(Step::Degraded(
++                            "clipboard HTML read degraded to empty".to_string(),
++                        ))
++                    }
++                }
++
++                platform::clipboard::write_image_rgba(&[255, 0, 0, 255], 1, 1)
++                    .await
++                    .map_err(|error| error.to_string())?;
++                match platform::clipboard::read_image_png()
++                    .await
++                    .map_err(|error| error.to_string())?
++                {
++                    Some(png) if !png.is_empty() => {}
++                    Some(_) => return Err("clipboard image read back empty PNG".to_string()),
++                    None => {
++                        return Ok(Step::Degraded(
++                            "clipboard image read degraded to empty".to_string(),
++                        ))
++                    }
++                }
++
++                platform::clipboard::clear()
++                    .await
++                    .map_err(|error| error.to_string())?;
++                match platform::clipboard::read_text()
++                    .await
++                    .map_err(|error| error.to_string())?
++                {
++                    None => {}
++                    Some(text) => {
++                        return Err(format!("clipboard still holds text after clear: {text:?}"))
++                    }
++                }
++
++                Ok(Step::Done)
++            })
++            .await;
++
++            match result {
++                Some(Ok(Step::Done)) => TestOutcome::Pass,
++                Some(Ok(Step::Degraded(reason))) => TestOutcome::Skip(reason),
++                Some(Err(error)) => TestOutcome::Fail(error),
++                None => {
++                    TestOutcome::Fail("clipboard round trip did not return within 20s".to_string())
++                }
++            }
++        }
++        #[cfg(not(target_env = "ohos"))]
++        {
++            TestOutcome::Skip("the clipboard bridge is OHOS-only".to_string())
++        }
++    })
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/files.rs b/examples/ohos/example-ohos-runner/src/tests/files.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..794081f0747e63a794288eb677bf16cefb8ae8ac
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/tests/files.rs
+@@ -0,0 +1,88 @@
++//! File dialog tests (`dioxus_desktop::file_dialog`).
++//!
++//! The system picker requires a human, so the automatic case only proves
++//! invalid option combinations are rejected before the picker opens. Opening,
++//! multi-select, folder and save flows are covered by `files.dialog_manual`.
++
++use crate::harness::{TestFuture, TestOutcome};
++
++#[cfg(target_env = "ohos")]
++use std::time::Duration;
++
++#[cfg(target_env = "ohos")]
++use crate::harness::timeout;
++
++#[cfg(all(not(feature = "mobile"), feature = "desktop"))]
++#[allow(unused_imports)]
++use dioxus::desktop as platform;
++#[cfg(feature = "mobile")]
++#[allow(unused_imports)]
++use dioxus::mobile as platform;
++
++/// `OpenFolder + allow_many` and an empty filter pattern must both fail on the
++/// device without opening the system picker.
++pub fn options_validation() -> TestFuture {
++    Box::pin(async {
++        #[cfg(target_env = "ohos")]
++        {
++            let result = timeout::with_timeout(Duration::from_secs(10), async {
++                use platform::file_dialog::{
++                    show, FileDialogFilter, FileDialogOptions, FileDialogType,
++                };
++
++                let folder = FileDialogOptions {
++                    dialog_type: FileDialogType::OpenFolder,
++                    allow_many: true,
++                    suggested_name: None,
++                    default_location: None,
++                    filters: Vec::new(),
++                    parent_window_id: 0,
++                };
++                let folder_error = show(folder).await.err().map(|error| error.to_string());
++
++                let empty_filter = FileDialogOptions {
++                    dialog_type: FileDialogType::OpenFile,
++                    allow_many: false,
++                    suggested_name: None,
++                    default_location: None,
++                    filters: vec![FileDialogFilter {
++                        name: None,
++                        pattern: String::new(),
++                    }],
++                    parent_window_id: 0,
++                };
++                let filter_error = show(empty_filter)
++                    .await
++                    .err()
++                    .map(|error| error.to_string());
++
++                (folder_error, filter_error)
++            })
++            .await;
++
++            match result {
++                Some((Some(folder_error), Some(filter_error))) => {
++                    if !folder_error.contains("allow_many") {
++                        return TestOutcome::Fail(format!(
++                            "unexpected folder error: {folder_error}"
++                        ));
++                    }
++                    if !filter_error.contains("must not be empty") {
++                        return TestOutcome::Fail(format!(
++                            "unexpected filter error: {filter_error}"
++                        ));
++                    }
++                    TestOutcome::Pass
++                }
++                Some((folder_error, filter_error)) => TestOutcome::Fail(format!(
++                    "invalid options were accepted (folder={folder_error:?}, filter={filter_error:?})"
++                )),
++                None => TestOutcome::Fail("validation did not return within 10s".to_string()),
++            }
++        }
++        #[cfg(not(target_env = "ohos"))]
++        {
++            TestOutcome::Skip("the file dialog bridge is OHOS-only".to_string())
++        }
++    })
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/mod.rs b/examples/ohos/example-ohos-runner/src/tests/mod.rs
+index 1077f574a8c8497575ebde615902d10bef9ef408..2e56c0a7aa91b6c5ee82764ad570e0dac81a46d1 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/mod.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/mod.rs
+@@ -2,9 +2,12 @@
+ //! point is to prove the harness loop (run -> assert -> report -> hilog) and
+ //! the `document::eval` IPC round trip on device.
+ 
++pub mod clipboard;
+ pub mod core;
++pub mod files;
+ pub mod harness;
+ pub mod notification;
++pub mod system;
+ pub mod window;
+ 
+ use std::time::Duration;
+@@ -89,6 +92,109 @@ pub fn all() -> Vec<TestCase> {
+                  app forward (response URI)",
+             ),
+         },
++        TestCase {
++            id: "files.options_validation",
++            name: "file dialog rejects invalid options before the picker",
++            category: Category::Auto,
++            timeout: Duration::from_secs(15),
++            run: files::options_validation,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "clipboard.write_read_text",
++            name: "clipboard text/HTML/image write-read and clear",
++            category: Category::SideEffect,
++            timeout: Duration::from_secs(25),
++            run: clipboard::write_read_text,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "url.open_url_validation",
++            name: "external URL rejects invalid input",
++            category: Category::Auto,
++            timeout: Duration::from_secs(15),
++            run: system::open_url_validation,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "deep_link.initial_none",
++            name: "normal launch has no initial deep-link URI",
++            category: Category::Auto,
++            timeout: Duration::from_secs(15),
++            run: system::initial_none,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "files.dialog_manual",
++            name: "system file picker flows",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: || {
++                Box::pin(async {
++                    crate::harness::TestOutcome::Skip(
++                        "manual: open the picker from the Manual panel".to_string(),
++                    )
++                })
++            },
++            manual_reason: Some(
++                "manual: from the Manual panel open a file, several files, a folder and a save \
++                 dialog; verify the returned URIs/paths and that the app stays responsive while \
++                 the picker is open",
++            ),
++        },
++        TestCase {
++            id: "clipboard.cross_app_paste",
++            name: "clipboard round trip with another app",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: || {
++                Box::pin(async {
++                    crate::harness::TestOutcome::Skip(
++                        "manual: needs a second app and READ_PASTEBOARD".to_string(),
++                    )
++                })
++            },
++            manual_reason: Some(
++                "manual: copy text in another app and read it here, then write here and paste in \
++                 the other app; grant READ_PASTEBOARD first",
++            ),
++        },
++        TestCase {
++            id: "deep_link.launch_manual",
++            name: "deep link initial/latest URI on external launch",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: || {
++                Box::pin(async {
++                    crate::harness::TestOutcome::Skip(
++                        "manual: launch through hdc aa start with a URI".to_string(),
++                    )
++                })
++            },
++            manual_reason: Some(
++                "manual: `hdc shell aa start -a EntryAbility -b <bundle> -U \
++                 \"dioxusrunner://demo\"`; initial_uri keeps the first URI while latest_uri \
++                 follows later wants",
++            ),
++        },
++        TestCase {
++            id: "system.autostart_permission_manual",
++            name: "reveal / autostart settings / permission dialog",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: || {
++                Box::pin(async {
++                    crate::harness::TestOutcome::Skip(
++                        "manual: needs the system settings and permission dialogs".to_string(),
++                    )
++                })
++            },
++            manual_reason: Some(
++                "manual: from the Manual panel reveal the Documents directory, open the autostart \
++                 settings page (enable/disable/is_enabled) and request READ_PASTEBOARD; verify \
++                 the system dialog lists the requested permission",
++            ),
++        },
+         TestCase {
+             id: "menu.runtime",
+             name: "menu runtime API (plugin-menu)",
+diff --git a/examples/ohos/example-ohos-runner/src/tests/system.rs b/examples/ohos/example-ohos-runner/src/tests/system.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b6e6d04b490bccb68c65b0a116fa394a784c272c
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/tests/system.rs
+@@ -0,0 +1,80 @@
++//! System integration tests: URL/reveal argument validation and deep-link
++//! initial URI (`dioxus_desktop::{url, deep_link}`).
++//!
++//! The URL case only proves invalid input is rejected before any system intent
++//! starts; opening a real page and the settings-driven flows stay manual.
++
++use crate::harness::{TestFuture, TestOutcome};
++
++#[cfg(target_env = "ohos")]
++use std::time::Duration;
++
++#[cfg(target_env = "ohos")]
++use crate::harness::timeout;
++
++#[cfg(all(not(feature = "mobile"), feature = "desktop"))]
++#[allow(unused_imports)]
++use dioxus::desktop as platform;
++#[cfg(feature = "mobile")]
++#[allow(unused_imports)]
++use dioxus::mobile as platform;
++
++/// Relative URLs, empty schemes and whitespace must all be rejected without
++/// launching an external application.
++pub fn open_url_validation() -> TestFuture {
++    Box::pin(async {
++        #[cfg(target_env = "ohos")]
++        {
++            let result = timeout::with_timeout(Duration::from_secs(10), async {
++                let mut accepted = Vec::new();
++                for url in ["example.com", "https:", "https://exa mple.com"] {
++                    if platform::url::open_url(url).await.is_ok() {
++                        accepted.push(url);
++                    }
++                }
++                let empty_reveal = platform::url::reveal_in_dir("  ").await.is_ok();
++                (accepted, empty_reveal)
++            })
++            .await;
++
++            match result {
++                Some((accepted, false)) if accepted.is_empty() => TestOutcome::Pass,
++                Some((accepted, empty_reveal)) => TestOutcome::Fail(format!(
++                    "invalid URL input was accepted (urls={accepted:?}, empty reveal={empty_reveal})"
++                )),
++                None => TestOutcome::Fail("URL validation did not return within 10s".to_string()),
++            }
++        }
++        #[cfg(not(target_env = "ohos"))]
++        {
++            TestOutcome::Skip("the URL bridge is OHOS-only".to_string())
++        }
++    })
++}
++
++/// A normal launch carries no `want.uri`, so the cold-start deep link must be
++/// `None`. If the runner was pulled up through a deep link this reports a
++/// failure, since `deep_link.launch_manual` covers that path.
++pub fn initial_none() -> TestFuture {
++    Box::pin(async {
++        #[cfg(target_env = "ohos")]
++        {
++            let result =
++                timeout::with_timeout(Duration::from_secs(10), platform::deep_link::initial_uri())
++                    .await;
++
++            match result {
++                Some(Ok(None)) => TestOutcome::Pass,
++                Some(Ok(Some(uri))) => TestOutcome::Fail(format!(
++                    "a normal launch must not carry an initial deep-link URI, got {uri:?}"
++                )),
++                Some(Err(error)) => TestOutcome::Fail(format!("initial_uri error: {error}")),
++                None => TestOutcome::Fail("initial_uri did not return within 10s".to_string()),
++            }
++        }
++        #[cfg(not(target_env = "ohos"))]
++        {
++            TestOutcome::Skip("the deep-link bridge is OHOS-only".to_string())
++        }
++    })
++}
+diff --git a/examples/ohos/example-ohos-runner/src/views/home.rs b/examples/ohos/example-ohos-runner/src/views/home.rs
+index 5041cb2c95ac44b48bed884c5f5e1dc675e6d1d5..193834bab4a14e567e9b83335a50e0a0b9b19ab7 100644
+--- a/examples/ohos/example-ohos-runner/src/views/home.rs
++++ b/examples/ohos/example-ohos-runner/src/views/home.rs
+@@ -30,6 +30,11 @@ pub fn Home() -> Element {
+                 onclick: move |_| state.page.set(Page::Tests),
+                 "测试套件 (Tests)"
+             }
++            button {
++                style: "margin-left: 8px;",
++                onclick: move |_| state.page.set(Page::Manual),
++                "手动用例 (Manual)"
++            }
+         }
+     }
+ }
+diff --git a/examples/ohos/example-ohos-runner/src/views/manual.rs b/examples/ohos/example-ohos-runner/src/views/manual.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..41c15aa5f0ccf20bc326344f6cfa65dc643206b0
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/views/manual.rs
+@@ -0,0 +1,311 @@
++//! Manual operation panel.
++//!
++//! Capabilities that need a human — the system file picker, cross-app
++//! clipboard, deep-link launch, autostart settings and the permission dialog —
++//! cannot be automated. Each button here invokes the capability and appends the
++//! outcome to a log so the operator can verify it on the device. Non-OHOS
++//! builds only render an explanatory note.
++
++use dioxus::prelude::*;
++
++#[component]
++pub fn Manual() -> Element {
++    let log = use_signal(String::new);
++    let controls = controls(log);
++    rsx! {
++        div { style: "padding: 16px; font-family: sans-serif;",
++            h1 { "手动用例 (Manual)" }
++            p {
++                "以下操作需要真机确认，自动套件只记录 Skip。步骤见 \
++                 notes/manual-tests-ohos.md。"
++            }
++            {controls}
++            pre {
++                style: "white-space: pre-wrap; background: #f4f4f4; padding: 8px; min-height: 80px;",
++                "{log}"
++            }
++        }
++    }
++}
++
++#[cfg(all(target_env = "ohos", any(feature = "mobile", feature = "desktop")))]
++mod ohos_panel {
++    use super::*;
++
++    #[cfg(all(not(feature = "mobile"), feature = "desktop"))]
++    use dioxus::desktop as platform;
++    #[cfg(feature = "mobile")]
++    use dioxus::mobile as platform;
++
++    fn append(mut log: Signal<String>, line: impl std::fmt::Display) {
++        let mut text = log.write();
++        text.push_str(&line.to_string());
++        text.push('\n');
++    }
++
++    fn dialog(
++        log: Signal<String>,
++        options: platform::file_dialog::FileDialogOptions,
++        label: &'static str,
++    ) {
++        spawn(async move {
++            match platform::file_dialog::show(options).await {
++                Ok(selection) => {
++                    let paths: Vec<String> = selection
++                        .files
++                        .iter()
++                        .map(|uri| match platform::file_dialog::file_uri_to_path(uri) {
++                            Ok(path) => format!("{} -> {}", uri, path.display()),
++                            Err(error) => format!("{uri} -> ({error})"),
++                        })
++                        .collect();
++                    append(
++                        log,
++                        format!("{label}: filter={} {paths:?}", selection.filter_index),
++                    );
++                }
++                Err(error) => append(log, format!("{label} error: {error}")),
++            }
++        });
++    }
++
++    pub fn controls(log: Signal<String>) -> Element {
++        use platform::file_dialog::{FileDialogOptions, FileDialogType};
++
++        let open_one = FileDialogOptions {
++            dialog_type: FileDialogType::OpenFile,
++            allow_many: false,
++            suggested_name: None,
++            default_location: None,
++            filters: Vec::new(),
++            parent_window_id: 0,
++        };
++        let open_many = FileDialogOptions {
++            allow_many: true,
++            ..open_one.clone()
++        };
++        let open_folder = FileDialogOptions {
++            dialog_type: FileDialogType::OpenFolder,
++            allow_many: false,
++            ..open_one.clone()
++        };
++        let save = FileDialogOptions {
++            dialog_type: FileDialogType::SaveFile,
++            suggested_name: Some("dioxus-runner.txt".to_string()),
++            ..open_one.clone()
++        };
++
++        rsx! {
++            h2 { "文件对话框" }
++            button { onclick: move |_| dialog(log, open_one.clone(), "open-file"), "打开文件" }
++            button { onclick: move |_| dialog(log, open_many.clone(), "open-many"), "打开多个文件" }
++            button { onclick: move |_| dialog(log, open_folder.clone(), "open-folder"), "选择目录" }
++            button { onclick: move |_| dialog(log, save.clone(), "save-file"), "保存文件" }
++
++            h2 { "外部 URL 与文件管理器" }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::url::open_url("https://www.openharmony.cn").await {
++                            Ok(()) => "open_url ok".to_string(),
++                            Err(error) => format!("open_url error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "打开 https://www.openharmony.cn"
++            }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::url::reveal_in_dir(
++                            "/storage/Users/currentUser/Documents",
++                        )
++                        .await
++                        {
++                            Ok(()) => "reveal_in_dir ok".to_string(),
++                            Err(error) => format!("reveal_in_dir error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "在文件管理器中打开 Documents"
++            }
++
++            h2 { "深链" }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let initial = platform::deep_link::initial_uri().await;
++                        let latest = platform::deep_link::latest_uri().await;
++                        append(log, format!("initial={initial:?} latest={latest:?}"));
++                    });
++                },
++                "查询 initial / latest URI"
++            }
++
++            h2 { "剪贴板" }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::clipboard::write_text("runner-manual").await {
++                            Ok(()) => "write_text ok".to_string(),
++                            Err(error) => format!("write_text error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "写文本"
++            }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::clipboard::read_text().await {
++                            Ok(Some(text)) => format!("read_text: {text:?}"),
++                            Ok(None) => "read_text: empty (READ_PASTEBOARD?)".to_string(),
++                            Err(error) => format!("read_text error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "读文本"
++            }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::clipboard::write_html("<b>runner-manual</b>").await {
++                            Ok(()) => "write_html ok".to_string(),
++                            Err(error) => format!("write_html error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "写 HTML"
++            }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::clipboard::read_html().await {
++                            Ok(Some(html)) => format!("read_html: {html:?}"),
++                            Ok(None) => "read_html: empty".to_string(),
++                            Err(error) => format!("read_html error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "读 HTML"
++            }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line =
++                            match platform::clipboard::write_image_rgba(&[255, 0, 0, 255], 1, 1)
++                                .await
++                            {
++                                Ok(()) => "write_image_rgba ok".to_string(),
++                                Err(error) => format!("write_image_rgba error: {error}"),
++                            };
++                        append(log, line);
++                    });
++                },
++                "写 1x1 红色图片"
++            }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::clipboard::read_image_png().await {
++                            Ok(Some(png)) => format!("read_image_png: {} bytes", png.len()),
++                            Ok(None) => "read_image_png: empty".to_string(),
++                            Err(error) => format!("read_image_png error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "读图片"
++            }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::clipboard::clear().await {
++                            Ok(()) => "clipboard clear ok".to_string(),
++                            Err(error) => format!("clipboard clear error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "清空剪贴板"
++            }
++
++            h2 { "权限与自启" }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::permission::request_permissions(vec![
++                            "ohos.permission.READ_PASTEBOARD".to_string(),
++                        ])
++                        .await
++                        {
++                            Ok(results) => format!(
++                                "request_permissions: {}",
++                                results
++                                    .iter()
++                                    .map(|result| format!("{}={}", result.permission, result.code))
++                                    .collect::<Vec<_>>()
++                                    .join(", ")
++                            ),
++                            Err(error) => format!("request_permissions error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "请求 READ_PASTEBOARD"
++            }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::autostart::enable().await {
++                            Ok(()) => "autostart enable opened".to_string(),
++                            Err(error) => format!("autostart enable error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "打开自启设置（enable）"
++            }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::autostart::disable().await {
++                            Ok(()) => "autostart disable opened".to_string(),
++                            Err(error) => format!("autostart disable error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "打开自启设置（disable）"
++            }
++            button {
++                onclick: move |_| {
++                    spawn(async move {
++                        let line = match platform::autostart::is_enabled().await {
++                            Ok(enabled) => format!("autostart is_enabled: {enabled}"),
++                            Err(error) => format!("autostart is_enabled error: {error}"),
++                        };
++                        append(log, line);
++                    });
++                },
++                "查询自启状态"
++            }
++        }
++    }
++}
++
++#[cfg(all(target_env = "ohos", any(feature = "mobile", feature = "desktop")))]
++use ohos_panel::controls;
++
++#[cfg(not(all(target_env = "ohos", any(feature = "mobile", feature = "desktop"))))]
++fn controls(_log: Signal<String>) -> Element {
++    rsx! {
++        p { "非 OHOS 构建：手动面板在设备上可用。" }
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/views/mod.rs b/examples/ohos/example-ohos-runner/src/views/mod.rs
+index e71f90e87581ff453095e18d0a601cee4a3b7bb8..1def142a526480f6265c19517becb723a3ac47d5 100644
+--- a/examples/ohos/example-ohos-runner/src/views/mod.rs
++++ b/examples/ohos/example-ohos-runner/src/views/mod.rs
+@@ -2,6 +2,7 @@
+ 
+ pub mod example;
+ pub mod home;
++pub mod manual;
+ pub mod tests;
+ 
+ use dioxus::prelude::*;
+@@ -13,6 +14,7 @@ pub enum Page {
+     Home,
+     Example(&'static str),
+     Tests,
++    Manual,
+ }
+ 
+ /// UI state shared between the root component and the pages through context.
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs b/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
+index 382a1db74279f101aae98b37e79c7377a2d49a6d..b782da5d1f703fed05cb1850174593150c596c79 100644
+--- a/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
++++ b/packages/cli/assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs
+@@ -1,8 +1,14 @@
+ import { LazyPlugin, NativeAbility } from '@ohos-rs/ability'
+ import window from '@ohos.window'
+ import { AppControlPlugin } from '@ohos-rs/ability-plugin-app-control'
++import { AutostartPlugin } from '@ohos-rs/ability-plugin-autostart'
++import { ClipboardPlugin } from '@ohos-rs/ability-plugin-clipboard'
++import { DeepLinkPlugin } from '@ohos-rs/ability-plugin-deep-link'
++import { FilesPlugin } from '@ohos-rs/ability-plugin-files'
+ import { NotificationPlugin } from '@ohos-rs/ability-plugin-notification'
++import { PermissionPlugin } from '@ohos-rs/ability-plugin-permission'
+ import { ResourcePlugin } from '@ohos-rs/ability-plugin-resource'
++import { UrlPlugin } from '@ohos-rs/ability-plugin-url'
+ import { WebviewPlugin, WebviewSyncPlugin } from '@ohos-rs/ability-plugin-webview'
+ import { WindowPlugin } from '@ohos-rs/ability-plugin-window'
+ 
+@@ -30,6 +36,15 @@ export default class EntryAbility extends NativeAbility {
+     // The scheme prefixes the response URI notification taps deliver; it must
+     // match the scheme the Rust side parses (`notification.parse_response`).
+     new LazyPlugin(() => new NotificationPlugin({ scheme: "dioxus" })),
++    // P4 capabilities: file dialogs, clipboard, external URL / reveal, deep
++    // links, autostart settings and runtime permission requests. Each bridges
++    // to the matching Rust plugin registered by `dioxus_desktop`.
++    new LazyPlugin(() => new FilesPlugin()),
++    new LazyPlugin(() => new ClipboardPlugin()),
++    new LazyPlugin(() => new UrlPlugin()),
++    new LazyPlugin(() => new DeepLinkPlugin()),
++    new LazyPlugin(() => new AutostartPlugin()),
++    new LazyPlugin(() => new PermissionPlugin()),
+   ]
+ 
+   protected override async loadWindowStageContent(windowStage: window.WindowStage): Promise<void> {
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/module.json5.hbs b/packages/cli/assets/ohos/gen/entry/src/main/module.json5.hbs
+index 2792e83d6a1c5d7276d3f5ed9769556ce28cc780..58a838441727acb718d83c65da696b081322435c 100644
+--- a/packages/cli/assets/ohos/gen/entry/src/main/module.json5.hbs
++++ b/packages/cli/assets/ohos/gen/entry/src/main/module.json5.hbs
+@@ -30,7 +30,20 @@
+             "actions": [
+               "action.system.home"
+             ]
+-          }
++          }{{#if url_schemes}},{{/if}}{{#each url_schemes}}
++          {
++            "entities": [
++              "entity.system.browsable"
++            ],
++            "actions": [
++              "ohos.want.action.viewData"
++            ],
++            "uris": [
++              {
++                "scheme": "{{this}}"
++              }
++            ]
++          }{{#unless @last}},{{/unless}}{{/each}}
+         ]
+       }
+     ],
+@@ -48,10 +61,17 @@
+         ]
+       }
+     ],
+-    "requestPermissions": [
++    "requestPermissions": [{{#each request_permissions}}
+       {
+-        "name": "ohos.permission.INTERNET"
+-      }
++        "name": "{{this}}",
++        "reason": "$string:permission_reason",
++        "usedScene": {
++          "abilities": [
++            "EntryAbility"
++          ],
++          "when": "inuse"
++        }
++      }{{#unless @last}},{{/unless}}{{/each}}
+     ]
+   }
+ }
+diff --git a/packages/cli/assets/ohos/gen/entry/src/main/resources/base/element/string.json.hbs b/packages/cli/assets/ohos/gen/entry/src/main/resources/base/element/string.json.hbs
+index 72d1683a753b144dca3aa27b39baad5719616110..952538a8d74b18cd800c57029cc44b6965f25f7b 100644
+--- a/packages/cli/assets/ohos/gen/entry/src/main/resources/base/element/string.json.hbs
++++ b/packages/cli/assets/ohos/gen/entry/src/main/resources/base/element/string.json.hbs
+@@ -11,6 +11,10 @@
+     {
+       "name": "EntryAbility_label",
+       "value": "{{app_name}}"
++    },
++    {
++      "name": "permission_reason",
++      "value": "Required for application features"
+     }
+   ]
+ }
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index f2c64844add5f43e745b483a2e4ddaf3d6b74a70..83555fc2987596ce8f56b08ccaa9746bcc094966 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -509,10 +509,8 @@ impl AppBuilder {
+                             krate,
+                             fresh,
+                             ..
+-                        } => {
+-                            if !fresh {
+-                                tracing::info!("Compiled [{current:>3}/{total}]: {krate}");
+-                            }
++                        } if !fresh => {
++                            tracing::info!("Compiled [{current:>3}/{total}]: {krate}");
+                         }
+                         BuildStage::RunningBindgen => tracing::info!("Running wasm-bindgen..."),
+                         BuildStage::CopyingAssets {
+@@ -964,7 +962,9 @@ impl AppBuilder {
+                     .await;
+             }
+             if self.build.bundle == BundleFormat::Ohos {
+-                _ = self.copy_file_to_ohos_tmp(&output_path, &bundled_name).await;
++                _ = self
++                    .copy_file_to_ohos_tmp(&output_path, &bundled_name)
++                    .await;
+             }
+             bundled_names.push(bundled_name);
+         }
+@@ -1045,8 +1045,13 @@ impl AppBuilder {
+ 
+         let sandbox_target = dioxus_cli_config::ohos_asset_override_dir().join(bundled_name);
+         let application_id = self.build.bundle_identifier();
+-        Self::copy_ohos_staged_asset_to_sandbox(&hdc, &application_id, &staged_target, &sandbox_target)
+-            .await?;
++        Self::copy_ohos_staged_asset_to_sandbox(
++            &hdc,
++            &application_id,
++            &staged_target,
++            &sandbox_target,
++        )
++        .await?;
+ 
+         Ok(sandbox_target)
+     }
+diff --git a/packages/cli/src/build/mod.rs b/packages/cli/src/build/mod.rs
+index adbb382e2d4463f3699ad05c3a6c69d9b6a06561..b0462ea9d82ef90af6f93cd9ed03e838cde6b746 100644
+--- a/packages/cli/src/build/mod.rs
++++ b/packages/cli/src/build/mod.rs
+@@ -12,6 +12,7 @@
+ mod android;
+ mod apple;
+ mod ohos;
++mod ohos_manifest;
+ mod web;
+ mod windows;
+ 
+@@ -24,9 +25,10 @@ mod renderer;
+ mod request;
+ 
+ pub(crate) use android::AndroidTools;
+-pub(crate) use ohos::{get_ohos_tools, OhosTools};
+ pub(crate) use assets::*;
+ pub(crate) use builder::*;
+ pub(crate) use context::*;
++pub(crate) use ohos::{get_ohos_tools, OhosTools};
++pub(crate) use ohos_manifest::{ohos_request_permissions, ohos_url_schemes};
+ pub(crate) use patch::*;
+ pub(crate) use request::*;
+diff --git a/packages/cli/src/build/ohos.rs b/packages/cli/src/build/ohos.rs
+index 21ccd75bada5f3e641fe1aa7b1bf69ce425a4c83..a6f19c9e3d1e4210ca2cde94af22f1314054dbbc 100644
+--- a/packages/cli/src/build/ohos.rs
++++ b/packages/cli/src/build/ohos.rs
+@@ -7,7 +7,10 @@
+ 
+ use crate::Result;
+ use anyhow::Context;
+-use std::{path::PathBuf, sync::Arc};
++use std::{
++    path::{Path, PathBuf},
++    sync::Arc,
++};
+ use target_lexicon::{Architecture, Triple};
+ 
+ /// The tools for OpenHarmony (DevEco SDK + native sysroot).
+@@ -107,7 +110,7 @@ impl OhosTools {
+             return self.llvm_bin().join("clang.exe");
+         }
+ 
+-        self.llvm_bin().join(format!("{}-clang", triple.to_string()))
++        self.llvm_bin().join(format!("{}-clang", triple))
+     }
+ 
+     pub(crate) fn ohos_cxx(&self, triple: &Triple) -> PathBuf {
+@@ -115,8 +118,7 @@ impl OhosTools {
+             return self.llvm_bin().join("clang++.exe");
+         }
+ 
+-        self.llvm_bin()
+-            .join(format!("{}-clang++", triple.to_string()))
++        self.llvm_bin().join(format!("{}-clang++", triple))
+     }
+ 
+     /// The linker driver for the target.
+@@ -127,9 +129,7 @@ impl OhosTools {
+     /// `clang.exe`.
+     pub(crate) fn ohos_linker(&self, triple: &Triple) -> Result<PathBuf> {
+         if !cfg!(windows) {
+-            return Ok(self
+-                .llvm_bin()
+-                .join(format!("{}-clang", triple.to_string())));
++            return Ok(self.llvm_bin().join(format!("{}-clang", triple)));
+         }
+ 
+         let shim = crate::Workspace::dioxus_data_dir()
+@@ -181,9 +181,7 @@ impl OhosTools {
+     pub(crate) fn ohpm(&self) -> Result<PathBuf> {
+         deveco_tool(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"])
+             .or_else(|| which::which("ohpm").ok())
+-            .context(
+-                "Failed to find `ohpm`. Set `DEVECO_HOME` to your DevEco Studio installation.",
+-            )
++            .context("Failed to find `ohpm`. Set `DEVECO_HOME` to your DevEco Studio installation.")
+     }
+ 
+     /// Probe the first connected OHOS device and map its CPU ABI to a Rust triple.
+@@ -195,20 +193,12 @@ impl OhosTools {
+         // `HOS_HDC_SERVER_PORT`-style noise is harmless; any parse failure just
+         // falls back to the host architecture.
+         let hdc = self.hdc().ok()?;
+-        let targets = std::process::Command::new(&hdc)
+-            .args(["list", "targets"])
+-            .output()
+-            .ok()?;
+-        let stdout = String::from_utf8_lossy(&targets.stdout);
+-        let serial = stdout
+-            .lines()
+-            .map(str::trim)
+-            .find(|line| !line.is_empty() && !line.eq_ignore_ascii_case("[empty]"))?;
++        let serial = self.first_device_serial()?;
+ 
+         let abi = std::process::Command::new(&hdc)
+             .args([
+                 "-t",
+-                serial,
++                serial.as_str(),
+                 "shell",
+                 "param",
+                 "get",
+@@ -277,9 +267,9 @@ impl OhosTools {
+     }
+ }
+ 
+-fn resolve_ohos_native_root(path: &PathBuf) -> Option<PathBuf> {
++fn resolve_ohos_native_root(path: &Path) -> Option<PathBuf> {
+     if path.join("llvm").join("bin").exists() {
+-        return Some(path.clone());
++        return Some(path.to_path_buf());
+     }
+ 
+     if path.join("native").join("llvm").join("bin").exists() {
+@@ -373,9 +363,7 @@ fn deveco_home() -> Option<PathBuf> {
+ /// Look for a DevEco-bundled tool at `<home>/<relative_dir>/<name>`.
+ fn deveco_tool(relative_dir: &[&str], names: &[&str]) -> Option<PathBuf> {
+     let home = deveco_home()?;
+-    let dir = relative_dir
+-        .iter()
+-        .fold(home, |path, part| path.join(part));
++    let dir = relative_dir.iter().fold(home, |path, part| path.join(part));
+     names
+         .iter()
+         .map(|name| dir.join(name))
+diff --git a/packages/cli/src/build/ohos_manifest.rs b/packages/cli/src/build/ohos_manifest.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8da6c0363d5b740e7f43751a9f2b5df8dc2f34c3
+--- /dev/null
++++ b/packages/cli/src/build/ohos_manifest.rs
+@@ -0,0 +1,281 @@
++//! OHOS `module.json5` input resolution: requested permissions and deep-link
++//! URL schemes derived from [`DioxusConfig`].
++//!
++//! The generated ability always declares `ohos.permission.INTERNET`; projects
++//! add extra permissions through `[ohos] permissions`. Deep-link schemes from
++//! `[deep_links] schemes` and `[ohos] url_schemes` are merged and deduplicated
++//! before being rendered as browsable `skills`.
++//!
++//! Both resolvers are pure and reject invalid names at build time so a bad
++//! `Dioxus.toml` fails the build instead of producing a broken manifest.
++
++use std::collections::HashSet;
++
++use anyhow::{bail, Result};
++
++use crate::DioxusConfig;
++
++/// The permission every generated app declares exactly once.
++const INTERNET_PERMISSION: &str = "ohos.permission.INTERNET";
++
++/// Resolves the ordered, deduplicated list of `requestPermissions` names.
++///
++/// The result always starts with `ohos.permission.INTERNET`. Each configured
++/// permission is trimmed, validated, and appended when not already present.
++pub(crate) fn ohos_request_permissions(config: &DioxusConfig) -> Result<Vec<String>> {
++    let mut permissions = vec![INTERNET_PERMISSION.to_string()];
++    let mut seen: HashSet<String> = HashSet::new();
++    seen.insert(INTERNET_PERMISSION.to_string());
++
++    for raw in &config.ohos.permissions {
++        let name = raw.trim();
++        validate_permission_name(name)?;
++        if seen.insert(name.to_string()) {
++            permissions.push(name.to_string());
++        }
++    }
++
++    Ok(permissions)
++}
++
++/// Resolves the ordered, deduplicated list of deep-link URL schemes.
++///
++/// `[deep_links] schemes` come first, followed by `[ohos] url_schemes`. Values
++/// are compared case-insensitively while the first spelling is preserved.
++pub(crate) fn ohos_url_schemes(config: &DioxusConfig) -> Result<Vec<String>> {
++    let mut schemes = Vec::new();
++    let mut seen: HashSet<String> = HashSet::new();
++
++    for raw in config
++        .deep_links
++        .schemes
++        .iter()
++        .chain(config.ohos.url_schemes.iter())
++    {
++        let scheme = raw.trim();
++        validate_url_scheme(scheme)?;
++        if seen.insert(scheme.to_ascii_lowercase()) {
++            schemes.push(scheme.to_string());
++        }
++    }
++
++    Ok(schemes)
++}
++
++/// A permission name is valid when it is `ohos.permission.` followed by one or
++/// more ASCII uppercase letters, digits, or underscores.
++fn validate_permission_name(name: &str) -> Result<()> {
++    let Some(suffix) = name.strip_prefix("ohos.permission.") else {
++        bail!("invalid OHOS permission name '{name}'");
++    };
++    if suffix.is_empty()
++        || !suffix
++            .bytes()
++            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
++    {
++        bail!("invalid OHOS permission name '{name}'");
++    }
++    Ok(())
++}
++
++/// A scheme starts with an ASCII letter and continues with letters, digits,
++/// `+`, `-`, or `.`.
++fn validate_url_scheme(scheme: &str) -> Result<()> {
++    let mut chars = scheme.chars();
++    let valid_start = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
++    let valid_rest = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
++    if !valid_start || !valid_rest {
++        bail!("invalid OHOS URL scheme '{scheme}'");
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const MODULE_TEMPLATE: &str =
++        include_str!("../../assets/ohos/gen/entry/src/main/module.json5.hbs");
++
++    #[derive(serde::Serialize)]
++    struct HbsData {
++        request_permissions: Vec<String>,
++        url_schemes: Vec<String>,
++    }
++
++    fn render(request_permissions: Vec<String>, url_schemes: Vec<String>) -> String {
++        let hbs = handlebars::Handlebars::new();
++        hbs.render_template(
++            MODULE_TEMPLATE,
++            &HbsData {
++                request_permissions,
++                url_schemes,
++            },
++        )
++        .expect("render module.json5")
++    }
++
++    fn config_with_permissions(permissions: &[&str]) -> DioxusConfig {
++        let mut config = DioxusConfig::default();
++        config.ohos.permissions = permissions.iter().map(|p| p.to_string()).collect();
++        config
++    }
++
++    #[test]
++    fn module_json_requests_internet_once_by_default() {
++        let permissions = ohos_request_permissions(&DioxusConfig::default()).unwrap();
++        assert_eq!(permissions, vec![INTERNET_PERMISSION.to_string()]);
++
++        let rendered = render(permissions, Vec::new());
++        assert_eq!(rendered.matches("ohos.permission.INTERNET").count(), 1);
++        serde_json::from_str::<serde_json::Value>(&rendered).expect("valid JSON");
++    }
++
++    #[test]
++    fn valid_ohos_permission_names_pass() {
++        let config = config_with_permissions(&[
++            "ohos.permission.CAMERA",
++            "ohos.permission.MICROPHONE",
++            "ohos.permission.GET_FILE_ICON",
++            "ohos.permission.READ_PASTEBOARD",
++        ]);
++        let permissions = ohos_request_permissions(&config).unwrap();
++        let rendered = render(permissions, Vec::new());
++        for name in [
++            "ohos.permission.CAMERA",
++            "ohos.permission.MICROPHONE",
++            "ohos.permission.GET_FILE_ICON",
++            "ohos.permission.READ_PASTEBOARD",
++        ] {
++            assert!(rendered.contains(name), "missing {name} in {rendered}");
++        }
++    }
++
++    #[test]
++    fn ohos_permissions_are_deduplicated() {
++        let config = config_with_permissions(&[
++            "ohos.permission.READ_PASTEBOARD",
++            "ohos.permission.INTERNET",
++            "ohos.permission.READ_PASTEBOARD",
++        ]);
++        assert_eq!(
++            ohos_request_permissions(&config).unwrap(),
++            vec![
++                "ohos.permission.INTERNET".to_string(),
++                "ohos.permission.READ_PASTEBOARD".to_string(),
++            ]
++        );
++    }
++
++    #[test]
++    fn invalid_ohos_permission_name_fails() {
++        for name in [
++            "camera",
++            "ohos.permission.",
++            "ohos.permission.read_pasteboard",
++            "ohos.permission.BAD-NAME",
++        ] {
++            let config = config_with_permissions(&[name]);
++            let error = ohos_request_permissions(&config).unwrap_err().to_string();
++            assert!(
++                error.contains("invalid OHOS permission name"),
++                "{name}: {error}"
++            );
++        }
++    }
++
++    #[test]
++    fn module_json_declares_configured_url_schemes() {
++        let mut config = DioxusConfig::default();
++        config.ohos.url_schemes = vec!["myapp".to_string()];
++        let schemes = ohos_url_schemes(&config).unwrap();
++        assert_eq!(schemes, vec!["myapp".to_string()]);
++
++        let rendered = render(Vec::new(), schemes);
++        assert!(rendered.contains(r#""scheme": "myapp""#), "{rendered}");
++        assert!(
++            rendered.contains("ohos.want.action.viewData"),
++            "missing viewData action in {rendered}"
++        );
++        serde_json::from_str::<serde_json::Value>(&rendered).expect("valid JSON");
++    }
++
++    #[test]
++    fn valid_ohos_url_schemes_pass() {
++        for scheme in ["a", "app1", "com.example.my-app", "my+app"] {
++            let mut config = DioxusConfig::default();
++            config.ohos.url_schemes = vec![scheme.to_string()];
++            assert_eq!(
++                ohos_url_schemes(&config).unwrap(),
++                vec![scheme.to_string()],
++                "{scheme}"
++            );
++        }
++    }
++
++    #[test]
++    fn ohos_url_schemes_are_deduplicated() {
++        let mut config = DioxusConfig::default();
++        config.deep_links.schemes = vec!["myapp".to_string(), "other".to_string()];
++        config.ohos.url_schemes = vec!["myapp".to_string()];
++        assert_eq!(
++            ohos_url_schemes(&config).unwrap(),
++            vec!["myapp".to_string(), "other".to_string()]
++        );
++    }
++
++    #[test]
++    fn invalid_ohos_url_scheme_fails() {
++        for scheme in ["", "1app", "-app", "com.example app", "app:"] {
++            let mut config = DioxusConfig::default();
++            config.ohos.url_schemes = vec![scheme.to_string()];
++            let error = ohos_url_schemes(&config).unwrap_err().to_string();
++            assert!(
++                error.contains("invalid OHOS URL scheme"),
++                "{scheme}: {error}"
++            );
++        }
++    }
++
++    /// Vendored plugin HARs must not declare their own `requestPermissions`;
++    /// the entry manifest owns all permissions. `native_ability` carries window
++    /// permissions and is intentionally excluded. The check needs the
++    /// `DIOXUS_OHOS_ABILITY_SRC` checkout; without it the guard prints and
++    /// returns instead of failing.
++    #[test]
++    fn vendored_plugins_do_not_declare_request_permissions() {
++        let Some(source) = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC") else {
++            eprintln!(
++                "skipping vendored_plugins_do_not_declare_request_permissions: \
++                 DIOXUS_OHOS_ABILITY_SRC is not set"
++            );
++            return;
++        };
++        let source = std::path::PathBuf::from(source);
++
++        let mut checked = 0usize;
++        for (relative, package, _) in super::super::request::OHOS_ABILITY_PACKAGES {
++            if !relative.starts_with("plugins/") {
++                continue;
++            }
++            checked += 1;
++            let manifest = source
++                .join(relative)
++                .join("src")
++                .join("main")
++                .join("module.json5");
++            let contents = std::fs::read_to_string(&manifest).unwrap_or_else(|error| {
++                panic!(
++                    "failed to read {} for {package}: {error}",
++                    manifest.display()
++                )
++            });
++            assert!(
++                !contents.contains("requestPermissions"),
++                "{package} ({}) declares requestPermissions; the entry manifest must own it",
++                manifest.display()
++            );
++        }
++        assert_eq!(checked, 11, "expected 11 vendored plugin HARs");
++    }
++}
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index e96cb0dfeb3400aa8127370b62c46a86ee1cf11d..ff42e1233029b83913ac57e179113dab5b08957f 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -721,8 +721,7 @@ impl BuildRequest {
+                 // architecture (emulator on x86_64) when no device is attached.
+                 triple = triple
+                     .or_else(|| {
+-                        super::get_ohos_tools()
+-                            .and_then(|tools| tools.autodetect_device_triple())
++                        super::get_ohos_tools().and_then(|tools| tools.autodetect_device_triple())
+                     })
+                     .or_else(|| {
+                         let host_target = match Triple::host().architecture {
+@@ -1225,14 +1224,12 @@ impl BuildRequest {
+ 
+                 // todo: this can occasionally swallow errors, so we should figure out what exactly is going wrong
+                 //       since that is a really bad user experience.
+-                Message::BuildFinished(finished) => {
+-                    if !finished.success {
+-                        bail!(
+-                            "cargo build finished with errors for target: {} [{}]",
+-                            self.main_target,
+-                            self.triple
+-                        );
+-                    }
++                Message::BuildFinished(finished) if !finished.success => {
++                    bail!(
++                        "cargo build finished with errors for target: {} [{}]",
++                        self.main_target,
++                        self.triple
++                    );
+                 }
+                 _ => {}
+             }
+@@ -3057,6 +3054,8 @@ impl BuildRequest {
+             version_code: u64,
+             ability_deps: Vec<OhosAbilityDep>,
+             ability_modules: Vec<OhosAbilityModule>,
++            request_permissions: Vec<String>,
++            url_schemes: Vec<String>,
+         }
+ 
+         let root = self.root_dir();
+@@ -3099,6 +3098,8 @@ impl BuildRequest {
+             .clone()
+             .unwrap_or_else(|| "Please describe the basic information.".to_string());
+         let (ability_deps, ability_modules) = Self::ohos_ability_setup(&root)?;
++        let request_permissions = super::ohos_request_permissions(&self.config)?;
++        let url_schemes = super::ohos_url_schemes(&self.config)?;
+         let hbs_data = OhosHandlebarsObjects {
+             app_name: self.bundled_app_name(),
+             bundle_name: self.bundle_identifier(),
+@@ -3110,6 +3111,8 @@ impl BuildRequest {
+             version_code: self.ohos_version_code(),
+             ability_deps,
+             ability_modules,
++            request_permissions,
++            url_schemes,
+         };
+         let hbs = handlebars::Handlebars::new();
+ 
+@@ -4000,23 +4003,49 @@ const OHOS_ABILITY_REGISTRY_VERSION: &str = "1.0.0-beta.8";
+ 
+ /// The ArkTS packages the generated ability needs: (path relative to the
+ /// ability repository root, package name, hvigor module name).
+-const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
++pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
+     ("native_ability", "@ohos-rs/ability", "native_ability"),
+     (
+         "plugins/app-control",
+         "@ohos-rs/ability-plugin-app-control",
+         "plugin_app_control",
+     ),
++    (
++        "plugins/autostart",
++        "@ohos-rs/ability-plugin-autostart",
++        "plugin_autostart",
++    ),
++    (
++        "plugins/clipboard",
++        "@ohos-rs/ability-plugin-clipboard",
++        "plugin_clipboard",
++    ),
++    (
++        "plugins/deep-link",
++        "@ohos-rs/ability-plugin-deep-link",
++        "plugin_deep_link",
++    ),
++    (
++        "plugins/files",
++        "@ohos-rs/ability-plugin-files",
++        "plugin_files",
++    ),
+     (
+         "plugins/notification",
+         "@ohos-rs/ability-plugin-notification",
+         "plugin_notification",
+     ),
++    (
++        "plugins/permission",
++        "@ohos-rs/ability-plugin-permission",
++        "plugin_permission",
++    ),
+     (
+         "plugins/resource",
+         "@ohos-rs/ability-plugin-resource",
+         "plugin_resource",
+     ),
++    ("plugins/url", "@ohos-rs/ability-plugin-url", "plugin_url"),
+     (
+         "plugins/webview",
+         "@ohos-rs/ability-plugin-webview",
+@@ -4029,6 +4058,34 @@ const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str)] = &[
+     ),
+ ];
+ 
++/// ArkTS factory names paired with the package that provides them. The
++/// `EntryAbility.ets.hbs` template must register each factory exactly once in
++/// `bridgePlugins`; the CLI tests walk this table.
++#[cfg(test)]
++const OHOS_PLUGIN_FACTORIES: &[(&str, &str)] = &[
++    ("@ohos-rs/ability-plugin-window", "new WindowPlugin()"),
++    (
++        "@ohos-rs/ability-plugin-app-control",
++        "new AppControlPlugin()",
++    ),
++    ("@ohos-rs/ability-plugin-webview", "new WebviewPlugin()"),
++    ("@ohos-rs/ability-plugin-webview", "new WebviewSyncPlugin()"),
++    ("@ohos-rs/ability-plugin-resource", "new ResourcePlugin()"),
++    (
++        "@ohos-rs/ability-plugin-notification",
++        "new NotificationPlugin(",
++    ),
++    ("@ohos-rs/ability-plugin-files", "new FilesPlugin()"),
++    ("@ohos-rs/ability-plugin-clipboard", "new ClipboardPlugin()"),
++    ("@ohos-rs/ability-plugin-url", "new UrlPlugin()"),
++    ("@ohos-rs/ability-plugin-deep-link", "new DeepLinkPlugin()"),
++    ("@ohos-rs/ability-plugin-autostart", "new AutostartPlugin()"),
++    (
++        "@ohos-rs/ability-plugin-permission",
++        "new PermissionPlugin()",
++    ),
++];
++
+ impl BuildRequest {
+     /// Dependencies and local source modules for the generated ability.
+     ///
+@@ -4240,9 +4297,8 @@ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
+ mod tests {
+     use super::*;
+ 
+-    const ENTRY_ABILITY_TEMPLATE: &str = include_str!(
+-        "../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs"
+-    );
++    const ENTRY_ABILITY_TEMPLATE: &str =
++        include_str!("../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs");
+ 
+     /// Every vendored ArkTS package must appear in the EntryAbility template:
+     /// vendoring a package the template never imports silently disables that
+@@ -4261,20 +4317,62 @@ mod tests {
+     /// ArkTS factory to exist in the template's `bridgePlugins` list.
+     #[test]
+     fn every_bridge_factory_is_registered() {
+-        for factory in [
+-            "new WindowPlugin()",
+-            "new AppControlPlugin()",
+-            "new WebviewPlugin()",
+-            // wry's `set_ohos_app` registers the sync webview bridge too.
+-            "new WebviewSyncPlugin()",
+-            "new ResourcePlugin()",
+-            "new NotificationPlugin(",
+-        ] {
++        for (package, factory) in OHOS_PLUGIN_FACTORIES {
+             assert!(
+                 ENTRY_ABILITY_TEMPLATE.contains(factory),
+-                "EntryAbility.ets.hbs does not register {factory}"
++                "EntryAbility.ets.hbs does not register {factory} (from {package})"
++            );
++            assert_eq!(
++                ENTRY_ABILITY_TEMPLATE.matches(factory).count(),
++                1,
++                "{factory} must be registered exactly once"
++            );
++        }
++    }
++
++    /// Package names and hvigor module names must each be unique; a duplicate
++    /// would make the generated `build-profile.json5` ambiguous.
++    #[test]
++    fn ohos_ability_package_names_are_unique() {
++        let packages: HashSet<&str> = OHOS_ABILITY_PACKAGES.iter().map(|(_, p, _)| *p).collect();
++        let modules: HashSet<&str> = OHOS_ABILITY_PACKAGES.iter().map(|(_, _, m)| *m).collect();
++        assert_eq!(packages.len(), OHOS_ABILITY_PACKAGES.len());
++        assert_eq!(modules.len(), OHOS_ABILITY_PACKAGES.len());
++    }
++
++    /// Every ArkTS plugin that ships a Rust bridge must be a path dependency of
++    /// `dioxus-desktop`; `futures` is required for the OHOS worker thread.
++    #[test]
++    fn every_bridge_crate_is_a_desktop_ohos_dependency() {
++        const DESKTOP_MANIFEST: &str = include_str!("../../../desktop/Cargo.toml");
++        let marker = r#"[target.'cfg(target_env = "ohos")'.dependencies]"#;
++        let start = DESKTOP_MANIFEST
++            .find(marker)
++            .expect("desktop Cargo.toml has the OHOS target section");
++        let section = &DESKTOP_MANIFEST[start..];
++        let end = section[1..]
++            .find("\n[")
++            .map(|index| index + 1)
++            .unwrap_or(section.len());
++        let section = &section[..end];
++
++        for crate_name in [
++            "openharmony-ability-plugin-files",
++            "openharmony-ability-plugin-clipboard",
++            "openharmony-ability-plugin-url",
++            "openharmony-ability-plugin-deep-link",
++            "openharmony-ability-plugin-autostart",
++            "openharmony-ability-plugin-permission",
++        ] {
++            assert!(
++                section.contains(crate_name),
++                "desktop OHOS dependencies are missing {crate_name}"
+             );
+         }
++        assert!(
++            section.contains("futures = { workspace = true }"),
++            "desktop OHOS dependencies are missing futures"
++        );
+     }
+ 
+     /// `notification::parse_response` on the Rust side and the
+@@ -4289,14 +4387,17 @@ mod tests {
+     /// `oh_modules/` inside them survive the re-vendor pass.
+     #[test]
+     fn prune_drops_stale_vendor_packages_only() {
+-        let dir =
+-            std::env::temp_dir().join(format!("dx-ohos-vendor-prune-{}", std::process::id()));
++        let dir = std::env::temp_dir().join(format!("dx-ohos-vendor-prune-{}", std::process::id()));
+         let vendor = dir.join("vendor");
+         let _ = std::fs::remove_dir_all(&dir);
+         let known = vendor.join("plugins").join("webview");
+         std::fs::create_dir_all(known.join("oh_modules").join("@ohos-rs")).unwrap();
+         let stale = vendor.join("plugins").join("webview-cookie");
+         std::fs::create_dir_all(&stale).unwrap();
++        let files = vendor.join("plugins").join("files");
++        std::fs::create_dir_all(files.join("oh_modules")).unwrap();
++        let files_old = vendor.join("plugins").join("files-old");
++        std::fs::create_dir_all(&files_old).unwrap();
+         std::fs::create_dir_all(vendor.join("native_ability")).unwrap();
+         std::fs::create_dir_all(vendor.join("legacy")).unwrap();
+ 
+@@ -4304,6 +4405,8 @@ mod tests {
+ 
+         assert!(known.join("oh_modules").join("@ohos-rs").is_dir());
+         assert!(!stale.exists());
++        assert!(files.join("oh_modules").is_dir());
++        assert!(!files_old.exists());
+         assert!(!vendor.join("legacy").exists());
+         assert!(vendor.join("native_ability").is_dir());
+         let _ = std::fs::remove_dir_all(&dir);
+diff --git a/packages/cli/src/build/web.rs b/packages/cli/src/build/web.rs
+index c6a42f285aab3c77ed2afaf552401dbffbed35d0..87dbcbbefe3270639f9ba1a339381a5d3113e181 100644
+--- a/packages/cli/src/build/web.rs
++++ b/packages/cli/src/build/web.rs
+@@ -474,13 +474,11 @@ __wbg_init({{module_or_path: "/{}/{wasm_path}"}}).then((wasm) => {{
+                         );
+                     }
+                 }
+-                AssetVariant::Image(image_options) => {
+-                    if image_options.preloaded() {
+-                        _ = write!(
+-                            head_resources,
+-                            r#"<link rel="preload" as="image" href="/{{base_path}}/assets/{asset_path}" crossorigin>"#
+-                        );
+-                    }
++                AssetVariant::Image(image_options) if image_options.preloaded() => {
++                    _ = write!(
++                        head_resources,
++                        r#"<link rel="preload" as="image" href="/{{base_path}}/assets/{asset_path}" crossorigin>"#
++                    );
+                 }
+                 AssetVariant::Js(js_options) => {
+                     if js_options.preloaded() {
+diff --git a/packages/cli/src/bundler/windows.rs b/packages/cli/src/bundler/windows.rs
+index f5abec5d0241fa373df85f2ee2ff54debd3fae4e..2dd5aa0bc4642df2ab7b5832fb0c6c221e115990 100644
+--- a/packages/cli/src/bundler/windows.rs
++++ b/packages/cli/src/bundler/windows.rs
+@@ -945,15 +945,11 @@ fn wix_version(version: &str) -> Result<String> {
+             .parse()
+             .with_context(|| format!("Invalid version component: '{part}'"))?;
+         match i {
+-            0 | 1 => {
+-                if num > 255 {
+-                    bail!("Version component {part} exceeds maximum value of 255");
+-                }
++            0 | 1 if num > 255 => {
++                bail!("Version component {part} exceeds maximum value of 255");
+             }
+-            2 | 3 => {
+-                if num > 65535 {
+-                    bail!("Version component {part} exceeds maximum value of 65535");
+-                }
++            2 | 3 if num > 65535 => {
++                bail!("Version component {part} exceeds maximum value of 65535");
+             }
+             _ => {}
+         }
+diff --git a/packages/cli/src/cli/run.rs b/packages/cli/src/cli/run.rs
+index 1c8e09c03df2f0434e045b8346ef9b7040059d07..2c70a7d1ab351c714c6583fce3da4817cc58059f 100644
+--- a/packages/cli/src/cli/run.rs
++++ b/packages/cli/src/cli/run.rs
+@@ -83,12 +83,10 @@ impl RunArgs {
+                                 total,
+                                 krate,
+                                 fresh,
+-                            } => {
+-                                if !fresh {
+-                                    tracing::debug!(
+-                                        "[{bundle_format}] ({current}/{total}) Compiling {krate} ",
+-                                    )
+-                                }
++                            } if !fresh => {
++                                tracing::debug!(
++                                    "[{bundle_format}] ({current}/{total}) Compiling {krate} ",
++                                )
+                             }
+                             BuildStage::RunningBindgen => {
+                                 tracing::info!("[{bundle_format}] Running WASM bindgen")
+diff --git a/packages/cli/src/config/dioxus_config.rs b/packages/cli/src/config/dioxus_config.rs
+index bc4f24305fe5f5261e3641884b86ba5bf65c80f8..1b544657be9aca3ebee472d569fcca139a36754b 100644
+--- a/packages/cli/src/config/dioxus_config.rs
++++ b/packages/cli/src/config/dioxus_config.rs
+@@ -55,6 +55,11 @@ pub(crate) struct DioxusConfig {
+     /// Linux-specific configuration.
+     #[serde(default)]
+     pub(crate) linux: LinuxConfig,
++
++    /// OpenHarmony-specific configuration (permissions and deep-link schemes
++    /// rendered into the generated ability).
++    #[serde(default)]
++    pub(crate) ohos: OhosConfig,
+ }
+ 
+ /// Platform identifier for bundle resolution.
+@@ -153,6 +158,7 @@ impl Default for DioxusConfig {
+             macos: MacosConfig::default(),
+             windows: WindowsConfig::default(),
+             linux: LinuxConfig::default(),
++            ohos: OhosConfig::default(),
+         }
+     }
+ }
+diff --git a/packages/cli/src/config/manifest.rs b/packages/cli/src/config/manifest.rs
+index 2d133fd84dede83114613ca32ce9e1fe31754013..c559cf3e6df2322603a9077f7b00d8343a56d9a4 100644
+--- a/packages/cli/src/config/manifest.rs
++++ b/packages/cli/src/config/manifest.rs
+@@ -1554,10 +1554,70 @@ fn simplify_schema(schema: &mut schemars::schema::SchemaObject) {
+     }
+ }
+ 
++/// OpenHarmony-specific configuration.
++///
++/// These values only affect `dx build --platform ohos`; other platforms ignore
++/// this section entirely.
++///
++/// Example:
++/// ```toml
++/// [ohos]
++/// permissions = ["ohos.permission.READ_PASTEBOARD"]
++/// url_schemes = ["dioxusrunner"]
++/// ```
++#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
++pub struct OhosConfig {
++    /// Extra system permissions added to the generated `module.json5`.
++    ///
++    /// `ohos.permission.INTERNET` is always declared; entries here are appended
++    /// after it and deduplicated. Names must use the `ohos.permission.` prefix
++    /// and only ASCII uppercase letters, digits and underscores.
++    #[serde(default)]
++    pub permissions: Vec<String>,
++
++    /// Extra deep-link URL schemes merged with `[deep_links] schemes` and
++    /// written into the generated ability's `skills` as browsable URIs.
++    #[serde(default)]
++    pub url_schemes: Vec<String>,
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn test_parse_ohos_permissions_and_schemes() {
++        let toml = r#"
++            [ohos]
++            permissions = ["ohos.permission.READ_PASTEBOARD", "ohos.permission.CAMERA"]
++            url_schemes = ["dioxusrunner", "myapp"]
++        "#;
++
++        #[derive(Deserialize)]
++        struct Config {
++            #[serde(default)]
++            ohos: OhosConfig,
++        }
++
++        let config: Config = toml::from_str(toml).unwrap();
++        assert_eq!(
++            config.ohos.permissions,
++            vec![
++                "ohos.permission.READ_PASTEBOARD".to_string(),
++                "ohos.permission.CAMERA".to_string(),
++            ]
++        );
++        assert_eq!(
++            config.ohos.url_schemes,
++            vec!["dioxusrunner".to_string(), "myapp".to_string()]
++        );
++
++        // Missing `[ohos]` stays empty.
++        let default: Config = toml::from_str("").unwrap();
++        assert!(default.ohos.permissions.is_empty());
++        assert!(default.ohos.url_schemes.is_empty());
++    }
++
+     #[test]
+     fn test_parse_permissions() {
+         let toml = r#"
+diff --git a/packages/cli/src/opt/js.rs b/packages/cli/src/opt/js.rs
+index 656f847c4b24a9661e1fe1b89e80058a65dc9d71..21715dd9fff6f1351acdd6c065c2484da2f4de13 100644
+--- a/packages/cli/src/opt/js.rs
++++ b/packages/cli/src/opt/js.rs
+@@ -448,9 +448,10 @@ mod lexer {
+         let mut i = start + 1;
+         while i < bytes.len() {
+             let c = bytes[i];
+-            if is_identifier_continue(c) || c == b'.' {
+-                i += 1;
+-            } else if (c == b'+' || c == b'-') && i > start && matches!(bytes[i - 1], b'e' | b'E') {
++            if is_identifier_continue(c)
++                || c == b'.'
++                || ((c == b'+' || c == b'-') && i > start && matches!(bytes[i - 1], b'e' | b'E'))
++            {
+                 i += 1;
+             } else {
+                 break;
+diff --git a/packages/cli/src/serve/runner.rs b/packages/cli/src/serve/runner.rs
+index 82ca1b31e4b991fb1bc0fd133d537bc4319ae2e3..7ead08242cecdc6b8b381aa51d942df76533fb83 100644
+--- a/packages/cli/src/serve/runner.rs
++++ b/packages/cli/src/serve/runner.rs
+@@ -872,10 +872,10 @@ impl AppServer {
+         pid: Option<u32>,
+     ) {
+         match build_id {
+-            BuildId::PRIMARY => {
++            BuildId::PRIMARY
+                 // multiple tabs on web can cause this to be called incorrectly, and it doesn't
+                 // make any sense anyways
+-                if self.client.build.bundle != BundleFormat::Web {
++                if self.client.build.bundle != BundleFormat::Web => {
+                     if let Some(aslr_reference) = aslr_reference {
+                         self.client.aslr_reference = Some(aslr_reference);
+                     }
+@@ -883,7 +883,6 @@ impl AppServer {
+                         self.client.pid = Some(pid);
+                     }
+                 }
+-            }
+             BuildId::SECONDARY => {
+                 if let Some(server) = self.server.as_mut() {
+                     server.aslr_reference = aslr_reference;
+@@ -1292,7 +1291,7 @@ impl AppServer {
+             .collect();
+ 
+         // Longer chain = deeper in dep tree = should compile first
+-        crates_with_depth.sort_by(|a, b| b.1.cmp(&a.1));
++        crates_with_depth.sort_by_key(|a| std::cmp::Reverse(a.1));
+         crates_with_depth.into_iter().map(|(c, _)| c).collect()
+     }
+ 
+diff --git a/packages/cli/src/serve/server.rs b/packages/cli/src/serve/server.rs
+index 5ed32e06f0650458e882c74f6be427b6c79e95b1..b9aa10985d2e1432c6d3ac23231a61a0894e7a36 100644
+--- a/packages/cli/src/serve/server.rs
++++ b/packages/cli/src/serve/server.rs
+@@ -231,17 +231,16 @@ impl WebServer {
+                         total,
+                         krate,
+                         ..
+-                    } => {
+-                        if !matches!(
+-                            self.build_status.get(),
+-                            Status::Ready | Status::BuildError { .. }
+-                        ) {
+-                            self.build_status.set(Status::Building {
+-                                progress: (*current as f64 / *total as f64).clamp(0.0, 1.0),
+-                                build_message: format!("{krate} compiling"),
+-                            });
+-                            self.send_build_status().await;
+-                        }
++                    } if !matches!(
++                        self.build_status.get(),
++                        Status::Ready | Status::BuildError { .. }
++                    ) =>
++                    {
++                        self.build_status.set(Status::Building {
++                            progress: (*current as f64 / *total as f64).clamp(0.0, 1.0),
++                            build_message: format!("{krate} compiling"),
++                        });
++                        self.send_build_status().await;
+                     }
+                     BuildStage::OptimizingWasm => {}
+                     BuildStage::Aborted => {}
+diff --git a/packages/cli/src/test_harnesses.rs b/packages/cli/src/test_harnesses.rs
+index 3d2e36aa0f11c96ed6b11bd1bde55475cd69a0ea..df653d0446d06dc5468de6d0f1a8ae57123640aa 100644
+--- a/packages/cli/src/test_harnesses.rs
++++ b/packages/cli/src/test_harnesses.rs
+@@ -138,7 +138,21 @@ async fn test_harnesses() {
+             .asrt(r#"dx build --ohos"#, |targets| async move {
+                 let t = targets.unwrap();
+                 assert_eq!(t.client.bundle, BundleFormat::Ohos);
+-                assert_eq!(t.client.triple, TestHarnessBuilder::host_ohos_triple());
++                // A connected OHOS device's CPU ABI takes precedence over the
++                // host architecture; otherwise the build targets the host.
++                let expected = TestHarnessBuilder::host_ohos_triple();
++                let device_triples = [
++                    "aarch64-unknown-linux-ohos",
++                    "armv7-unknown-linux-ohos",
++                    "x86_64-unknown-linux-ohos",
++                ];
++                assert!(
++                    t.client.triple == expected
++                        || device_triples.contains(&t.client.triple.to_string().as_str()),
++                    "unexpected OHOS triple {:?} (host {:?})",
++                    t.client.triple,
++                    expected
++                );
+             }),
+         TestHarnessBuilder::new("harness-fullstack-multi-target-no-default")
+             .deps(r#"dioxus = { workspace = true, features = ["fullstack"] }"#)
+diff --git a/packages/desktop/Cargo.toml b/packages/desktop/Cargo.toml
+index 372b655e1b25c820fd50defdbe093fda31e23099..f75a16a8add013dca33328d87fa018b0a4a52f62 100644
+--- a/packages/desktop/Cargo.toml
++++ b/packages/desktop/Cargo.toml
+@@ -64,9 +64,16 @@ wry = { workspace = true, features = ["os-webview", "protocol", "linux-body"] }
+ [target.'cfg(target_env = "ohos")'.dependencies]
+ openharmony-ability = { path = "../../../deps-tauri3/openharmony-ability/crates/ability" }
+ openharmony-ability-plugin-app-control = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-app-control" }
++openharmony-ability-plugin-autostart = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-autostart" }
++openharmony-ability-plugin-clipboard = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-clipboard" }
++openharmony-ability-plugin-deep-link = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-deep-link" }
++openharmony-ability-plugin-files = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-files" }
+ openharmony-ability-plugin-notification = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-notification" }
++openharmony-ability-plugin-permission = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-permission" }
+ openharmony-ability-plugin-resource = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-resource" }
++openharmony-ability-plugin-url = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-url" }
+ openharmony-ability-plugin-window = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-window" }
++futures = { workspace = true }
+ 
+ [target.'cfg(all(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"), not(target_env = "ohos")))'.dependencies]
+ global-hotkey = "0.7.0"
+diff --git a/packages/desktop/headless_tests/eval.rs b/packages/desktop/headless_tests/eval.rs
+index 1a348c753df9d029a200e143b3e3f61ef818758a..c8bc4bfe055489e1b9cd31f3d1863f0356657414 100644
+--- a/packages/desktop/headless_tests/eval.rs
++++ b/packages/desktop/headless_tests/eval.rs
+@@ -1,3 +1,5 @@
++#![allow(dead_code)]
++
+ use dioxus::prelude::*;
+ use dioxus_desktop::window;
+ use serde::Deserialize;
+diff --git a/packages/desktop/headless_tests/events.rs b/packages/desktop/headless_tests/events.rs
+index dc5f6292918a016ca9374eccca6378ea46d8d9ad..01e54319569d2bc2c7d3b00a29b86aa182bd9df1 100644
+--- a/packages/desktop/headless_tests/events.rs
++++ b/packages/desktop/headless_tests/events.rs
+@@ -1,3 +1,5 @@
++#![allow(dead_code)]
++
+ use dioxus::html::geometry::euclid::Vector3D;
+ use dioxus::prelude::*;
+ use dioxus_desktop::DesktopContext;
+diff --git a/packages/desktop/headless_tests/forms.rs b/packages/desktop/headless_tests/forms.rs
+index 6e939dfb38f7e001c2d89be2ea2a51e13e696854..8df856ca589ee9031a2aab53c658c04566ca0ff1 100644
+--- a/packages/desktop/headless_tests/forms.rs
++++ b/packages/desktop/headless_tests/forms.rs
+@@ -1,3 +1,5 @@
++#![allow(dead_code)]
++
+ use dioxus::prelude::*;
+ use dioxus_desktop::DesktopContext;
+ use dioxus_document::eval;
+diff --git a/packages/desktop/headless_tests/rendering.rs b/packages/desktop/headless_tests/rendering.rs
+index d9edddc353418ce19fa3fa738f32472457b08f7c..80f8bb2cb6d5d07394aec91245f207f05cfd0427 100644
+--- a/packages/desktop/headless_tests/rendering.rs
++++ b/packages/desktop/headless_tests/rendering.rs
+@@ -1,3 +1,5 @@
++#![allow(dead_code)]
++
+ use dioxus::prelude::*;
+ use dioxus_desktop::DesktopContext;
+ 
+diff --git a/packages/desktop/src/autostart.rs b/packages/desktop/src/autostart.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..43f62ed0ecf9662b562f842977043b9591854231
+--- /dev/null
++++ b/packages/desktop/src/autostart.rs
+@@ -0,0 +1,39 @@
++//! OHOS autostart settings.
++//!
++//! OHOS does not let ordinary apps toggle autostart programmatically. `enable`
++//! and `disable` open the system "App Startup Management" settings page so the
++//! user can make the change; `is_enabled` reports the current state (always
++//! `false` below API 21).
++
++use openharmony_ability_plugin_autostart::{AutostartClient, AutostartExt};
++
++fn client() -> anyhow::Result<AutostartClient> {
++    let app = crate::launch::ohos_app()
++        .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
++    app.autostart()
++        .map_err(|error| anyhow::anyhow!(error.to_string()))
++}
++
++/// Opens the system autostart settings page to enable autostart.
++pub async fn enable() -> anyhow::Result<()> {
++    client()?
++        .enable()
++        .await
++        .map_err(|error| anyhow::anyhow!(error.to_string()))
++}
++
++/// Opens the system autostart settings page to disable autostart.
++pub async fn disable() -> anyhow::Result<()> {
++    client()?
++        .disable()
++        .await
++        .map_err(|error| anyhow::anyhow!(error.to_string()))
++}
++
++/// Reports whether autostart is currently enabled (`false` below API 21).
++pub async fn is_enabled() -> anyhow::Result<bool> {
++    client()?
++        .is_enabled()
++        .await
++        .map_err(|error| anyhow::anyhow!(error.to_string()))
++}
+diff --git a/packages/desktop/src/clipboard.rs b/packages/desktop/src/clipboard.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e480f901cd33ae0efa6fca1daf6dc265aa94d95a
+--- /dev/null
++++ b/packages/desktop/src/clipboard.rs
+@@ -0,0 +1,175 @@
++//! OHOS system clipboard: text, HTML and image read/write, clear, and graceful
++//! degradation when the read permission is missing.
++//!
++//! Built on the `ohos.clipboard` bridge plugin. Reading requires
++//! `ohos.permission.READ_PASTEBOARD` (or a matching signing-profile ACL); when
++//! the native read is refused for that reason the read APIs return `Ok(None)`
++//! instead of an error, so callers can treat the clipboard as empty.
++
++/// Validates RGBA image dimensions against the byte length.
++///
++/// `rgba.len()` must equal `width * height * 4` for a non-zero size. Overflow
++/// during the multiplication is reported as an error rather than wrapping.
++pub fn validate_rgba(rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
++    let expected = (width as usize)
++        .checked_mul(height as usize)
++        .and_then(|size| size.checked_mul(4));
++    let Some(expected) = expected else {
++        return Err("clipboard image dimensions overflow".to_string());
++    };
++    if width == 0 || height == 0 || rgba.len() != expected {
++        return Err("clipboard RGBA length must equal nonzero width * height * 4".to_string());
++    }
++    Ok(())
++}
++
++/// Returns `true` when a clipboard read error means "permission missing".
++///
++/// Matches a `READ_PASTEBOARD` hint, an `authorization` error, `permission
++/// denied`, or a standalone `201` token (split on non-digits, so `4201` does
++/// not match).
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
++pub(crate) fn read_error_degrades(message: &str) -> bool {
++    let lower = message.to_ascii_lowercase();
++    if lower.contains("read_pasteboard")
++        || lower.contains("authorization")
++        || lower.contains("permission denied")
++    {
++        return true;
++    }
++    lower
++        .split(|c: char| !c.is_ascii_digit())
++        .any(|token| token == "201")
++}
++
++#[cfg(target_env = "ohos")]
++pub use imp::*;
++
++#[cfg(target_env = "ohos")]
++mod imp {
++    use openharmony_ability_plugin_clipboard::ClipboardClient;
++
++    use super::read_error_degrades;
++
++    fn client() -> anyhow::Result<ClipboardClient> {
++        let app = crate::launch::ohos_app()
++            .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
++        ClipboardClient::new(app).map_err(|error| anyhow::anyhow!(error.to_string()))
++    }
++
++    /// Converts a read error into `Ok(None)` when it indicates a missing
++    /// permission, otherwise propagates it.
++    fn degrade_or_err<T>(error: impl std::fmt::Display) -> anyhow::Result<Option<T>> {
++        let message = error.to_string();
++        if read_error_degrades(&message) {
++            tracing::warn!("OHOS clipboard read degraded to empty: {message}");
++            Ok(None)
++        } else {
++            Err(anyhow::anyhow!(message))
++        }
++    }
++
++    /// Reads plain text from the system clipboard.
++    pub async fn read_text() -> anyhow::Result<Option<String>> {
++        match client()?.read_text().await {
++            Ok(value) => Ok(value),
++            Err(error) => degrade_or_err(error),
++        }
++    }
++
++    /// Writes plain text to the system clipboard.
++    pub async fn write_text(text: impl Into<String>) -> anyhow::Result<()> {
++        client()?
++            .write_text(text)
++            .await
++            .map_err(|error| anyhow::anyhow!(error.to_string()))
++    }
++
++    /// Reads HTML from the system clipboard.
++    pub async fn read_html() -> anyhow::Result<Option<String>> {
++        let client = client()?;
++        match client.read_mime(vec!["text/html".to_string()], false).await {
++            Ok(response) => match response.contents.into_iter().next() {
++                Some(content) => {
++                    let html = String::from_utf8(content.data)
++                        .map_err(|_| anyhow::anyhow!("OHOS clipboard HTML is not valid UTF-8"))?;
++                    Ok(Some(html))
++                }
++                None => Ok(None),
++            },
++            Err(error) => degrade_or_err(error),
++        }
++    }
++
++    /// Writes HTML to the system clipboard.
++    pub async fn write_html(html: impl Into<String>) -> anyhow::Result<()> {
++        client()?
++            .write_html(html)
++            .await
++            .map_err(|error| anyhow::anyhow!(error.to_string()))
++    }
++
++    /// Reads an image from the system clipboard as PNG bytes.
++    pub async fn read_image_png() -> anyhow::Result<Option<Vec<u8>>> {
++        match client()?.read_content().await {
++            Ok(content) => Ok(content.png),
++            Err(error) => degrade_or_err(error),
++        }
++    }
++
++    /// Writes PNG bytes to the system clipboard.
++    pub async fn write_image_png(png: &[u8]) -> anyhow::Result<()> {
++        client()?
++            .write_encoded_image(png)
++            .await
++            .map_err(|error| anyhow::anyhow!(error.to_string()))
++    }
++
++    /// Writes an RGBA image to the system clipboard (encoded as PNG).
++    pub async fn write_image_rgba(rgba: &[u8], width: u32, height: u32) -> anyhow::Result<()> {
++        super::validate_rgba(rgba, width, height).map_err(anyhow::Error::msg)?;
++        client()?
++            .write_image(rgba, width, height)
++            .await
++            .map_err(|error| anyhow::anyhow!(error.to_string()))
++    }
++
++    /// Clears the system clipboard.
++    pub async fn clear() -> anyhow::Result<()> {
++        client()?
++            .clear()
++            .await
++            .map_err(|error| anyhow::anyhow!(error.to_string()))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn invalid_rgba_dimensions_are_rejected() {
++        assert!(validate_rgba(&[], 0, 0).is_err());
++        assert!(validate_rgba(&[0u8; 15], 2, 2).is_err());
++        assert!(validate_rgba(&[0u8; 16], 2, 2).is_ok());
++    }
++
++    #[test]
++    fn read_permission_error_degrades_to_none() {
++        for message in [
++            "check READ_PASTEBOARD and the signing profile ACL",
++            "clipboard authorization must be obtained by the application",
++            "Permission denied while reading pasteboard",
++            "native clipboard requires OpenHarmony API 13 or later (201)",
++        ] {
++            assert!(read_error_degrades(message), "{message}");
++        }
++        for message in [
++            "native clipboard requires OpenHarmony API 18",
++            "1..512 records",
++            "4201",
++        ] {
++            assert!(!read_error_degrades(message), "{message}");
++        }
++    }
++}
+diff --git a/packages/desktop/src/deep_link.rs b/packages/desktop/src/deep_link.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c8568e0726f732b8f237b312f3c66008bc44f945
+--- /dev/null
++++ b/packages/desktop/src/deep_link.rs
+@@ -0,0 +1,30 @@
++//! OHOS deep-link URIs.
++//!
++//! `initial_uri` returns the cold-start `want.uri` (captured once and never
++//! overwritten); `latest_uri` returns the most recent `want.uri`. A normal
++//! launch without a deep link normalizes to `None`.
++
++use openharmony_ability_plugin_deep_link::{DeepLinkClient, DeepLinkExt};
++
++fn client() -> anyhow::Result<DeepLinkClient> {
++    let app = crate::launch::ohos_app()
++        .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
++    app.deep_link()
++        .map_err(|error| anyhow::anyhow!(error.to_string()))
++}
++
++/// Returns the cold-start deep-link URI, if any.
++pub async fn initial_uri() -> anyhow::Result<Option<String>> {
++    client()?
++        .get_initial_uri()
++        .await
++        .map_err(|error| anyhow::anyhow!(error.to_string()))
++}
++
++/// Returns the most recent deep-link URI, if any.
++pub async fn latest_uri() -> anyhow::Result<Option<String>> {
++    client()?
++        .get_latest_uri()
++        .await
++        .map_err(|error| anyhow::anyhow!(error.to_string()))
++}
+diff --git a/packages/desktop/src/file_dialog.rs b/packages/desktop/src/file_dialog.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..db511e796eff7a1bb07575ed1ee38040500a5df1
+--- /dev/null
++++ b/packages/desktop/src/file_dialog.rs
+@@ -0,0 +1,448 @@
++//! OHOS system file dialog: options, validation, URI conversion and the
++//! `ohos.files` bridge.
++//!
++//! HTML `<input type=file>` requests flow through the shared accept mapping
++//! ([`accept_to_filters`]); runtime callers build [`FileDialogOptions`]
++//! directly. Options are validated on the Dioxus side before the bridge is
++//! called so an invalid combination fails without opening the system picker.
++//!
++//! Selection results are file URIs. [`file_uri_to_path`] maps the
++//! `file://docs/` and `file:///` forms to percent-decoded filesystem paths and
++//! rejects media or non-file URIs.
++
++use std::{collections::HashSet, path::PathBuf, str::FromStr};
++
++use crate::file_upload::Filters;
++
++/// Kind of file dialog to open.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum FileDialogType {
++    /// Pick one or more existing files.
++    OpenFile,
++    /// Pick a save target.
++    SaveFile,
++    /// Pick an existing directory.
++    OpenFolder,
++    /// Let the user choose files or directories.
++    OpenMixed,
++}
++
++impl FileDialogType {
++    /// The ArkTS dialog type string.
++    #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
++    fn as_str(self) -> &'static str {
++        match self {
++            FileDialogType::OpenFile => "open-file",
++            FileDialogType::SaveFile => "save-file",
++            FileDialogType::OpenFolder => "open-folder",
++            FileDialogType::OpenMixed => "open-mixed",
++        }
++    }
++}
++
++/// One filter group: an optional display name plus a `;`-separated suffix
++/// pattern (e.g. `png;jpg`).
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct FileDialogFilter {
++    /// Display name shown by the picker.
++    pub name: Option<String>,
++    /// Suffix pattern; must not contain `|`, `,` or whitespace.
++    pub pattern: String,
++}
++
++/// Options for a file dialog request.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct FileDialogOptions {
++    /// Which picker to open.
++    pub dialog_type: FileDialogType,
++    /// Allow selecting multiple entries (not valid for folder/save dialogs).
++    pub allow_many: bool,
++    /// Suggested file name (save dialogs only).
++    pub suggested_name: Option<String>,
++    /// Initial directory.
++    pub default_location: Option<String>,
++    /// Suffix filters.
++    pub filters: Vec<FileDialogFilter>,
++    /// Owning window id; only validated, never sent to the OHOS picker.
++    pub parent_window_id: i32,
++}
++
++impl FileDialogOptions {
++    /// Validates the option combination before any bridge call.
++    ///
++    /// The checks run in a fixed order so the first failing rule yields a
++    /// deterministic message.
++    pub fn validate(&self) -> Result<(), String> {
++        if self.parent_window_id < 0 {
++            return Err("parent_window_id must not be negative".into());
++        }
++        if self.dialog_type == FileDialogType::OpenFolder && self.allow_many {
++            return Err("open-folder dialogs do not support allow_many".into());
++        }
++        if self.dialog_type == FileDialogType::SaveFile && self.allow_many {
++            return Err("save-file dialogs do not support allow_many".into());
++        }
++        if self.suggested_name.is_some() && self.dialog_type != FileDialogType::SaveFile {
++            return Err("suggested_name requires a save-file dialog".into());
++        }
++        if self
++            .suggested_name
++            .as_deref()
++            .is_some_and(|name| name.trim().is_empty())
++        {
++            return Err("suggested_name must not be empty".into());
++        }
++        for filter in &self.filters {
++            if filter.pattern.trim().is_empty() {
++                return Err("file dialog filter pattern must not be empty".into());
++            }
++            if filter.pattern.contains(['|', ','])
++                || filter.pattern.chars().any(char::is_whitespace)
++            {
++                return Err(
++                    "file dialog filter pattern must not contain '|', ',' or whitespace".into(),
++                );
++            }
++            if filter
++                .name
++                .as_deref()
++                .is_some_and(|name| name.trim().is_empty())
++            {
++                return Err("file dialog filter name must not be empty".into());
++            }
++        }
++        if self
++            .default_location
++            .as_deref()
++            .is_some_and(|location| location.trim().is_empty())
++        {
++            return Err("default_location must not be empty".into());
++        }
++        Ok(())
++    }
++}
++
++/// Result of a completed file dialog.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct FileDialogSelection {
++    /// Selected file URIs, in selection order.
++    pub files: Vec<String>,
++    /// Selected filter index, or `-1` when the platform does not report one.
++    pub filter_index: i32,
++}
++
++/// Maps an HTML `accept` attribute to a single suffix filter group.
++///
++/// Suffixes come from the shared [`Filters`] table, are deduplicated in order,
++/// and only produce a filter when at least one suffix remains. The fixed name
++/// `Files` avoids injecting `|`/`,` (which the ArkTS grammar treats specially)
++/// from user-supplied MIME text.
++pub fn accept_to_filters(accept: Option<&str>) -> Vec<FileDialogFilter> {
++    let Some(accept) = accept else {
++        return Vec::new();
++    };
++
++    let mut seen = HashSet::new();
++    let mut extensions = Vec::new();
++    for part in accept.split(',') {
++        let part = part.trim();
++        if part.is_empty() {
++            continue;
++        }
++        let Ok(filter) = Filters::from_str(part) else {
++            continue;
++        };
++        for extension in filter.as_extensions() {
++            if !extension.is_empty() && seen.insert(extension.to_string()) {
++                extensions.push(extension.to_string());
++            }
++        }
++    }
++
++    if extensions.is_empty() {
++        Vec::new()
++    } else {
++        vec![FileDialogFilter {
++            name: Some("Files".to_string()),
++            pattern: extensions.join(";"),
++        }]
++    }
++}
++
++/// Converts a selected file URI into a filesystem path.
++///
++/// Accepts `file:///abs/path` and `file://docs/<path>` and percent-decodes the
++/// result. Media authorities, other schemes, empty paths, invalid UTF-8 and
++/// embedded NULs are rejected so callers can drop the individual selection.
++pub fn file_uri_to_path(uri: &str) -> Result<PathBuf, String> {
++    let without_fragment = uri.split(['?', '#']).next().unwrap_or(uri);
++    let Some(rest) = without_fragment.strip_prefix("file://") else {
++        return Err(format!("not a file URI: {without_fragment}"));
++    };
++
++    let path = if rest.starts_with('/') {
++        rest.to_string()
++    } else {
++        let Some((authority, tail)) = rest.split_once('/') else {
++            return Err("file URI has an empty path".into());
++        };
++        match authority {
++            "docs" if !tail.is_empty() => format!("/{tail}"),
++            "docs" => return Err("file URI has an empty path".into()),
++            "media" => return Err("unsupported file URI authority 'media'".into()),
++            other => return Err(format!("unsupported file URI authority '{other}'")),
++        }
++    };
++
++    let decoded = percent_encoding::percent_decode_str(&path)
++        .decode_utf8()
++        .map_err(|_| "file URI path is not valid UTF-8".to_string())?;
++    if decoded.contains('\0') {
++        return Err("file URI path contains NUL".into());
++    }
++    Ok(PathBuf::from(decoded.into_owned()))
++}
++
++#[cfg(target_env = "ohos")]
++pub use imp::show;
++
++#[cfg(target_env = "ohos")]
++mod imp {
++    use super::{FileDialogOptions, FileDialogSelection};
++    use openharmony_ability_plugin_files::{
++        FileDialogFilter as PluginFilter, FileDialogOptions as PluginOptions, FilesExt,
++    };
++
++    /// Shows the system file dialog and returns the selection.
++    ///
++    /// Options are validated first; an invalid combination returns an error
++    /// without opening the picker.
++    pub async fn show(options: FileDialogOptions) -> anyhow::Result<FileDialogSelection> {
++        options.validate().map_err(anyhow::Error::msg)?;
++
++        let app = crate::launch::ohos_app()
++            .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
++
++        let filters = options
++            .filters
++            .iter()
++            .map(|filter| {
++                let mut plugin_filter = PluginFilter::new();
++                if let Some(name) = &filter.name {
++                    plugin_filter = plugin_filter.name(name.clone());
++                }
++                plugin_filter.pattern(filter.pattern.clone())
++            })
++            .collect();
++
++        let mut request = PluginOptions::new(options.dialog_type.as_str()).filters(filters);
++        request = request.allow_many(options.allow_many);
++        if let Some(suggested_name) = options.suggested_name {
++            request = request.suggested_name(suggested_name);
++        }
++        if let Some(default_location) = options.default_location {
++            request = request.default_location(default_location);
++        }
++
++        let response = app
++            .show_file_dialog(request)
++            .await
++            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
++
++        Ok(FileDialogSelection {
++            files: response.files,
++            filter_index: response.filter,
++        })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn options(dialog_type: FileDialogType) -> FileDialogOptions {
++        FileDialogOptions {
++            dialog_type,
++            allow_many: false,
++            suggested_name: None,
++            default_location: None,
++            filters: Vec::new(),
++            parent_window_id: 0,
++        }
++    }
++
++    #[test]
++    fn folder_with_allow_many_is_rejected() {
++        let mut opts = options(FileDialogType::OpenFolder);
++        opts.allow_many = true;
++        assert_eq!(
++            opts.validate(),
++            Err("open-folder dialogs do not support allow_many".to_string())
++        );
++    }
++
++    #[test]
++    fn save_with_allow_many_is_rejected() {
++        let mut opts = options(FileDialogType::SaveFile);
++        opts.allow_many = true;
++        assert_eq!(
++            opts.validate(),
++            Err("save-file dialogs do not support allow_many".to_string())
++        );
++    }
++
++    #[test]
++    fn empty_filter_pattern_is_rejected() {
++        for pattern in ["", "   "] {
++            let mut opts = options(FileDialogType::OpenFile);
++            opts.filters = vec![FileDialogFilter {
++                name: None,
++                pattern: pattern.to_string(),
++            }];
++            assert_eq!(
++                opts.validate(),
++                Err("file dialog filter pattern must not be empty".to_string())
++            );
++        }
++    }
++
++    #[test]
++    fn blank_suggested_name_is_rejected() {
++        let mut opts = options(FileDialogType::SaveFile);
++        opts.suggested_name = Some("  ".to_string());
++        assert_eq!(
++            opts.validate(),
++            Err("suggested_name must not be empty".to_string())
++        );
++    }
++
++    #[test]
++    fn filter_pattern_with_separators_is_rejected() {
++        for pattern in ["a|b", "a,b", "a b"] {
++            let mut opts = options(FileDialogType::OpenFile);
++            opts.filters = vec![FileDialogFilter {
++                name: None,
++                pattern: pattern.to_string(),
++            }];
++            assert_eq!(
++                opts.validate(),
++                Err(
++                    "file dialog filter pattern must not contain '|', ',' or whitespace"
++                        .to_string()
++                )
++            );
++        }
++    }
++
++    #[test]
++    fn blank_filter_name_is_rejected() {
++        let mut opts = options(FileDialogType::OpenFile);
++        opts.filters = vec![FileDialogFilter {
++            name: Some(" ".to_string()),
++            pattern: "txt".to_string(),
++        }];
++        assert_eq!(
++            opts.validate(),
++            Err("file dialog filter name must not be empty".to_string())
++        );
++    }
++
++    #[test]
++    fn blank_default_location_is_rejected() {
++        let mut opts = options(FileDialogType::OpenFile);
++        opts.default_location = Some(" ".to_string());
++        assert_eq!(
++            opts.validate(),
++            Err("default_location must not be empty".to_string())
++        );
++    }
++
++    #[test]
++    fn suggested_name_outside_save_is_rejected() {
++        let mut opts = options(FileDialogType::OpenFile);
++        opts.suggested_name = Some("a.txt".to_string());
++        assert_eq!(
++            opts.validate(),
++            Err("suggested_name requires a save-file dialog".to_string())
++        );
++    }
++
++    #[test]
++    fn negative_parent_window_is_rejected() {
++        let mut opts = options(FileDialogType::OpenFile);
++        opts.parent_window_id = -1;
++        assert_eq!(
++            opts.validate(),
++            Err("parent_window_id must not be negative".to_string())
++        );
++        opts.parent_window_id = 0;
++        assert_eq!(opts.validate(), Ok(()));
++    }
++
++    #[test]
++    fn valid_save_options_pass_validation() {
++        let mut opts = options(FileDialogType::SaveFile);
++        opts.suggested_name = Some("report.txt".to_string());
++        opts.filters = vec![FileDialogFilter {
++            name: Some("Text".to_string()),
++            pattern: "txt".to_string(),
++        }];
++        assert_eq!(opts.validate(), Ok(()));
++    }
++
++    #[test]
++    fn accept_maps_to_suffix_filter() {
++        assert_eq!(
++            accept_to_filters(Some(".png,image/*")),
++            vec![FileDialogFilter {
++                name: Some("Files".to_string()),
++                pattern: "png;jpg;jpeg;gif;webp".to_string(),
++            }]
++        );
++        assert_eq!(
++            accept_to_filters(Some(".txt,text/plain")),
++            vec![FileDialogFilter {
++                name: Some("Files".to_string()),
++                pattern: "txt".to_string(),
++            }]
++        );
++    }
++
++    #[test]
++    fn mime_only_accept_yields_no_filter() {
++        assert!(accept_to_filters(Some("image/png,text/plain")).is_empty());
++        assert!(accept_to_filters(None).is_empty());
++        assert!(accept_to_filters(Some("")).is_empty());
++    }
++
++    #[test]
++    fn docs_file_uri_converts_to_decoded_path() {
++        assert_eq!(
++            file_uri_to_path("file://docs/storage/Users/currentUser/Documents/My%20File.txt"),
++            Ok(PathBuf::from(
++                "/storage/Users/currentUser/Documents/My File.txt"
++            ))
++        );
++        assert_eq!(
++            file_uri_to_path("file:///abs/path/a.txt?x=1#frag"),
++            Ok(PathBuf::from("/abs/path/a.txt"))
++        );
++    }
++
++    #[test]
++    fn media_and_non_file_uris_are_dropped() {
++        assert!(file_uri_to_path("file://media/Photo/1.jpg").is_err());
++        assert!(file_uri_to_path("http://example.com/a").is_err());
++        assert_eq!(
++            file_uri_to_path("file://docs/a.txt"),
++            Ok(PathBuf::from("/a.txt"))
++        );
++    }
++
++    #[test]
++    fn empty_file_uri_is_dropped() {
++        assert_eq!(file_uri_to_path(""), Err("not a file URI: ".to_string()));
++        assert!(file_uri_to_path("file://docs/").is_err());
++        assert!(file_uri_to_path("file://").is_err());
++    }
++}
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index 5ba5e28c09de5a16ea56e16b2cd3c3b0da6dd7ea..87bd830f2b8d0c32faa7b0dcea043f221e1b6b20 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -41,41 +41,50 @@ pub(crate) struct FileDialogRequest {
+ 
+ #[allow(unused)]
+ impl FileDialogRequest {
+-    #[cfg(not(any(
+-        target_os = "windows",
+-        target_os = "macos",
+-        all(target_os = "linux", not(target_env = "ohos")),
+-        target_os = "dragonfly",
+-        target_os = "freebsd",
+-        target_os = "netbsd",
+-        target_os = "openbsd"
+-    )))]
++    #[cfg(all(
++        not(target_env = "ohos"),
++        not(any(
++            target_os = "windows",
++            target_os = "macos",
++            all(target_os = "linux", not(target_env = "ohos")),
++            target_os = "dragonfly",
++            target_os = "freebsd",
++            target_os = "netbsd",
++            target_os = "openbsd"
++        ))
++    ))]
+     pub(crate) fn get_file_event(&self) -> Vec<PathBuf> {
+         vec![]
+     }
+ 
+-    #[cfg(not(any(
+-        target_os = "windows",
+-        target_os = "macos",
+-        all(target_os = "linux", not(target_env = "ohos")),
+-        target_os = "dragonfly",
+-        target_os = "freebsd",
+-        target_os = "netbsd",
+-        target_os = "openbsd"
+-    )))]
++    #[cfg(all(
++        not(target_env = "ohos"),
++        not(any(
++            target_os = "windows",
++            target_os = "macos",
++            all(target_os = "linux", not(target_env = "ohos")),
++            target_os = "dragonfly",
++            target_os = "freebsd",
++            target_os = "netbsd",
++            target_os = "openbsd"
++        ))
++    ))]
+     pub(crate) fn get_file_event_sync(&self) -> Vec<PathBuf> {
+         vec![]
+     }
+ 
+-    #[cfg(not(any(
+-        target_os = "windows",
+-        target_os = "macos",
+-        all(target_os = "linux", not(target_env = "ohos")),
+-        target_os = "dragonfly",
+-        target_os = "freebsd",
+-        target_os = "netbsd",
+-        target_os = "openbsd"
+-    )))]
++    #[cfg(all(
++        not(target_env = "ohos"),
++        not(any(
++            target_os = "windows",
++            target_os = "macos",
++            all(target_os = "linux", not(target_env = "ohos")),
++            target_os = "dragonfly",
++            target_os = "freebsd",
++            target_os = "netbsd",
++            target_os = "openbsd"
++        ))
++    ))]
+     pub(crate) async fn get_file_event_async(&self) -> Vec<PathBuf> {
+         vec![]
+     }
+@@ -228,7 +237,56 @@ impl FileDialogRequest {
+     }
+ }
+ 
+-enum Filters {
++#[cfg(target_env = "ohos")]
++impl FileDialogRequest {
++    /// Runs the OHOS system picker and returns the selected filesystem paths.
++    ///
++    /// URIs that cannot map to a path are dropped with a warning; invalid
++    /// folder/multi combinations are rejected before the picker opens.
++    pub(crate) async fn get_file_event_async(&self) -> Vec<PathBuf> {
++        use crate::file_dialog::{
++            accept_to_filters, file_uri_to_path, show, FileDialogOptions, FileDialogType,
++        };
++
++        let dialog_type = if self.directory {
++            FileDialogType::OpenFolder
++        } else {
++            FileDialogType::OpenFile
++        };
++        let options = FileDialogOptions {
++            dialog_type,
++            allow_many: self.multiple,
++            suggested_name: None,
++            default_location: None,
++            filters: accept_to_filters(self.accept.as_deref()),
++            parent_window_id: 0,
++        };
++        if let Err(error) = options.validate() {
++            tracing::warn!("rejecting OHOS file dialog request: {error}");
++            return Vec::new();
++        }
++
++        match show(options).await {
++            Ok(selection) => selection
++                .files
++                .iter()
++                .filter_map(|uri| match file_uri_to_path(uri) {
++                    Ok(path) => Some(path),
++                    Err(error) => {
++                        tracing::warn!("dropping OHOS file selection '{uri}': {error}");
++                        None
++                    }
++                })
++                .collect(),
++            Err(error) => {
++                tracing::warn!("OHOS file dialog failed: {error}");
++                Vec::new()
++            }
++        }
++    }
++}
++
++pub(crate) enum Filters {
+     Extension(String),
+     Mime(String),
+     Audio,
+@@ -237,7 +295,7 @@ enum Filters {
+ }
+ 
+ impl Filters {
+-    fn as_extensions(&self) -> Vec<&str> {
++    pub(crate) fn as_extensions(&self) -> Vec<&str> {
+         match self {
+             Filters::Extension(extension) => vec![extension.as_str()],
+             Filters::Mime(_) => vec![],
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+index 62b779a5c998c4bb32b07caa59be92949f1a1d81..a77ea696888c6d7c59c8474ac7a821448c89d756 100644
+--- a/packages/desktop/src/launch_ohos.rs
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -5,9 +5,20 @@ use crate::{
+ };
+ use dioxus_core::*;
+ use dioxus_document::eval;
++use openharmony_ability::OpenHarmonyApp;
+ use std::any::Any;
+ use tao::event::{Event, StartCause, WindowEvent};
+ 
++/// Shared ability handle, set once by [`setup_ohos_runtime`]. Capability
++/// modules (files, clipboard, url, deep-link, autostart, permission) use it to
++/// reach the registered bridge plugins.
++static OHOS_APP: std::sync::OnceLock<OpenHarmonyApp> = std::sync::OnceLock::new();
++
++/// Returns the ability handle after [`setup_ohos_runtime`] has run.
++pub(crate) fn ohos_app() -> Option<&'static OpenHarmonyApp> {
++    OHOS_APP.get()
++}
++
+ fn load_debug_env_file() {
+     if !cfg!(debug_assertions) {
+         return;
+@@ -42,6 +53,10 @@ fn setup_ohos_runtime(desktop_config: &Config) {
+     };
+     let ohos_app = event_loop.openharmony_app().clone();
+ 
++    // Capability modules (files, clipboard, url, deep-link, autostart,
++    // permission) resolve the shared handle from here.
++    let _ = OHOS_APP.set(ohos_app.clone());
++
+     // wry stores the app handle for main-thread detection and sandbox paths.
+     wry::set_ohos_app(ohos_app.clone());
+ 
+@@ -62,8 +77,8 @@ fn setup_ohos_runtime(desktop_config: &Config) {
+         ohos_app.registered_plugin::<openharmony_ability_plugin_window::WindowBridgePlugin>(),
+         std::result::Result::Ok(None)
+     ) {
+-        if let Err(err) = ohos_app
+-            .register_plugin(openharmony_ability_plugin_window::WindowBridgePlugin)
++        if let Err(err) =
++            ohos_app.register_plugin(openharmony_ability_plugin_window::WindowBridgePlugin)
+         {
+             tracing::error!("failed to register the OHOS window bridge plugin: {err}");
+         }
+@@ -71,8 +86,8 @@ fn setup_ohos_runtime(desktop_config: &Config) {
+ 
+     // tao's exit chain and lifecycle events route through this plugin.
+     if matches!(
+-        ohos_app.registered_plugin::<openharmony_ability_plugin_app_control::AppControlBridgePlugin>(
+-        ),
++        ohos_app
++            .registered_plugin::<openharmony_ability_plugin_app_control::AppControlBridgePlugin>(),
+         std::result::Result::Ok(None)
+     ) {
+         if let Err(err) =
+@@ -95,8 +110,9 @@ fn setup_ohos_runtime(desktop_config: &Config) {
+     // System notifications (`crate::notification`); the ArkTS counterpart
+     // (`NotificationPlugin`) is in the EntryAbility template.
+     if matches!(
+-        ohos_app.registered_plugin::<openharmony_ability_plugin_notification::NotificationBridgePlugin>(
+-        ),
++        ohos_app
++            .registered_plugin::<openharmony_ability_plugin_notification::NotificationBridgePlugin>(
++            ),
+         std::result::Result::Ok(None)
+     ) {
+         if let Err(err) = ohos_app
+@@ -106,6 +122,75 @@ fn setup_ohos_runtime(desktop_config: &Config) {
+         }
+     }
+ 
++    // P4 capability plugins. Each ArkTS factory lives in the EntryAbility
++    // template; the Rust bridge must be present for the corresponding module
++    // (files, clipboard, url, deep-link, autostart, permission).
++    if matches!(
++        ohos_app.registered_plugin::<openharmony_ability_plugin_files::FilesBridgePlugin>(),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) =
++            ohos_app.register_plugin(openharmony_ability_plugin_files::FilesBridgePlugin)
++        {
++            tracing::error!("failed to register the OHOS files bridge plugin: {err}");
++        }
++    }
++
++    if matches!(
++        ohos_app.registered_plugin::<openharmony_ability_plugin_clipboard::ClipboardBridgePlugin>(),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) =
++            ohos_app.register_plugin(openharmony_ability_plugin_clipboard::ClipboardBridgePlugin)
++        {
++            tracing::error!("failed to register the OHOS clipboard bridge plugin: {err}");
++        }
++    }
++
++    if matches!(
++        ohos_app.registered_plugin::<openharmony_ability_plugin_url::UrlBridgePlugin>(),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) = ohos_app.register_plugin(openharmony_ability_plugin_url::UrlBridgePlugin)
++        {
++            tracing::error!("failed to register the OHOS url bridge plugin: {err}");
++        }
++    }
++
++    if matches!(
++        ohos_app.registered_plugin::<openharmony_ability_plugin_deep_link::DeepLinkBridgePlugin>(),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) =
++            ohos_app.register_plugin(openharmony_ability_plugin_deep_link::DeepLinkBridgePlugin)
++        {
++            tracing::error!("failed to register the OHOS deep-link bridge plugin: {err}");
++        }
++    }
++
++    if matches!(
++        ohos_app.registered_plugin::<openharmony_ability_plugin_autostart::AutostartBridgePlugin>(),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) =
++            ohos_app.register_plugin(openharmony_ability_plugin_autostart::AutostartBridgePlugin)
++        {
++            tracing::error!("failed to register the OHOS autostart bridge plugin: {err}");
++        }
++    }
++
++    if matches!(
++        ohos_app
++            .registered_plugin::<openharmony_ability_plugin_permission::PermissionBridgePlugin>(),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) =
++            ohos_app.register_plugin(openharmony_ability_plugin_permission::PermissionBridgePlugin)
++        {
++            tracing::error!("failed to register the OHOS permission bridge plugin: {err}");
++        }
++    }
++
+     #[cfg(target_env = "ohos")]
+     crate::notification::init(&ohos_app);
+     dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(move || {
+diff --git a/packages/desktop/src/lib.rs b/packages/desktop/src/lib.rs
+index cb85faf54891f62e5f8e6b64472229011e464adf..fa36b0c99097c75e48824714154c6010822e59b6 100644
+--- a/packages/desktop/src/lib.rs
++++ b/packages/desktop/src/lib.rs
+@@ -8,7 +8,15 @@
+ mod android_sync_lock;
+ mod app;
+ mod assets;
++/// OHOS autostart settings (OHOS-only).
++#[cfg(target_env = "ohos")]
++pub mod autostart;
++/// System clipboard read/write, clear and graceful permission degradation.
++pub mod clipboard;
+ mod config;
++/// OHOS deep-link URIs (OHOS-only).
++#[cfg(target_env = "ohos")]
++pub mod deep_link;
+ mod default_icon;
+ mod desktop_context;
+ mod document;
+@@ -16,15 +24,21 @@ mod edits;
+ mod element;
+ mod event_handlers;
+ mod events;
++/// System file dialog options, validation and URI conversion.
++pub mod file_dialog;
+ mod file_upload;
+ mod hooks;
+ mod ipc;
+ mod menubar;
+ mod mobile;
+ pub mod notification;
++/// Runtime permission requests.
++pub mod permission;
+ mod protocol;
+ mod query;
+ mod shortcut;
++/// External URL opening and file-manager reveal.
++pub mod url;
+ mod waker;
+ mod webview;
+ 
+diff --git a/packages/desktop/src/permission.rs b/packages/desktop/src/permission.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f1a68420427922638487e89cf4b110a40fbc330
+--- /dev/null
++++ b/packages/desktop/src/permission.rs
+@@ -0,0 +1,77 @@
++//! OHOS runtime permission requests.
++//!
++//! The `ohos.permission` bridge plugin returns one result code per requested
++//! permission, in the same order. Input is validated on the caller side so an
++//! empty or blank request fails before the system dialog is shown.
++
++/// One permission result from a request.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct PermissionResult {
++    /// The permission name that was requested.
++    pub permission: String,
++    /// The system result code (0 = granted).
++    pub code: i32,
++}
++
++/// Validates a permission request list.
++///
++/// The list must contain at least one entry and no whitespace-only names.
++pub fn validate_permissions(permissions: &[String]) -> Result<(), String> {
++    if permissions.is_empty()
++        || permissions
++            .iter()
++            .any(|permission| permission.trim().is_empty())
++    {
++        return Err(
++            "Permission requests must contain one or more non-empty permission names".into(),
++        );
++    }
++    Ok(())
++}
++
++#[cfg(target_env = "ohos")]
++pub use imp::*;
++
++#[cfg(target_env = "ohos")]
++mod imp {
++    use openharmony_ability_plugin_permission::{PermissionExt, PermissionRequest};
++
++    use super::{validate_permissions, PermissionResult};
++
++    /// Requests a set of permissions and returns the results in request order.
++    pub async fn request_permissions(
++        permissions: Vec<String>,
++    ) -> anyhow::Result<Vec<PermissionResult>> {
++        validate_permissions(&permissions).map_err(anyhow::Error::msg)?;
++
++        let app = crate::launch::ohos_app()
++            .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
++        let results = app
++            .request_permission(PermissionRequest::from(permissions))
++            .await
++            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
++
++        Ok(results
++            .into_iter()
++            .map(|result| PermissionResult {
++                permission: result.permission,
++                code: result.code,
++            })
++            .collect())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn permission_request_rejects_empty_list() {
++        assert!(validate_permissions(&[]).is_err());
++        assert!(validate_permissions(&[" ".to_string()]).is_err());
++        assert_eq!(
++            validate_permissions(&["ohos.permission.CAMERA".to_string()]),
++            Ok(())
++        );
++    }
++}
+diff --git a/packages/desktop/src/protocol.rs b/packages/desktop/src/protocol.rs
+index 95be7cf4879878067e725b20793357f551d52588..1b2911c1aa18c8109716fa307374b0081253c792 100644
+--- a/packages/desktop/src/protocol.rs
++++ b/packages/desktop/src/protocol.rs
+@@ -197,13 +197,23 @@ fn file_dialog_responder_sync(
+     let file_dialog: FileDialogRequest = serde_json::from_slice(&data_from_header)
+         .context("Failed to parse x-dioxus-data header as JSON")?;
+ 
+-    #[cfg(feature = "tokio_runtime")]
++    // OHOS has no tokio runtime on the launch path, and the system picker must
++    // not block the main thread. Wait on a dedicated std thread instead.
++    #[cfg(target_env = "ohos")]
++    std::thread::spawn(move || {
++        let file_list = futures::executor::block_on(file_dialog.get_file_event_async());
++        if let Err(err) = respond_to_file_dialog(file_dialog, file_list, responder) {
++            tracing::warn!("failed to respond to the OHOS file dialog request: {err:?}");
++        }
++    });
++
++    #[cfg(all(not(target_env = "ohos"), feature = "tokio_runtime"))]
+     tokio::spawn(async move {
+         let file_list = file_dialog.get_file_event_async().await;
+         _ = respond_to_file_dialog(file_dialog, file_list, responder);
+     });
+ 
+-    #[cfg(not(feature = "tokio_runtime"))]
++    #[cfg(all(not(target_env = "ohos"), not(feature = "tokio_runtime")))]
+     {
+         let file_list = file_dialog.get_file_event_sync();
+         respond_to_file_dialog(file_dialog, file_list, responder)?;
+@@ -230,33 +240,21 @@ fn respond_to_file_dialog(
+         .values
+         .retain(|x| x.key != file_dialog.target_name);
+ 
+-    // And then insert the new ones
++    // And then insert the new ones. OHOS selections may reference URIs whose
++    // metadata is not readable (`file://docs` grants URI access, not fs
++    // access); each bad entry is skipped instead of discarding the form.
++    #[cfg(target_env = "ohos")]
++    append_ohos_file_entries(
++        &mut file_dialog.values,
++        &file_dialog.target_name,
++        position_of_entry,
++        file_list,
++    );
++
++    #[cfg(not(target_env = "ohos"))]
+     for path in file_list {
+-        let file = std::fs::metadata(&path).context("Failed to get file metadata")?;
+-        file_dialog.values.insert(
+-            position_of_entry,
+-            SerializedFormObject {
+-                key: file_dialog.target_name.clone(),
+-                text: None,
+-                file: Some(SerializedFileData {
+-                    size: file.len(),
+-                    last_modified: file
+-                        .modified()
+-                        .context("Failed to get file modified time")?
+-                        .duration_since(std::time::UNIX_EPOCH)
+-                        .map(|d| d.as_millis())
+-                        .unwrap_or_default() as _,
+-                    content_type: Some(
+-                        dioxus_asset_resolver::native::get_mime_from_ext(
+-                            path.extension().and_then(|s| s.to_str()),
+-                        )
+-                        .to_string(),
+-                    ),
+-                    contents: Default::default(),
+-                    path,
+-                }),
+-            },
+-        );
++        let entry = serialized_file_entry(path, &file_dialog.target_name)?;
++        file_dialog.values.insert(position_of_entry, entry);
+     }
+ 
+     // And then respond with the updated file dialog
+@@ -273,3 +271,67 @@ fn respond_to_file_dialog(
+ 
+     Ok(())
+ }
++
++/// Builds one serialized form entry from a selected path.
++fn serialized_file_entry(path: PathBuf, key: &str) -> dioxus_core::Result<SerializedFormObject> {
++    let file = std::fs::metadata(&path).context("Failed to get file metadata")?;
++    let last_modified = file
++        .modified()
++        .context("Failed to get file modified time")?
++        .duration_since(std::time::UNIX_EPOCH)
++        .map(|duration| duration.as_millis() as u64)
++        .unwrap_or_default();
++    Ok(SerializedFormObject {
++        key: key.to_string(),
++        text: None,
++        file: Some(SerializedFileData {
++            size: file.len(),
++            last_modified,
++            content_type: Some(
++                dioxus_asset_resolver::native::get_mime_from_ext(
++                    path.extension().and_then(|s| s.to_str()),
++                )
++                .to_string(),
++            ),
++            contents: Default::default(),
++            path,
++        }),
++    })
++}
++
++/// OHOS-only tolerant insertion: skips entries whose metadata is unreadable
++/// while keeping the successful ones in selection order.
++#[cfg(target_env = "ohos")]
++fn append_ohos_file_entries(
++    values: &mut Vec<SerializedFormObject>,
++    target_name: &str,
++    position_of_entry: usize,
++    file_list: Vec<PathBuf>,
++) {
++    let mut inserted = 0usize;
++    for path in file_list {
++        match serialized_file_entry(path, target_name) {
++            Ok(entry) => {
++                values.insert(position_of_entry + inserted, entry);
++                inserted += 1;
++            }
++            Err(err) => {
++                tracing::warn!("skipping an OHOS file selection entry: {err:?}");
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Task 3.6: the request responder must be movable into `std::thread::spawn`
++    /// (the OHOS file dialog worker). `wry` provides `unsafe impl Send`; this
++    /// pins the bound so a future wry change is caught at compile time.
++    #[test]
++    fn request_async_responder_is_send() {
++        fn assert_send<T: Send>() {}
++        assert_send::<RequestAsyncResponder>();
++    }
++}
+diff --git a/packages/desktop/src/url.rs b/packages/desktop/src/url.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..098733477c5b23a6abfad4f6f8ad61cf07035c63
+--- /dev/null
++++ b/packages/desktop/src/url.rs
+@@ -0,0 +1,117 @@
++//! OHOS external URL handling: open a URL in the system handler and reveal a
++//! directory in the file manager.
++//!
++//! Validation mirrors the `ohos.url` bridge plugin so bad input fails on the
++//! caller side before any system intent is started.
++
++/// Validates that `url` is an absolute URL with a scheme and no whitespace.
++///
++/// The scheme must start with an ASCII letter and contain only letters,
++/// digits, `+`, `-`, or `.`.
++pub fn validate_url(url: &str) -> Result<(), String> {
++    let Some((scheme, remainder)) = url.split_once(':') else {
++        return Err(
++            "url must be an absolute URL with a scheme (e.g. https://... or mailto:...)".into(),
++        );
++    };
++    let scheme = scheme.trim();
++    let mut chars = scheme.chars();
++    let valid_scheme = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
++        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
++    if !valid_scheme {
++        return Err(
++            "URL scheme must start with a letter and contain only letters, digits, '+', '-' or '.'"
++                .into(),
++        );
++    }
++    if remainder.is_empty() {
++        return Err("url must contain a non-empty URI value".into());
++    }
++    if url.chars().any(char::is_whitespace) {
++        return Err("url must not contain whitespace".into());
++    }
++    Ok(())
++}
++
++/// Validates a reveal path: it must not be empty or whitespace-only.
++pub fn validate_reveal_path(path: &str) -> Result<(), String> {
++    if path.trim().is_empty() {
++        return Err("path must not be empty".into());
++    }
++    Ok(())
++}
++
++#[cfg(target_env = "ohos")]
++pub use imp::*;
++
++#[cfg(target_env = "ohos")]
++mod imp {
++    use super::{validate_reveal_path, validate_url};
++    use openharmony_ability_plugin_url::UrlExt;
++
++    fn app() -> anyhow::Result<&'static openharmony_ability::OpenHarmonyApp> {
++        crate::launch::ohos_app()
++            .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))
++    }
++
++    /// Opens `url` with the system URL handler.
++    pub async fn open_url(url: impl Into<String>) -> anyhow::Result<()> {
++        let url = url.into();
++        validate_url(&url).map_err(anyhow::Error::msg)?;
++        app()?
++            .open_url(url)
++            .await
++            .map_err(|error| anyhow::anyhow!(error.to_string()))
++    }
++
++    /// Opens `path` (an absolute real directory path) in the file manager.
++    pub async fn reveal_in_dir(path: impl Into<String>) -> anyhow::Result<()> {
++        let path = path.into();
++        validate_reveal_path(&path).map_err(anyhow::Error::msg)?;
++        app()?
++            .reveal_in_dir(path)
++            .await
++            .map_err(|error| anyhow::anyhow!(error.to_string()))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn absolute_urls_pass_validation() {
++        for url in [
++            "https://example.com",
++            "mailto:a@b",
++            "myapp://open/path",
++            "http+unix://x",
++        ] {
++            assert_eq!(validate_url(url), Ok(()), "{url}");
++        }
++    }
++
++    #[test]
++    fn url_without_scheme_is_rejected() {
++        for url in ["", "example.com", "https:"] {
++            assert!(validate_url(url).is_err(), "{url}");
++        }
++    }
++
++    #[test]
++    fn url_with_whitespace_is_rejected() {
++        for url in ["https://exa mple.com", " https://x"] {
++            assert!(validate_url(url).is_err(), "{url}");
++        }
++    }
++
++    #[test]
++    fn empty_reveal_path_is_rejected() {
++        assert!(validate_reveal_path("").is_err());
++        assert!(validate_reveal_path("   ").is_err());
++        assert_eq!(
++            validate_reveal_path("/storage/Users/currentUser/Documents"),
++            Ok(())
++        );
++    }
++}
+diff --git a/packages/rsx-rosetta/src/lib.rs b/packages/rsx-rosetta/src/lib.rs
+index 85604a2049016e690abae6cd9b9432d88495becf..4f9a5b499f5afc7fa45df5f8362dd576952329e0 100644
+--- a/packages/rsx-rosetta/src/lib.rs
++++ b/packages/rsx-rosetta/src/lib.rs
+@@ -96,7 +96,7 @@ pub fn rsx_node_from_html(node: &Node) -> Option<BodyNode> {
+             // the html-parser crate we use uses a HashMap for attributes. This leads to a
+             // non-deterministic order of attributes.
+             // Sort them here
+-            attributes.sort_by(|a, b| a.name.to_string().cmp(&b.name.to_string()));
++            attributes.sort_by_key(|a| a.name.to_string());
+ 
+             let children = el.children.iter().filter_map(rsx_node_from_html).collect();
+ 

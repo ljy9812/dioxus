@@ -1,0 +1,47 @@
+From 2eb92f81e1259ccb410c3bc27b703b5826231823 Mon Sep 17 00:00:00 2001
+From: richerfu <southorange0929@foxmail.com>
+Date: Wed, 6 Aug 2025 19:23:54 +0800
+Subject: [PATCH 03/23] fix: js crash
+
+(cherry picked from commit bd92a3cd28239333754649153e0420159f825b7f)
+---
+ packages/desktop/src/webview.rs       | 7 +------
+ packages/interpreter/src/ts/native.ts | 7 +------
+ 2 files changed, 2 insertions(+), 12 deletions(-)
+
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index 3af22e1cacd9bfe3cb1411b70da56241b395337c..2d157d742fe854f344e2c3ab8ecb9d19bf19de5f 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -506,12 +506,7 @@ impl WebviewInstance {
+             let vbox = window.default_vbox().unwrap();
+             webview.build_gtk(vbox)
+         };
+-        let webview = webview
+-            .map_err(|e| {
+-                let s = e.to_string();
+-                println!("Error building webview: {s}");
+-            })
+-            .unwrap();
++        let webview = webview.unwrap();
+ 
+         let desktop_context = Rc::from(DesktopService::new(
+             webview,
+diff --git a/packages/interpreter/src/ts/native.ts b/packages/interpreter/src/ts/native.ts
+index b59c8cd1c96131819d68a4686327128a14540594..9b3f21ad64f1d7259358099b180ec06624b3cf0b 100644
+--- a/packages/interpreter/src/ts/native.ts
++++ b/packages/interpreter/src/ts/native.ts
+@@ -587,12 +587,7 @@ function handleVirtualdomEventSync(
+   xhr.send();
+ 
+   // Deserialize the response, and then prevent the default/capture the event if the virtualdom wants to
+-  // @TODO Harmony crashed we need to fix this and remove this try/catch
+-  try {
+-    return JSON.parse(xhr.responseText);
+-  } catch (error) {
+-    console.error("Error deserializing event", error);
+-  }
++  return JSON.parse(xhr.responseText);
+ }
+ 
+ function getTargetId(target: EventTarget): NodeId | null {

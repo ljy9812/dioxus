@@ -1,0 +1,1934 @@
+From 8b7c1687d3eaa406ca6e86947a143a2ccf19575b Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Thu, 17 Dec 2026 23:08:22 +0800
+Subject: [PATCH 20/23] feat(ohos): complete dx toolchain and device automation
+ (p7)
+
+---
+ packages/cli/src/build/builder.rs | 250 +++++++---
+ packages/cli/src/build/request.rs | 210 +++++++-
+ packages/cli/src/cli/bundle.rs    |  80 ++-
+ packages/cli/src/cli/create.rs    | 801 ++++++++++++++++++++++++++++--
+ packages/cli/src/cli/hotpatch.rs  |   2 +
+ packages/cli/src/cli/init.rs      |  48 +-
+ packages/cli/src/serve/mod.rs     |   2 +
+ packages/cli/src/serve/runner.rs  |  71 +++
+ packages/cli/src/workspace.rs     | 152 +++++-
+ 9 files changed, 1464 insertions(+), 152 deletions(-)
+
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index 83555fc2987596ce8f56b08ccaa9746bcc094966..9eb0be96f57dce9e5764cd77ebf3507c1397d95f 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -29,6 +29,23 @@ use super::{BuildContext, BuildId, BuildMode, HotpatchModuleCache};
+ 
+ const OHOS_BFTPD_PORT: u16 = 9021;
+ 
++fn ohos_force_stop_args(application_id: &str) -> Vec<String> {
++    vec![
++        "shell".to_string(),
++        "aa".to_string(),
++        "force-stop".to_string(),
++        application_id.to_string(),
++    ]
++}
++
++fn ohos_launched_log(application_id: &str) -> String {
++    format!("OpenHarmony app launched: {application_id}")
++}
++
++fn ohos_launch_failed_log(application_id: &str, error: &str) -> String {
++    format!("Failed to launch OpenHarmony app ({application_id}): {error}")
++}
++
+ /// The component of the serve engine that watches ongoing builds and manages their state, open handle,
+ /// and progress.
+ ///
+@@ -1775,96 +1792,131 @@ impl AppBuilder {
+         let hdc = self.build.workspace.ohos_tools()?.hdc()?;
+ 
+         let task = tokio::task::spawn(async move {
+-            let port = devserver_socket.port();
+-
+-            if let Err(err) = Command::new(&hdc)
+-                .arg("rport")
+-                .arg(format!("tcp:{port}"))
+-                .arg(format!("tcp:{port}"))
+-                .output()
+-                .await
+-            {
+-                tracing::error!("Failed to reverse-forward OpenHarmony port {port}: {err}");
+-            }
++            let result: Result<()> = async {
++                let port = devserver_socket.port();
+ 
+-            let remote_cache = dioxus_cli_config::ohos_session_cache_dir();
+-            _ = std::fs::create_dir_all(&session_cache);
+-            let env_file = session_cache.join(".env");
+-            _ = std::fs::write(
+-                &env_file,
+-                envs.iter()
+-                    .map(|(key, value)| format!("{key}={value}"))
+-                    .collect::<Vec<_>>()
+-                    .join("\n"),
+-            );
++                if let Err(err) = Command::new(&hdc)
++                    .arg("rport")
++                    .arg(format!("tcp:{port}"))
++                    .arg(format!("tcp:{port}"))
++                    .output()
++                    .await
++                {
++                    tracing::error!("Failed to reverse-forward OpenHarmony port {port}: {err}");
++                }
+ 
+-            let mkdir = Command::new(&hdc)
+-                .arg("shell")
+-                .arg("mkdir")
+-                .arg("-p")
+-                .arg(&remote_cache)
+-                .output()
+-                .await
+-                .context("Failed to create OpenHarmony session cache directory")?;
+-            if !mkdir.status.success() {
+-                bail!(
+-                    "Failed to create OpenHarmony session cache directory: {}{}",
+-                    String::from_utf8_lossy(&mkdir.stdout),
+-                    String::from_utf8_lossy(&mkdir.stderr)
++                let remote_cache = dioxus_cli_config::ohos_session_cache_dir();
++                _ = std::fs::create_dir_all(&session_cache);
++                let env_file = session_cache.join(".env");
++                _ = std::fs::write(
++                    &env_file,
++                    envs.iter()
++                        .map(|(key, value)| format!("{key}={value}"))
++                        .collect::<Vec<_>>()
++                        .join("\n"),
+                 );
+-            }
+ 
+-            let push = Command::new(&hdc)
+-                .arg("file")
+-                .arg("send")
+-                .arg(&env_file)
+-                .arg(remote_cache.join(".env"))
+-                .output()
+-                .await
+-                .context("Failed to push OpenHarmony env file")?;
+-            if !push.status.success() {
+-                bail!(
+-                    "Failed to push OpenHarmony env file: {}{}",
+-                    String::from_utf8_lossy(&push.stdout),
+-                    String::from_utf8_lossy(&push.stderr)
+-                );
+-            }
++                let mkdir = Command::new(&hdc)
++                    .arg("shell")
++                    .arg("mkdir")
++                    .arg("-p")
++                    .arg(&remote_cache)
++                    .output()
++                    .await
++                    .context("Failed to create OpenHarmony session cache directory")?;
++                if !mkdir.status.success() {
++                    bail!(
++                        "Failed to create OpenHarmony session cache directory: {}{}",
++                        String::from_utf8_lossy(&mkdir.stdout),
++                        String::from_utf8_lossy(&mkdir.stderr)
++                    );
++                }
+ 
+-            let install = Command::new(&hdc)
+-                .arg("install")
+-                .arg("-r")
+-                .arg(&hap_path)
+-                .output()
+-                .await
+-                .context("Failed to install OpenHarmony hap")?;
+-            if !install.status.success() {
+-                bail!(
+-                    "Failed to install OpenHarmony hap: {}{}",
+-                    String::from_utf8_lossy(&install.stdout),
+-                    String::from_utf8_lossy(&install.stderr)
+-                );
+-            }
++                let push = Command::new(&hdc)
++                    .arg("file")
++                    .arg("send")
++                    .arg(&env_file)
++                    .arg(remote_cache.join(".env"))
++                    .output()
++                    .await
++                    .context("Failed to push OpenHarmony env file")?;
++                if !push.status.success() {
++                    bail!(
++                        "Failed to push OpenHarmony env file: {}{}",
++                        String::from_utf8_lossy(&push.stdout),
++                        String::from_utf8_lossy(&push.stderr)
++                    );
++                }
+ 
+-            let launch = Command::new(&hdc)
+-                .arg("shell")
+-                .arg("aa")
+-                .arg("start")
+-                .arg("-a")
+-                .arg("EntryAbility")
+-                .arg("-b")
+-                .arg(&application_id)
+-                .output()
+-                .await
+-                .context("Failed to start OpenHarmony ability")?;
+-            if !launch.status.success() {
+-                bail!(
+-                    "Failed to start OpenHarmony ability: {}{}",
+-                    String::from_utf8_lossy(&launch.stdout),
+-                    String::from_utf8_lossy(&launch.stderr)
+-                );
++                // Stop any previous instance before installing. A missing
++                // process is normal, so failures are logged only at debug.
++                match Command::new(&hdc)
++                    .args(ohos_force_stop_args(&application_id))
++                    .output()
++                    .await
++                {
++                    Ok(output) if output.status.success() => {}
++                    Ok(output) => tracing::debug!(
++                        "OpenHarmony force-stop did not succeed for {application_id}: {}{}",
++                        String::from_utf8_lossy(&output.stdout),
++                        String::from_utf8_lossy(&output.stderr)
++                    ),
++                    Err(err) => tracing::debug!(
++                        "Failed to run OpenHarmony force-stop for {application_id}: {err}"
++                    ),
++                }
++
++                let install = Command::new(&hdc)
++                    .arg("install")
++                    .arg("-r")
++                    .arg(&hap_path)
++                    .output()
++                    .await
++                    .context("Failed to install OpenHarmony hap")?;
++                if !install.status.success() {
++                    bail!(
++                        "Failed to install OpenHarmony hap: {}{}",
++                        String::from_utf8_lossy(&install.stdout),
++                        String::from_utf8_lossy(&install.stderr)
++                    );
++                }
++
++                let launch = Command::new(&hdc)
++                    .arg("shell")
++                    .arg("aa")
++                    .arg("start")
++                    .arg("-a")
++                    .arg("EntryAbility")
++                    .arg("-b")
++                    .arg(&application_id)
++                    .output()
++                    .await
++                    .context("Failed to start OpenHarmony ability")?;
++                if !launch.status.success() {
++                    bail!(
++                        "Failed to start OpenHarmony ability: {}{}",
++                        String::from_utf8_lossy(&launch.stdout),
++                        String::from_utf8_lossy(&launch.stderr)
++                    );
++                }
++
++                Ok(())
+             }
++            .await;
+ 
+-            Ok::<(), Error>(())
++            match result {
++                Ok(()) => {
++                    tracing::info!("{}", ohos_launched_log(&application_id));
++                    Ok(())
++                }
++                Err(err) => {
++                    tracing::error!(
++                        "{}",
++                        ohos_launch_failed_log(&application_id, &err.to_string())
++                    );
++                    Err(err)
++                }
++            }
+         });
+ 
+         self.spawn_handle = Some(task);
+@@ -2505,3 +2557,37 @@ impl AppBuilder {
+         Ok(())
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// UT: the pre-install force-stop command targets the bundle on the
++    /// implicit hdc device (no `-t`).
++    #[test]
++    fn ohos_force_stop_args_target_bundle() {
++        assert_eq!(
++            ohos_force_stop_args("com.example.app"),
++            vec!["shell", "aa", "force-stop", "com.example.app"]
++        );
++        assert!(!ohos_force_stop_args("com.example.app")
++            .iter()
++            .any(|arg| arg == "-t"));
++    }
++
++    /// UT: OHOS launch success/failure log strings stay stable for scripts.
++    #[test]
++    fn ohos_launch_log_messages_are_stable() {
++        assert_eq!(
++            ohos_launched_log("com.example.app"),
++            "OpenHarmony app launched: com.example.app"
++        );
++        let failed = ohos_launch_failed_log("com.example.app", "boom");
++        assert_eq!(
++            failed,
++            "Failed to launch OpenHarmony app (com.example.app): boom"
++        );
++        assert!(failed.contains("Failed to launch OpenHarmony app"));
++        assert!(failed.contains("boom"));
++    }
++}
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index e834c9fadbdee35cea89b09ff623f5bc1b31647f..663e0fd0f6dd6ec7f2dfedcef0c66c5fb8e1991a 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -354,6 +354,45 @@ pub struct BuildArtifacts {
+     pub(crate) build_id: BuildId,
+ }
+ 
++/// Validate a bundle identifier override: it must contain at least one `.`
++/// and must not start or end with `.`, nor contain `..`.
++fn valid_bundle_identifier(identifier: &str) -> bool {
++    identifier.contains('.')
++        && !identifier.starts_with('.')
++        && !identifier.ends_with('.')
++        && !identifier.contains("..")
++}
++
++/// Resolve the bundle identifier from an optional user override and the
++/// platform-specific default.
++fn resolve_bundle_identifier(
++    override_id: Option<&str>,
++    bundle: BundleFormat,
++    executable_name: &str,
++) -> String {
++    use convert_case::{Case, Casing};
++
++    if let Some(identifier) = override_id {
++        if valid_bundle_identifier(identifier) {
++            return identifier.to_string();
++        }
++        tracing::error!(
++            "Invalid bundle identifier: {identifier:?}. Must contain at least one '.' and not start/end with '.'. E.g. `com.example.app`"
++        );
++    }
++
++    if matches!(bundle, BundleFormat::Ohos) {
++        // HarmonyOS bundle names are lower-case package identifiers; the
++        // generic PascalCase default can fail bundle validation and signing.
++        format!(
++            "com.example.{}",
++            executable_name.replace('-', "_").to_lowercase()
++        )
++    } else {
++        format!("com.example.{}", executable_name.to_case(Case::Pascal))
++    }
++}
++
+ impl BuildRequest {
+     /// Create a new build request.
+     ///
+@@ -3508,30 +3547,12 @@ impl BuildRequest {
+     pub(crate) fn bundle_identifier(&self) -> String {
+         use crate::config::BundlePlatform;
+ 
+-        // Check platform-specific identifier override first, then fall back to base bundle
+         let platform: BundlePlatform = self.bundle.into();
+-        if let Some(identifier) = self.config.resolved_identifier(platform) {
+-            let identifier = identifier.to_string();
+-            if identifier.contains('.')
+-                && !identifier.starts_with('.')
+-                && !identifier.ends_with('.')
+-                && !identifier.contains("..")
+-            {
+-                return identifier;
+-            } else {
+-                tracing::error!(
+-                    "Invalid bundle identifier: {identifier:?}. Must contain at least one '.' and not start/end with '.'. E.g. `com.example.app`"
+-                );
+-            }
+-        }
+-
+-        if matches!(self.bundle, BundleFormat::Ohos) {
+-            // HarmonyOS bundle names are lower-case package identifiers; the
+-            // generic PascalCase default can fail bundle validation and signing.
+-            return format!("com.example.{}", self.ohos_module_name().to_lowercase());
+-        }
+-
+-        format!("com.example.{}", self.bundled_app_name())
++        resolve_bundle_identifier(
++            self.config.resolved_identifier(platform),
++            self.bundle,
++            self.executable_name(),
++        )
+     }
+ 
+     /// The item that we'll try to run directly if we need to.
+@@ -4526,4 +4547,147 @@ mod tests {
+ 
+         let _ = std::fs::remove_dir_all(&dir);
+     }
++
++    const MERGE_RENDERED: &str = "// header\n{\n  \"app\": {\n    \"signingConfigs\": [],\n    \"products\": []\n  }\n}\n// footer\n";
++
++    fn merge_with_previous(previous: Option<&str>, rendered: &str) -> String {
++        let dir = tempfile::tempdir().unwrap();
++        let previous_path = dir.path().join("build-profile.json5");
++        if let Some(previous) = previous {
++            std::fs::write(&previous_path, previous).unwrap();
++        }
++        BuildRequest::merge_ohos_signing_configs(rendered, &previous_path)
++    }
++
++    /// UT: OHOS default bundle id is lower-case and underscores dashes.
++    #[test]
++    fn bundle_identifier_default_ohos_is_lowercase_underscored() {
++        assert_eq!(
++            resolve_bundle_identifier(None, BundleFormat::Ohos, "example-ohos-runner"),
++            "com.example.example_ohos_runner"
++        );
++    }
++
++    /// UT: non-OHOS default bundle id keeps PascalCase.
++    #[test]
++    fn bundle_identifier_default_non_ohos_is_pascal_case() {
++        assert_eq!(
++            resolve_bundle_identifier(None, BundleFormat::Linux, "my-app"),
++            "com.example.MyApp"
++        );
++    }
++
++    /// UT: a valid override is returned verbatim for every bundle format.
++    #[test]
++    fn bundle_identifier_prefers_valid_override() {
++        for bundle in [
++            BundleFormat::Ohos,
++            BundleFormat::Linux,
++            BundleFormat::Web,
++            BundleFormat::Windows,
++            BundleFormat::MacOS,
++            BundleFormat::Android,
++            BundleFormat::Ios,
++        ] {
++            assert_eq!(
++                resolve_bundle_identifier(Some("com.acme.app"), bundle, "my-app"),
++                "com.acme.app",
++                "{bundle:?}"
++            );
++        }
++    }
++
++    /// UT: invalid overrides are logged and fall back to the defaults.
++    #[test]
++    fn bundle_identifier_ignores_invalid_override() {
++        for invalid in [".a", "a.", "nodot", "a..b"] {
++            assert!(!valid_bundle_identifier(invalid), "{invalid}");
++            assert_eq!(
++                resolve_bundle_identifier(Some(invalid), BundleFormat::Ohos, "my-app"),
++                "com.example.my_app",
++                "{invalid}"
++            );
++            assert_eq!(
++                resolve_bundle_identifier(Some(invalid), BundleFormat::Linux, "my-app"),
++                "com.example.MyApp",
++                "{invalid}"
++            );
++        }
++        assert!(valid_bundle_identifier("com.acme.app"));
++        assert!(valid_bundle_identifier("a.b"));
++    }
++
++    /// UT: missing previous build-profile keeps the rendered text.
++    #[test]
++    fn merge_signing_configs_keeps_rendered_when_previous_missing() {
++        let rendered = "{\n  \"signingConfigs\": [{\"name\": \"rendered\"}]\n}\n";
++        assert_eq!(merge_with_previous(None, rendered), rendered);
++    }
++
++    /// UT: an empty previous signingConfigs array does not overwrite rendered.
++    #[test]
++    fn merge_signing_configs_keeps_rendered_when_previous_empty_array() {
++        let previous = "{\n  \"signingConfigs\": [],\n  \"products\": []\n}\n";
++        let rendered =
++            "{\n  \"signingConfigs\": [{\"name\": \"rendered\"}],\n  \"products\": []\n}\n";
++        assert_eq!(merge_with_previous(Some(previous), rendered), rendered);
++    }
++
++    /// UT: a non-empty previous array replaces the rendered span while
++    /// preserving surrounding text byte-for-byte.
++    #[test]
++    fn merge_signing_configs_replaces_rendered_array() {
++        let previous_array = "[{\"name\": \"previous\", \"storeFile\": \"a.p12\"}]";
++        let previous = format!(
++            "{{\n  \"app\": {{\n    \"signingConfigs\": {previous_array},\n    \"products\": []\n  }}\n}}\n"
++        );
++        let merged = merge_with_previous(Some(&previous), MERGE_RENDERED);
++        let expected = MERGE_RENDERED.replace(
++            "\"signingConfigs\": []",
++            &format!("\"signingConfigs\": {previous_array}"),
++        );
++        assert_eq!(merged, expected);
++        assert!(merged.starts_with("// header\n"));
++        assert!(merged.ends_with("// footer\n"));
++    }
++
++    /// UT: bracket balancing skips escaped quotes and strings containing `]`
++    /// inside nested objects.
++    #[test]
++    fn merge_signing_configs_handles_escaped_strings_and_nested_brackets() {
++        let previous = r#"{
++  "app": {
++    "signingConfigs": [
++      {
++        "name": "default",
++        "material": {
++          "certpath": "C:\\sign\\a]b\\app.cer",
++          "storePassword": "pa\"ss]word"
++        }
++      }
++    ],
++    "products": []
++  }
++}
++"#;
++        let merged = merge_with_previous(Some(previous), MERGE_RENDERED);
++        assert!(merged.contains(r#""storePassword": "pa\"ss]word""#));
++        assert!(merged.contains(r#""certpath": "C:\\sign\\a]b\\app.cer""#));
++        assert!(!merged.contains("\"signingConfigs\": []"));
++        assert!(merged.contains("// footer\n"));
++    }
++
++    /// UT: both previous and rendered must contain signingConfigs.
++    #[test]
++    fn merge_signing_configs_requires_field_in_both() {
++        let rendered = "// rendered\n{\n  \"products\": []\n}\n";
++        let previous = "{\n  \"signingConfigs\": [{\"name\": \"previous\"}]\n}\n";
++        assert_eq!(merge_with_previous(Some(previous), rendered), rendered);
++
++        let previous_no_field = "{\n  \"products\": []\n}\n";
++        assert_eq!(
++            merge_with_previous(Some(previous_no_field), MERGE_RENDERED),
++            MERGE_RENDERED
++        );
++    }
+ }
+diff --git a/packages/cli/src/cli/bundle.rs b/packages/cli/src/cli/bundle.rs
+index adb20322bce31fe52ab9e8244b166fc5eba449fc..8a5ca1ca3d9ee0b08d117156b35e3a4bb9f4894a 100644
+--- a/packages/cli/src/cli/bundle.rs
++++ b/packages/cli/src/cli/bundle.rs
+@@ -32,6 +32,17 @@ pub struct Bundle {
+     pub(crate) args: CommandWithPlatformOverrides<BuildArgs>,
+ }
+ 
++const BUNDLE_UNSUPPORTED_OHOS: &str =
++    "`dx bundle` does not support OpenHarmony. HAP is built by `dx build --platform ohos`; \
++the signed artifact is target/dx/<app>/debug/ohos/entry/build/default/outputs/default/entry-default-signed.hap.";
++
++fn ensure_bundle_supported(bundle: BundleFormat) -> Result<()> {
++    if bundle == BundleFormat::Ohos {
++        anyhow::bail!(BUNDLE_UNSUPPORTED_OHOS);
++    }
++    Ok(())
++}
++
+ impl Bundle {
+     // todo: make sure to run pre-render static routes! we removed this from the other bundling step
+     pub(crate) async fn bundle(mut self) -> Result<StructuredOutput> {
+@@ -40,6 +51,11 @@ impl Bundle {
+         self.force_ios_bundle_device_target_if_needed()?;
+         let BuildTargets { client, server } = self.args.into_targets().await?;
+ 
++        ensure_bundle_supported(client.bundle)?;
++        if let Some(server) = server.as_ref() {
++            ensure_bundle_supported(server.bundle)?;
++        }
++
+         let client_artifacts =
+             AppBuilder::started(&client, BuildMode::Base { run: false }, BuildId::PRIMARY)?
+                 .finish_build()
+@@ -224,6 +240,10 @@ impl Bundle {
+             return Ok(());
+         };
+ 
++        if bundle == BundleFormat::Ohos {
++            anyhow::bail!("Package types are not supported for bundle format '{bundle}'.");
++        }
++
+         let is_package_supported = |package_type: &PackageType| -> bool {
+             match bundle {
+                 BundleFormat::MacOS => matches!(
+@@ -263,7 +283,7 @@ impl Bundle {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::Bundle;
++    use super::{ensure_bundle_supported, Bundle, BUNDLE_UNSUPPORTED_OHOS};
+     use crate::{
+         cli::CommandWithPlatformOverrides, BuildArgs, BundleFormat, PackageType, Platform,
+     };
+@@ -359,4 +379,62 @@ mod tests {
+             Some("aarch64-apple-ios".parse().unwrap())
+         );
+     }
++
++    /// UT: `dx bundle` rejects OpenHarmony and points at `dx build`.
++    #[test]
++    fn ensure_bundle_supported_rejects_ohos_with_build_guidance() {
++        let err = ensure_bundle_supported(BundleFormat::Ohos)
++            .expect_err("OHOS bundle must be rejected")
++            .to_string();
++        assert!(err.contains("dx build --platform ohos"), "{err}");
++        assert!(err.contains("entry-default-signed.hap"), "{err}");
++    }
++
++    /// UT: all non-OHOS bundle formats remain accepted.
++    #[test]
++    fn ensure_bundle_supported_accepts_other_formats() {
++        for bundle_format in [
++            BundleFormat::Web,
++            BundleFormat::Server,
++            BundleFormat::MacOS,
++            BundleFormat::Windows,
++            BundleFormat::Linux,
++            BundleFormat::Ios,
++            BundleFormat::Android,
++        ] {
++            assert!(
++                ensure_bundle_supported(bundle_format).is_ok(),
++                "{bundle_format:?} should stay supported"
++            );
++        }
++    }
++
++    /// UT: the OHOS bundle error mentions every guidance token.
++    #[test]
++    fn ensure_bundle_supported_error_mentions_all_guidance_tokens() {
++        let err = ensure_bundle_supported(BundleFormat::Ohos)
++            .expect_err("OHOS bundle must be rejected")
++            .to_string();
++        for token in [
++            "`dx bundle`",
++            "does not support OpenHarmony",
++            "dx build --platform ohos",
++            "entry-default-signed.hap",
++        ] {
++            assert!(err.contains(token), "missing token {token:?} in: {err}");
++        }
++        assert_eq!(err, BUNDLE_UNSUPPORTED_OHOS);
++    }
++
++    /// UT: OHOS has no bundle package types and every package type is rejected.
++    #[test]
++    fn ohos_has_no_bundle_package_types() {
++        assert!(Bundle::default_package_types(BundleFormat::Ohos).is_empty());
++        assert!(Bundle::validate_package_types_for_bundle(BundleFormat::Ohos, Some(&[])).is_err());
++        assert!(Bundle::validate_package_types_for_bundle(
++            BundleFormat::Ohos,
++            Some(&[PackageType::Apk])
++        )
++        .is_err());
++    }
+ }
+diff --git a/packages/cli/src/cli/create.rs b/packages/cli/src/cli/create.rs
+index 69fb4638cb89a0f9b4f32119eec1383973b60a25..891812281c5122b4ae6f63a4a419dc0e1771a173 100644
+--- a/packages/cli/src/cli/create.rs
++++ b/packages/cli/src/cli/create.rs
+@@ -66,10 +66,22 @@ pub struct Create {
+     /// Options: `git`, `none`.
+     #[arg(long, value_parser)]
+     pub vcs: Option<Vcs>,
++
++    /// Path to a local `dioxus` crate (must be a Cargo package named `dioxus`).
++    /// Rewrites the generated project's dioxus dependency to a path dependency.
++    #[clap(long)]
++    pub dioxus_path: Option<PathBuf>,
+ }
+ 
+ impl Create {
+     pub async fn create(mut self) -> Result<StructuredOutput> {
++        let ohos_options = OhosScaffoldOptions {
++            dioxus_path: match self.dioxus_path.as_deref() {
++                Some(path) => Some(resolve_dioxus_path(path)?),
++                None => None,
++            },
++        };
++
+         // Project name defaults to directory name.
+         if self.name.is_none() {
+             self.name = Some(create::name_from_path(&self.path)?);
+@@ -118,7 +130,7 @@ impl Create {
+         tracing::debug!(dx_src = ?TraceSrc::Dev, "Creating new project with args: {args:#?}");
+         let path = cargo_generate::generate(args)?;
+ 
+-        _ = post_create(&path, &self.vcs.unwrap_or(Vcs::Git));
++        post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?;
+ 
+         Ok(StructuredOutput::Success)
+     }
+@@ -156,7 +168,7 @@ pub(crate) fn name_from_path(path: &Path) -> Result<String> {
+ }
+ 
+ /// Post-creation actions for newly setup crates.
+-pub(crate) fn post_create(path: &Path, vcs: &Vcs) -> Result<()> {
++pub(crate) fn post_create(path: &Path, vcs: &Vcs, ohos: &OhosScaffoldOptions) -> Result<()> {
+     let metadata = if let Some(parent_dir) = path.parent() {
+         match cargo_metadata::MetadataCommand::new()
+             .current_dir(parent_dir)
+@@ -192,7 +204,7 @@ pub(crate) fn post_create(path: &Path, vcs: &Vcs) -> Result<()> {
+     });
+ 
+     // Apply Dioxus default scaffold tweaks before formatting.
+-    adapt_ohos_scaffold(path)?;
++    adapt_ohos_scaffold_with_options(path, ohos)?;
+ 
+     // 2. Run `cargo fmt` on the new project.
+     let mut cmd = Command::new("cargo");
+@@ -244,8 +256,164 @@ pub(crate) fn post_create(path: &Path, vcs: &Vcs) -> Result<()> {
+     Ok(())
+ }
+ 
++const INIT_ALLOWED_VCS_ENTRIES: [&str; 4] = [".git", ".hg", ".svn", ".jj"];
++const DIOXUS_PATH_HINT: &str =
++    "expected --dioxus-path to point to a Cargo package with `package.name = \"dioxus\"`";
++
++/// Options that customize the OHOS scaffold applied after generation.
++#[derive(Default, Clone, Debug)]
++pub(crate) struct OhosScaffoldOptions {
++    pub dioxus_path: Option<PathBuf>,
++}
++
++#[derive(Clone, Debug)]
++struct AbilityCrates {
++    ability: PathBuf,
++    derive: PathBuf,
++}
++
++/// Check that `dx init` can populate `path` without overwriting user files.
++///
++/// A missing path, an empty directory, or a directory containing only VCS
++/// metadata is allowed. Anything else is rejected with the conflicting entries
++/// listed in sorted order.
++pub(crate) fn check_init_path(path: &Path) -> Result<()> {
++    let metadata = match fs::metadata(path) {
++        Ok(metadata) => metadata,
++        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
++        Err(err) => {
++            return Err(err).with_context(|| format!("failed to inspect {}", path.display()));
++        }
++    };
++
++    if !metadata.is_dir() {
++        bail!(
++            "cannot initialize project at `{}`: path exists and is not a directory",
++            path.display()
++        );
++    }
++
++    let mut entries = Vec::new();
++    for entry in fs::read_dir(path)
++        .with_context(|| format!("failed to read directory {}", path.display()))?
++    {
++        let entry = entry.with_context(|| format!("failed to read entry in {}", path.display()))?;
++        let name = entry.file_name().to_string_lossy().to_string();
++        if !INIT_ALLOWED_VCS_ENTRIES.contains(&name.as_str()) {
++            entries.push(name);
++        }
++    }
++
++    if entries.is_empty() {
++        return Ok(());
++    }
++
++    entries.sort();
++    bail!(
++        "cannot initialize project at `{}`: directory is not empty; conflicting entries: {}",
++        path.display(),
++        entries.join(", ")
++    );
++}
++
++/// Canonicalize and validate a `--dioxus-path` value.
++pub(crate) fn resolve_dioxus_path(input: &Path) -> Result<PathBuf> {
++    let path = dunce::canonicalize(input).with_context(|| {
++        format!(
++            "invalid --dioxus-path `{}`: path does not exist or cannot be accessed; {DIOXUS_PATH_HINT}",
++            input.display()
++        )
++    })?;
++    if !path.is_dir() {
++        bail!(
++            "invalid --dioxus-path `{}`: path is not a directory; {DIOXUS_PATH_HINT}",
++            path.display()
++        );
++    }
++    let cargo_toml_path = path.join("Cargo.toml");
++    let cargo_toml = fs::read_to_string(&cargo_toml_path).with_context(|| {
++        format!(
++            "invalid --dioxus-path `{}`: failed to read Cargo.toml; {DIOXUS_PATH_HINT}",
++            path.display()
++        )
++    })?;
++    let document = cargo_toml
++        .parse::<toml_edit::DocumentMut>()
++        .with_context(|| {
++            format!(
++                "invalid --dioxus-path `{}`: failed to parse Cargo.toml; {DIOXUS_PATH_HINT}",
++                path.display()
++            )
++        })?;
++    if document["package"]["name"].as_str() != Some("dioxus") {
++        bail!(
++            "invalid --dioxus-path `{}`: {DIOXUS_PATH_HINT}",
++            path.display()
++        );
++    }
++    Ok(path)
++}
++
++fn find_sibling_ability_crates(dioxus_path: &Path) -> Option<AbilityCrates> {
++    for ancestor in dioxus_path.ancestors() {
++        let crates_dir = ancestor
++            .join("deps-tauri3")
++            .join("openharmony-ability")
++            .join("crates");
++        let ability = crates_dir.join("ability");
++        let derive = crates_dir.join("derive");
++        if ability.join("Cargo.toml").is_file() && derive.join("Cargo.toml").is_file() {
++            return Some(AbilityCrates { ability, derive });
++        }
++    }
++    None
++}
++
++fn toml_path_string(path: &Path) -> String {
++    path.to_string_lossy().replace('\\', "/")
++}
++
++fn rewrite_dioxus_dependency(doc: &mut toml_edit::DocumentMut, dioxus_path: &Path) {
++    let dependencies = ensure_table(&mut doc["dependencies"]);
++    let existing = dependencies.get("dioxus").cloned();
++    let mut inline = toml_edit::InlineTable::default();
++
++    if let Some(item) = existing {
++        match item {
++            toml_edit::Item::Value(toml_edit::Value::InlineTable(table)) => {
++                for (key, value) in table.iter() {
++                    if key != "version" {
++                        inline.insert(key, value.clone());
++                    }
++                }
++            }
++            toml_edit::Item::Table(table) => {
++                for (key, item) in table.iter() {
++                    if key != "version" {
++                        if let Some(value) = item.as_value() {
++                            inline.insert(key, value.clone());
++                        }
++                    }
++                }
++            }
++            _ => {}
++        }
++    }
++
++    inline.insert(
++        "path",
++        toml_edit::Value::from(toml_path_string(dioxus_path)),
++    );
++    dependencies["dioxus"] = toml_edit::Item::Value(toml_edit::Value::InlineTable(inline));
++}
++
++#[cfg(test)]
+ fn adapt_ohos_scaffold(path: &Path) -> Result<()> {
+-    update_ohos_cargo_toml(path)?;
++    adapt_ohos_scaffold_with_options(path, &OhosScaffoldOptions::default())
++}
++
++fn adapt_ohos_scaffold_with_options(path: &Path, options: &OhosScaffoldOptions) -> Result<()> {
++    update_ohos_cargo_toml(path, options)?;
+     let has_public_app = update_ohos_main_rs(path)?;
+     write_ohos_lib_rs(path, has_public_app)?;
+     write_ohos_build_rs(path)?;
+@@ -253,7 +421,7 @@ fn adapt_ohos_scaffold(path: &Path) -> Result<()> {
+     Ok(())
+ }
+ 
+-fn update_ohos_cargo_toml(path: &Path) -> Result<()> {
++fn update_ohos_cargo_toml(path: &Path, options: &OhosScaffoldOptions) -> Result<()> {
+     let cargo_toml_path = path.join("Cargo.toml");
+     let cargo_toml = std::fs::read_to_string(&cargo_toml_path)
+         .with_context(|| format!("failed to read {}", cargo_toml_path.display()))?;
+@@ -261,6 +429,10 @@ fn update_ohos_cargo_toml(path: &Path) -> Result<()> {
+         .parse::<toml_edit::DocumentMut>()
+         .with_context(|| format!("failed to parse {}", cargo_toml_path.display()))?;
+ 
++    if let Some(dioxus_path) = options.dioxus_path.as_deref() {
++        rewrite_dioxus_dependency(&mut doc, dioxus_path);
++    }
++
+     let lib = ensure_table(&mut doc["lib"]);
+     if !lib.contains_key("crate-type") {
+         lib["crate-type"] = array_item(["cdylib"]);
+@@ -271,18 +443,32 @@ fn update_ohos_cargo_toml(path: &Path) -> Result<()> {
+         features["mobile"] = array_item(["dioxus/mobile"]);
+     }
+ 
++    let sibling_crates = options
++        .dioxus_path
++        .as_deref()
++        .and_then(find_sibling_ability_crates);
+     let target = ensure_table(&mut doc["target"]);
+     let ohos_target = ensure_child_table(target, r#"cfg(target_env = "ohos")"#);
+     let ohos_dependencies = ensure_child_table(ohos_target, "dependencies");
+-    upsert_inline_dep(
+-        ohos_dependencies,
+-        "openharmony-ability",
+-        &[("git", toml_edit::Value::from(OHOS_ABILITY_REPO))],
+-    );
++    let ability_entries = match &sibling_crates {
++        Some(crates) => vec![(
++            "path",
++            toml_edit::Value::from(toml_path_string(&crates.ability)),
++        )],
++        None => vec![("git", toml_edit::Value::from(OHOS_ABILITY_REPO))],
++    };
++    upsert_inline_dep(ohos_dependencies, "openharmony-ability", &ability_entries);
++    let derive_entries = match &sibling_crates {
++        Some(crates) => vec![(
++            "path",
++            toml_edit::Value::from(toml_path_string(&crates.derive)),
++        )],
++        None => vec![("git", toml_edit::Value::from(OHOS_ABILITY_REPO))],
++    };
+     upsert_inline_dep(
+         ohos_dependencies,
+         "openharmony-ability-derive",
+-        &[("git", toml_edit::Value::from(OHOS_ABILITY_REPO))],
++        &derive_entries,
+     );
+     upsert_string_dep(ohos_dependencies, "napi-ohos", OHOS_NAPI_VERSION);
+     upsert_string_dep(ohos_dependencies, "napi-derive-ohos", OHOS_NAPI_VERSION);
+@@ -523,14 +709,24 @@ pub(crate) async fn check_connectivity() -> Result<()> {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use std::path::PathBuf;
++    use tempfile::TempDir;
+ 
+-    #[test]
+-    fn adapt_ohos_scaffold_adds_required_files_and_dependencies() -> Result<()> {
+-        let dir = tempfile::tempdir()?;
+-        std::fs::create_dir_all(dir.path().join("src"))?;
+-        std::fs::write(
+-            dir.path().join("Cargo.toml"),
+-            r#"[package]
++    const SCAFFOLD_MAIN_RS: &str = r#"use dioxus::prelude::*;
++
++fn main() {
++    dioxus::launch(App);
++}
++
++#[component]
++fn App() -> Element {
++    rsx! {
++        div { "hello" }
++    }
++}
++"#;
++
++    const SCAFFOLD_CARGO_TOML: &str = r#"[package]
+ name = "hello-ohos"
+ version = "0.1.0"
+ edition = "2021"
+@@ -542,29 +738,199 @@ dioxus = { version = "0.7.0", features = [] }
+ default = ["web"]
+ web = ["dioxus/web"]
+ desktop = ["dioxus/desktop"]
++"#;
++
++    fn write_scaffold_fixture(dir: &Path, cargo_toml: &str, main_rs: &str) -> Result<()> {
++        fs::create_dir_all(dir.join("src"))?;
++        fs::write(dir.join("Cargo.toml"), cargo_toml)?;
++        fs::write(dir.join("src").join("main.rs"), main_rs)?;
++        fs::write(dir.join("README.md"), "# Demo\n")?;
++        Ok(())
++    }
++
++    fn write_dioxus_crate(dir: &Path, cargo_toml: &str) -> Result<PathBuf> {
++        fs::create_dir_all(dir)?;
++        fs::write(dir.join("Cargo.toml"), cargo_toml)?;
++        Ok(dunce::canonicalize(dir)?)
++    }
++
++    fn default_dioxus_crate(dir: &Path) -> Result<PathBuf> {
++        write_dioxus_crate(
++            dir,
++            r#"[package]
++name = "dioxus"
++version = "0.7.10"
++edition = "2021"
+ "#,
+-        )?;
+-        std::fs::write(
+-            dir.path().join("src").join("main.rs"),
+-            r#"use dioxus::prelude::*;
++        )
++    }
+ 
+-fn main() {
+-    dioxus::launch(App);
+-}
++    fn scaffold_dirs() -> Result<(TempDir, PathBuf)> {
++        let dir = tempfile::tempdir()?;
++        let app = dir.path().join("app");
++        write_scaffold_fixture(&app, SCAFFOLD_CARGO_TOML, SCAFFOLD_MAIN_RS)?;
++        Ok((dir, app))
++    }
+ 
+-#[component]
+-fn App() -> Element {
+-    rsx! {
+-        div { "hello" }
++    fn inline_dep<'a>(
++        table: &'a toml_edit::Table,
++        name: &str,
++    ) -> Option<&'a toml_edit::InlineTable> {
++        table.get(name)?.as_value()?.as_inline_table()
+     }
+-}
++
++    fn ohos_dependencies(doc: &toml_edit::DocumentMut) -> Option<&toml_edit::Table> {
++        doc.get("target")?
++            .get(r#"cfg(target_env = "ohos")"#)?
++            .get("dependencies")?
++            .as_table()
++    }
++
++    fn snapshot_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>> {
++        let mut files = Vec::new();
++        for name in [
++            "Cargo.toml",
++            "src/main.rs",
++            "src/lib.rs",
++            "build.rs",
++            "README.md",
++        ] {
++            files.push((name.to_string(), fs::read(dir.join(name))?));
++        }
++        Ok(files)
++    }
++
++    fn fixture_with_features() -> Result<(TempDir, PathBuf)> {
++        let dir = tempfile::tempdir()?;
++        let app = dir.path().join("app");
++        write_scaffold_fixture(
++            &app,
++            r#"[package]
++name = "hello-ohos"
++version = "0.1.0"
++edition = "2021"
++
++[dependencies]
++dioxus = { version = "0.7.0", features = ["router"], default-features = false }
+ "#,
++            SCAFFOLD_MAIN_RS,
+         )?;
+-        std::fs::write(dir.path().join("README.md"), "# Demo\n")?;
++        Ok((dir, app))
++    }
++
++    /// UT for `dx init`/`dx new` OHOS scaffold snapshot: all required scaffold
++    /// markers exist and a second adapt is byte-identical (idempotent).
++    #[test]
++    fn ohos_scaffold_template_snapshot() -> Result<()> {
++        let (_root, app) = scaffold_dirs()?;
++
++        adapt_ohos_scaffold(&app)?;
++
++        let cargo_toml = fs::read_to_string(app.join("Cargo.toml"))?;
++        assert!(cargo_toml.contains(r#"crate-type = ["cdylib"]"#));
++        assert!(cargo_toml.contains(r#"mobile = ["dioxus/mobile"]"#));
++
++        let parsed = cargo_toml.parse::<toml_edit::DocumentMut>()?;
++        let deps = ohos_dependencies(&parsed).expect("ohos target dependencies table");
++        let ability = inline_dep(deps, "openharmony-ability").expect("openharmony-ability table");
++        assert_eq!(
++            ability.get("git").and_then(|v| v.as_str()),
++            Some(OHOS_ABILITY_REPO)
++        );
++        let derive = inline_dep(deps, "openharmony-ability-derive")
++            .expect("openharmony-ability-derive table");
++        assert_eq!(
++            derive.get("git").and_then(|v| v.as_str()),
++            Some(OHOS_ABILITY_REPO)
++        );
++        for (name, version) in [
++            ("napi-ohos", OHOS_NAPI_VERSION),
++            ("napi-derive-ohos", OHOS_NAPI_VERSION),
++            ("log", "0.4"),
++        ] {
++            assert_eq!(
++                deps.get(name)
++                    .and_then(|item| item.as_value())
++                    .and_then(|value| value.as_str()),
++                Some(version),
++                "missing or wrong OHOS dependency {name}"
++            );
++        }
++        let build_deps = parsed["build-dependencies"]
++            .as_table()
++            .expect("build-dependencies table");
++        assert_eq!(
++            build_deps
++                .get("napi-build-ohos")
++                .and_then(|item| item.as_value())
++                .and_then(|value| value.as_str()),
++            Some(OHOS_NAPI_VERSION)
++        );
++
++        let main_rs = fs::read_to_string(app.join("src").join("main.rs"))?;
++        assert!(main_rs.contains("pub fn App("));
++
++        let lib_rs = fs::read_to_string(app.join("src").join("lib.rs"))?;
++        assert!(lib_rs.contains(r#"#[path = "main.rs"]"#));
++        assert!(lib_rs.contains("with_openharmony_app"));
++        assert!(lib_rs.contains("#[ability]"));
++
++        let build_rs = fs::read_to_string(app.join("build.rs"))?;
++        assert!(build_rs.contains("napi_build_ohos::setup();"));
++
++        let readme = fs::read_to_string(app.join("README.md"))?;
++        assert_eq!(readme.matches("dx serve --ohos").count(), 1);
++
++        let before = snapshot_files(&app)?;
++        adapt_ohos_scaffold(&app)?;
++        let after = snapshot_files(&app)?;
++        assert_eq!(before, after, "second adapt must be byte-identical");
++
++        let readme = fs::read_to_string(app.join("README.md"))?;
++        assert_eq!(readme.matches("dx serve --ohos").count(), 1);
++
++        Ok(())
++    }
++
++    /// UT for OHOS scaffold idempotence across all scaffolded files.
++    #[test]
++    fn ohos_scaffold_is_idempotent() -> Result<()> {
++        let (_root, app) = scaffold_dirs()?;
++
++        adapt_ohos_scaffold(&app)?;
++        let before = snapshot_files(&app)?;
++        adapt_ohos_scaffold(&app)?;
++        let after = snapshot_files(&app)?;
++
++        assert_eq!(before, after);
++        Ok(())
++    }
++
++    /// UT for the missing-App branch: `src/lib.rs` gets a cfg-gated
++    /// `compile_error!` and `main.rs` is left without `pub fn App`.
++    #[test]
++    fn ohos_scaffold_without_app_writes_compile_error() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++        let app = dir.path().join("app");
++        write_scaffold_fixture(&app, SCAFFOLD_CARGO_TOML, "fn main() {}\n")?;
+ 
+-        adapt_ohos_scaffold(dir.path())?;
++        adapt_ohos_scaffold(&app)?;
+ 
+-        let cargo_toml = std::fs::read_to_string(dir.path().join("Cargo.toml"))?;
++        let lib_rs = fs::read_to_string(app.join("src").join("lib.rs"))?;
++        assert!(lib_rs.contains("compile_error!"));
++        assert!(lib_rs.contains(r#"target_env = "ohos""#));
++        let main_rs = fs::read_to_string(app.join("src").join("main.rs"))?;
++        assert!(!main_rs.contains("pub fn App"));
++        Ok(())
++    }
++
++    #[test]
++    fn adapt_ohos_scaffold_adds_required_files_and_dependencies() -> Result<()> {
++        let (_root, app) = scaffold_dirs()?;
++
++        adapt_ohos_scaffold(&app)?;
++
++        let cargo_toml = fs::read_to_string(app.join("Cargo.toml"))?;
+         assert!(cargo_toml.contains("crate-type = [\"cdylib\"]"));
+         assert!(cargo_toml.contains("mobile = [\"dioxus/mobile\"]"));
+         assert!(cargo_toml.contains("openharmony-ability"));
+@@ -577,21 +943,382 @@ fn App() -> Element {
+                 .is_some()
+         );
+ 
+-        let main_rs = std::fs::read_to_string(dir.path().join("src").join("main.rs"))?;
++        let main_rs = std::fs::read_to_string(app.join("src").join("main.rs"))?;
+         assert!(main_rs.contains("pub fn App()"));
+ 
+-        let lib_rs = std::fs::read_to_string(dir.path().join("src").join("lib.rs"))?;
++        let lib_rs = std::fs::read_to_string(app.join("src").join("lib.rs"))?;
+         assert!(lib_rs.contains(r#"#[path = "main.rs"]"#));
+         assert!(lib_rs.contains("with_openharmony_app"));
+ 
+-        let build_rs = std::fs::read_to_string(dir.path().join("build.rs"))?;
++        let build_rs = std::fs::read_to_string(app.join("build.rs"))?;
+         assert!(build_rs.contains("napi_build_ohos::setup();"));
+ 
+-        let readme = std::fs::read_to_string(dir.path().join("README.md"))?;
++        let readme = std::fs::read_to_string(app.join("README.md"))?;
+         assert!(readme.contains("dx serve --ohos"));
+ 
+         Ok(())
+     }
++
++    /// UT for `check_init_path`: non-empty directory is rejected with a sorted
++    /// conflict list (including hidden entries) and existing files are untouched.
++    #[test]
++    fn check_init_path_rejects_non_empty_directory_listing_entries() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++        let project = dir.path().join("project");
++        fs::create_dir_all(project.join("notes"))?;
++        fs::write(project.join("Cargo.toml"), "original cargo")?;
++        fs::write(project.join(".env"), "secret=1")?;
++
++        let err = check_init_path(&project)
++            .expect_err("non-empty directory must be rejected")
++            .to_string();
++
++        assert!(err.contains("Cargo.toml"), "{err}");
++        assert!(err.contains("notes"), "{err}");
++        assert!(err.contains(".env, Cargo.toml, notes"), "{err}");
++        assert_eq!(
++            fs::read_to_string(project.join("Cargo.toml"))?,
++            "original cargo"
++        );
++        assert_eq!(fs::read_to_string(project.join(".env"))?, "secret=1");
++        Ok(())
++    }
++
++    /// UT for `check_init_path`: missing/empty/VCS-only directories are accepted.
++    #[test]
++    fn check_init_path_allows_empty_and_vcs_only_directory() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++
++        assert!(check_init_path(&dir.path().join("missing")).is_ok());
++
++        let empty = dir.path().join("empty");
++        fs::create_dir_all(&empty)?;
++        assert!(check_init_path(&empty).is_ok());
++
++        let git_only = dir.path().join("git-only");
++        fs::create_dir_all(git_only.join(".git"))?;
++        assert!(check_init_path(&git_only).is_ok());
++
++        let all_vcs = dir.path().join("all-vcs");
++        for name in [".git", ".hg", ".svn", ".jj"] {
++            fs::create_dir_all(all_vcs.join(name))?;
++        }
++        assert!(check_init_path(&all_vcs).is_ok());
++
++        let hidden = dir.path().join("hidden");
++        fs::create_dir_all(&hidden)?;
++        fs::write(hidden.join(".env"), "x")?;
++        assert!(check_init_path(&hidden).is_err());
++
++        let other = dir.path().join("other");
++        fs::create_dir_all(&other)?;
++        fs::write(other.join("notes.txt"), "x")?;
++        assert!(check_init_path(&other).is_err());
++
++        Ok(())
++    }
++
++    /// UT for `check_init_path`: an existing file path is rejected without modification.
++    #[test]
++    fn check_init_path_rejects_existing_file() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++        let file = dir.path().join("file.txt");
++        fs::write(&file, "keep me")?;
++
++        let err = check_init_path(&file)
++            .expect_err("existing file must be rejected")
++            .to_string();
++        assert!(err.contains("path exists and is not a directory"), "{err}");
++        assert_eq!(fs::read_to_string(&file)?, "keep me");
++        Ok(())
++    }
++
++    /// UT for `--dioxus-path`: rewrites dependency to path and preserves
++    /// features/default-features while dropping version.
++    #[test]
++    fn scaffold_dioxus_path_rewrites_dependency_and_preserves_features() -> Result<()> {
++        let (root, app) = fixture_with_features()?;
++        let dioxus = default_dioxus_crate(&root.path().join("local-dioxus"))?;
++        let options = OhosScaffoldOptions {
++            dioxus_path: Some(dioxus.clone()),
++        };
++
++        adapt_ohos_scaffold_with_options(&app, &options)?;
++
++        let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++        let deps = doc["dependencies"].as_table().expect("dependencies table");
++        let dioxus_dep = inline_dep(deps, "dioxus").expect("dioxus inline table");
++        assert_eq!(
++            dioxus_dep.get("path").and_then(|v| v.as_str()),
++            Some(toml_path_string(&dioxus).as_str())
++        );
++        assert!(dioxus_dep.get("version").is_none());
++        let features = dioxus_dep
++            .get("features")
++            .and_then(|v| v.as_array())
++            .expect("features array");
++        let features: Vec<&str> = features.iter().filter_map(|v| v.as_str()).collect();
++        assert_eq!(features, vec!["router"]);
++        assert_eq!(
++            dioxus_dep.get("default-features").and_then(|v| v.as_bool()),
++            Some(false)
++        );
++        Ok(())
++    }
++
++    /// UT for `--dioxus-path` validation: non-dioxus crates, missing paths and
++    /// files are rejected with both error tokens.
++    #[test]
++    fn scaffold_dioxus_path_rejects_non_dioxus_crate() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++
++        let missing = dir.path().join("missing");
++        let file = dir.path().join("file");
++        fs::write(&file, "not a crate")?;
++        let other = dir.path().join("other");
++        write_dioxus_crate(
++            &other,
++            r#"[package]
++name = "other"
++version = "0.1.0"
++"#,
++        )?;
++        let no_manifest = dir.path().join("no-manifest");
++        fs::create_dir_all(&no_manifest)?;
++
++        for (label, path) in [
++            ("missing", missing),
++            ("file", file),
++            ("other", other),
++            ("no-manifest", no_manifest),
++        ] {
++            let err = resolve_dioxus_path(&path)
++                .expect_err("invalid dioxus path must fail")
++                .to_string();
++            assert!(err.contains("--dioxus-path"), "{label}: {err}");
++            assert!(err.contains(r#"package.name = "dioxus""#), "{label}: {err}");
++        }
++        Ok(())
++    }
++
++    /// UT for `resolve_dioxus_path`: a valid dioxus crate is canonicalized.
++    #[test]
++    fn check_dioxus_path_accepts_dioxus_crate_and_canonicalizes() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++        let dioxus_dir = dir.path().join("packages").join("dioxus");
++        fs::create_dir_all(&dioxus_dir)?;
++        fs::write(
++            dioxus_dir.join("Cargo.toml"),
++            "[package]\nname = \"dioxus\"\nversion = \"0.7.10\"\n",
++        )?;
++        let expected = dunce::canonicalize(&dioxus_dir)?;
++
++        let resolved = resolve_dioxus_path(&dioxus_dir)?;
++
++        assert_eq!(resolved, expected);
++        Ok(())
++    }
++
++    /// UT for `--dioxus-path`: `[workspace]`-style `version.workspace = true`
++    /// still only requires `[package].name = "dioxus"`.
++    #[test]
++    fn check_dioxus_path_accepts_workspace_inherited_dioxus() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++        let dioxus_dir = dir.path().join("packages").join("dioxus");
++        let resolved = write_dioxus_crate(
++            &dioxus_dir,
++            r#"[package]
++name = "dioxus"
++version.workspace = true
++edition.workspace = true
++"#,
++        )?;
++
++        assert_eq!(resolve_dioxus_path(&dioxus_dir)?, resolved);
++        Ok(())
++    }
++
++    /// UT for `--dioxus-path`: a plain string dependency becomes a path table
++    /// without `version`.
++    #[test]
++    fn scaffold_dioxus_path_string_dependency_converted_to_table() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++        let app = dir.path().join("app");
++        write_scaffold_fixture(
++            &app,
++            r#"[package]
++name = "hello-ohos"
++version = "0.1.0"
++edition = "2021"
++
++[dependencies]
++dioxus = "0.7.0"
++"#,
++            SCAFFOLD_MAIN_RS,
++        )?;
++        let dioxus = default_dioxus_crate(&dir.path().join("dioxus-crate"))?;
++        let options = OhosScaffoldOptions {
++            dioxus_path: Some(dioxus.clone()),
++        };
++
++        adapt_ohos_scaffold_with_options(&app, &options)?;
++
++        let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++        let deps = doc["dependencies"].as_table().expect("dependencies table");
++        let dioxus_dep = inline_dep(deps, "dioxus").expect("dioxus inline table");
++        assert_eq!(
++            dioxus_dep.get("path").and_then(|v| v.as_str()),
++            Some(toml_path_string(&dioxus).as_str())
++        );
++        assert!(dioxus_dep.get("version").is_none());
++        Ok(())
++    }
++
++    /// UT for `--dioxus-path`: a missing dioxus dependency is inserted as a
++    /// path table.
++    #[test]
++    fn scaffold_dioxus_path_inserts_dependency_when_missing() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++        let app = dir.path().join("app");
++        write_scaffold_fixture(
++            &app,
++            r#"[package]
++name = "hello-ohos"
++version = "0.1.0"
++edition = "2021"
++"#,
++            SCAFFOLD_MAIN_RS,
++        )?;
++        let dioxus = default_dioxus_crate(&dir.path().join("dioxus-crate"))?;
++        let options = OhosScaffoldOptions {
++            dioxus_path: Some(dioxus.clone()),
++        };
++
++        adapt_ohos_scaffold_with_options(&app, &options)?;
++
++        let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++        let deps = doc["dependencies"].as_table().expect("dependencies table");
++        let dioxus_dep = inline_dep(deps, "dioxus").expect("dioxus inline table");
++        assert_eq!(
++            dioxus_dep.get("path").and_then(|v| v.as_str()),
++            Some(toml_path_string(&dioxus).as_str())
++        );
++        assert!(dioxus_dep.get("version").is_none());
++        Ok(())
++    }
++
++    /// UT for `--dioxus-path` in a fork layout: sibling ability crates are
++    /// preferred over the git dependency.
++    #[test]
++    fn scaffold_prefers_sibling_ability_path_over_git() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++        let root = dir.path();
++        let dioxus_dir = root.join("dioxus").join("packages").join("dioxus");
++        let dioxus = default_dioxus_crate(&dioxus_dir)?;
++        let ability_dir = root
++            .join("deps-tauri3")
++            .join("openharmony-ability")
++            .join("crates")
++            .join("ability");
++        let derive_dir = root
++            .join("deps-tauri3")
++            .join("openharmony-ability")
++            .join("crates")
++            .join("derive");
++        for crate_dir in [&ability_dir, &derive_dir] {
++            fs::create_dir_all(crate_dir)?;
++            fs::write(
++                crate_dir.join("Cargo.toml"),
++                "[package]\nname = \"stub\"\nversion = \"0.1.0\"\n",
++            )?;
++        }
++        let app = root.join("app");
++        write_scaffold_fixture(&app, SCAFFOLD_CARGO_TOML, SCAFFOLD_MAIN_RS)?;
++        let options = OhosScaffoldOptions {
++            dioxus_path: Some(dioxus.clone()),
++        };
++
++        adapt_ohos_scaffold_with_options(&app, &options)?;
++
++        let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++        let deps = ohos_dependencies(&doc).expect("ohos target dependencies table");
++        let ability = inline_dep(deps, "openharmony-ability").expect("ability table");
++        assert_eq!(
++            ability.get("path").and_then(|v| v.as_str()),
++            Some(toml_path_string(&dunce::canonicalize(&ability_dir)?).as_str())
++        );
++        assert!(ability.get("git").is_none());
++        let derive = inline_dep(deps, "openharmony-ability-derive").expect("derive table");
++        assert_eq!(
++            derive.get("path").and_then(|v| v.as_str()),
++            Some(toml_path_string(&dunce::canonicalize(&derive_dir)?).as_str())
++        );
++        assert!(derive.get("git").is_none());
++        Ok(())
++    }
++
++    /// UT for `--dioxus-path` without a sibling fork layout: falls back to the
++    /// git ability repository.
++    #[test]
++    fn scaffold_keeps_git_ability_dependency_without_sibling() -> Result<()> {
++        let dir = tempfile::tempdir()?;
++        let dioxus = default_dioxus_crate(&dir.path().join("dioxus-crate"))?;
++        let app = dir.path().join("app");
++        write_scaffold_fixture(&app, SCAFFOLD_CARGO_TOML, SCAFFOLD_MAIN_RS)?;
++        let options = OhosScaffoldOptions {
++            dioxus_path: Some(dioxus),
++        };
++
++        adapt_ohos_scaffold_with_options(&app, &options)?;
++
++        let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++        let deps = ohos_dependencies(&doc).expect("ohos target dependencies table");
++        for name in ["openharmony-ability", "openharmony-ability-derive"] {
++            let dep = inline_dep(deps, name).expect("ability inline table");
++            assert_eq!(
++                dep.get("git").and_then(|v| v.as_str()),
++                Some(OHOS_ABILITY_REPO),
++                "{name}"
++            );
++            assert!(dep.get("path").is_none(), "{name}");
++        }
++        assert!(find_sibling_ability_crates(&dir.path().join("dioxus-crate")).is_none());
++        Ok(())
++    }
++
++    /// UT for default scaffold options: the template's dioxus dependency stays
++    /// untouched while the OHOS scaffold is still written.
++    #[test]
++    fn scaffold_keeps_template_dependency_without_dioxus_path() -> Result<()> {
++        let (_root, app) = scaffold_dirs()?;
++
++        adapt_ohos_scaffold_with_options(&app, &OhosScaffoldOptions::default())?;
++
++        let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++        let deps = doc["dependencies"].as_table().expect("dependencies table");
++        let dioxus_dep = inline_dep(deps, "dioxus").expect("dioxus inline table");
++        assert_eq!(
++            dioxus_dep.get("version").and_then(|v| v.as_str()),
++            Some("0.7.0")
++        );
++        assert!(dioxus_dep.get("path").is_none());
++        let features = dioxus_dep
++            .get("features")
++            .and_then(|v| v.as_array())
++            .expect("features array");
++        assert_eq!(features.len(), 0);
++        let doc_has_ohos = ohos_dependencies(&doc).is_some();
++        assert!(doc_has_ohos);
++        assert!(doc["lib"]["crate-type"].is_array());
++        Ok(())
++    }
++
++    /// UT for `toml_path_string`: always uses forward slashes.
++    #[test]
++    fn toml_path_string_uses_forward_slashes() {
++        let path = Path::new(r"C:\work\dioxus\packages\dioxus");
++        assert_eq!(toml_path_string(path), "C:/work/dioxus/packages/dioxus");
++    }
+ }
+ 
+ // todo: re-enable these tests with better parallelization
+diff --git a/packages/cli/src/cli/hotpatch.rs b/packages/cli/src/cli/hotpatch.rs
+index 0ad9f08feccf35d97c019deca970440d7df5c4db..95fa717eca46521f11d952e6cc0789de5c3789ba 100644
+--- a/packages/cli/src/cli/hotpatch.rs
++++ b/packages/cli/src/cli/hotpatch.rs
+@@ -49,6 +49,8 @@ impl HotpatchTip {
+             &targets.client
+         };
+ 
++        crate::serve::validate_hotpatch_support(request.bundle, true)?;
++
+         let mut serialized_artifacts = String::new();
+         std::io::stdin()
+             .lock()
+diff --git a/packages/cli/src/cli/init.rs b/packages/cli/src/cli/init.rs
+index 9b3b0606b6ea205194315fe5a79e959403101acd..be1e201821d89260db57989c4e019eff695cea1f 100644
+--- a/packages/cli/src/cli/init.rs
++++ b/packages/cli/src/cli/init.rs
+@@ -48,15 +48,29 @@ pub struct Init {
+     /// Options: `git`, `none`.
+     #[arg(long, value_parser)]
+     pub vcs: Option<Vcs>,
++
++    /// Path to a local `dioxus` crate (must be a Cargo package named `dioxus`).
++    /// Rewrites the generated project's dioxus dependency to a path dependency.
++    #[clap(long)]
++    pub dioxus_path: Option<PathBuf>,
+ }
+ 
+ impl Init {
+     pub async fn init(mut self) -> Result<StructuredOutput> {
++        let ohos_options = create::OhosScaffoldOptions {
++            dioxus_path: match self.dioxus_path.as_deref() {
++                Some(path) => Some(create::resolve_dioxus_path(path)?),
++                None => None,
++            },
++        };
++
+         // Project name defaults to directory name.
+         if self.name.is_none() {
+             self.name = Some(create::name_from_path(&self.path)?);
+         }
+ 
++        create::check_init_path(&self.path)?;
++
+         // Perform a connectivity check so we just don't it around doing nothing if there's a network error
+         if self.template.is_none() {
+             create::check_connectivity().await?;
+@@ -87,11 +101,43 @@ impl Init {
+         };
+ 
+         let path = cargo_generate::generate(args)?;
+-        _ = create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git));
++        create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?;
+         Ok(StructuredOutput::Success)
+     }
+ }
+ 
++#[cfg(test)]
++mod tests {
++    /// UT source review: `Init::init` validates the path before creating the
++    /// destination directory and propagates `post_create` errors.
++    #[test]
++    fn init_validates_path_before_creating_directory() {
++        let source = include_str!("init.rs");
++        let resolve_idx = source
++            .find("create::resolve_dioxus_path(path)?")
++            .expect("Init::init must validate --dioxus-path");
++        let check_idx = source
++            .find("create::check_init_path(&self.path)?")
++            .expect("Init::init must call check_init_path");
++        let create_idx = source
++            .find("std::fs::create_dir_all(&self.path)?")
++            .expect("Init::init must create the directory");
++        let generate_idx = source
++            .find("cargo_generate::generate(args)?")
++            .expect("Init::init must call cargo_generate::generate");
++        let post_idx = source
++            .find("create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?")
++            .expect("Init::init must propagate post_create errors");
++
++        assert!(resolve_idx < check_idx);
++        assert!(check_idx < create_idx);
++        assert!(create_idx < generate_idx);
++        assert!(generate_idx < post_idx);
++        let discarded = format!("_ = {}", "create::post_create");
++        assert!(!source.contains(&discarded));
++    }
++}
++
+ // todo: re-enable these tests with better parallelization
+ //
+ // #[cfg(test)]
+diff --git a/packages/cli/src/serve/mod.rs b/packages/cli/src/serve/mod.rs
+index b1c5613ce3a5e6964e2b3788b5e752e2c3f16550..099c32b761e36bfcb6d0a3b24f437632d9ae20a8 100644
+--- a/packages/cli/src/serve/mod.rs
++++ b/packages/cli/src/serve/mod.rs
+@@ -108,6 +108,8 @@ pub(crate) async fn serve_all(args: ServeArgs, tracer: &TraceController) -> Resu
+                 aslr_reference,
+                 pid,
+             } => {
++                tracing::info!("Devtools client connected: id={}, pid={:?}", id.0, pid);
++
+                 devserver
+                     .send_hotreload(builder.applied_hot_reload_changes(BuildId::PRIMARY))
+                     .await;
+diff --git a/packages/cli/src/serve/runner.rs b/packages/cli/src/serve/runner.rs
+index 7ead08242cecdc6b8b381aa51d942df76533fb83..8b363efc4967e1d2fbea88985c276ba64d9cdce3 100644
+--- a/packages/cli/src/serve/runner.rs
++++ b/packages/cli/src/serve/runner.rs
+@@ -31,6 +31,17 @@ use std::{
+ use syn::spanned::Spanned;
+ use tokio::process::Command;
+ 
++pub(crate) const HOTPATCH_UNSUPPORTED_OHOS: &str =
++    "Hot-patching (--hot-patch) is not supported for the OpenHarmony target. \
++Remove --hot-patch; dx serve --platform ohos uses full rebuilds with hot reload.";
++
++pub(crate) fn validate_hotpatch_support(bundle: BundleFormat, enabled: bool) -> Result<()> {
++    if enabled && bundle == BundleFormat::Ohos {
++        anyhow::bail!(HOTPATCH_UNSUPPORTED_OHOS);
++    }
++    Ok(())
++}
++
+ /// This is the primary "state" object that holds the builds and handles for the running apps.
+ ///
+ /// It also holds the watcher which is used to watch for changes in the filesystem and trigger rebuilds,
+@@ -170,6 +181,11 @@ impl AppServer {
+         let watch_fs = args.watch.unwrap_or(true);
+         let use_hotpatch_engine = args.hot_patch;
+ 
++        validate_hotpatch_support(client.bundle, use_hotpatch_engine)?;
++        if let Some(server) = server.as_ref() {
++            validate_hotpatch_support(server.bundle, use_hotpatch_engine)?;
++        }
++
+         let client = AppBuilder::new(&client)?;
+         let server = server.map(|server| AppBuilder::new(&server)).transpose()?;
+ 
+@@ -1481,3 +1497,58 @@ fn format_duration_ms(d: Duration) -> String {
+         format!("{secs:.2}s")
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// UT: --hot-patch is rejected on OpenHarmony when enabled.
++    #[test]
++    fn validate_hotpatch_support_rejects_ohos_when_enabled() {
++        let err = validate_hotpatch_support(BundleFormat::Ohos, true)
++            .expect_err("OHOS hotpatch must be rejected");
++        assert_eq!(err.to_string(), HOTPATCH_UNSUPPORTED_OHOS);
++        assert!(err
++            .to_string()
++            .contains("Hot-patching (--hot-patch) is not supported for the OpenHarmony target"));
++    }
++
++    /// UT: disabling hotpatch keeps OHOS accepted.
++    #[test]
++    fn validate_hotpatch_support_allows_ohos_when_disabled() {
++        assert!(validate_hotpatch_support(BundleFormat::Ohos, false).is_ok());
++    }
++
++    /// UT: all non-OHOS bundle formats keep working with hotpatch enabled.
++    #[test]
++    fn validate_hotpatch_support_allows_other_formats() {
++        for bundle in [
++            BundleFormat::Web,
++            BundleFormat::MacOS,
++            BundleFormat::Windows,
++            BundleFormat::Linux,
++            BundleFormat::Server,
++            BundleFormat::Ios,
++            BundleFormat::Android,
++        ] {
++            assert!(
++                validate_hotpatch_support(bundle, true).is_ok(),
++                "{bundle:?} should allow hotpatch"
++            );
++        }
++    }
++
++    /// UT: the rejection error string is exact.
++    #[test]
++    fn validate_hotpatch_support_error_is_exact() {
++        let err = validate_hotpatch_support(BundleFormat::Ohos, true)
++            .expect_err("OHOS hotpatch must be rejected")
++            .to_string();
++        assert_eq!(err, HOTPATCH_UNSUPPORTED_OHOS);
++        assert_eq!(
++            HOTPATCH_UNSUPPORTED_OHOS,
++            "Hot-patching (--hot-patch) is not supported for the OpenHarmony target. \
++Remove --hot-patch; dx serve --platform ohos uses full rebuilds with hot reload."
++        );
++    }
++}
+diff --git a/packages/cli/src/workspace.rs b/packages/cli/src/workspace.rs
+index 6d413e5e3208d648bc3f5b4068773f30b3a8caa2..b6cd748b776303ae7957336ad849c669bfe336bd 100644
+--- a/packages/cli/src/workspace.rs
++++ b/packages/cli/src/workspace.rs
+@@ -24,6 +24,19 @@ pub struct Workspace {
+     pub(crate) ohos_tools: Option<Arc<OhosTools>>,
+ }
+ 
++/// A workspace `dioxus` version is compatible with the CLI when they share the
++/// same major/minor line, the CLI is at least as new as `dioxus`, and both
++/// carry the same prerelease tag.
++pub(crate) fn dioxus_version_is_compatible(dx: &Version, dioxus: &Version) -> bool {
++    dx.major == dioxus.major && dx.minor == dioxus.minor && dioxus <= dx && dioxus.pre == dx.pre
++}
++
++pub(crate) fn dioxus_versions_are_compatible(dx: &Version, dioxus: &[Version]) -> bool {
++    dioxus
++        .iter()
++        .all(|version| dioxus_version_is_compatible(dx, version))
++}
++
+ impl Workspace {
+     /// Load the workspace from the current directory. This is cached and will only be loaded once.
+     pub async fn current() -> Result<Arc<Workspace>> {
+@@ -196,14 +209,8 @@ impl Workspace {
+             return;
+         }
+ 
+-        let min = dioxus_versions.iter().min().unwrap();
+-        let max = dioxus_versions.iter().max().unwrap();
+-
+-        // If the minimum dioxus version is greater than the current cli version, warn the user
+-        if min > &dx_semver
+-            || max < &dx_semver
+-            || dioxus_versions.iter().any(|f| f.pre != dx_semver.pre)
+-        {
++        // If any dioxus version is incompatible with the current cli version, warn the user
++        if !dioxus_versions_are_compatible(&dx_semver, &dioxus_versions) {
+             tracing::error!(
+                 r#"🚫dx and dioxus versions are incompatible!
+                   • dx version: {dx_semver}
+@@ -663,3 +670,132 @@ impl std::fmt::Debug for Workspace {
+             .finish()
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn version(value: &str) -> Version {
++        Version::parse(value).expect("test version must be valid semver")
++    }
++
++    /// UT: a CLI patch ahead of the workspace dioxus version is compatible.
++    #[test]
++    fn dioxus_version_compat_accepts_cli_patch_ahead() {
++        assert!(dioxus_version_is_compatible(
++            &version("0.7.11"),
++            &version("0.7.10")
++        ));
++        assert!(dioxus_versions_are_compatible(
++            &version("0.7.11"),
++            &[version("0.7.10")]
++        ));
++    }
++
++    /// UT: identical versions are compatible.
++    #[test]
++    fn dioxus_version_compat_accepts_exact() {
++        assert!(dioxus_version_is_compatible(
++            &version("0.7.11"),
++            &version("0.7.11")
++        ));
++    }
++
++    /// UT: a dioxus version newer than the CLI is incompatible.
++    #[test]
++    fn dioxus_version_compat_rejects_newer_dioxus() {
++        assert!(!dioxus_version_is_compatible(
++            &version("0.7.11"),
++            &version("0.7.12")
++        ));
++        assert!(!dioxus_versions_are_compatible(
++            &version("0.7.11"),
++            &[version("0.7.12")]
++        ));
++    }
++
++    /// UT: different major or minor versions are incompatible.
++    #[test]
++    fn dioxus_version_compat_rejects_major_minor_mismatch() {
++        assert!(!dioxus_version_is_compatible(
++            &version("0.7.11"),
++            &version("0.6.99")
++        ));
++        assert!(!dioxus_version_is_compatible(
++            &version("0.7.11"),
++            &version("0.8.0")
++        ));
++        assert!(!dioxus_version_is_compatible(
++            &version("0.7.11"),
++            &version("1.7.0")
++        ));
++    }
++
++    /// UT: prerelease tags must match exactly.
++    #[test]
++    fn dioxus_version_compat_requires_matching_prerelease() {
++        assert!(!dioxus_version_is_compatible(
++            &version("0.7.11"),
++            &version("0.7.11-beta.1")
++        ));
++        assert!(!dioxus_version_is_compatible(
++            &version("0.7.11-beta.1"),
++            &version("0.7.11-beta.2")
++        ));
++        assert!(dioxus_version_is_compatible(
++            &version("0.7.11-beta.1"),
++            &version("0.7.11-beta.1")
++        ));
++    }
++
++    /// UT: prerelease mismatch wins even when the dioxus patch is older.
++    #[test]
++    fn dioxus_version_compat_rejects_older_minor_prerelease_handling() {
++        assert!(!dioxus_version_is_compatible(
++            &version("0.7.11"),
++            &version("0.7.10-beta.1")
++        ));
++    }
++
++    /// UT: every dioxus version in the workspace must be compatible.
++    #[test]
++    fn dioxus_versions_compat_rejects_any_incompatible() {
++        assert!(!dioxus_versions_are_compatible(
++            &version("0.7.11"),
++            &[version("0.7.10"), version("0.7.12")]
++        ));
++        assert!(dioxus_versions_are_compatible(
++            &version("0.7.11"),
++            &[version("0.7.10"), version("0.7.11")]
++        ));
++    }
++
++    /// UT: an empty dioxus version list is compatible.
++    #[test]
++    fn dioxus_versions_compat_empty_is_ok() {
++        assert!(dioxus_versions_are_compatible(&version("0.7.11"), &[]));
++    }
++
++    /// UT source review: the CLI version check delegates to the helper and
++    /// keeps the non-silent error message.
++    #[test]
++    fn check_dioxus_version_against_cli_uses_helper() {
++        let source = include_str!("workspace.rs");
++        let start = source
++            .find("pub fn check_dioxus_version_against_cli")
++            .expect("missing check_dioxus_version_against_cli");
++        let end = source[start..]
++            .find("/// Get all the versions of dioxus")
++            .map(|offset| start + offset)
++            .unwrap_or(source.len());
++        let body = &source[start..end];
++
++        assert!(body.contains("dioxus_versions_are_compatible"));
++        assert!(body.contains("tracing::error!"));
++        assert!(body.contains("dx and dioxus versions are incompatible!"));
++        assert!(body.contains("dx version: {dx_semver}"));
++        assert!(body.contains("dioxus versions: [{}]"));
++        assert!(!body.contains("let min ="));
++        assert!(!body.contains("let max ="));
++    }
++}

@@ -1,0 +1,159 @@
+{
+    "schemaVersion":  1,
+    "branch":  "ours/ohos/v0.7.11",
+    "upstream":  {
+                     "tag":  "v0.7.11",
+                     "commit":  "0527dab1d1a1da1a34a8eee08499d05ba737cd3b"
+                 },
+    "sourceCommit":  "96e98ccad66e2e44963900f0c9f5e5b4d2b5025d",
+    "includedPaths":  [
+                          "Cargo.toml",
+                          "Cargo.lock",
+                          ".gitignore",
+                          "packages",
+                          "examples"
+                      ],
+    "seriesDir":  "patches/v0.7.11",
+    "patches":  [
+                    {
+                        "file":  "0001-feat-add-ohos-support.patch",
+                        "sha256":  "6ea146093fb1a82494141fed6bdc92f71f780ffe36e61c9d5cf4d5de511d9a71",
+                        "subject":  "feat: add ohos support"
+                    },
+                    {
+                        "file":  "0002-fix-js-crash.patch",
+                        "sha256":  "bdc019f2ca149aab201009ba8d9f1ae1a4913b2f88956ad79f91c867f01c08ba",
+                        "subject":  "fix: js crash"
+                    },
+                    {
+                        "file":  "0003-fix-js-crash.patch",
+                        "sha256":  "c7f3e3a9ae85de35c99d3c4bb9ffdda557e6985cd58d916fb889e9cabacd994e",
+                        "subject":  "fix: js crash"
+                    },
+                    {
+                        "file":  "0004-fix-lifecycle-crash-when-application-reopen.patch",
+                        "sha256":  "56ddd66c32db8217e380b3cb36df3bc05b9fd5fc14433853ac4b4630c5f6c2d4",
+                        "subject":  "fix: lifecycle crash when application reopen"
+                    },
+                    {
+                        "file":  "0005-feat-allow-ohos-use-openssl-vendor-mode.patch",
+                        "sha256":  "6b844da09fc21c57ea3124cdb105378e88979eefdec2ea198c592b830f0c8060",
+                        "subject":  "feat: allow ohos use openssl vendor mode"
+                    },
+                    {
+                        "file":  "0006-feat-add-dx-build.patch",
+                        "sha256":  "84810d182ef6660d003d9a5aa04547dda3509b8afc47952237bb5c04682a4721",
+                        "subject":  "feat: add dx build"
+                    },
+                    {
+                        "file":  "0007-feat-new-init-support-ohos.patch",
+                        "sha256":  "9ef38228b6caa5119a035eae426e97c95b2be87fea30961a674c646befc6fa43",
+                        "subject":  "feat: new/init support ohos"
+                    },
+                    {
+                        "file":  "0008-feat-add-basic-dx-run-and-serve.patch",
+                        "sha256":  "4e133d045a321baefcf68a2b53e6150941cbb385baee2a1ba69f9ff734f2cdfa",
+                        "subject":  "feat: add basic dx/run and serve"
+                    },
+                    {
+                        "file":  "0009-feat-support-hot-reload.patch",
+                        "sha256":  "7b4401101d9f55e6f911996e96b00bbe4aa666fc96f38d02d7ac6cffdf353784",
+                        "subject":  "feat: support hot reload"
+                    },
+                    {
+                        "file":  "0010-chore-ignore-local-OHOS-build-artifacts-and-machine-.patch",
+                        "sha256":  "43c5c8203caeb1db193f5499adff38ea9d18f3a318f29fb4397147fa8f06ae2c",
+                        "subject":  "chore: ignore local OHOS build artifacts and"
+                    },
+                    {
+                        "file":  "0011-chore-workspace-include-OHOS-examples-and-pin-Eulogi.patch",
+                        "sha256":  "39367e17fdc57a719372c4fd1834f7c694664a744083aa1bfb4ae5fdbf177663",
+                        "subject":  "chore(workspace): include OHOS examples and pin"
+                    },
+                    {
+                        "file":  "0012-feat-ohos-wire-native-runtime-and-restore-cross-plat.patch",
+                        "sha256":  "3e6db221cb068260249e2628dc226af527c4cb2e1571ef7e14e5ff620baac448",
+                        "subject":  "feat(ohos): wire native runtime and restore"
+                    },
+                    {
+                        "file":  "0013-feat-cli-add-OHOS-build-serve-support-and-ArkTS-proj.patch",
+                        "sha256":  "d36c0363b73d56be995818383c749aa736a199114d4f6b0b655fa9bdcf9b4ba9",
+                        "subject":  "feat(cli): add OHOS build/serve support and ArkTS"
+                    },
+                    {
+                        "file":  "0014-test-runner-cover-the-run-loop-report-IO-and-hilog-o.patch",
+                        "sha256":  "08be8476cda89b57c0fd4bc61ca254838ee0392060d9ada4d564e1b1f66591f2",
+                        "subject":  "test(runner): cover the run loop, report IO and hilog"
+                    },
+                    {
+                        "file":  "0015-feat-ohos-move-to-the-Tauri-3.0-ability-stack-and-wi.patch",
+                        "sha256":  "47deb526b68dbfa92ca04e777085b5c5afe75a0686993b687c362634fe427e72",
+                        "subject":  "feat(ohos): move to the Tauri 3.0 ability stack and"
+                    },
+                    {
+                        "file":  "0016-feat-ohos-add-file-dialogs-clipboard-and-system-inte.patch",
+                        "sha256":  "46a17ef506cf120a6a2dd573d7fde3d4b7ca2af086129b0dbba03a667aa23edb",
+                        "subject":  "feat(ohos): add file dialogs, clipboard and system"
+                    },
+                    {
+                        "file":  "0017-feat-ohos-add-window-operations-multi-window-and-inp.patch",
+                        "sha256":  "f058a77f795f29c2f2d7a943f96c2cee67076577496cb78098c7bd352271eb68",
+                        "subject":  "feat(ohos): add window operations, multi-window and"
+                    },
+                    {
+                        "file":  "0018-fix-ohos-adapt-to-openharmony-ability-164-refactor.patch",
+                        "sha256":  "3ead440c81563b56fb7855dc453bc9646701d61a1abe8ce3f725c03de9bc8b05",
+                        "subject":  "fix(ohos): adapt to openharmony-ability #164 refactor"
+                    },
+                    {
+                        "file":  "0019-feat-ohos-add-menu-tray-and-global-shortcut-runtime-.patch",
+                        "sha256":  "2ef5bee45cde4bcfa4cac8feb6882892c315a4e94bc3d9a5e3df78e6bd527ce1",
+                        "subject":  "feat(ohos): add menu, tray and global shortcut runtime"
+                    },
+                    {
+                        "file":  "0020-feat-ohos-complete-dx-toolchain-and-device-automatio.patch",
+                        "sha256":  "41cba261e6c4c198ce9e22e1d1ffbb12ec441d22785c4d75f94d69118f0565c0",
+                        "subject":  "feat(ohos): complete dx toolchain and device automation"
+                    },
+                    {
+                        "file":  "0021-fix-ohos-rebase-openharmony-ability-pin-to-d723ff89.patch",
+                        "sha256":  "609ae15620c90d9fcd00cabe5e4744243f6d91ab74beb58ed0c523b2d0e0c099",
+                        "subject":  "fix(ohos): rebase openharmony-ability pin to d723ff89"
+                    },
+                    {
+                        "file":  "0022-feat-ohos-release-engineering-and-upstreaming-p8.patch",
+                        "sha256":  "5bcbbaf0b33fa5f1bbe07d35f6bbfc972f4387fcbdc8dd4770bf22aeb1afa5eb",
+                        "subject":  "feat(ohos): release engineering and upstreaming (p8)"
+                    },
+                    {
+                        "file":  "0023-fix-ohos-align-patch-series-default-dir-and-add-mani.patch",
+                        "sha256":  "dde93ec46efd31dca90e0b92a5fad7ff68b5744aa705acee225fb553f0632ce5",
+                        "subject":  "fix(ohos): align patch series default dir and add"
+                    }
+                ],
+    "upstreamMatrix":  [
+                           {
+                               "version":  "v0.7.11",
+                               "status":  "supported",
+                               "seriesDir":  "patches/v0.7.11"
+                           },
+                           {
+                               "version":  "v0.7.10",
+                               "status":  "unsupported",
+                               "reason":  "无对应验证基线"
+                           },
+                           {
+                               "version":  "v0.8.0",
+                               "status":  "unsupported",
+                               "reason":  "需按 README 重放流程重新生成"
+                           }
+                       ],
+    "unsupportedFeatures":  [
+                                "rwh_04",
+                                "rwh_05"
+                            ],
+    "upstreamDocs":  [
+                         "patches/upstream/tao-wry-ability.md",
+                         "patches/upstream/rwh-04-05.md"
+                     ]
+}

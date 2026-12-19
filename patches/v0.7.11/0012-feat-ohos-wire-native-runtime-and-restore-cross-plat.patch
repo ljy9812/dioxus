@@ -1,0 +1,436 @@
+From 91a8b50cf2aa6f00d0b8eb795d454dfe3c09ba51 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 16 Dec 2026 09:57:07 +0800
+Subject: [PATCH 12/23] feat(ohos): wire native runtime and restore
+ cross-platform feature defaults
+
+- asset-resolver: read rawfile assets through a lazily installed ResourceManager
+  provider instead of the ability crate's global, so the manager can be
+  pushed after the Ability is installed.
+- desktop: launch/window/default-icon OHOS branches, and restore the desktop
+  facade's default features (tokio_runtime/transparent/devtools) that the
+  OHOS spike had turned off for every platform.
+- desktop: keep tungstenite on all targets but only enable native-tls on the
+  host; Android/OHOS only need plain ws://, which drops OpenSSL from their
+  dependency tree.
+- 08-apis: expose app() so the runner can mount the examples.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ examples/08-apis/drag_and_drop.rs     |  2 +-
+ examples/08-apis/eval.rs              |  2 +-
+ examples/08-apis/form.rs              |  2 +-
+ examples/08-apis/scroll_to_offset.rs  |  2 +-
+ examples/08-apis/scroll_to_top.rs     |  2 +-
+ examples/08-apis/title.rs             |  2 +-
+ packages/asset-resolver/Cargo.toml    |  2 +-
+ packages/asset-resolver/src/native.rs | 57 ++++++++++++++++++++++-----
+ packages/desktop/Cargo.toml           | 26 +++++++-----
+ packages/desktop/src/default_icon.rs  | 14 +++++--
+ packages/desktop/src/launch_ohos.rs   | 43 ++++++++++++++++++++
+ packages/desktop/src/menubar.rs       |  4 +-
+ packages/desktop/src/webview.rs       | 12 ++++++
+ packages/dioxus/Cargo.toml            |  5 ++-
+ 14 files changed, 143 insertions(+), 32 deletions(-)
+
+diff --git a/examples/08-apis/drag_and_drop.rs b/examples/08-apis/drag_and_drop.rs
+index a10bcc1f49185eabb2ed514556a1b0c6969116ce..72cc044d59fe12d4dd4d465cea22c1ab8f5f2a5c 100644
+--- a/examples/08-apis/drag_and_drop.rs
++++ b/examples/08-apis/drag_and_drop.rs
+@@ -21,7 +21,7 @@ struct Item {
+     contents: String,
+ }
+ 
+-fn app() -> Element {
++pub fn app() -> Element {
+     let mut items = use_signal(initial_kanban_data);
+ 
+     rsx! {
+diff --git a/examples/08-apis/eval.rs b/examples/08-apis/eval.rs
+index d766123f0c93b9251574a62ffdcfbb3899e93522..65de9b594e360b132221195cd04bce2f584cb388 100644
+--- a/examples/08-apis/eval.rs
++++ b/examples/08-apis/eval.rs
+@@ -10,7 +10,7 @@ fn main() {
+     dioxus::launch(app);
+ }
+ 
+-fn app() -> Element {
++pub fn app() -> Element {
+     // Create a future that will resolve once the javascript has been successfully executed.
+     let future = use_resource(move || async move {
+         // Wait a little bit just to give the appearance of a loading screen
+diff --git a/examples/08-apis/form.rs b/examples/08-apis/form.rs
+index 38535303d8696ea2dae9929e5537f9c170463de5..cf6bcd0b79f619f8ff7b2b9b0110bc544dc2d775 100644
+--- a/examples/08-apis/form.rs
++++ b/examples/08-apis/form.rs
+@@ -9,7 +9,7 @@ fn main() {
+     dioxus::launch(app);
+ }
+ 
+-fn app() -> Element {
++pub fn app() -> Element {
+     let mut values = use_signal(Vec::new);
+     let mut submitted_values = use_signal(Vec::new);
+ 
+diff --git a/examples/08-apis/scroll_to_offset.rs b/examples/08-apis/scroll_to_offset.rs
+index 259108540880967c9838bdd55f57e20cff795418..7041beb12aebc2a310ace0fbae1ff3bec2b49660 100644
+--- a/examples/08-apis/scroll_to_offset.rs
++++ b/examples/08-apis/scroll_to_offset.rs
+@@ -12,7 +12,7 @@ fn main() {
+     dioxus::launch(app);
+ }
+ 
+-fn app() -> Element {
++pub fn app() -> Element {
+     rsx! {
+         ScrollToCoordinates {}
+         ScrollToCoordinates {}
+diff --git a/examples/08-apis/scroll_to_top.rs b/examples/08-apis/scroll_to_top.rs
+index 3448adb9f4df5e5a4ee938ff73169a3806a9b9df..786b686ce8c47a6cbe83a8ca2c45738be0bae3de 100644
+--- a/examples/08-apis/scroll_to_top.rs
++++ b/examples/08-apis/scroll_to_top.rs
+@@ -11,7 +11,7 @@ fn main() {
+     dioxus::launch(app);
+ }
+ 
+-fn app() -> Element {
++pub fn app() -> Element {
+     let mut header_element = use_signal(|| None);
+ 
+     rsx! {
+diff --git a/examples/08-apis/title.rs b/examples/08-apis/title.rs
+index 5e5a6b8c20c02ebf38c3a040329108b18fe0c18a..e9c1e87196082559eba088fde93dcd130e0dd87f 100644
+--- a/examples/08-apis/title.rs
++++ b/examples/08-apis/title.rs
+@@ -6,7 +6,7 @@ fn main() {
+     dioxus::launch(app);
+ }
+ 
+-fn app() -> Element {
++pub fn app() -> Element {
+     let mut count = use_signal(|| 0);
+ 
+     rsx! {
+diff --git a/packages/asset-resolver/Cargo.toml b/packages/asset-resolver/Cargo.toml
+index 127f96161b091048f40f3e3ba00b4bf17d65d43b..ff3b4408a29f830d144d1d3690940f8221e6ff0a 100644
+--- a/packages/asset-resolver/Cargo.toml
++++ b/packages/asset-resolver/Cargo.toml
+@@ -32,7 +32,7 @@ ndk-sys = { version = "0.6.0" }
+ ndk-context = { version = "0.1.1" }
+ 
+ [target.'cfg(target_env = "ohos")'.dependencies]
+-openharmony-ability = { git = "https://github.com/harmony-contrib/openharmony-ability.git" }
++openharmony-ability-plugin-resource = { path = "../../../deps-eulogize/openharmony-ability/crates/plugin-resource" }
+ 
+ [dev-dependencies]
+ dioxus = { workspace = true }
+diff --git a/packages/asset-resolver/src/native.rs b/packages/asset-resolver/src/native.rs
+index b455b4dcebf2464781620cd0bd3b507a281d3457..3d440e13e97b2f60e79ddf86579b67013adc94a4 100644
+--- a/packages/asset-resolver/src/native.rs
++++ b/packages/asset-resolver/src/native.rs
+@@ -272,6 +272,53 @@ pub fn get_mime_from_ext(ext: Option<&str>) -> &'static str {
+     }
+ }
+ 
++#[cfg(target_env = "ohos")]
++mod ohos_resource {
++    use std::sync::{Mutex, OnceLock};
++
++    use openharmony_ability_plugin_resource::ResourceManager;
++
++    /// Supplies the resource manager registered on the current `OpenHarmonyApp`.
++    ///
++    /// The runtime layer installs this during OHOS app setup (see
++    /// `dioxus-desktop`'s `launch_ohos`); it is a closure instead of a value so
++    /// it can be queried lazily — the ArkTS wrapper pushes the manager through
++    /// the `ohos.resource` plugin only after the Ability is installed.
++    pub type ResourceManagerProvider = Box<dyn Fn() -> Option<ResourceManager> + Send + Sync>;
++
++    static PROVIDER: OnceLock<ResourceManagerProvider> = OnceLock::new();
++
++    /// `NativeResourceManager` is not thread-safe, so all reads are serialized.
++    static READ_LOCK: Mutex<()> = Mutex::new(());
++
++    pub fn set_provider(provider: ResourceManagerProvider) {
++        let _ = PROVIDER.set(provider);
++    }
++
++    pub fn read_rawfile(normalized: &str) -> Option<Vec<u8>> {
++        let provider = PROVIDER.get()?;
++        let manager = provider()?;
++        let _guard = READ_LOCK.lock().ok()?;
++        let raw_dir = manager.open_dir("", true).ok()?;
++        let raw_path = [normalized.to_string(), format!("assets/{normalized}")]
++            .into_iter()
++            .find(|candidate| raw_dir.files.contains_key(candidate))?;
++
++        let raw_file = raw_dir.open_file64(raw_path);
++        let file_size = raw_file.file_size();
++        (file_size >= 0).then(|| raw_file.read(file_size))
++    }
++}
++
++/// Installs the runtime hook used to read `rawfile` assets from the HarmonyOS module.
++///
++/// Must be called once by the OHOS runtime layer before any asset is resolved;
++/// later calls are ignored.
++#[cfg(target_env = "ohos")]
++pub fn set_ohos_resource_manager_provider(provider: ohos_resource::ResourceManagerProvider) {
++    ohos_resource::set_provider(provider);
++}
++
+ #[cfg(target_env = "ohos")]
+ fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
+     let normalized = percent_encoding::percent_decode_str(filepath)
+@@ -297,15 +344,7 @@ fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
+         }
+     }
+ 
+-    let resource_manager = openharmony_ability::resource_manager()?;
+-    let raw_dir = resource_manager.open_dir("", true).ok()?;
+-    let raw_path = [normalized.to_string(), format!("assets/{normalized}")]
+-        .into_iter()
+-        .find(|candidate| raw_dir.files.contains_key(candidate))?;
+-
+-    let raw_file = raw_dir.open_file64(raw_path);
+-    let file_size = raw_file.file_size();
+-    (file_size >= 0).then(|| raw_file.read(file_size))
++    ohos_resource::read_rawfile(normalized)
+ }
+ 
+ #[cfg(target_os = "android")]
+diff --git a/packages/desktop/Cargo.toml b/packages/desktop/Cargo.toml
+index dceb86da5acef21d49559ee224714a5528f9d8a8..7ddecb6ab9626bb37deee7d5a2ec37b377e33cdb 100644
+--- a/packages/desktop/Cargo.toml
++++ b/packages/desktop/Cargo.toml
+@@ -27,7 +27,7 @@ serde = { workspace = true }
+ serde_json = { workspace = true }
+ thiserror = { workspace = true }
+ tracing = { workspace = true }
+-wry = { workspace = true, default-features = false, features = ["os-webview", "protocol", "drag-drop"] }
++wry = { workspace = true, default-features = false, features = ["os-webview", "protocol"] }
+ futures-channel = { workspace = true }
+ tokio = { workspace = true, features = [
+   "sync",
+@@ -46,7 +46,7 @@ dioxus-hooks = { workspace = true }
+ futures-util = { workspace = true }
+ percent-encoding = { workspace = true }
+ async-trait = { workspace = true }
+-tao = { workspace = true, features = ["rwh_05"] }
++tao = { workspace = true }
+ dioxus-history = { workspace = true }
+ base64 = { workspace = true }
+ libc = "0.2.174"
+@@ -58,8 +58,12 @@ webbrowser = { workspace = true }
+ [target.'cfg(unix)'.dependencies]
+ signal-hook = "0.3.18"
+ 
+-[target.'cfg(any(target_os = "linux", not(target_env = "ohos")))'.dependencies]
+-wry = { workspace = true, features = ["os-webview", "protocol", "drag-drop", "linux-body"] }
++[target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
++wry = { workspace = true, features = ["os-webview", "protocol", "linux-body"] }
++
++[target.'cfg(target_env = "ohos")'.dependencies]
++openharmony-ability = { path = "../../../deps-eulogize/openharmony-ability/crates/ability" }
++openharmony-ability-plugin-resource = { path = "../../../deps-eulogize/openharmony-ability/crates/plugin-resource" }
+ 
+ [target.'cfg(all(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"), not(target_env = "ohos")))'.dependencies]
+ global-hotkey = "0.7.0"
+@@ -79,10 +83,16 @@ ndk = { version = "0.9.0" }
+ ndk-sys = { version = "0.6.0" }
+ ndk-context = { version = "0.1.1" }
+ 
+-# use native tls on other platforms
+-[target.'cfg(any(not(target_os = "android"), not(target_env = "ohos")))'.dependencies]
++# Hot reload needs tungstenite everywhere: the desktop process hosts the
++# ws:// server the webview connects to (edits.rs). Only the host platforms add
++# native-tls (for wss://); Android and OHOS stay on plain ws:// so they do not
++# pull native-tls/openssl.
++[target.'cfg(all(not(target_os = "android"), not(target_env = "ohos")))'.dependencies]
+ tungstenite = { workspace = true, features = ["native-tls"] }
+ 
++[target.'cfg(any(target_os = "android", target_env = "ohos"))'.dependencies]
++tungstenite = { workspace = true }
++
+ [target.'cfg(target_os = "macos")'.dependencies]
+ cocoa = "0.26.1"
+ core-foundation = "0.10.1"
+@@ -92,13 +102,11 @@ objc = "0.2.7"
+ lazy-js-bundle = { workspace = true }
+ 
+ [features]
+-default = ["tokio_runtime", "transparent", "devtools", "openssl-vendored-android", "openssl-vendored-ohos"]
++default = ["tokio_runtime", "transparent", "devtools"]
+ tokio_runtime = []
+ fullscreen = ["wry/fullscreen"]
+ devtools = ["wry/devtools", "dep:dioxus-devtools", "dioxus-signals"]
+ transparent = ["wry/transparent"]
+-openssl-vendored-android = ["openssl"]
+-openssl-vendored-ohos = ["openssl"]
+ gnu = []
+ 
+ [package.metadata.docs.rs]
+diff --git a/packages/desktop/src/default_icon.rs b/packages/desktop/src/default_icon.rs
+index 77941cff9181d768bb74da1392160d4b14b99cfa..5f5d4df9c85f288082d63f8928bef12a793788de 100644
+--- a/packages/desktop/src/default_icon.rs
++++ b/packages/desktop/src/default_icon.rs
+@@ -22,7 +22,10 @@ pub trait DioxusIconTrait {
+         Self: Sized;
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
++#[cfg(all(
++    any(target_os = "linux", target_os = "macos", target_os = "windows"),
++    not(target_env = "ohos")
++))]
+ use crate::trayicon::DioxusTrayIcon;
+ 
+ fn load_image_from_memory(value: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
+@@ -39,7 +42,10 @@ fn load_image_from_path<P: AsRef<Path>>(path: P) -> Result<(Vec<u8>, u32, u32)>
+     Ok((rgba.to_vec(), width, height))
+ }
+ 
+-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
++#[cfg(all(
++    any(target_os = "linux", target_os = "macos", target_os = "windows"),
++    not(target_env = "ohos")
++))]
+ impl DioxusIconTrait for DioxusTrayIcon {
+     fn get_icon() -> Result<Self>
+     where
+@@ -78,10 +84,10 @@ impl DioxusIconTrait for DioxusTrayIcon {
+     }
+ }
+ 
+-#[cfg(not(any(target_os = "ios", target_os = "android")))]
++#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ use crate::menubar::DioxusMenuIcon;
+ 
+-#[cfg(not(any(target_os = "ios", target_os = "android")))]
++#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ impl DioxusIconTrait for DioxusMenuIcon {
+     fn get_icon() -> Result<Self>
+     where
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+index 6941f1dbe3ae7084b7688bae78ab48d370e5bebd..6e949e01382dd155a59b94f24903c5ba927b5d83 100644
+--- a/packages/desktop/src/launch_ohos.rs
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -30,6 +30,46 @@ fn load_debug_env_file() {
+     }
+ }
+ 
++/// Registers the bridge plugins the runtime layer owns and installs the rawfile
++/// asset reader. Must run on the NAPI main thread before the event loop starts.
++#[cfg(target_env = "ohos")]
++fn setup_ohos_runtime(desktop_config: &Config) {
++    use openharmony_ability_plugin_resource::{ResourceBridgePlugin, ResourceExt};
++    use tao::platform::ohos::EventLoopExtOpenHarmony;
++
++    let Some(event_loop) = desktop_config.event_loop.as_ref() else {
++        return;
++    };
++    let ohos_app = event_loop.openharmony_app().clone();
++
++    // wry stores the app handle for main-thread detection and sandbox paths.
++    wry::set_ohos_app(ohos_app.clone());
++
++    // `WebviewClient::create` routes through this plugin; without it, webview
++    // creation fails with "not installed for '<module>'".
++    if matches!(
++        ohos_app.registered_plugin::<wry::WebviewBridgePlugin>(),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) = ohos_app.register_plugin(wry::WebviewBridgePlugin) {
++            tracing::error!("failed to register the OHOS webview bridge plugin: {err}");
++        }
++    }
++
++    // Serves bundled rawfile assets (`rawfile/assets/...`) at runtime.
++    if matches!(
++        ohos_app.registered_plugin::<ResourceBridgePlugin>(),
++        std::result::Result::Ok(None)
++    ) {
++        if let Err(err) = ohos_app.register_plugin(ResourceBridgePlugin::new()) {
++            tracing::error!("failed to register the OHOS resource bridge plugin: {err}");
++        }
++    }
++    dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(move || {
++        ohos_app.resource_manager()
++    }));
++}
++
+ /// Launch the WebView and run the event loop, with configuration and root props.
+ ///
+ /// This will block the main thread, and *must* be spawned on the main thread. This function does not assume any runtime
+@@ -37,6 +77,9 @@ fn load_debug_env_file() {
+ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) -> () {
+     load_debug_env_file();
+ 
++    #[cfg(target_env = "ohos")]
++    setup_ohos_runtime(&desktop_config);
++
+     let mut custom_event_handler = desktop_config.custom_event_handler.take();
+     let (event_loop, app) = App::new(desktop_config, virtual_dom);
+     let app = Box::leak(Box::new(app));
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index ab3ccadb9eeba87efbb079e1efd3f4daad24e692..cca7a7941422f04dca519590b59a56e02185c0ff 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -5,9 +5,9 @@ pub type DioxusMenu = muda::Menu;
+ #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+ pub type DioxusMenu = ();
+ 
+-#[cfg(not(any(target_os = "ios", target_os = "android")))]
++#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ pub type DioxusMenuIcon = muda::Icon;
+-#[cfg(any(target_os = "ios", target_os = "android"))]
++#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+ pub type DioxusMenuIcon = ();
+ 
+ /// Initializes the menu bar for the window.
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index 9028838350c7579f259031fd2e3b6b97224d3b36..5789a17edbc3e291255fca8299094befab8be6b3 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -404,6 +404,18 @@ impl WebviewInstance {
+             webview = webview.with_https_scheme(true);
+         };
+ 
++        // On OHOS the webview is created through the ability bridge; the builder
++        // requires the target window id and the event loop's bridge runtime.
++        #[cfg(target_env = "ohos")]
++        {
++            use tao::platform::ohos::WindowExtOpenHarmony as _;
++            use wry::WebViewBuilderExtOhos as _;
++
++            webview = webview
++                .with_window_id(window.window_id().unwrap_or(0))
++                .with_bridge_runtime(window.bridge_runtime());
++        }
++
+         // Disable the webview default shortcuts to disable the reload shortcut
+         #[cfg(target_os = "windows")]
+         {
+diff --git a/packages/dioxus/Cargo.toml b/packages/dioxus/Cargo.toml
+index 5259e896086ba7947d6fef46d3cacabdb4360597..2e33f0bf0e956cbe4548b86046fb9f5b0d3fdc5f 100644
+--- a/packages/dioxus/Cargo.toml
++++ b/packages/dioxus/Cargo.toml
+@@ -23,6 +23,9 @@ dioxus-hooks = { workspace = true, optional = true }
+ dioxus-signals = { workspace = true, optional = true }
+ dioxus-router = { workspace = true, optional = true }
+ dioxus-web = { workspace = true, default-features = false, optional = true }
++# Default features stay off at the dependency level: OHOS apps launch through the
++# `mobile` feature without a tokio runtime (see packages/desktop/src/launch.rs).
++# The `desktop` feature re-enables them explicitly below.
+ dioxus-desktop = { workspace = true, default-features = false, optional = true }
+ dioxus-liveview = { workspace = true, optional = true }
+ dioxus-ssr = { workspace = true, optional = true }
+@@ -93,7 +96,7 @@ fullstack = [
+   "dioxus-web?/mounted",
+   "dioxus-web?/document"
+ ]
+-desktop = ["dep:dioxus-desktop", "dioxus-config-macro/desktop"]
++desktop = ["dep:dioxus-desktop", "dioxus-desktop/default", "dioxus-config-macro/desktop"]
+ mobile = ["dep:dioxus-desktop", "dioxus-config-macro/mobile"]
+ web = [
+   "dep:dioxus-web",

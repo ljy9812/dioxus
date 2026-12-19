@@ -1,0 +1,2530 @@
+From 3f60e210ffab0c4484d619ea2d203dc69c6f35f5 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 16 Dec 2026 20:47:09 +0800
+Subject: [PATCH 17/23] feat(ohos): add window operations, multi-window and
+ input re-verification (p6)
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ examples/08-apis/multiwindow.rs               |  22 +-
+ .../ohos/example-ohos-runner/src/catalog.rs   |   7 +
+ .../example-ohos-runner/src/examples/mod.rs   |  10 +
+ .../example-ohos-runner/src/tests/core.rs     |  67 ++
+ .../example-ohos-runner/src/tests/input.rs    |  32 +
+ .../ohos/example-ohos-runner/src/tests/mod.rs |  92 ++-
+ .../example-ohos-runner/src/tests/webview.rs  | 183 +++++
+ .../example-ohos-runner/src/tests/window.rs   | 503 ++++++++++++-
+ .../example-ohos-runner/src/views/example.rs  |   2 +
+ .../example-ohos-runner/src/views/manual.rs   | 120 +++
+ .../example-ohos-runner/src/views/tests.rs    |  11 +
+ packages/desktop/src/app.rs                   |  97 ++-
+ packages/desktop/src/config.rs                |  75 +-
+ packages/desktop/src/desktop_context.rs       |  28 +
+ packages/desktop/src/launch.rs                |   1 +
+ packages/desktop/src/launch_ohos.rs           |   1 -
+ packages/desktop/src/lib.rs                   |   7 +
+ packages/desktop/src/webview.rs               | 126 +++-
+ packages/desktop/src/window_ops.rs            | 696 ++++++++++++++++++
+ 19 files changed, 2048 insertions(+), 32 deletions(-)
+ create mode 100644 examples/ohos/example-ohos-runner/src/tests/input.rs
+ create mode 100644 examples/ohos/example-ohos-runner/src/tests/webview.rs
+ create mode 100644 packages/desktop/src/window_ops.rs
+
+diff --git a/examples/08-apis/multiwindow.rs b/examples/08-apis/multiwindow.rs
+index 4ff29373596aed91247d7a77c1434f32dd441424..dcc4c07a1f008f1747b57b0fdf96ccbf9dfc11f8 100644
+--- a/examples/08-apis/multiwindow.rs
++++ b/examples/08-apis/multiwindow.rs
+@@ -10,9 +10,27 @@ fn main() {
+     dioxus::launch(app);
+ }
+ 
+-fn app() -> Element {
++pub fn app() -> Element {
+     let onclick = move |_| {
+-        dioxus::desktop::window().new_window(VirtualDom::new(popup), Default::default());
++        #[cfg(target_env = "ohos")]
++        let window = dioxus::mobile::window();
++        #[cfg(not(target_env = "ohos"))]
++        let window = dioxus::desktop::window();
++        // OpenHarmony allows only one sub-window per OS-level window name; give
++        // each window a distinct label so repeated clicks create new windows.
++        #[cfg(target_env = "ohos")]
++        let cfg = {
++            use std::sync::atomic::{AtomicUsize, Ordering};
++            static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(1);
++            let label = format!(
++                "multiwindow-{}",
++                NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
++            );
++            dioxus::mobile::Config::new().with_ohos_window_label(label)
++        };
++        #[cfg(not(target_env = "ohos"))]
++        let cfg = Default::default();
++        window.new_window(VirtualDom::new(popup), cfg);
+     };
+ 
+     rsx! {
+diff --git a/examples/ohos/example-ohos-runner/src/catalog.rs b/examples/ohos/example-ohos-runner/src/catalog.rs
+index c50f60edcbea993b60387ab3438590b078df813b..95e9bfd4aacf5efad55c6d8c26f4acccbcbc7be8 100644
+--- a/examples/ohos/example-ohos-runner/src/catalog.rs
++++ b/examples/ohos/example-ohos-runner/src/catalog.rs
+@@ -54,6 +54,13 @@ pub const EXAMPLES: &[ExampleEntry] = &[
+         group: "08-apis",
+         note: "系统通知 / 角标（ohos.notification）",
+     },
++    #[cfg(any(target_env = "ohos", feature = "desktop"))]
++    ExampleEntry {
++        id: "multiwindow",
++        title: "Multiwindow",
++        group: "08-apis",
++        note: "多窗口 / 子窗口（new_window）",
++    },
+ ];
+ 
+ pub fn find(id: &str) -> Option<&'static ExampleEntry> {
+diff --git a/examples/ohos/example-ohos-runner/src/examples/mod.rs b/examples/ohos/example-ohos-runner/src/examples/mod.rs
+index 16550de241cf32c1d603127d82856ebf0aecccff..a70f11c137620536c1bb2b437f79bb1c05015c7a 100644
+--- a/examples/ohos/example-ohos-runner/src/examples/mod.rs
++++ b/examples/ohos/example-ohos-runner/src/examples/mod.rs
+@@ -37,6 +37,14 @@ pub mod eval;
+ #[path = "../../../../08-apis/notification.rs"]
+ pub mod notification;
+ 
++// Multiwindow uses `dioxus::desktop::window()` on non-OHOS targets, and the
++// desktop re-export is only available when the desktop feature is enabled.
++// Host `mobile`/default checks therefore mount it only when the path resolves.
++#[cfg(any(target_env = "ohos", feature = "desktop"))]
++#[allow(dead_code)]
++#[path = "../../../../08-apis/multiwindow.rs"]
++pub mod multiwindow;
++
+ macro_rules! example_view {
+     ($name:ident, $module:ident) => {
+         #[component]
+@@ -53,3 +61,5 @@ example_view!(ScrollToOffsetExample, scroll_to_offset);
+ example_view!(DragAndDropExample, drag_and_drop);
+ example_view!(EvalExample, eval);
+ example_view!(NotificationExample, notification);
++#[cfg(any(target_env = "ohos", feature = "desktop"))]
++example_view!(MultiwindowExample, multiwindow);
+diff --git a/examples/ohos/example-ohos-runner/src/tests/core.rs b/examples/ohos/example-ohos-runner/src/tests/core.rs
+index 5e06d7b5786704dc1d14bfa0027bf7504e09d18d..5d07aae87f45db5205424f6dcedffd99ae2c6b5d 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/core.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/core.rs
+@@ -62,3 +62,70 @@ pub fn document_title() -> TestFuture {
+         }
+     })
+ }
++
++/// Reads the numeric click state from the TestsPage click target.
++#[cfg(target_env = "ohos")]
++async fn read_click_state() -> Result<Option<u32>, String> {
++    let script = r#"return document.getElementById('runner-click-state')?.textContent ?? null;"#;
++    match document::eval(script).join::<serde_json::Value>().await {
++        Ok(value) => Ok(value
++            .as_str()
++            .and_then(|text| text.trim().parse::<u32>().ok())),
++        Err(error) => Err(format!("eval error reading click state: {error}")),
++    }
++}
++
++/// DOM click round trip: reads `#runner-click-state`, triggers a real DOM
++/// click on `#runner-click-target` through `document::eval`, then polls until
++/// the state text changes (50ms × 100 = 5s inside a 10s total timeout).
++#[cfg(target_env = "ohos")]
++pub fn click_roundtrip() -> TestFuture {
++    Box::pin(async {
++        let outcome = timeout::with_timeout(Duration::from_secs(10), async {
++            let initial = match read_click_state().await {
++                Ok(Some(value)) => value,
++                Ok(None) => return TestOutcome::Fail("click state missing/invalid".to_string()),
++                Err(error) => return TestOutcome::Fail(error),
++            };
++
++            let click_script = r#"
++                const target = document.getElementById('runner-click-target');
++                if (!target) { return false; }
++                target.click();
++                return true;
++            "#;
++            match document::eval(click_script)
++                .join::<serde_json::Value>()
++                .await
++            {
++                Ok(value) if value.as_bool() == Some(true) => {}
++                Ok(_) => return TestOutcome::Fail("click target missing".to_string()),
++                Err(error) => {
++                    return TestOutcome::Fail(format!("eval error clicking target: {error}"))
++                }
++            }
++
++            for _ in 0..100 {
++                futures_timer::Delay::new(Duration::from_millis(50)).await;
++                match read_click_state().await {
++                    Ok(Some(value)) if value != initial => return TestOutcome::Pass,
++                    Ok(_) => {}
++                    Err(error) => return TestOutcome::Fail(error),
++                }
++            }
++
++            TestOutcome::Fail(format!("click state did not change from {initial}"))
++        })
++        .await;
++
++        match outcome {
++            Some(outcome) => outcome,
++            None => TestOutcome::Fail("click roundtrip did not return within 10s".to_string()),
++        }
++    })
++}
++
++#[cfg(not(target_env = "ohos"))]
++pub fn click_roundtrip() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/input.rs b/examples/ohos/example-ohos-runner/src/tests/input.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fa215a98b4b4dcaffcc9497a4105b3c43fc622f8
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/tests/input.rs
+@@ -0,0 +1,32 @@
++//! Input verification cases.
++//!
++//! DOM clicks are verified automatically in `core::click_roundtrip`; external
++//! file drops use the wry OHOS drag-drop overlay wired in dioxus-desktop and
++//! stay manual because an OS drag cannot be triggered automatically. Keyboard,
++//! soft keyboard and IME input have no stable automation entry point and are
++//! manual as well.
++//!
++//! Compile-check criteria for the file-drop wiring in
++//! `packages/desktop/src/webview.rs`:
++//! - enabled branch (`!cfg.disable_file_drop_handler`): on OHOS the builder
++//!   calls `with_drag_drop_overlay(true)` and then `with_drag_drop_handler`;
++//! - disabled branch (`cfg.disable_file_drop_handler`): neither call is emitted.
++
++use crate::harness::{TestFuture, TestOutcome};
++
++pub const IME_MANUAL_REASON: &str = "manual: type with a physical keyboard, use a Chinese IME \
++    (compose/commit/backspace/cursor), and check the soft keyboard and ime position";
++
++pub const FILE_DROP_MANUAL_REASON: &str = "manual: drag a file from an external app into the \
++    runner window on a 2in1/PC device; record unsupported form factors";
++
++/// Manual: physical keyboard, DOM click, wheel, Chinese IME, soft keyboard and
++/// IME position.
++pub fn ime_manual() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip(IME_MANUAL_REASON.to_string()) })
++}
++
++/// Manual: external file dragged onto the runner window (2in1/PC form).
++pub fn file_drop_manual() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip(FILE_DROP_MANUAL_REASON.to_string()) })
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/mod.rs b/examples/ohos/example-ohos-runner/src/tests/mod.rs
+index 2e56c0a7aa91b6c5ee82764ad570e0dac81a46d1..b903e2625916f9443f0942057e1a44402890da52 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/mod.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/mod.rs
+@@ -6,8 +6,10 @@ pub mod clipboard;
+ pub mod core;
+ pub mod files;
+ pub mod harness;
++pub mod input;
+ pub mod notification;
+ pub mod system;
++pub mod webview;
+ pub mod window;
+ 
+ use std::time::Duration;
+@@ -32,6 +34,14 @@ pub fn all() -> Vec<TestCase> {
+             run: core::document_title,
+             manual_reason: None,
+         },
++        TestCase {
++            id: "eval.click_roundtrip",
++            name: "DOM click round trip",
++            category: Category::Auto,
++            timeout: Duration::from_secs(10),
++            run: core::click_roundtrip,
++            manual_reason: None,
++        },
+         TestCase {
+             id: "harness.manual_reason",
+             name: "manual skip carries the case reason",
+@@ -44,7 +54,7 @@ pub fn all() -> Vec<TestCase> {
+             id: "window.title",
+             name: "window title set/read",
+             category: Category::SideEffect,
+-            timeout: Duration::from_secs(5),
++            timeout: Duration::from_secs(10),
+             run: window::title,
+             manual_reason: None,
+         },
+@@ -56,6 +66,22 @@ pub fn all() -> Vec<TestCase> {
+             run: window::inner_size,
+             manual_reason: None,
+         },
++        TestCase {
++            id: "window.minimize_restore",
++            name: "sub-window minimize/maximize/restore/toggle/close",
++            category: Category::SideEffect,
++            timeout: Duration::from_secs(15),
++            run: window::minimize_restore,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "window.visible",
++            name: "main window constraints and sub-window visibility",
++            category: Category::SideEffect,
++            timeout: Duration::from_secs(15),
++            run: window::visible,
++            manual_reason: None,
++        },
+         TestCase {
+             id: "notification.parse_response",
+             name: "notification response URI round trip",
+@@ -124,6 +150,70 @@ pub fn all() -> Vec<TestCase> {
+             run: system::initial_none,
+             manual_reason: None,
+         },
++        TestCase {
++            id: "webview.cookie_roundtrip",
++            name: "Domain cookie write and cookies_for_url read-back",
++            category: Category::SideEffect,
++            timeout: Duration::from_secs(10),
++            run: webview::cookie_roundtrip,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "webview.pdf_export",
++            name: "PDF export to report directory",
++            category: Category::SideEffect,
++            timeout: Duration::from_secs(30),
++            run: webview::pdf_export,
++            manual_reason: None,
++        },
++        TestCase {
++            id: "window.operations_manual",
++            name: "window operations manual checks",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: window::operations_manual,
++            manual_reason: Some(window::OPERATIONS_MANUAL_REASON),
++        },
++        TestCase {
++            id: "window.multiwindow_manual",
++            name: "multi-window example manual checks",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: window::multiwindow_manual,
++            manual_reason: Some(window::MULTIWINDOW_MANUAL_REASON),
++        },
++        TestCase {
++            id: "input.ime_manual",
++            name: "keyboard / Chinese IME / soft keyboard manual checks",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: input::ime_manual,
++            manual_reason: Some(input::IME_MANUAL_REASON),
++        },
++        TestCase {
++            id: "input.file_drop_manual",
++            name: "external file drop manual check",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: input::file_drop_manual,
++            manual_reason: Some(input::FILE_DROP_MANUAL_REASON),
++        },
++        TestCase {
++            id: "webview.devtools_manual",
++            name: "devtools open/close manual check",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: webview::devtools_manual,
++            manual_reason: Some(webview::DEVTOOLS_MANUAL_REASON),
++        },
++        TestCase {
++            id: "webview.print_pdf_manual",
++            name: "system print dialog and PDF output manual check",
++            category: Category::Manual,
++            timeout: Duration::from_secs(5),
++            run: webview::print_pdf_manual,
++            manual_reason: Some(webview::PRINT_PDF_MANUAL_REASON),
++        },
+         TestCase {
+             id: "files.dialog_manual",
+             name: "system file picker flows",
+diff --git a/examples/ohos/example-ohos-runner/src/tests/webview.rs b/examples/ohos/example-ohos-runner/src/tests/webview.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..47614e4c531eeec99990975391242dd314b86dd2
+--- /dev/null
++++ b/examples/ohos/example-ohos-runner/src/tests/webview.rs
+@@ -0,0 +1,183 @@
++//! WebView capability cases: cookie round trip and PDF export (OHOS only),
++//! plus manual devtools/print verification placeholders.
++//!
++//! On OHOS `WebView::delete_cookie` is a no-op (the platform cookie store has
++//! no per-cookie deletion); `set_cookie` + `cookies_for_url` is the covered
++//! round trip.
++
++use crate::harness::{TestFuture, TestOutcome};
++
++pub const DEVTOOLS_MANUAL_REASON: &str = "manual: debug build open/close devtools and verify \
++    is_devtools_open() and the devtools UI; release records devtools as disabled";
++
++pub const PRINT_PDF_MANUAL_REASON: &str = "manual: trigger print and verify the system print \
++    dialog, then open report_dir/webview-export.pdf from webview.pdf_export";
++
++/// Manual: devtools open/close visibility.
++pub fn devtools_manual() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip(DEVTOOLS_MANUAL_REASON.to_string()) })
++}
++
++/// Manual: system print dialog and PDF output visual check.
++pub fn print_pdf_manual() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip(PRINT_PDF_MANUAL_REASON.to_string()) })
++}
++
++/// Writes a Domain cookie and polls `cookies_for_url` until it is visible.
++#[cfg(target_env = "ohos")]
++pub fn cookie_roundtrip() -> TestFuture {
++    Box::pin(async {
++        use crate::harness::timeout;
++        use dioxus::mobile::wry::cookie::Cookie;
++        use std::time::Duration;
++
++        let outcome = timeout::with_timeout(Duration::from_secs(10), async {
++            let cookie = Cookie::build(("runner_cookie", "runner-value"))
++                .domain("runner.invalid")
++                .path("/")
++                .build();
++
++            let window = dioxus::mobile::window();
++            if let Err(error) = window.webview.set_cookie(&cookie) {
++                return TestOutcome::Fail(format!("set_cookie failed: {error}"));
++            }
++
++            for _ in 0..50 {
++                match window.webview.cookies_for_url("https://runner.invalid/") {
++                    Ok(cookies) => {
++                        if cookies.iter().any(|cookie| {
++                            cookie.name() == "runner_cookie" && cookie.value() == "runner-value"
++                        }) {
++                            return TestOutcome::Pass;
++                        }
++                    }
++                    Err(error) => {
++                        return TestOutcome::Fail(format!("cookies_for_url error: {error}"))
++                    }
++                }
++                futures_timer::Delay::new(Duration::from_millis(100)).await;
++            }
++
++            TestOutcome::Fail("cookie runner_cookie=runner-value not observed".to_string())
++        })
++        .await;
++
++        match outcome {
++            Some(outcome) => outcome,
++            None => TestOutcome::Fail("cookie roundtrip did not return within 10s".to_string()),
++        }
++    })
++}
++
++#[cfg(not(target_env = "ohos"))]
++pub fn cookie_roundtrip() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
++}
++
++/// Exports the current page with OHOS `create_pdf`, retrying while the page is
++/// not loaded, then validates the `%PDF-` header and non-empty size.
++#[cfg(target_env = "ohos")]
++pub fn pdf_export() -> TestFuture {
++    Box::pin(async {
++        use crate::harness::{report_dir, timeout};
++        use dioxus::mobile::wry::WebViewExtOhos;
++        use std::io::Read;
++        use std::sync::mpsc;
++        use std::time::Duration;
++
++        let outcome = timeout::with_timeout(Duration::from_secs(30), async {
++            let path = report_dir().join("webview-export.pdf");
++            if let Some(parent) = path.parent() {
++                let _ = std::fs::create_dir_all(parent);
++            }
++            let path_str = path.to_string_lossy().to_string();
++
++            let window = dioxus::mobile::window();
++            let (tx, rx) = mpsc::channel::<bool>();
++            let mut last_error: Option<String> = None;
++            let mut last_callback: Option<bool> = None;
++            let mut exported = false;
++
++            for _ in 0..20 {
++                match rx.try_recv() {
++                    Ok(true) => {
++                        exported = true;
++                        break;
++                    }
++                    Ok(false) => {
++                        last_callback = Some(false);
++                        last_error = Some("create_pdf callback reported false".to_string());
++                    }
++                    Err(_) => {}
++                }
++
++                let tx = tx.clone();
++                if let Err(error) = window.webview.create_pdf(
++                    &path_str,
++                    None,
++                    Box::new(move |ok| {
++                        let _ = tx.send(ok);
++                    }),
++                ) {
++                    last_error = Some(format!("create_pdf error: {error}"));
++                }
++
++                futures_timer::Delay::new(Duration::from_millis(250)).await;
++            }
++
++            if !exported {
++                if let Ok(true) = rx.try_recv() {
++                    exported = true;
++                } else if let Ok(false) = rx.try_recv() {
++                    last_callback = Some(false);
++                }
++            }
++
++            if !exported {
++                return TestOutcome::Fail(format!(
++                    "PDF export did not succeed: last_error={last_error:?} last_callback={last_callback:?}"
++                ));
++            }
++
++            match std::fs::metadata(&path) {
++                Ok(metadata) if metadata.len() > 0 => {}
++                Ok(metadata) => {
++                    return TestOutcome::Fail(format!(
++                        "exported PDF is empty: {} bytes",
++                        metadata.len()
++                    ))
++                }
++                Err(error) => {
++                    return TestOutcome::Fail(format!(
++                        "exported PDF missing at {}: {error}",
++                        path.display()
++                    ))
++                }
++            }
++
++            let mut header = [0u8; 5];
++            match std::fs::File::open(&path).and_then(|mut file| file.read_exact(&mut header)) {
++                Ok(()) if &header == b"%PDF-" => TestOutcome::Pass,
++                Ok(()) => TestOutcome::Fail(format!(
++                    "exported PDF header mismatch: {:?}",
++                    &header
++                )),
++                Err(error) => TestOutcome::Fail(format!(
++                    "failed to read exported PDF {}: {error}",
++                    path.display()
++                )),
++            }
++        })
++        .await;
++
++        match outcome {
++            Some(outcome) => outcome,
++            None => TestOutcome::Fail("pdf export did not return within 30s".to_string()),
++        }
++    })
++}
++
++#[cfg(not(target_env = "ohos"))]
++pub fn pdf_export() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/window.rs b/examples/ohos/example-ohos-runner/src/tests/window.rs
+index 9ada95c0083f51d655ec36be020da5b1c74ed1c9..3e7e448aaa776c65250f68eb9b1267238161c2c5 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/window.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/window.rs
+@@ -25,11 +25,32 @@ pub fn title() -> TestFuture {
+             let echoed = window.title();
+             window.set_title(&original);
+ 
+-            if echoed == MARKER {
+-                TestOutcome::Pass
+-            } else {
+-                TestOutcome::Fail(format!("title read-back mismatch: {echoed:?}"))
++            if echoed != MARKER {
++                return TestOutcome::Fail(format!("title read-back mismatch: {echoed:?}"));
+             }
++
++            #[cfg(target_env = "ohos")]
++            {
++                const P6_MARKER: &str = "runner-title-p6";
++                let win: &dioxus::mobile::tao::window::Window = &window;
++                match dioxus::mobile::window_ops::set_title(win, P6_MARKER) {
++                    Ok(()) if window.title() == P6_MARKER => {}
++                    Ok(()) => {
++                        return TestOutcome::Fail(format!(
++                            "window_ops set_title read-back mismatch: {:?}",
++                            window.title()
++                        ))
++                    }
++                    Err(error) => {
++                        return TestOutcome::Fail(format!(
++                            "window_ops set_title failed on a decorated main window: {error}"
++                        ))
++                    }
++                }
++                let _ = dioxus::mobile::window_ops::set_title(win, &original);
++            }
++
++            TestOutcome::Pass
+         }
+         #[cfg(not(any(feature = "mobile", feature = "desktop")))]
+         {
+@@ -81,3 +102,477 @@ pub fn inner_size() -> TestFuture {
+         }
+     })
+ }
++
++#[cfg(target_env = "ohos")]
++fn popup() -> Element {
++    rsx! {
++        div { "runner popup" }
++    }
++}
++
++pub const OPERATIONS_MANUAL_REASON: &str =
++    "manual: from the Manual panel minimize/maximize/restore \
++    the main window, try hiding it, close it to exit, and verify undecorated title rejection";
++
++pub const MULTIWINDOW_MANUAL_REASON: &str = "manual: open the Multiwindow example, create two \
++    sub-windows, verify independent counters and drag/resize/close";
++
++/// Manual: window minimize/restore, maximize/restore, main window close/hide and
++/// undecorated title behavior.
++pub fn operations_manual() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip(OPERATIONS_MANUAL_REASON.to_string()) })
++}
++
++/// Manual: multi-window creation and per-window state.
++pub fn multiwindow_manual() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip(MULTIWINDOW_MANUAL_REASON.to_string()) })
++}
++
++#[cfg(target_env = "ohos")]
++async fn resolve_pending(
++    pending: dioxus::mobile::PendingDesktopContext,
++    wait: Duration,
++) -> Result<dioxus::mobile::DesktopContext, String> {
++    match timeout::with_timeout(wait, pending.try_resolve()).await {
++        Some(Ok(context)) => Ok(context),
++        Some(Err(_canceled)) => Err("new_window resolved with Err(Canceled)".to_string()),
++        None => Err(format!(
++            "new_window did not resolve within {}ms",
++            wait.as_millis()
++        )),
++    }
++}
++
++/// Creates a SubWindow and drives Minimize/Restore, Maximize/Restore,
++/// ToggleMaximized twice and Close through `window_ops::perform`.
++#[cfg(target_env = "ohos")]
++pub fn minimize_restore() -> TestFuture {
++    Box::pin(async {
++        use dioxus::mobile::tao::platform::ohos::WindowExtOpenHarmony as _;
++        use dioxus::mobile::window_ops::{self, WindowKind, WindowOp, WindowState};
++        use dioxus::mobile::Config;
++
++        let cfg = Config::new()
++            .with_ohos_window_label("runner-minimize")
++            .with_ohos_window_kind(WindowKind::SubWindow);
++        if cfg.ohos_window_label() != Some("runner-minimize") {
++            return TestOutcome::Fail(format!(
++                "ohos_window_label mismatch: {:?}",
++                cfg.ohos_window_label()
++            ));
++        }
++        if cfg.ohos_window_kind() != Some(WindowKind::SubWindow) {
++            return TestOutcome::Fail(format!(
++                "ohos_window_kind mismatch: {:?}",
++                cfg.ohos_window_kind()
++            ));
++        }
++
++        let pending = dioxus::mobile::window().new_window(VirtualDom::new(popup), cfg);
++        let context = match resolve_pending(pending, Duration::from_secs(5)).await {
++            Ok(context) => context,
++            Err(error) => return TestOutcome::Fail(error),
++        };
++        let win: &dioxus::mobile::tao::window::Window = &context.window;
++
++        let outcome: Result<(), String> = async {
++            if window_ops::kind_of(win) != WindowKind::SubWindow {
++                return Err(format!(
++                    "expected SubWindow, got {:?}",
++                    window_ops::kind_of(win)
++                ));
++            }
++            match win.window_id() {
++                Some(id) if id != 0 => {}
++                other => return Err(format!("sub-window id must be non-zero, got {other:?}")),
++            }
++
++            window_ops::perform(win, WindowOp::Minimize)
++                .map_err(|error| format!("Minimize failed: {error}"))?;
++            if !win.is_minimized() {
++                return Err("is_minimized() is false after Minimize".to_string());
++            }
++            if window_ops::state_of(win) != WindowState::Minimized {
++                return Err(format!(
++                    "state after Minimize is {:?}",
++                    window_ops::state_of(win)
++                ));
++            }
++
++            window_ops::perform(win, WindowOp::Restore)
++                .map_err(|error| format!("Restore after Minimize failed: {error}"))?;
++            if win.is_minimized() || window_ops::state_of(win) != WindowState::Normal {
++                return Err(format!(
++                    "after Restore: minimized={} state={:?}",
++                    win.is_minimized(),
++                    window_ops::state_of(win)
++                ));
++            }
++
++            window_ops::perform(win, WindowOp::Maximize)
++                .map_err(|error| format!("Maximize failed: {error}"))?;
++            if !win.is_maximized() {
++                return Err("is_maximized() is false after Maximize".to_string());
++            }
++            if window_ops::state_of(win) != WindowState::Maximized {
++                return Err(format!(
++                    "state after Maximize is {:?}",
++                    window_ops::state_of(win)
++                ));
++            }
++
++            window_ops::perform(win, WindowOp::Restore)
++                .map_err(|error| format!("Restore after Maximize failed: {error}"))?;
++            if win.is_maximized() || window_ops::state_of(win) != WindowState::Normal {
++                return Err(format!(
++                    "after Restore: maximized={} state={:?}",
++                    win.is_maximized(),
++                    window_ops::state_of(win)
++                ));
++            }
++
++            window_ops::perform(win, WindowOp::ToggleMaximized)
++                .map_err(|error| format!("ToggleMaximized(1) failed: {error}"))?;
++            if !win.is_maximized() {
++                return Err("is_maximized() is false after first ToggleMaximized".to_string());
++            }
++            window_ops::perform(win, WindowOp::ToggleMaximized)
++                .map_err(|error| format!("ToggleMaximized(2) failed: {error}"))?;
++            if win.is_maximized() {
++                return Err("is_maximized() is true after second ToggleMaximized".to_string());
++            }
++
++            window_ops::perform(win, WindowOp::Close)
++                .map_err(|error| format!("Close failed: {error}"))?;
++            Ok(())
++        }
++        .await;
++
++        if outcome.is_err() {
++            let _ = window_ops::perform(win, WindowOp::Close);
++        }
++
++        match outcome {
++            Ok(()) => TestOutcome::Pass,
++            Err(error) => TestOutcome::Fail(error),
++        }
++    })
++}
++
++#[cfg(not(target_env = "ohos"))]
++pub fn minimize_restore() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
++}
++
++/// Main-window constraints (kind/id, Hide unsupported, Close requires the app
++/// event path), visible=false sub-window retention, blank label rejection and
++/// undecorated title rejection.
++#[cfg(target_env = "ohos")]
++pub fn visible() -> TestFuture {
++    Box::pin(async {
++        use dioxus::mobile::tao::platform::ohos::WindowExtOpenHarmony as _;
++        use dioxus::mobile::window_ops::{self, WindowKind, WindowOp, WindowOpError};
++        use dioxus::mobile::{Config, WindowBuilder};
++
++        let main_context = dioxus::mobile::window();
++        let main: &dioxus::mobile::tao::window::Window = &main_context.window;
++
++        if window_ops::kind_of(main) != WindowKind::UiAbility {
++            return TestOutcome::Fail(format!(
++                "main window kind mismatch: {:?}",
++                window_ops::kind_of(main)
++            ));
++        }
++        if main.window_id() != Some(0) {
++            return TestOutcome::Fail(format!("main window id mismatch: {:?}", main.window_id()));
++        }
++        match window_ops::perform(main, WindowOp::Hide) {
++            Err(WindowOpError::Unsupported {
++                op: WindowOp::Hide,
++                kind: WindowKind::UiAbility,
++                reason,
++            }) if reason == "the main UIAbility window has no window-level hide API" => {}
++            other => {
++                return TestOutcome::Fail(format!(
++                    "perform(main, Hide) returned unexpected result: {other:?}"
++                ))
++            }
++        }
++        if !main.is_visible() {
++            return TestOutcome::Fail(
++                "main window became hidden after the unsupported Hide".to_string(),
++            );
++        }
++        match window_ops::perform(main, WindowOp::Close) {
++            Err(WindowOpError::MainWindowCloseRequiresAppEvent) => {}
++            other => {
++                return TestOutcome::Fail(format!(
++                    "perform(main, Close) returned unexpected result: {other:?}"
++                ))
++            }
++        }
++        if main.window_id() != Some(0) || !main.is_visible() {
++            return TestOutcome::Fail(
++                "main window was destroyed or hidden by the rejected Close".to_string(),
++            );
++        }
++
++        // No explicit kind: later OHOS windows must default to a SubWindow.
++        let default_cfg = Config::new().with_ohos_window_label("runner-default-kind");
++        if default_cfg.ohos_window_kind().is_some() {
++            return TestOutcome::Fail(format!(
++                "default ohos_window_kind must be None, got {:?}",
++                default_cfg.ohos_window_kind()
++            ));
++        }
++        let pending = dioxus::mobile::window().new_window(VirtualDom::new(popup), default_cfg);
++        let default_ctx = match resolve_pending(pending, Duration::from_secs(5)).await {
++            Ok(context) => context,
++            Err(error) => return TestOutcome::Fail(error),
++        };
++        let default_win: &dioxus::mobile::tao::window::Window = &default_ctx.window;
++        let default_outcome: Result<(), String> = async {
++            if window_ops::kind_of(default_win) != WindowKind::SubWindow {
++                return Err(format!(
++                    "default-kind window must be SubWindow, got {:?}",
++                    window_ops::kind_of(default_win)
++                ));
++            }
++            match default_win.window_id() {
++                Some(id) if id != 0 => {}
++                other => {
++                    return Err(format!(
++                        "default-kind sub-window id must be non-zero, got {other:?}"
++                    ))
++                }
++            }
++            window_ops::perform(default_win, WindowOp::Close)
++                .map_err(|error| format!("Close default-kind window failed: {error}"))?;
++            Ok(())
++        }
++        .await;
++        if default_outcome.is_err() {
++            let _ = window_ops::perform(default_win, WindowOp::Close);
++        }
++        if let Err(error) = default_outcome {
++            return TestOutcome::Fail(error);
++        }
++
++        // visible=false SubWindow must stay hidden after WebView initialization.
++        let hidden_cfg = Config::new()
++            .with_ohos_window_label("runner-visible")
++            .with_ohos_window_kind(WindowKind::SubWindow)
++            .with_window(WindowBuilder::new().with_visible(false));
++        if hidden_cfg.ohos_window_kind() != Some(WindowKind::SubWindow) {
++            return TestOutcome::Fail(format!(
++                "explicit ohos_window_kind mismatch: {:?}",
++                hidden_cfg.ohos_window_kind()
++            ));
++        }
++        let pending = dioxus::mobile::window().new_window(VirtualDom::new(popup), hidden_cfg);
++        let hidden_ctx = match resolve_pending(pending, Duration::from_secs(5)).await {
++            Ok(context) => context,
++            Err(error) => return TestOutcome::Fail(error),
++        };
++        let hidden_win: &dioxus::mobile::tao::window::Window = &hidden_ctx.window;
++
++        let hidden_outcome: Result<(), String> = async {
++            if window_ops::kind_of(hidden_win) != WindowKind::SubWindow {
++                return Err(format!(
++                    "visible=false window kind mismatch: {:?}",
++                    window_ops::kind_of(hidden_win)
++                ));
++            }
++            futures_timer::Delay::new(Duration::from_millis(1000)).await;
++            if hidden_win.is_visible() {
++                return Err(
++                    "visible=false SubWindow became visible after WebView initialization"
++                        .to_string(),
++                );
++            }
++            window_ops::perform(hidden_win, WindowOp::Show)
++                .map_err(|error| format!("Show failed: {error}"))?;
++            if !wait_visible(hidden_win, true, Duration::from_millis(200)).await {
++                return Err("is_visible() did not become true after Show".to_string());
++            }
++            window_ops::perform(hidden_win, WindowOp::Hide)
++                .map_err(|error| format!("Hide failed: {error}"))?;
++            if !wait_visible(hidden_win, false, Duration::from_millis(200)).await {
++                return Err("is_visible() did not become false after Hide".to_string());
++            }
++            window_ops::perform(hidden_win, WindowOp::Close)
++                .map_err(|error| format!("Close failed: {error}"))?;
++            Ok(())
++        }
++        .await;
++        if hidden_outcome.is_err() {
++            let _ = window_ops::perform(hidden_win, WindowOp::Close);
++        }
++        if let Err(error) = hidden_outcome {
++            return TestOutcome::Fail(error);
++        }
++
++        // Blank label must fail with Err(Canceled) within 2s and leave the app alive.
++        let blank_cfg = Config::new()
++            .with_ohos_window_label("   ")
++            .with_ohos_window_kind(WindowKind::SubWindow);
++        let pending = dioxus::mobile::window().new_window(VirtualDom::new(popup), blank_cfg);
++        match timeout::with_timeout(Duration::from_secs(2), pending.try_resolve()).await {
++            Some(Err(_canceled)) => {}
++            Some(Ok(_context)) => {
++                return TestOutcome::Fail(
++                    "blank label window unexpectedly resolved successfully".to_string(),
++                )
++            }
++            None => {
++                return TestOutcome::Fail(
++                    "blank label window did not resolve to Err(Canceled) within 2s".to_string(),
++                )
++            }
++        }
++        if window_ops::kind_of(main) != WindowKind::UiAbility || !main.is_visible() {
++            return TestOutcome::Fail(
++                "main window changed state after a failed new_window".to_string(),
++            );
++        }
++
++        // Undecorated SubWindow rejects title updates.
++        let undecorated_cfg = Config::new()
++            .with_ohos_window_label("runner-undecorated")
++            .with_ohos_window_kind(WindowKind::SubWindow)
++            .with_window(WindowBuilder::new().with_decorations(false));
++        let pending = dioxus::mobile::window().new_window(VirtualDom::new(popup), undecorated_cfg);
++        let undecorated_ctx = match resolve_pending(pending, Duration::from_secs(5)).await {
++            Ok(context) => context,
++            Err(error) => return TestOutcome::Fail(error),
++        };
++        let undecorated_win: &dioxus::mobile::tao::window::Window = &undecorated_ctx.window;
++        let title_result = dioxus::mobile::window_ops::set_title(undecorated_win, "runner-title");
++        let outcome = match title_result {
++            Err(WindowOpError::UnsupportedTitle(
++                "window title is not displayed when decorations are disabled",
++            )) => Ok(()),
++            other => Err(format!(
++                "set_title on undecorated window returned {other:?}"
++            )),
++        };
++        let _ = window_ops::perform(undecorated_win, WindowOp::Close);
++        if let Err(error) = outcome {
++            return TestOutcome::Fail(error);
++        }
++
++        TestOutcome::Pass
++    })
++}
++
++#[cfg(not(target_env = "ohos"))]
++pub fn visible() -> TestFuture {
++    Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
++}
++
++#[cfg(target_env = "ohos")]
++async fn wait_visible(
++    window: &dioxus::mobile::tao::window::Window,
++    expected: bool,
++    wait: Duration,
++) -> bool {
++    let mut waited = Duration::ZERO;
++    loop {
++        if window.is_visible() == expected {
++            return true;
++        }
++        if waited >= wait {
++            return false;
++        }
++        futures_timer::Delay::new(Duration::from_millis(20)).await;
++        waited += Duration::from_millis(20);
++    }
++}
++
++/// Host-only source/compile-check assertions that complement the device-side
++/// window tests: persistence/always_on_top gating, fixed documentation
++/// fragments and drag-drop overlay wiring.
++#[cfg(test)]
++mod source_checks {
++    const APP: &str = include_str!("../../../../../packages/desktop/src/app.rs");
++    const CONFIG: &str = include_str!("../../../../../packages/desktop/src/config.rs");
++    const CONTEXT: &str = include_str!("../../../../../packages/desktop/src/desktop_context.rs");
++    const WEBVIEW: &str = include_str!("../../../../../packages/desktop/src/webview.rs");
++
++    fn compact(source: &str) -> String {
++        source.split_whitespace().collect::<Vec<_>>().join(" ")
++    }
++
++    #[test]
++    fn persist_is_disabled_on_ohos() {
++        let app = compact(APP);
++        assert!(app.contains(
++            "#[cfg(all(debug_assertions, not(target_env = \"ohos\")))] \
++             pub(crate) fn handle_loop_destroyed"
++        ));
++        assert!(app.contains(
++            "#[cfg(all(debug_assertions, not(target_env = \"ohos\")))] \
++             fn persist_window_state"
++        ));
++        assert!(app.contains(
++            "#[cfg(all(debug_assertions, not(target_env = \"ohos\")))] \
++             self.persist_window_state();"
++        ));
++    }
++
++    #[test]
++    fn always_on_top_is_gated_off_ohos() {
++        let config = compact(CONFIG);
++        assert!(config.contains(
++            "#[cfg(not(target_env = \"ohos\"))] { \
++             let always_on_top = dioxus_cli_config::always_on_top().unwrap_or(true); \
++             if cfg!(debug_assertions) { \
++             window = window.with_always_on_top(always_on_top); } }"
++        ));
++    }
++
++    #[test]
++    fn docs_contain_fixed_fragments() {
++        let config = compact(CONFIG);
++        let context = compact(CONTEXT);
++        for fragment in [
++            "first window",
++            "UIAbility",
++            "SubWindow",
++            "desktop form",
++            "non-empty",
++            "module_name",
++        ] {
++            assert!(
++                config.contains(fragment) || context.contains(fragment),
++                "missing doc fragment: {fragment}"
++            );
++        }
++        for fragment in [
++            "UIAbility",
++            "SubWindow",
++            "Canceled",
++            "exit",
++            "destroy",
++            "persistence",
++        ] {
++            assert!(
++                context.contains(fragment),
++                "missing desktop_context doc fragment: {fragment}"
++            );
++        }
++    }
++
++    #[test]
++    fn overlay_is_only_wired_in_enabled_branch() {
++        let webview = compact(WEBVIEW);
++        assert_eq!(webview.matches("with_drag_drop_overlay(true)").count(), 1);
++        assert!(webview.contains(
++            "if !cfg.disable_file_drop_handler { \
++             #[cfg(target_env = \"ohos\")] { \
++             use wry::WebViewBuilderExtOhos as _; \
++             webview = webview.with_drag_drop_overlay(true); } \
++             webview = webview.with_drag_drop_handler(file_drop_handler); }"
++        ));
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/views/example.rs b/examples/ohos/example-ohos-runner/src/views/example.rs
+index 2c3747984646f00eddebb816fb441a5f06010a08..4e2f9982c4f6658513364bf3ef55a68f85a24614 100644
+--- a/examples/ohos/example-ohos-runner/src/views/example.rs
++++ b/examples/ohos/example-ohos-runner/src/views/example.rs
+@@ -30,6 +30,8 @@ pub fn ExamplePage(id: &'static str) -> Element {
+                 "drag_and_drop" => rsx! { examples::DragAndDropExample {} },
+                 "eval" => rsx! { examples::EvalExample {} },
+                 "notification" => rsx! { examples::NotificationExample {} },
++                #[cfg(any(target_env = "ohos", feature = "desktop"))]
++                "multiwindow" => rsx! { examples::MultiwindowExample {} },
+                 _ => rsx! { p { "该 example 尚未挂载。" } },
+             }}
+         }
+diff --git a/examples/ohos/example-ohos-runner/src/views/manual.rs b/examples/ohos/example-ohos-runner/src/views/manual.rs
+index 41c15aa5f0ccf20bc326344f6cfa65dc643206b0..2964ad5d7d1ffdb39846f8ce5758ee8da65c5402 100644
+--- a/examples/ohos/example-ohos-runner/src/views/manual.rs
++++ b/examples/ohos/example-ohos-runner/src/views/manual.rs
+@@ -37,12 +37,75 @@ mod ohos_panel {
+     #[cfg(feature = "mobile")]
+     use dioxus::mobile as platform;
+ 
++    use platform::window_ops::{self, WindowOp};
++
++    fn window_op(log: Signal<String>, op: WindowOp, label: &str) {
++        let context = platform::window();
++        let window: &platform::tao::window::Window = &context.window;
++        let line = match window_ops::perform(window, op) {
++            Ok(()) => format!(
++                "{label}: ok (kind={:?}, state={:?}, visible={})",
++                window_ops::kind_of(window),
++                window_ops::state_of(window),
++                window.is_visible()
++            ),
++            Err(error) => format!("{label}: {error}"),
++        };
++        append(log, line);
++    }
++
+     fn append(mut log: Signal<String>, line: impl std::fmt::Display) {
+         let mut text = log.write();
+         text.push_str(&line.to_string());
+         text.push('\n');
+     }
+ 
++    #[cfg(debug_assertions)]
++    fn devtools_controls(log: Signal<String>) -> Element {
++        rsx! {
++            button {
++                onclick: move |_| {
++                    let context = platform::window();
++                    context.webview.open_devtools();
++                    append(
++                        log,
++                        format!(
++                            "devtools open: is_devtools_open={}",
++                            context.webview.is_devtools_open()
++                        ),
++                    );
++                },
++                "devtools 打开"
++            }
++            button {
++                onclick: move |_| {
++                    let context = platform::window();
++                    context.webview.close_devtools();
++                    append(
++                        log,
++                        format!(
++                            "devtools close: is_devtools_open={}",
++                            context.webview.is_devtools_open()
++                        ),
++                    );
++                },
++                "devtools 关闭"
++            }
++        }
++    }
++
++    #[cfg(not(debug_assertions))]
++    fn devtools_controls(log: Signal<String>) -> Element {
++        rsx! {
++            button {
++                onclick: move |_| {
++                    append(log, "devtools 在 release 构建中禁用");
++                },
++                "devtools（release 禁用）"
++            }
++        }
++    }
++
+     fn dialog(
+         log: Signal<String>,
+         options: platform::file_dialog::FileDialogOptions,
+@@ -296,6 +359,63 @@ mod ohos_panel {
+                 },
+                 "查询自启状态"
+             }
++
++            h2 { "窗口" }
++            button {
++                onclick: move |_| window_op(log, WindowOp::Minimize, "minimize"),
++                "窗口最小化"
++            }
++            button {
++                onclick: move |_| window_op(log, WindowOp::Maximize, "maximize"),
++                "窗口最大化"
++            }
++            button {
++                onclick: move |_| window_op(log, WindowOp::Restore, "restore"),
++                "恢复"
++            }
++            button {
++                onclick: move |_| window_op(log, WindowOp::Hide, "hide"),
++                "尝试隐藏主窗"
++            }
++            button {
++                onclick: move |_| {
++                    let context = platform::window();
++                    let window: &platform::tao::window::Window = &context.window;
++                    append(
++                        log,
++                        format!(
++                            "status: kind={:?} state={:?} visible={} minimized={} maximized={} title={:?}",
++                            window_ops::kind_of(window),
++                            window_ops::state_of(window),
++                            window.is_visible(),
++                            window.is_minimized(),
++                            window.is_maximized(),
++                            window.title()
++                        ),
++                    );
++                },
++                "状态刷新"
++            }
++
++            h2 { "WebView" }
++            button {
++                onclick: move |_| {
++                    let result = platform::window().webview.print();
++                    let line = match result {
++                        Ok(()) => "print: ok".to_string(),
++                        Err(error) => format!("print error: {error}"),
++                    };
++                    append(log, line);
++                },
++                "print"
++            }
++            {devtools_controls(log)}
++
++            h2 { "输入（IME）" }
++            input {
++                id: "manual-ime-input",
++                oninput: move |event| append(log, format!("input: {:?}", event.value())),
++            }
+         }
+     }
+ }
+diff --git a/examples/ohos/example-ohos-runner/src/views/tests.rs b/examples/ohos/example-ohos-runner/src/views/tests.rs
+index 21da6377238806074b3c928f0b0e09a230b7463e..d72f8c90565cc3b5d0850a3bef0bf85a7fcf1f07 100644
+--- a/examples/ohos/example-ohos-runner/src/views/tests.rs
++++ b/examples/ohos/example-ohos-runner/src/views/tests.rs
+@@ -7,6 +7,8 @@ use crate::views::{Page, RunnerState};
+ pub fn TestsPage() -> Element {
+     let mut state = use_context::<RunnerState>();
+     let running = (state.running)();
++    let mut clicked = use_signal(|| 0u32);
++    let click_count = clicked();
+ 
+     rsx! {
+         div { style: "padding: 16px; font-family: sans-serif;",
+@@ -17,6 +19,15 @@ pub fn TestsPage() -> Element {
+             h1 { "Tests" }
+             p { "顺序执行；Manual 项不执行，记为 skip。" }
+ 
++            div { style: "display: flex; gap: 8px; align-items: center; margin: 8px 0;",
++                button {
++                    id: "runner-click-target",
++                    onclick: move |_| clicked += 1,
++                    "runner click"
++                }
++                span { id: "runner-click-state", "{click_count}" }
++            }
++
+             div { style: "display: flex; gap: 8px; margin: 12px 0;",
+                 button {
+                     disabled: running,
+diff --git a/packages/desktop/src/app.rs b/packages/desktop/src/app.rs
+index 18403a6ade2f11da80b8b9fd4b9854d582767452..e8688069f2e2b75f789f4c1e17808fee94d0484f 100644
+--- a/packages/desktop/src/app.rs
++++ b/packages/desktop/src/app.rs
+@@ -209,7 +209,18 @@ impl App {
+ 
+     pub fn handle_new_window(&mut self) {
+         for pending_webview in self.shared.pending_webviews.borrow_mut().drain(..) {
++            #[cfg(not(target_env = "ohos"))]
+             let window = pending_webview.create_window(&self.shared);
++
++            #[cfg(target_env = "ohos")]
++            let window = match pending_webview.try_create_window(&self.shared) {
++                Ok(window) => window,
++                Err(err) => {
++                    tracing::error!("failed to create new window: {err}");
++                    continue;
++                }
++            };
++
+             let id = window.desktop_context.window.id();
+             self.webviews.insert(id, window);
+             _ = self.shared.proxy.send_event(UserWindowEvent::Poll(id));
+@@ -225,19 +236,61 @@ impl App {
+         match window.desktop_context.close_behaviour.get() {
+             // If the window is just set to hide when closed, we can just hide it
+             WindowCloseBehaviour::WindowHides => {
++                #[cfg(not(target_env = "ohos"))]
+                 window.desktop_context.window.set_visible(false);
++
++                #[cfg(target_env = "ohos")]
++                {
++                    use crate::window_ops::{kind_of, perform, WindowKind, WindowOp};
++
++                    let tao_window = &window.desktop_context.window;
++                    match kind_of(tao_window) {
++                        WindowKind::SubWindow => {
++                            if let Err(error) = perform(tao_window, WindowOp::Hide) {
++                                tracing::warn!(
++                                    "failed to hide OHOS sub-window on close request: {error}"
++                                );
++                            }
++                        }
++                        WindowKind::UiAbility => {
++                            tracing::warn!(
++                                "WindowHides is not supported for the main UIAbility window"
++                            );
++                        }
++                    }
++                }
+             }
+ 
+             // If the window is set to close, we can remove it from the list of webviews
+             // If the app is set to exit when the last window closes, we should also exit the app
+             WindowCloseBehaviour::WindowCloses => {
+-                #[cfg(debug_assertions)]
++                #[cfg(all(debug_assertions, not(target_env = "ohos")))]
+                 self.persist_window_state();
+ 
+-                self.webviews.remove(&id);
++                #[cfg(not(target_env = "ohos"))]
++                {
++                    self.webviews.remove(&id);
++
++                    if self.exit_on_last_window_close && self.webviews.is_empty() {
++                        self.control_flow = ControlFlow::Exit
++                    }
++                }
++
++                #[cfg(target_env = "ohos")]
++                {
++                    use tao::platform::ohos::WindowExtOpenHarmony as _;
++
++                    let is_main = window.desktop_context.window.window_id() == Some(0);
++                    if !is_main {
++                        window.desktop_context.window.close();
++                    }
++                    self.webviews.remove(&id);
+ 
+-                if self.exit_on_last_window_close && self.webviews.is_empty() {
+-                    self.control_flow = ControlFlow::Exit
++                    if is_main {
++                        self.control_flow = ControlFlow::Exit;
++                    } else if self.exit_on_last_window_close && self.webviews.is_empty() {
++                        self.control_flow = ControlFlow::Exit
++                    }
+                 }
+             }
+         };
+@@ -280,14 +333,22 @@ impl App {
+             .expect("Config should be set before initialization");
+ 
+         self.is_visible_before_start = cfg.window.window.visible;
+-        #[cfg(not(target_os = "linux"))]
++        #[cfg(any(not(target_os = "linux"), target_env = "ohos"))]
+         {
+             cfg.window = cfg.window.with_visible(false);
+         }
+         let explicit_window_size = cfg.window.window.inner_size;
+         let explicit_window_position = cfg.window.window.position;
+ 
+-        let webview = WebviewInstance::new(cfg, virtual_dom, self.shared.clone());
++        #[cfg_attr(not(target_env = "ohos"), allow(unused_mut))]
++        let mut webview = WebviewInstance::new(cfg, virtual_dom, self.shared.clone());
++
++        // The root window is created hidden and made visible once the WebView
++        // reports initialization, matching `is_visible_before_start`.
++        #[cfg(target_env = "ohos")]
++        {
++            webview.visibility_after_init = self.is_visible_before_start;
++        }
+ 
+         // And then attempt to resume from state
+         self.resume_from_state(&webview, explicit_window_size, explicit_window_position);
+@@ -312,7 +373,15 @@ impl App {
+     ///
+     /// Let's rebuild it and then start polling it
+     pub fn handle_initialize_msg(&mut self, id: WindowId) {
++        #[cfg(not(target_env = "ohos"))]
+         let view = self.webviews.get_mut(&id).unwrap();
++        // On OHOS a SubWindow can be closed before its WebView reports
++        // initialization; ignore the stale IPC instead of panicking.
++        #[cfg(target_env = "ohos")]
++        let Some(view) = self.webviews.get_mut(&id) else {
++            tracing::debug!("ignoring initialize for closed OHOS window {id:?}");
++            return;
++        };
+ 
+         view.edits
+             .wry_queue
+@@ -327,6 +396,16 @@ impl App {
+                 .set_visible(self.is_visible_before_start);
+         }
+ 
++        // On OHOS each window tracks its own initial visibility: the root
++        // window follows `is_visible_before_start`, while a SubWindow created
++        // with `visible = false` stays hidden.
++        #[cfg(target_env = "ohos")]
++        {
++            view.desktop_context
++                .window
++                .set_visible(view.visibility_after_init);
++        }
++
+         _ = self.shared.proxy.send_event(UserWindowEvent::Poll(id));
+     }
+ 
+@@ -511,12 +590,14 @@ impl App {
+     /// This will attempt to save the window position, size, and monitor into the environment before
+     /// closing. This way, when the app is restarted, it can attempt to restore the window to the same
+     /// position and size it was in before, making a better DX.
++    ///
++    /// Disabled on OpenHarmony (window state persistence is not supported there).
++    #[cfg(all(debug_assertions, not(target_env = "ohos")))]
+     pub(crate) fn handle_loop_destroyed(&self) {
+-        #[cfg(debug_assertions)]
+         self.persist_window_state();
+     }
+ 
+-    #[cfg(debug_assertions)]
++    #[cfg(all(debug_assertions, not(target_env = "ohos")))]
+     fn persist_window_state(&self) {
+         if let Some(webview) = self.webviews.values().next() {
+             let window = &webview.desktop_context.window;
+diff --git a/packages/desktop/src/config.rs b/packages/desktop/src/config.rs
+index 11c62a1a63226e4177f9ca3414188a21ad351e3c..b3d40c7f82a16886efe23632f674c9d3e6ea54d0 100644
+--- a/packages/desktop/src/config.rs
++++ b/packages/desktop/src/config.rs
+@@ -25,6 +25,14 @@ type CustomEventHandler = Box<
+ type NavigationHandler = Box<dyn Fn(&str) -> bool + 'static>;
+ 
+ /// The closing behaviour of specific application window.
++///
++/// # OpenHarmony
++///
++/// On OpenHarmony the main `UIAbility` window cannot be hidden at the window
++/// level: [`WindowCloseBehaviour::WindowHides`] hides a `SubWindow` instead,
++/// while for the main window it only logs a warning and leaves the window
++/// visible. [`WindowCloseBehaviour::WindowCloses`] exits the application when
++/// the main window is closed and destroys a `SubWindow` when it is closed.
+ #[derive(Debug, Copy, Clone, Eq, PartialEq)]
+ #[non_exhaustive]
+ pub enum WindowCloseBehaviour {
+@@ -75,6 +83,12 @@ pub struct Config {
+     pub(crate) additional_windows_args: Option<String>,
+     pub(crate) tray_icon_show_window_on_click: bool,
+     pub(crate) navigation_handler: Option<NavigationHandler>,
++    /// Window label for OHOS windows created with `new_window`.
++    #[cfg(target_env = "ohos")]
++    pub(crate) ohos_window_label: Option<String>,
++    /// Explicit OHOS window kind for windows created with `new_window`.
++    #[cfg(target_env = "ohos")]
++    pub(crate) ohos_window_kind: Option<crate::window_ops::WindowKind>,
+ 
+     #[allow(clippy::type_complexity)]
+     pub(crate) on_window: Option<Box<dyn FnMut(Arc<Window>, &mut VirtualDom) + 'static>>,
+@@ -96,14 +110,21 @@ impl Config {
+     /// Initializes a new `WindowBuilder` with default values.
+     #[inline]
+     pub fn new() -> Self {
++        #[allow(unused_mut)]
+         let mut window: WindowBuilder = WindowBuilder::new()
+             .with_title(dioxus_cli_config::app_title().unwrap_or_else(|| "Dioxus App".to_string()));
+ 
+-        // During development we want the window to be on top so we can see it while we work
+-        let always_on_top = dioxus_cli_config::always_on_top().unwrap_or(true);
++        // During development we want the window to be on top so we can see it while we work.
++        // On OHOS `always_on_top` maps to `set_window_topmost`, which needs
++        // `WINDOW_TOPMOST` and fails for sub-windows, so debug builds do not
++        // enable it by default there.
++        #[cfg(not(target_env = "ohos"))]
++        {
++            let always_on_top = dioxus_cli_config::always_on_top().unwrap_or(true);
+ 
+-        if cfg!(debug_assertions) {
+-            window = window.with_always_on_top(always_on_top);
++            if cfg!(debug_assertions) {
++                window = window.with_always_on_top(always_on_top);
++            }
+         }
+ 
+         Self {
+@@ -130,9 +151,55 @@ impl Config {
+             additional_windows_args: None,
+             tray_icon_show_window_on_click: true,
+             navigation_handler: None,
++            #[cfg(target_env = "ohos")]
++            ohos_window_label: None,
++            #[cfg(target_env = "ohos")]
++            ohos_window_kind: None,
+         }
+     }
+ 
++    /// Configures the OpenHarmony window label used as the OS-level window name
++    /// for a window created with [`crate::DesktopService::new_window`].
++    ///
++    /// On OpenHarmony the first window must be a `UIAbility` window; subsequent
++    /// windows created with `new_window` default to `SubWindow` unless a kind is
++    /// set explicitly with [`Config::with_ohos_window_kind`]. Explicitly
++    /// creating a `UIAbility` child window requires a desktop form device, a
++    /// non-empty label/title, and the app's `module_name`. A label that is
++    /// empty or whitespace-only is rejected and makes
++    /// `PendingDesktopContext::try_resolve()` return `Err(Canceled)`.
++    #[cfg(target_env = "ohos")]
++    pub fn with_ohos_window_label(mut self, label: impl Into<String>) -> Self {
++        self.ohos_window_label = Some(label.into());
++        self
++    }
++
++    /// Configures the OpenHarmony window kind for a window created with
++    /// [`crate::DesktopService::new_window`].
++    ///
++    /// The first window must be `UIAbility`; explicitly requesting
++    /// `SubWindow` for the first window fails during creation. Later
++    /// `new_window` calls default to `SubWindow` when no kind is configured.
++    /// Explicitly requesting `UIAbility` requires a desktop form device, a
++    /// non-empty label/title, and the app's `module_name`.
++    #[cfg(target_env = "ohos")]
++    pub fn with_ohos_window_kind(mut self, kind: crate::window_ops::WindowKind) -> Self {
++        self.ohos_window_kind = Some(kind);
++        self
++    }
++
++    /// Returns the OpenHarmony window label configured on this `Config`, if any.
++    #[cfg(target_env = "ohos")]
++    pub fn ohos_window_label(&self) -> Option<&str> {
++        self.ohos_window_label.as_deref()
++    }
++
++    /// Returns the OpenHarmony window kind configured on this `Config`, if any.
++    #[cfg(target_env = "ohos")]
++    pub fn ohos_window_kind(&self) -> Option<crate::window_ops::WindowKind> {
++        self.ohos_window_kind
++    }
++
+     /// set the directory from which assets will be searched in release mode
+     pub fn with_resource_directory(mut self, path: impl Into<PathBuf>) -> Self {
+         self.resource_dir = Some(path.into());
+diff --git a/packages/desktop/src/desktop_context.rs b/packages/desktop/src/desktop_context.rs
+index 150447a39399091ed3eac219c0baaf2413c11d0d..aaea043791ce774810222dcffe0761b30cd3555b 100644
+--- a/packages/desktop/src/desktop_context.rs
++++ b/packages/desktop/src/desktop_context.rs
+@@ -57,6 +57,10 @@ pub type WeakDesktopContext = Weak<DesktopService>;
+ /// ```
+ pub struct DesktopService {
+     /// The wry/tao proxy to the current window
++    ///
++    /// On OHOS, `WebView::delete_cookie` is a documented no-op: the underlying
++    /// OpenHarmony cookie store exposes no per-cookie deletion, so removing a
++    /// cookie requires clearing the store or overwriting it with a new value.
+     pub webview: WebView,
+ 
+     /// The tao window itself
+@@ -112,6 +116,18 @@ impl DesktopService {
+     ///
+     /// Be careful to not create a cycle of windows, or you might leak memory.
+     ///
++    /// # OpenHarmony
++    ///
++    /// The first window must be a `UIAbility` window. Later windows created with
++    /// `new_window` default to `SubWindow`; explicitly creating a `UIAbility`
++    /// child window requires a desktop form device, a non-empty label/title and
++    /// the app's `module_name`. Invalid configuration or window/webview build
++    /// failure does not crash the app: `PendingDesktopContext::try_resolve()`
++    /// returns `Err(Canceled)` (while `IntoFuture`/`resolve()` panic instead).
++    /// On OpenHarmony window state persistence is disabled, the main window
++    /// cannot be hidden at the window level, and undecorated windows do not
++    /// display a title.
++    ///
+     /// # Example
+     ///
+     /// ```rust, no_run
+@@ -179,6 +195,12 @@ impl DesktopService {
+     }
+ 
+     /// Close this window
++    ///
++    /// # OpenHarmony
++    ///
++    /// Closing the main `UIAbility` window exits the application; closing a
++    /// `SubWindow` calls the OS destroy-window path. Window state persistence
++    /// is disabled on OpenHarmony.
+     pub fn close(&self) {
+         let _ = self
+             .shared
+@@ -187,6 +209,12 @@ impl DesktopService {
+     }
+ 
+     /// Close a particular window, given its ID
++    ///
++    /// # OpenHarmony
++    ///
++    /// Closing the main `UIAbility` window exits the application; closing a
++    /// `SubWindow` destroys that window. Window state persistence is disabled
++    /// on OpenHarmony.
+     pub fn close_window(&self, id: WindowId) {
+         let _ = self
+             .shared
+diff --git a/packages/desktop/src/launch.rs b/packages/desktop/src/launch.rs
+index 11e9f068792a8871c9648d7b49dae6b74b79d8ae..72c5307207ea922dfb59db366e7c771323b943c5 100644
+--- a/packages/desktop/src/launch.rs
++++ b/packages/desktop/src/launch.rs
+@@ -26,6 +26,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+ 
+         match window_event {
+             Event::NewEvents(StartCause::Init) => app.handle_start_cause_init(),
++            #[cfg(debug_assertions)]
+             Event::LoopDestroyed => app.handle_loop_destroyed(),
+             Event::WindowEvent {
+                 event, window_id, ..
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+index a77ea696888c6d7c59c8474ac7a821448c89d756..241f3c88f5a9c4bda37175bbaca52c405badcdb8 100644
+--- a/packages/desktop/src/launch_ohos.rs
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -222,7 +222,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+ 
+         match window_event {
+             Event::NewEvents(StartCause::Init) => app.handle_start_cause_init(),
+-            Event::LoopDestroyed => app.handle_loop_destroyed(),
+             Event::WindowEvent {
+                 event, window_id, ..
+             } => match event {
+diff --git a/packages/desktop/src/lib.rs b/packages/desktop/src/lib.rs
+index fa36b0c99097c75e48824714154c6010822e59b6..350e8a38227fb585e38305da1fe75173cc71a476 100644
+--- a/packages/desktop/src/lib.rs
++++ b/packages/desktop/src/lib.rs
+@@ -41,6 +41,8 @@ mod shortcut;
+ pub mod url;
+ mod waker;
+ mod webview;
++/// OHOS window operation mapping and window state conversion.
++pub mod window_ops;
+ 
+ // mobile shortcut is only supported on mobile platforms
+ #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+@@ -84,4 +86,9 @@ pub use event_handlers::WryEventHandler;
+ pub use hooks::*;
+ pub use ipc::UserWindowEvent;
+ pub use shortcut::{HotKeyState, ShortcutHandle, ShortcutRegistryError};
++pub use window_ops::{
++    background_color_argb, feature_support, operation_support, restore_action, state_from_flags,
++    title_support, FeatureSupport, RestoreAction, WindowFeature, WindowKind, WindowOp,
++    WindowOpError, WindowOpSupport, WindowState,
++};
+ pub use wry::RequestAsyncResponder;
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index 5789a17edbc3e291255fca8299094befab8be6b3..dc05f468f536a82ea7f14fd00e4f2b35f3e5565e 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -201,6 +201,12 @@ pub(crate) struct WebviewInstance {
+     pub desktop_context: DesktopContext,
+     pub waker: Waker,
+ 
++    /// Visibility to apply once the WebView reports it has initialized.
++    /// Tracked per window on OHOS so a hidden SubWindow is not shown by the
++    /// main window's visibility state.
++    #[cfg(target_env = "ohos")]
++    pub(crate) visibility_after_init: bool,
++
+     // Wry assumes the webcontext is alive for the lifetime of the webview.
+     // We need to keep the webcontext alive, otherwise the webview will crash
+     _web_context: WebContext,
+@@ -213,12 +219,67 @@ pub(crate) struct WebviewInstance {
+     _menu: Option<DioxusMenu>,
+ }
+ 
++/// Normalizes a non-root OHOS child window configuration before building:
++/// label, kind, physical size/position, defaults and validation. Returns the
++/// requested visibility so it can be enforced after tao creates the window.
++#[cfg(target_env = "ohos")]
++fn normalize_ohos_child_config(cfg: &mut Config, shared: &SharedContext) -> Result<bool, String> {
++    use crate::window_ops::{map_child_window_config, to_ohos_window_kind};
++    use tao::dpi::{PhysicalPosition, PhysicalSize};
++    use tao::platform::ohos::WindowBuilderExtOpenHarmony;
++
++    let attrs = cfg.window.window.clone();
++    let scale = shared
++        .target
++        .primary_monitor()
++        .map(|monitor| monitor.scale_factor())
++        .unwrap_or(1.0);
++    let mapped = map_child_window_config(&attrs, scale, cfg.ohos_window_label.as_deref())?;
++
++    let mut builder = cfg.window.clone();
++    builder = builder
++        .with_label(&mapped.name)
++        .with_inner_size(PhysicalSize::new(mapped.width, mapped.height))
++        .with_position(PhysicalPosition::new(mapped.x, mapped.y))
++        .with_visible(mapped.visible)
++        .with_maximized(mapped.maximized)
++        .with_resizable(mapped.resizable)
++        .with_decorations(mapped.decorations)
++        .with_transparent(mapped.transparent);
++    if let Some(fullscreen) = attrs.fullscreen.clone() {
++        builder = builder.with_fullscreen(Some(fullscreen));
++    }
++    if let Some(kind) = cfg.ohos_window_kind {
++        builder = builder.with_window_kind(to_ohos_window_kind(kind));
++    }
++    cfg.window = builder;
++    Ok(mapped.visible)
++}
++
+ impl WebviewInstance {
+-    pub(crate) fn new(
++    pub(crate) fn new(cfg: Config, dom: VirtualDom, shared: Rc<SharedContext>) -> WebviewInstance {
++        Self::try_new(cfg, dom, shared, true)
++            // PANIC-SAFETY: the root window creation path keeps the original
++            // fail-fast contract; non-root windows use `try_create_window`.
++            .unwrap_or_else(|err| panic!("{err}"))
++    }
++
++    fn try_new(
+         mut cfg: Config,
+         mut dom: VirtualDom,
+         shared: Rc<SharedContext>,
+-    ) -> WebviewInstance {
++        #[cfg_attr(not(target_env = "ohos"), allow(unused_variables))] is_root: bool,
++    ) -> Result<WebviewInstance, String> {
++        // On OHOS non-root windows normalize the child window configuration
++        // before building; the root window keeps tao's UIAbility defaults and
++        // its creation-time visibility.
++        #[cfg(target_env = "ohos")]
++        let mut visibility_after_init = if is_root {
++            cfg.window.window.visible
++        } else {
++            normalize_ohos_child_config(&mut cfg, &shared)?
++        };
++
+         let mut window = cfg.window.clone();
+ 
+         // tao makes small windows for some reason, make them bigger on desktop
+@@ -237,10 +298,24 @@ impl WebviewInstance {
+             window = window.with_window_icon(crate::default_icon().ok());
+         }
+ 
+-        let window = Arc::new(window.build(&shared.target).unwrap_or_else(|err| {
+-            let err_msg = format!("failed to build window: {err:?}");
+-            panic!("{err_msg}");
+-        }));
++        let window = Arc::new(
++            window
++                .build(&shared.target)
++                .map_err(|err| format!("failed to build window: {err:?}"))?,
++        );
++
++        // tao ignores the creation-time `visible` attribute on OHOS. A
++        // non-root sub-window requested as hidden must be explicitly hidden
++        // right after build so WebView initialization cannot reveal it.
++        #[cfg(target_env = "ohos")]
++        if !is_root && !visibility_after_init {
++            if let Err(error) =
++                crate::window_ops::perform(&window, crate::window_ops::WindowOp::Hide)
++            {
++                tracing::debug!("could not hide OHOS sub-window at creation: {error}");
++            }
++        }
++
+         if let Some(on_build) = cfg.on_window.as_mut() {
+             on_build(window.clone(), &mut dom);
+         }
+@@ -424,6 +499,11 @@ impl WebviewInstance {
+         }
+ 
+         if !cfg.disable_file_drop_handler {
++            #[cfg(target_env = "ohos")]
++            {
++                use wry::WebViewBuilderExtOhos as _;
++                webview = webview.with_drag_drop_overlay(true);
++            }
+             webview = webview.with_drag_drop_handler(file_drop_handler);
+         }
+ 
+@@ -521,10 +601,7 @@ impl WebviewInstance {
+             let vbox = window.default_vbox().unwrap();
+             webview.build_gtk(vbox)
+         };
+-        let webview = webview.unwrap_or_else(|err| {
+-            let err_msg = format!("failed to build webview: {err:?}");
+-            panic!("{err_msg}");
+-        });
++        let webview = webview.map_err(|err| format!("failed to build webview: {err:?}"))?;
+ 
+         let desktop_context = Rc::from(DesktopService::new(
+             webview,
+@@ -548,14 +625,16 @@ impl WebviewInstance {
+         // Request an initial redraw
+         desktop_context.window.request_redraw();
+ 
+-        WebviewInstance {
++        Ok(WebviewInstance {
+             dom,
+             edits,
+             waker: tao_waker(shared.proxy.clone(), desktop_context.window.id()),
+             desktop_context,
++            #[cfg(target_env = "ohos")]
++            visibility_after_init,
+             _menu: menu,
+             _web_context: web_context,
+-        }
++        })
+     }
+ 
+     pub fn poll_vdom(&mut self) {
+@@ -680,6 +759,7 @@ impl PendingWebview {
+         (webview, pending)
+     }
+ 
++    #[cfg(not(target_env = "ohos"))]
+     pub(crate) fn create_window(self, shared: &Rc<SharedContext>) -> WebviewInstance {
+         let window = WebviewInstance::new(self.cfg, self.dom, shared.clone());
+ 
+@@ -690,4 +770,26 @@ impl PendingWebview {
+ 
+         window
+     }
++
++    #[cfg(target_env = "ohos")]
++    pub(crate) fn try_create_window(
++        self,
++        shared: &Rc<SharedContext>,
++    ) -> Result<WebviewInstance, String> {
++        let Self { dom, cfg, sender } = self;
++        let window = match WebviewInstance::try_new(cfg, dom, shared.clone(), false) {
++            Ok(window) => window,
++            Err(error) => {
++                drop(sender);
++                return Err(error);
++            }
++        };
++
++        let cx = window
++            .dom
++            .in_scope(ScopeId::ROOT, consume_context::<Rc<DesktopService>>);
++        _ = sender.send(cx);
++
++        Ok(window)
++    }
+ }
+diff --git a/packages/desktop/src/window_ops.rs b/packages/desktop/src/window_ops.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2118557aed7be7e5509b948127bb7f0b9bfe398b
+--- /dev/null
++++ b/packages/desktop/src/window_ops.rs
+@@ -0,0 +1,696 @@
++//! OHOS window operation mapping and window state conversion.
++//!
++//! The pure types and conversion functions compile on every platform so they
++//! can be unit tested on the host. The runtime glue (`kind_of`, `state_of`,
++//! `perform`, `set_title`) is only compiled for OpenHarmony and drives the
++//! tao window API and `WindowExtOpenHarmony`.
++
++use std::fmt;
++
++use tao::window::WindowAttributes;
++
++/// The OpenHarmony window kind.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum WindowKind {
++    /// A window backed by a UIAbility container (the first window must be this kind).
++    UiAbility,
++    /// A sub-window created inside the existing UIAbility container.
++    SubWindow,
++}
++
++impl WindowKind {
++    /// Returns the stable label of this window kind (`UIAbility` or `SubWindow`).
++    pub fn as_str(self) -> &'static str {
++        match self {
++            WindowKind::UiAbility => "UIAbility",
++            WindowKind::SubWindow => "SubWindow",
++        }
++    }
++}
++
++/// The resolved state of an OpenHarmony window.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum WindowState {
++    /// Neither minimized, maximized nor fullscreen.
++    Normal,
++    /// Minimized (and not fullscreen).
++    Minimized,
++    /// Maximized (and not minimized or fullscreen).
++    Maximized,
++    /// Fullscreen (takes priority over minimized and maximized).
++    Fullscreen,
++}
++
++/// The action required to restore a window from the given state.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum RestoreAction {
++    /// Nothing to restore.
++    None,
++    /// Clear the minimized flag.
++    RestoreMinimized,
++    /// Clear the maximized flag.
++    RestoreMaximized,
++    /// Exit fullscreen.
++    ExitFullscreen,
++}
++
++/// An OpenHarmony window operation.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum WindowOp {
++    /// Minimize the window.
++    Minimize,
++    /// Maximize the window.
++    Maximize,
++    /// Restore the window from its current state.
++    Restore,
++    /// Show the window.
++    Show,
++    /// Hide the window.
++    Hide,
++    /// Toggle the maximized state.
++    ToggleMaximized,
++    /// Close the window.
++    Close,
++}
++
++/// Whether a window operation is supported for a given window kind.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum WindowOpSupport {
++    /// The operation is supported.
++    Supported,
++    /// The operation is not supported, with a fixed reason string.
++    Unsupported(&'static str),
++}
++
++/// An error returned when a window operation cannot be performed.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum WindowOpError {
++    /// The operation is not supported for the given window kind.
++    Unsupported {
++        /// The rejected operation.
++        op: WindowOp,
++        /// The window kind the operation was attempted on.
++        kind: WindowKind,
++        /// The fixed reason why the operation is unsupported.
++        reason: &'static str,
++    },
++    /// Setting the window title is not supported (for example, undecorated windows).
++    UnsupportedTitle(&'static str),
++    /// Closing the main window must go through the app close event path.
++    MainWindowCloseRequiresAppEvent,
++}
++
++impl fmt::Display for WindowOpError {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self {
++            WindowOpError::Unsupported { op, kind, reason } => {
++                write!(
++                    f,
++                    "unsupported window operation {op:?} on {kind:?}: {reason}"
++                )
++            }
++            WindowOpError::UnsupportedTitle(reason) => {
++                write!(f, "window title operation is unsupported: {reason}")
++            }
++            WindowOpError::MainWindowCloseRequiresAppEvent => {
++                write!(
++                    f,
++                    "main window close must be routed through the app close event path"
++                )
++            }
++        }
++    }
++}
++
++impl std::error::Error for WindowOpError {}
++
++/// An OpenHarmony window feature that is explicitly unsupported.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum WindowFeature {
++    /// Keeping the window always on bottom.
++    AlwaysOnBottom,
++    /// Setting the cursor position.
++    SetCursorPosition,
++    /// Persisting and restoring window state across runs.
++    StatePersistence,
++}
++
++/// The support status of a window feature.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum FeatureSupport {
++    /// The feature is not supported, with a fixed reason string.
++    Unsupported(&'static str),
++}
++
++/// Resolves the window state from the minimized, maximized and fullscreen flags.
++///
++/// Priority: `Fullscreen > Minimized > Maximized > Normal`.
++pub fn state_from_flags(minimized: bool, maximized: bool, fullscreen: bool) -> WindowState {
++    if fullscreen {
++        WindowState::Fullscreen
++    } else if minimized {
++        WindowState::Minimized
++    } else if maximized {
++        WindowState::Maximized
++    } else {
++        WindowState::Normal
++    }
++}
++
++/// Returns the restore action for the given window state.
++pub fn restore_action(state: WindowState) -> RestoreAction {
++    match state {
++        WindowState::Normal => RestoreAction::None,
++        WindowState::Minimized => RestoreAction::RestoreMinimized,
++        WindowState::Maximized => RestoreAction::RestoreMaximized,
++        WindowState::Fullscreen => RestoreAction::ExitFullscreen,
++    }
++}
++
++/// Returns whether `op` is supported for a window of the given `kind`.
++pub fn operation_support(kind: WindowKind, op: WindowOp) -> WindowOpSupport {
++    match (kind, op) {
++        (WindowKind::UiAbility, WindowOp::Hide) => {
++            WindowOpSupport::Unsupported("the main UIAbility window has no window-level hide API")
++        }
++        _ => WindowOpSupport::Supported,
++    }
++}
++
++/// Returns whether setting the window title is supported.
++pub fn title_support(decorated: bool) -> WindowOpSupport {
++    if decorated {
++        WindowOpSupport::Supported
++    } else {
++        WindowOpSupport::Unsupported("window title is not displayed when decorations are disabled")
++    }
++}
++
++/// Returns whether the given window feature is supported on OHOS.
++pub fn feature_support(feature: WindowFeature) -> FeatureSupport {
++    match feature {
++        WindowFeature::AlwaysOnBottom => {
++            FeatureSupport::Unsupported("always_on_bottom is a no-op on OHOS")
++        }
++        WindowFeature::SetCursorPosition => {
++            FeatureSupport::Unsupported("set_cursor_position is not supported on OHOS")
++        }
++        WindowFeature::StatePersistence => {
++            FeatureSupport::Unsupported("window state persistence is disabled on OHOS")
++        }
++    }
++}
++
++/// Maps a transparent flag and optional RGBA color to the OHOS ARGB color.
++///
++/// Transparent windows always map to `Some(0x00000000)`; otherwise the color is
++/// packed as `0xAARRGGBB`. Mirrors tao's `rgba_to_ohos_color` rule.
++pub fn background_color_argb(transparent: bool, bg: Option<(u8, u8, u8, u8)>) -> Option<u32> {
++    if transparent {
++        Some(0x0000_0000)
++    } else {
++        bg.map(|(r, g, b, a)| {
++            ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
++        })
++    }
++}
++
++/// The normalized configuration used to create an OHOS sub-window.
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) struct SubWindowConfig {
++    pub name: String,
++    pub width: i32,
++    pub height: i32,
++    pub x: i32,
++    pub y: i32,
++    pub decorations: bool,
++    pub transparent: bool,
++    pub background_color: Option<u32>,
++    pub resizable: bool,
++    pub visible: bool,
++    pub maximized: bool,
++    pub fullscreen: bool,
++}
++
++/// Maps tao window attributes to the normalized OHOS sub-window configuration.
++///
++/// Only used for non-root windows. Validation order and error messages are
++/// fixed: scale factor, window name, dimensions.
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
++pub(crate) fn map_child_window_config(
++    attrs: &WindowAttributes,
++    scale_factor: f64,
++    label: Option<&str>,
++) -> Result<SubWindowConfig, String> {
++    if !scale_factor.is_finite() || scale_factor <= 0.0 {
++        return Err("scale factor must be positive and finite".to_string());
++    }
++
++    let name = match label {
++        Some(label) => {
++            let trimmed = label.trim();
++            if trimmed.is_empty() {
++                return Err("window name must not be empty".to_string());
++            }
++            trimmed.to_string()
++        }
++        None => {
++            let trimmed = attrs.title.trim();
++            if trimmed.is_empty() {
++                return Err("window name must not be empty".to_string());
++            }
++            trimmed.to_string()
++        }
++    };
++
++    let (width, height) = match attrs.inner_size.as_ref() {
++        Some(size) => {
++            let physical = size.to_physical::<i32>(scale_factor);
++            (physical.width, physical.height)
++        }
++        None => (800, 600),
++    };
++    if width <= 0 || height <= 0 {
++        return Err("window width and height must be positive".to_string());
++    }
++
++    let (x, y) = match attrs.position.as_ref() {
++        Some(position) => {
++            let physical = position.to_physical::<i32>(scale_factor);
++            (physical.x, physical.y)
++        }
++        None => (100, 100),
++    };
++
++    Ok(SubWindowConfig {
++        name,
++        width,
++        height,
++        x,
++        y,
++        decorations: attrs.decorations,
++        transparent: attrs.transparent,
++        background_color: background_color_argb(attrs.transparent, attrs.background_color),
++        resizable: attrs.resizable,
++        visible: attrs.visible,
++        maximized: attrs.maximized,
++        fullscreen: attrs.fullscreen.is_some(),
++    })
++}
++
++/// Returns the kind of an OpenHarmony window.
++#[cfg(target_env = "ohos")]
++pub fn kind_of(window: &tao::window::Window) -> WindowKind {
++    use tao::platform::ohos::{OHOSWindowKind, WindowExtOpenHarmony as _};
++    match window.window_kind() {
++        OHOSWindowKind::UIAbility => WindowKind::UiAbility,
++        OHOSWindowKind::SubWindow => WindowKind::SubWindow,
++    }
++}
++
++/// Returns the resolved state of an OpenHarmony window.
++#[cfg(target_env = "ohos")]
++pub fn state_of(window: &tao::window::Window) -> WindowState {
++    state_from_flags(
++        window.is_minimized(),
++        window.is_maximized(),
++        window.fullscreen().is_some(),
++    )
++}
++
++/// Performs a window operation on an OpenHarmony window.
++#[cfg(target_env = "ohos")]
++pub fn perform(window: &tao::window::Window, op: WindowOp) -> Result<(), WindowOpError> {
++    use tao::platform::ohos::WindowExtOpenHarmony as _;
++
++    let kind = kind_of(window);
++    if let WindowOpSupport::Unsupported(reason) = operation_support(kind, op) {
++        return Err(WindowOpError::Unsupported { op, kind, reason });
++    }
++
++    match op {
++        WindowOp::Minimize => window.set_minimized(true),
++        WindowOp::Maximize => window.set_maximized(true),
++        WindowOp::Restore => match restore_action(state_of(window)) {
++            RestoreAction::RestoreMinimized => window.set_minimized(false),
++            RestoreAction::RestoreMaximized => window.set_maximized(false),
++            RestoreAction::ExitFullscreen => window.set_fullscreen(None),
++            RestoreAction::None => {}
++        },
++        WindowOp::Show => window.set_visible(true),
++        WindowOp::Hide => window.set_visible(false),
++        WindowOp::ToggleMaximized => window.set_maximized(!window.is_maximized()),
++        WindowOp::Close => {
++            if window.window_id() == Some(0) {
++                return Err(WindowOpError::MainWindowCloseRequiresAppEvent);
++            }
++            window.close();
++        }
++    }
++    Ok(())
++}
++
++/// Sets the title of an OpenHarmony window, rejecting undecorated windows.
++#[cfg(target_env = "ohos")]
++pub fn set_title(window: &tao::window::Window, title: &str) -> Result<(), WindowOpError> {
++    match title_support(window.is_decorated()) {
++        WindowOpSupport::Supported => {
++            window.set_title(title);
++            Ok(())
++        }
++        WindowOpSupport::Unsupported(reason) => Err(WindowOpError::UnsupportedTitle(reason)),
++    }
++}
++
++/// Converts a [`WindowKind`] into the tao OpenHarmony window kind.
++#[cfg(target_env = "ohos")]
++pub(crate) fn to_ohos_window_kind(kind: WindowKind) -> tao::platform::ohos::OHOSWindowKind {
++    match kind {
++        WindowKind::UiAbility => tao::platform::ohos::OHOSWindowKind::UIAbility,
++        WindowKind::SubWindow => tao::platform::ohos::OHOSWindowKind::SubWindow,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
++    use tao::window::{Fullscreen, WindowBuilder};
++
++    fn attrs() -> tao::window::WindowAttributes {
++        WindowBuilder::new()
++            .with_title("t")
++            .with_inner_size(LogicalSize::new(100.0, 100.0))
++            .with_position(LogicalPosition::new(10.0, 20.0))
++            .window
++    }
++
++    #[test]
++    fn window_kind_labels_are_stable() {
++        assert_eq!(WindowKind::UiAbility.as_str(), "UIAbility");
++        assert_eq!(WindowKind::SubWindow.as_str(), "SubWindow");
++    }
++
++    #[test]
++    fn window_op_error_display_is_stable() {
++        let unsupported = WindowOpError::Unsupported {
++            op: WindowOp::Hide,
++            kind: WindowKind::UiAbility,
++            reason: "the main UIAbility window has no window-level hide API",
++        };
++        assert_eq!(
++            unsupported.to_string(),
++            "unsupported window operation Hide on UiAbility: the main UIAbility window has no \
++             window-level hide API"
++        );
++
++        let title = WindowOpError::UnsupportedTitle(
++            "window title is not displayed when decorations are disabled",
++        );
++        assert_eq!(
++            title.to_string(),
++            "window title operation is unsupported: window title is not displayed when \
++             decorations are disabled"
++        );
++
++        let close = WindowOpError::MainWindowCloseRequiresAppEvent;
++        assert_eq!(
++            close.to_string(),
++            "main window close must be routed through the app close event path"
++        );
++
++        let as_error: &dyn std::error::Error = &close;
++        assert_eq!(as_error.to_string(), close.to_string());
++    }
++
++    #[test]
++    fn state_from_flags_covers_all_combinations() {
++        let cases = [
++            ((false, false, false), WindowState::Normal),
++            ((false, true, false), WindowState::Maximized),
++            ((true, false, false), WindowState::Minimized),
++            ((true, true, false), WindowState::Minimized),
++            ((false, false, true), WindowState::Fullscreen),
++            ((false, true, true), WindowState::Fullscreen),
++            ((true, false, true), WindowState::Fullscreen),
++            ((true, true, true), WindowState::Fullscreen),
++        ];
++        for ((minimized, maximized, fullscreen), expected) in cases {
++            assert_eq!(
++                state_from_flags(minimized, maximized, fullscreen),
++                expected,
++                "flags=({minimized},{maximized},{fullscreen})"
++            );
++        }
++    }
++
++    #[test]
++    fn restore_action_maps_every_state() {
++        assert_eq!(restore_action(WindowState::Normal), RestoreAction::None);
++        assert_eq!(
++            restore_action(WindowState::Minimized),
++            RestoreAction::RestoreMinimized
++        );
++        assert_eq!(
++            restore_action(WindowState::Maximized),
++            RestoreAction::RestoreMaximized
++        );
++        assert_eq!(
++            restore_action(WindowState::Fullscreen),
++            RestoreAction::ExitFullscreen
++        );
++    }
++
++    #[test]
++    fn operation_support_matrix_is_exact() {
++        let ops = [
++            WindowOp::Minimize,
++            WindowOp::Maximize,
++            WindowOp::Restore,
++            WindowOp::Show,
++            WindowOp::Hide,
++            WindowOp::ToggleMaximized,
++            WindowOp::Close,
++        ];
++        for op in ops {
++            assert_eq!(
++                operation_support(WindowKind::SubWindow, op),
++                WindowOpSupport::Supported,
++                "SubWindow op={op:?}"
++            );
++
++            let expected_ui = if op == WindowOp::Hide {
++                WindowOpSupport::Unsupported(
++                    "the main UIAbility window has no window-level hide API",
++                )
++            } else {
++                WindowOpSupport::Supported
++            };
++            assert_eq!(
++                operation_support(WindowKind::UiAbility, op),
++                expected_ui,
++                "UiAbility op={op:?}"
++            );
++        }
++    }
++
++    #[test]
++    fn title_support_requires_decorations() {
++        assert_eq!(title_support(true), WindowOpSupport::Supported);
++        assert_eq!(
++            title_support(false),
++            WindowOpSupport::Unsupported(
++                "window title is not displayed when decorations are disabled"
++            )
++        );
++    }
++
++    #[test]
++    fn feature_support_marks_noop_apis_unsupported() {
++        assert_eq!(
++            feature_support(WindowFeature::AlwaysOnBottom),
++            FeatureSupport::Unsupported("always_on_bottom is a no-op on OHOS")
++        );
++        assert_eq!(
++            feature_support(WindowFeature::SetCursorPosition),
++            FeatureSupport::Unsupported("set_cursor_position is not supported on OHOS")
++        );
++        assert_eq!(
++            feature_support(WindowFeature::StatePersistence),
++            FeatureSupport::Unsupported("window state persistence is disabled on OHOS")
++        );
++    }
++
++    #[test]
++    fn child_window_config_maps_logical_size_at_scale() {
++        let attrs = WindowBuilder::new()
++            .with_title("logical")
++            .with_inner_size(LogicalSize::new(320.0, 240.0))
++            .with_position(LogicalPosition::new(10.0, 20.0))
++            .window;
++        let mapped = map_child_window_config(&attrs, 2.0, Some("logical")).unwrap();
++        assert_eq!((mapped.width, mapped.height), (640, 480));
++        assert_eq!((mapped.x, mapped.y), (20, 40));
++
++        let attrs = WindowBuilder::new()
++            .with_title("logical")
++            .with_inner_size(LogicalSize::new(200.0, 100.0))
++            .with_position(LogicalPosition::new(10.0, 20.0))
++            .window;
++        let mapped = map_child_window_config(&attrs, 1.5, Some("logical")).unwrap();
++        assert_eq!((mapped.width, mapped.height), (300, 150));
++    }
++
++    #[test]
++    fn child_window_config_keeps_physical_size() {
++        let attrs = WindowBuilder::new()
++            .with_title("physical")
++            .with_inner_size(PhysicalSize::new(1280u32, 720u32))
++            .with_position(PhysicalPosition::new(30i32, 40i32))
++            .window;
++        let mapped = map_child_window_config(&attrs, 2.0, Some("physical")).unwrap();
++        assert_eq!((mapped.width, mapped.height), (1280, 720));
++        assert_eq!((mapped.x, mapped.y), (30, 40));
++    }
++
++    #[test]
++    fn child_window_config_defaults_match_tao() {
++        let attrs = WindowBuilder::new().with_title("defaults").window;
++        let mapped = map_child_window_config(&attrs, 1.0, Some("defaults")).unwrap();
++        assert_eq!((mapped.width, mapped.height), (800, 600));
++        assert_eq!((mapped.x, mapped.y), (100, 100));
++        assert!(!mapped.fullscreen);
++    }
++
++    #[test]
++    fn child_window_config_uses_label_then_title() {
++        let attrs = WindowBuilder::new().with_title("T").window;
++        let mapped = map_child_window_config(&attrs, 1.0, Some(" popup ")).unwrap();
++        assert_eq!(mapped.name, "popup");
++
++        let attrs = WindowBuilder::new().with_title(" My Window ").window;
++        let mapped = map_child_window_config(&attrs, 1.0, None).unwrap();
++        assert_eq!(mapped.name, "My Window");
++    }
++
++    #[test]
++    fn child_window_config_rejects_empty_name() {
++        let attrs = WindowBuilder::new().with_title("T").window;
++        assert_eq!(
++            map_child_window_config(&attrs, 1.0, Some("   ")).unwrap_err(),
++            "window name must not be empty"
++        );
++
++        let attrs = WindowBuilder::new().with_title("   ").window;
++        assert_eq!(
++            map_child_window_config(&attrs, 1.0, None).unwrap_err(),
++            "window name must not be empty"
++        );
++    }
++
++    #[test]
++    fn child_window_config_rejects_non_positive_dimensions() {
++        for size in [
++            LogicalSize::new(0.0, 100.0),
++            LogicalSize::new(100.0, 0.0),
++            LogicalSize::new(-10.0, 100.0),
++            LogicalSize::new(100.0, -1.0),
++        ] {
++            let attrs = WindowBuilder::new()
++                .with_title("bad-size")
++                .with_inner_size(size)
++                .window;
++            assert_eq!(
++                map_child_window_config(&attrs, 1.0, Some("bad-size")).unwrap_err(),
++                "window width and height must be positive",
++                "size={size:?}"
++            );
++        }
++    }
++
++    #[test]
++    fn child_window_config_rejects_invalid_scale() {
++        let attrs = attrs();
++        for scale in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0] {
++            assert_eq!(
++                map_child_window_config(&attrs, scale, Some("scale")).unwrap_err(),
++                "scale factor must be positive and finite",
++                "scale={scale}"
++            );
++        }
++    }
++
++    #[test]
++    fn child_window_config_maps_background_color_and_transparency() {
++        assert_eq!(
++            background_color_argb(true, Some((255, 128, 0, 200))),
++            Some(0x00000000)
++        );
++        assert_eq!(background_color_argb(true, None), Some(0x00000000));
++        assert_eq!(
++            background_color_argb(false, Some((255, 128, 0, 200))),
++            Some(0xC8FF8000)
++        );
++        assert_eq!(background_color_argb(false, None), None);
++
++        let attrs = WindowBuilder::new()
++            .with_title("transparent")
++            .with_transparent(true)
++            .with_background_color((255, 128, 0, 200))
++            .window;
++        let mapped = map_child_window_config(&attrs, 1.0, Some("transparent")).unwrap();
++        assert!(mapped.transparent);
++        assert_eq!(mapped.background_color, Some(0x00000000));
++
++        let attrs = WindowBuilder::new()
++            .with_title("opaque")
++            .with_transparent(false)
++            .with_background_color((255, 128, 0, 200))
++            .window;
++        let mapped = map_child_window_config(&attrs, 1.0, Some("opaque")).unwrap();
++        assert!(!mapped.transparent);
++        assert_eq!(mapped.background_color, Some(0xC8FF8000));
++
++        let attrs = WindowBuilder::new().with_title("none").window;
++        let mapped = map_child_window_config(&attrs, 1.0, Some("none")).unwrap();
++        assert!(!mapped.transparent);
++        assert_eq!(mapped.background_color, None);
++    }
++
++    #[test]
++    fn child_window_config_preserves_flags() {
++        let attrs = WindowBuilder::new()
++            .with_title("flags")
++            .with_decorations(false)
++            .with_transparent(true)
++            .with_resizable(false)
++            .with_visible(false)
++            .with_maximized(true)
++            .with_fullscreen(Some(Fullscreen::Borderless(None)))
++            .window;
++        let mapped = map_child_window_config(&attrs, 1.0, Some("flags")).unwrap();
++        assert!(!mapped.decorations);
++        assert!(mapped.transparent);
++        assert!(!mapped.resizable);
++        assert!(!mapped.visible);
++        assert!(mapped.maximized);
++        assert!(mapped.fullscreen);
++
++        let attrs = WindowBuilder::new()
++            .with_title("flags-default")
++            .with_decorations(true)
++            .with_transparent(false)
++            .with_resizable(true)
++            .with_visible(true)
++            .with_maximized(false)
++            .window;
++        let mapped = map_child_window_config(&attrs, 1.0, Some("flags-default")).unwrap();
++        assert!(mapped.decorations);
++        assert!(!mapped.transparent);
++        assert!(mapped.resizable);
++        assert!(mapped.visible);
++        assert!(!mapped.maximized);
++        assert!(!mapped.fullscreen);
++    }
++}

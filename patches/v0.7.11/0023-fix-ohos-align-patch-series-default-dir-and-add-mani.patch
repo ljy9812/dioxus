@@ -1,0 +1,86 @@
+From 96e98ccad66e2e44963900f0c9f5e5b4d2b5025d Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Sat, 19 Dec 2026 09:59:52 +0800
+Subject: [PATCH 23/23] fix(ohos): align patch series default dir and add
+ manifest contract UT
+
+- generate-patches.ps1 defaults SeriesDir to patches/v<X.Y.Z> matching
+  the manifest schema, README and UPSTREAM_MATRIX; add self-tests.
+- validate-patches.ps1 reads manifest as UTF-8 on Windows PowerShell 5.1.
+- Add ohos_patch_manifest_contract host test (task 8.2) validating
+  schemaVersion, seriesDir, upstreamMatrix, unsupportedFeatures and
+  non-empty patches.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ packages/cli/src/build/ohos.rs | 59 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 59 insertions(+)
+
+diff --git a/packages/cli/src/build/ohos.rs b/packages/cli/src/build/ohos.rs
+index c4845f9087a77aa151fc5d3ddd727ce0dd8c5b22..922077ce828767a5fb9c9a556de88a0406ad1e98 100644
+--- a/packages/cli/src/build/ohos.rs
++++ b/packages/cli/src/build/ohos.rs
+@@ -543,4 +543,63 @@ mod tests {
+ 
+         assert_eq!(tools.hdc().unwrap(), bundled_hdc);
+     }
++
++    /// UT for the generated OHOS patch manifest contract (design D4).
++    #[test]
++    fn ohos_patch_manifest_contract() {
++        let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
++            .join("..")
++            .join("..")
++            .join("patches")
++            .join("manifest.json");
++        let raw = std::fs::read_to_string(&manifest_path)
++            .unwrap_or_else(|error| panic!("read {}: {error}", manifest_path.display()));
++        let manifest: serde_json::Value =
++            serde_json::from_str(&raw).expect("patch manifest must be valid JSON");
++
++        assert_eq!(
++            manifest["schemaVersion"].as_u64(),
++            Some(1),
++            "manifest schemaVersion must be 1"
++        );
++        assert_eq!(
++            manifest["seriesDir"].as_str(),
++            Some("patches/v0.7.11"),
++            "manifest seriesDir must be patches/v0.7.11"
++        );
++
++        let matrix = manifest["upstreamMatrix"]
++            .as_array()
++            .expect("manifest upstreamMatrix must be an array");
++        let v0711 = matrix
++            .iter()
++            .find(|entry| entry["version"].as_str() == Some("v0.7.11"))
++            .expect("upstreamMatrix must contain v0.7.11");
++        assert_eq!(
++            v0711["status"].as_str(),
++            Some("supported"),
++            "v0.7.11 must be supported"
++        );
++
++        let unsupported = manifest["unsupportedFeatures"]
++            .as_array()
++            .expect("manifest unsupportedFeatures must be an array");
++        let features: Vec<&str> = unsupported
++            .iter()
++            .filter_map(serde_json::Value::as_str)
++            .collect();
++        assert!(
++            features.contains(&"rwh_04"),
++            "unsupportedFeatures must contain rwh_04: {features:?}"
++        );
++        assert!(
++            features.contains(&"rwh_05"),
++            "unsupportedFeatures must contain rwh_05: {features:?}"
++        );
++
++        let patches = manifest["patches"]
++            .as_array()
++            .expect("manifest patches must be an array");
++        assert!(!patches.is_empty(), "manifest patches must be non-empty");
++    }
+ }

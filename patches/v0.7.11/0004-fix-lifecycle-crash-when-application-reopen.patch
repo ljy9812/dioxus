@@ -1,0 +1,25 @@
+From 0135a7f319ae0923076e59838897174892f7df5d Mon Sep 17 00:00:00 2001
+From: richerfu <southorange0929@foxmail.com>
+Date: Thu, 7 Aug 2025 15:49:51 +0800
+Subject: [PATCH 04/23] fix: lifecycle crash when application reopen
+
+(cherry picked from commit bfff62cbf292616a987f62920b87cc9d066b2030)
+---
+ packages/desktop/src/launch_ohos.rs | 4 +---
+ 1 file changed, 1 insertion(+), 3 deletions(-)
+
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+index 26d5e8892a099fcdeeb6fceed1961a14f536de72..48e3dd5f80c576a98f51058c8d4b68f2ccc9f773 100644
+--- a/packages/desktop/src/launch_ohos.rs
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -27,9 +27,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+         }
+ 
+         match window_event {
+-            // For harmony, we can't use the start cause init event, so we need to handle it manually.
+-            // Create a new webview need a UIContext, so we need to handle it manually.
+-            Event::Resumed => app.handle_start_cause_init(),
++            Event::NewEvents(StartCause::Init) => app.handle_start_cause_init(),
+             Event::LoopDestroyed => app.handle_loop_destroyed(),
+             Event::WindowEvent {
+                 event, window_id, ..
