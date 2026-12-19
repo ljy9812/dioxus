@@ -7,7 +7,7 @@ TBD - created by archiving change ohos-capability-completion-p5. Update Purpose 
 
 ### Requirement: OHOS 事件循环与插件接线
 
-OHOS 事件循环 SHALL 在 `setup_ohos_runtime` 中幂等注册 `MenuBridgePlugin` 与 `StatusBarBridgePlugin`（menu 先于 statusbar），并初始化菜单与状态栏事件转发；`UserWindowEvent` MUST 包含 OHOS 菜单/托盘/快捷键变体并在 `launch_ohos` 中分发到应用处理器；菜单与状态栏事件发送器/订阅 MUST 在工作线程转发事件，且整个路径 MUST NOT 依赖 tokio 或在主线程阻塞。
+OHOS 事件循环 SHALL 在 `setup_ohos_runtime` 中幂等注册 `MenuBridgePlugin` 与 `StatusBarBridgePlugin`（menu 先于 statusbar；仅探测结果为未注册时注册），并在每次初始化时刷新菜单与状态栏客户端/事件转发器；`UserWindowEvent` MUST 包含 OHOS 菜单/托盘/快捷键变体并在 `launch_ohos` 中分发到应用处理器；菜单与状态栏事件发送器/订阅 MUST 在工作线程转发事件，且整个路径 MUST NOT 依赖 tokio 或在主线程阻塞。
 
 #### Scenario: OHOS UserWindowEvent 分发
 
@@ -17,22 +17,22 @@ OHOS 事件循环 SHALL 在 `setup_ohos_runtime` 中幂等注册 `MenuBridgePlug
 #### Scenario: 插件注册顺序与幂等
 
 - **WHEN** 执行 `setup_ohos_runtime` 一次或重复执行
-- **THEN** `MenuBridgePlugin` 在 `StatusBarBridgePlugin` 之前注册，重复调用不会重复注册插件；任一插件初始化失败仅记录错误而不 panic
+- **THEN** `MenuBridgePlugin` 在 `StatusBarBridgePlugin` 之前注册；仅探测 `Ok(None)` 时注册插件，`Ok(Some(_))` 跳过，`Err(_)` 记录错误且不注册；重复调用不会重复注册插件但会刷新运行时客户端与事件转发器；任一插件初始化失败仅记录错误而不 panic
 
 #### Scenario: 菜单事件发送器与转发
 
 - **WHEN** 调用 `register_menu_event_sender` 后插件通道产生 `MenuClickEvent` 与 `MenuOpenEvent`
-- **THEN** 分别以 `MenuEvent::ItemClick` 与 `MenuEvent::WillOpen` 发送 `UserWindowEvent::OhosMenuEvent`；通道断开或发送失败时转发线程退出；重复注册为 no-op
+- **THEN** 分别以 `MenuEvent::ItemClick` 与 `MenuEvent::WillOpen` 发送 `UserWindowEvent::OhosMenuEvent`；通道断开或发送失败时转发线程退出；每次初始化重建 sender 与转发线程并使旧线程退出，不得因旧 sender 存在而跳过注册
 
 #### Scenario: 状态栏事件订阅与转发
 
 - **WHEN** 状态栏订阅线程收到 `StatusBarClickEvent::IconClick` 或 `MenuClick`
-- **THEN** 分别以 `TrayIconEvent` 与 `TrayMenuEvent` 发送对应的 OHOS `UserWindowEvent`；订阅失败时客户端不被保存且错误被记录
+- **THEN** 分别以 `TrayIconEvent` 与 `TrayMenuEvent` 发送对应的 OHOS `UserWindowEvent`；订阅失败时客户端不被保存且错误被记录；重复初始化替换客户端并使旧订阅线程退出
 
 #### Scenario: 内置菜单动作与托盘左键行为
 
-- **WHEN** 应用收到 `MenuEvent::ItemClick` 的 `dioxus-float-top`、`dioxus-toggle-dev-tools` 或其他 id，或收到托盘左键事件
-- **THEN** `dioxus-float-top` 切换所有窗口置顶状态并翻转 `float_all`；`dioxus-toggle-dev-tools` 切换 devtools；其他 id 忽略；托盘左键在开启 `tray_icon_show_window_on_click` 时显示并聚焦所有窗口
+- **WHEN** 应用收到 `MenuEvent::ItemClick` 的 `dioxus-float-top`、`dioxus-toggle-dev-tools` 或其他 id，或收到托盘左键事件；或收到托盘右键事件
+- **THEN** `dioxus-float-top` 切换所有窗口置顶状态并翻转 `float_all`；`dioxus-toggle-dev-tools` 切换 devtools；其他 id 忽略；托盘左键在开启 `tray_icon_show_window_on_click` 时显示并聚焦所有窗口；托盘右键仅交付用户事件 hook，不改变窗口可见性或焦点
 
 #### Scenario: OHOS 事件钩子分发
 

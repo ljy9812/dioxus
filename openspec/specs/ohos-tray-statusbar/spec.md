@@ -22,7 +22,7 @@ OHOS 托盘 SHALL 提供图标、快捷操作、菜单动作、菜单项/子菜�
 #### Scenario: 添加载荷与默认快捷操作
 
 - **WHEN** 以 `TrayItem::new(valid_icon)` 构建载荷（未显式设置快捷操作）
-- **THEN** 载荷中 `ability_name == "EntryAbility"`、`title == "App"`、`height == 200`、`module_name == Some("entry")`、`loading_status == None`（`Option<bool>`），菜单项到插件字段的映射为 `title→title`、`menu_code→menu_code`、`submenu→sub_menu`、`action→menu_action`、`options→options`、`sub_title→sub_title`
+- **THEN** 载荷中 `ability_name == ""`、`title == "App"`、`height == 200`、`module_name == Some("entry")`、`loading_status == None`（`Option<bool>`），菜单项到插件字段的映射为 `title→title`、`menu_code→menu_code`、`submenu→sub_menu`、`action→menu_action`、`options→options`、`sub_title→sub_title`
 
 #### Scenario: 菜单图标选项校验
 

@@ -6,25 +6,21 @@
 
 ## Requirements
 
-### Requirement: OHOS 目标 `dx bundle` 明确拒绝
+### Requirement: OHOS 目标 `dx bundle` 打包 HAP
+`dx bundle --platform ohos` SHALL 不再拒绝 OHOS 目标，而是通过 `AppBuilder` 完成构建后复用 `BuildRequest::ohos_hap_path()` 定位的 HAP（优先 `entry-default-signed.hap`，否则 `entry-default-unsigned.hap`），清空并重建 `client.bundle_dir(BundleFormat::Ohos)`，将 HAP 以原文件名复制到该 bundle 目录，并把该副本路径加入 `StructuredOutput::BundleOutput.bundles`。若构建后 HAP 不存在 SHALL 返回包含期望路径的错误。OHOS 的默认 package types SHALL 保持为空列表；显式 `--package-types` 为任意非空列表时 SHALL 报错拒绝，空列表 SHALL 接受。指定 `--out-dir` 时沿用既有复制逻辑把 bundle 产物复制到该目录。
 
-当客户端或服务端构建目标格式为 OHOS 时，`dx bundle` SHALL 在开始任何应用编译之前以非零
-退出码失败，错误信息 SHALL 说明 `dx bundle` 不支持 OpenHarmony，并给出替代指引：使用
-`dx build --platform ohos` 产出 HAP，且提及
-`entry-default-signed.hap`（位于生成的 OHOS 输出目录
-`entry/build/default/outputs/default/`）。即使显式传入 `--package-types`，OHOS 目标仍 SHALL
-以同一错误拒绝。拒绝时 SHALL NOT 生成 `bundles` 列表、复制输出目录或报告 bundling 成功；
-OHOS 的默认 package types 仍 SHALL 为空列表且 OHOS 不接受任何 package type。非 OHOS
-格式的 bundle 行为 SHALL 保持不变。
+#### Scenario: OHOS bundle 产出 HAP 副本
+- **WHEN** 对 OHOS 目标执行 `dx bundle --platform ohos` 且构建产出 `entry-default-signed.hap`
+- **THEN** `target/dx/<main_target>/bundle/ohos/entry-default-signed.hap` 存在且内容与组装产物一致，输出 bundles 包含该路径
 
-#### Scenario: 默认参数下 OHOS bundle 被拒绝
-- **WHEN** 对 OHOS 目标执行 `dx bundle --platform ohos`
-- **THEN** 命令在构建前失败并返回非零退出码，错误包含 `dx bundle`、`does not support OpenHarmony`、`dx build --platform ohos` 与 `entry-default-signed.hap`，不创建/复制 bundle 输出目录
+#### Scenario: 缺少 HAP 时返回错误
+- **WHEN** 构建结束后 `ohos_hap_path()` 指向的文件不存在
+- **THEN** 命令以错误失败，错误信息包含期望的 HAP 路径
 
-#### Scenario: 显式 package type 不改变 OHOS 拒绝
-- **WHEN** 对 OHOS 目标执行 `dx bundle --platform ohos --package-types apk`（或任意 package type）
-- **THEN** 仍以相同的 OHOS 不支持错误失败，不产生 bundle 产物
+#### Scenario: OHOS 拒绝非空 package types
+- **WHEN** 对 OHOS 执行 `dx bundle --platform ohos --package-types apk`
+- **THEN** 以错误失败并说明 OHOS 不支持 package types
 
-#### Scenario: 非 OHOS 格式保持原有行为
-- **WHEN** 以 Web、Server、Linux、macOS、Windows、Android 或 iOS 格式执行 bundle
-- **THEN** 支持性校验通过并沿用原有默认 package types 与分发逻辑
+#### Scenario: OHOS 接受空 package types
+- **WHEN** 对 OHOS 执行 `dx bundle --platform ohos`（默认空 package types）或显式传空列表
+- **THEN** 校验通过并继续打包 HAP

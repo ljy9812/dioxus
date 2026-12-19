@@ -38,16 +38,6 @@ OHOS 应用 SHALL 能清空系统剪贴板，清空后读取文本 SHALL 得到�
 - **WHEN** 写入文本后调用清空，再次读取文本
 - **THEN** 读回 `None`
 
-### Requirement: 读权限缺失降级为空
-
-当系统剪贴板读取因缺少 `READ_PASTEBOARD` 权限或签名 ACL 被拒绝时，读取操作 SHALL
-返回空结果而不是错误；其他读取错误 SHALL 继续返回错误。
-
-#### Scenario: 读权限缺失降级为空
-- **WHEN** 读取返回的错误消息表明缺少 `READ_PASTEBOARD`、AuthorizationRequired 或
-  Permission denied
-- **THEN** 读取 API 返回 `Ok(None)`；`API 18` 不足或 `1..512` 记录数错误仍返回 `Err`
-
 ### Requirement: 跨应用文本共享
 
 OHOS 应用 SHALL 能读取其他应用写入系统剪贴板的文本，并让其他应用粘贴本应用写入的
@@ -66,3 +56,18 @@ OHOS 应用 SHALL 能读取其他应用写入系统剪贴板的文本，并让�
 #### Scenario: 非法 RGBA 长度报错
 - **WHEN** 传入 `(width=2,height=2,rgba.len()=15)` 或 `(0,0,[])`
 - **THEN** 返回错误；传入 `(2,2,[0;16])` 时通过校验
+
+### Requirement: 读权限缺失返回可识别权限错误
+当系统剪贴板读取因缺少 `READ_PASTEBOARD` 权限或签名 ACL 被拒绝时，OHOS 读取 API SHALL 返回可识别的错误（`ClipboardPermissionDenied`），MUST NOT 返回 `Ok(None)`；真实空剪贴板 SHALL 返回 `Ok(None)`；其他读取错误 SHALL 继续返回普通错误。
+
+#### Scenario: 读权限缺失返回权限错误
+- **WHEN** 剪贴板读取错误消息表明缺少 `READ_PASTEBOARD`、AuthorizationRequired 或 Permission denied/201 token
+- **THEN** 读取 API 返回 `Err`，且 `is_permission_denied(&err)` 返回 `true`
+
+#### Scenario: 空剪贴板返回 None
+- **WHEN** 插件成功读取且剪贴板没有内容
+- **THEN** 读取 API 返回 `Ok(None)`
+
+#### Scenario: 其他错误不被标记为权限错误
+- **WHEN** 返回 `API 18` 不足或 `1..512` 记录数错误
+- **THEN** 读取 API 返回 `Err` 且 `is_permission_denied(&err)` 为 `false`
