@@ -351,11 +351,11 @@ pub(crate) fn previous_ohos_signing_profile(path: &Path) -> Result<Option<(Strin
 /// template without HTML escaping the rest of the rendered document.
 pub(crate) fn escape_json_string_content(value: &str) -> Result<String> {
     let quoted = serde_json::to_string(value).context("failed to escape JSON string content")?;
-    Ok(quoted
+    let content = quoted
         .strip_prefix('"')
         .and_then(|content| content.strip_suffix('"'))
-        .unwrap_or(value)
-        .to_string())
+        .context("serialized JSON string must be quoted")?;
+    Ok(content.to_string())
 }
 
 #[cfg(test)]

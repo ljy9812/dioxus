@@ -230,11 +230,12 @@
 
 ## 文件粒度规划
 
-- 新模块 `packages/cli/src/build/ohos_project.rs`：OHOS 生成项目侧纯逻辑（依赖指纹、ohpm 状态清理、首次/每次组装旧产物清理、`skip_arkts_api11_check` JSON5、`write_ohos_placeholder_png`、`new_ohos_handlebars`、`render_ohos_template`、`previous_ohos_signing_profile`）。预计 ≤ 450 行（含 UT ≤ 700）；`request.rs`/`ohos.rs` 只保留调用与委托。
-- 新模块 `packages/cli/src/build/ohos_deploy.rs`：设备部署纯逻辑（force-stop 命令、hdc 输出校验、bftpd 解析、env 文件写入、asset push outcome、debugger PID/计划）。预计 ≤ 400 行（含 UT ≤ 600）；`builder.rs` 只做 IO 编排。
-- 新模块 `packages/cli/src/cli/ohos_scaffold.rs`：脚手架门控、crate-type 合并、lib.rs/build.rs 追加、常量与依赖锁定辅助。预计 ≤ 450 行（含 UT ≤ 650）；`create.rs` 保留现有结构并委托。
-- `packages/cli/src/build/ohos.rs`：新增工具链/设备辅助，保持单文件 ≤ 1000 行（现 605 行，增约 250 行）。
-- `packages/cli/src/build/ohos_manifest.rs`：DeepLink skill 解析与模板设置，保持 ≤ 600 行（现 281 行）。
+- 新模块 `packages/cli/src/build/ohos_project.rs`：OHOS 生成项目侧纯逻辑（依赖指纹、ohpm 状态清理、首次/每次组装旧产物清理、`skip_arkts_api11_check` JSON5、`write_ohos_placeholder_png`、`new_ohos_handlebars`、`render_ohos_template`、`previous_ohos_signing_profile`、JSON 字符串转义）。生产代码 ≤ 600 行；UT 拆分到 `ohos_project/tests.rs`（≤ 600 行）以满足单文件粒度。`request.rs`/`ohos.rs` 只保留调用与委托。
+- 新模块 `packages/cli/src/build/ohos_deploy.rs`：设备部署纯逻辑（force-stop 命令、hdc 输出校验、bftpd 解析、env 文件写入、asset push outcome、debugger PID/计划），生产代码 ≤ 600 行；`builder.rs` 只做 IO 编排。
+- 新模块 `packages/cli/src/cli/ohos_scaffold.rs`：脚手架门控、crate-type 合并、lib.rs/build.rs 追加、常量与依赖锁定辅助。生产代码 ≤ 600 行；UT 拆分到 `ohos_scaffold/tests.rs`（≤ 600 行）。`create.rs` 保留现有结构并委托。
+- `packages/cli/src/build/ohos.rs`：新增工具链/设备辅助与错误路径提示，生产代码 ≤ 600 行；UT 拆分到 `ohos/tests.rs`（≤ 600 行）。
+- `packages/cli/src/build/ohos_manifest.rs`：DeepLink skill 解析与模板设置，≤ 600 行（现 576 行）。
+- 调整说明：Phase 2 审计后按单文件 ≤ 600 行收紧，各新模块将 UT 拆入 `tests.rs` 子模块；模块“生产+UT”合计因此可能超过原估，但每个单文件均 ≤ 600 行，且生产代码不超预算。
 - `packages/cli/src/build/request.rs`、`builder.rs`、`cli/create.rs` 现有文件已超 1000 行（仓库既有状态），本 phase 仅做最小改动并将新逻辑移入新模块；不新增 > 200 行的单函数。
 - `packages/dx-wire-format/src/lib.rs`：`BuildStage` 新增 1 个变体 + doc 注释（约 4 行）；`packages/cli/src/build/context.rs`、`cli/run.rs`、`serve/output.rs`：状态辅助与展示 match（每文件约 5–15 行）；`cli/bundle.rs`：改约 60 行；`cli/init.rs`、`workspace.rs`、`cli-config/src/lib.rs`、`config/{manifest.rs,dioxus_config.rs}`、`build/{apple.rs,link.rs}`（`frameworks_folder` 结果传播）：小改动。
 - `packages/cli/assets/ohos/gen/`：删除 5 类无用模板文件，修改 `build-profile.json5.hbs`、`entry/build-profile.json5`、`entry/oh-package.json5.hbs`、`oh-package.json5.hbs`、`entry/src/main/module.json5.hbs`。

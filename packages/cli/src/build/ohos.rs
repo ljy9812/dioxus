@@ -489,7 +489,7 @@ fn deveco_home() -> Option<PathBuf> {
 }
 
 /// Guidance included in every OHOS SDK tool resolution error.
-pub(crate) const OHOS_SDK_ENV_HINT: &str =
+const OHOS_SDK_ENV_HINT: &str =
     "OHOS_SDK_NATIVE, OHOS_NDK_HOME, OHOS_SDK_HOME or DEVECO_SDK_HOME points to a valid SDK";
 
 /// Preferred DevEco tool path for error reporting when the tool is missing.
@@ -512,7 +512,10 @@ fn deveco_tool_candidate(relative_dir: &[&str], names: &[&str]) -> PathBuf {
             .iter()
             .fold(home, |path, part| path.join(part))
             .join(preferred),
-        None => PathBuf::from(preferred),
+        None => relative_dir
+            .iter()
+            .fold(PathBuf::from("<DEVECO_HOME>"), |path, part| path.join(part))
+            .join(preferred),
     }
 }
 
