@@ -21,10 +21,10 @@
 
 ## 2. 构建环境 flags 合并、rpath 隔离与空分支清理
 
-- [ ] 2.1 先写测试：`ohos_flags_merge_default_with_user`、`ohos_flags_default_when_user_missing`、`linux_rpath_args_skipped_for_ohos`、`linux_rpath_args_kept_for_linux_desktop`。`anchor: packages/cli/src/build/request.rs::merge_compiler_flags`
-- [ ] 2.2 实现 `default_target_flags_for`、`merge_compiler_flags`、`cc_env_key`/`cc_env_value`；重写 `ohos_env_vars` 的 `cc_env`：CC/CXX/AR/RANLIB 强制 SDK 工具且移除丢弃变量，CFLAGS/CXXFLAGS 默认在前用户在后合并，双空不设 env。`anchor: packages/cli/src/build/request.rs::ohos_env_vars`
-- [ ] 2.3 实现 `is_ohos_target`/`linux_rpath_link_args(is_ohos)` 并在 `cargo_build_arguments` 的 `OperatingSystem::Linux` 分支使用（`BundleFormat::Ohos` 或 triple 以 `-ohos` 结尾时跳过）；空分支清理：`write_metadata`/`optimize` 的 Ohos 无操作 arm 合并注释，`start_simulators` 通配 `_ => {}` 改为显式列举（行为不变）。`anchor: packages/cli/src/build/request.rs::cargo_build_arguments`、`anchor: packages/cli/src/build/request.rs::linux_rpath_link_args`
-- [ ] 2.4 在 `request::tests` 验证 OHOS 构建参数不含 `rpath`/`$ORIGIN`、Windows 下 CFLAGS 合并字符串同时含 `--target`/`--sysroot` 与用户 flags；运行 `cargo test -p dioxus-cli --bin dx build::request::tests::ohos_`、`...::linux_rpath`。记录本组增量覆盖率目标 ≥ 90%。
+- [x] 2.1 先写测试：`ohos_flags_merge_default_with_user`、`ohos_flags_default_when_user_missing`、`linux_rpath_args_skipped_for_ohos`、`linux_rpath_args_kept_for_linux_desktop`。`anchor: packages/cli/src/build/request.rs::merge_compiler_flags`
+- [x] 2.2 实现 `default_target_flags_for`、`merge_compiler_flags`、`cc_env_key`/`cc_env_value`；重写 `ohos_env_vars` 的 `cc_env`：CC/CXX/AR/RANLIB 强制 SDK 工具且移除丢弃变量，CFLAGS/CXXFLAGS 默认在前用户在后合并，双空不设 env。`anchor: packages/cli/src/build/request.rs::ohos_env_vars`
+- [x] 2.3 实现 `is_ohos_target`/`linux_rpath_link_args(is_ohos)` 并在 `cargo_build_arguments` 的 `OperatingSystem::Linux` 分支使用（`BundleFormat::Ohos` 或 triple 以 `-ohos` 结尾时跳过）；空分支清理：`write_metadata`/`optimize` 的 Ohos 无操作 arm 合并注释，`start_simulators` 通配 `_ => {}` 改为显式列举（行为不变）。`anchor: packages/cli/src/build/request.rs::cargo_build_arguments`、`anchor: packages/cli/src/build/request.rs::linux_rpath_link_args`
+- [x] 2.4 在 `request::tests` 验证 OHOS 构建参数不含 `rpath`/`$ORIGIN`、Windows 下 CFLAGS 合并字符串同时含 `--target`/`--sysroot` 与用户 flags；运行 `cargo test -p dioxus-cli --bin dx build::request::tests::ohos_`、`...::linux_rpath`。记录本组增量覆盖率目标 ≥ 90%。
 
 ## 3. 生成工程：ohpm 指纹、清理、模板渲染/skip_arkts/签名/图标
 

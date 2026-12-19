@@ -227,6 +227,64 @@ use target_lexicon::{Architecture, OperatingSystem, Triple};
 use tempfile::TempDir;
 use tokio::{io::AsyncBufReadExt, process::Command};
 
+/// Default `--target`/`--sysroot` compiler flags for the `cc` crate.
+fn default_target_flags_for(is_windows: bool, triple: &Triple, sysroot: &Path) -> Result<String> {
+    if !is_windows {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "--target={} --sysroot=\"{}\"",
+        super::OhosTools::sysroot_target(triple)?,
+        sysroot.display()
+    ))
+}
+
+/// Merge generated default compiler flags with a user-provided value.
+///
+/// Defaults come first and user flags come last so the compiler's last-wins
+/// behaviour lets users override conflicting options.
+fn merge_compiler_flags(default_flags: &str, user_value: Option<&str>) -> Option<String> {
+    let default = default_flags.trim();
+    let user = user_value.map(str::trim).filter(|value| !value.is_empty());
+    match (default.is_empty(), user) {
+        (false, Some(user)) => Some(format!("{default} {user}")),
+        (false, None) => Some(default.to_string()),
+        (true, Some(user)) => Some(user.to_string()),
+        (true, None) => None,
+    }
+}
+
+fn cc_env_key(var_base: &str, triple: &str) -> String {
+    let triple_u = triple.replace('-', "_");
+    let candidates = [
+        format!("{var_base}_{triple}"),
+        format!("{var_base}_{triple_u}"),
+        format!("TARGET_{var_base}"),
+        var_base.to_string(),
+    ];
+    candidates
+        .iter()
+        .find(|key| std::env::var(key).is_ok())
+        .cloned()
+        .unwrap_or_else(|| format!("{var_base}_{triple}"))
+}
+
+fn cc_env_value(var_base: &str, triple: &str) -> (String, Option<String>) {
+    let key = cc_env_key(var_base, triple);
+    let value = std::env::var(&key).ok();
+    (key, value)
+}
+
+fn linux_rpath_link_args(is_ohos: bool) -> Vec<String> {
+    if is_ohos {
+        return Vec::new();
+    }
+    vec![
+        "-Clink-arg=-Wl,-rpath,$ORIGIN/../lib".to_string(),
+        "-Clink-arg=-Wl,-rpath,$ORIGIN".to_string(),
+    ]
+}
+
 /// Build the host-derived OpenHarmony triple used when neither an explicit
 /// target nor a connected device determines the target.
 fn host_ohos_triple(arch: Architecture) -> Triple {
@@ -1994,8 +2052,7 @@ impl BuildRequest {
                 cargo_args.push("-Clink-arg=-Wl,-rpath,@executable_path".to_string());
             }
             OperatingSystem::Linux => {
-                cargo_args.push("-Clink-arg=-Wl,-rpath,$ORIGIN/../lib".to_string());
-                cargo_args.push("-Clink-arg=-Wl,-rpath,$ORIGIN".to_string());
+                cargo_args.extend(linux_rpath_link_args(self.is_ohos_target()));
             }
             OperatingSystem::Windows => {
                 if let Some((search_path, link_spec)) = self.winres_linker_args() {
@@ -2242,26 +2299,13 @@ impl BuildRequest {
                 std::fs::write(dest, plist)?;
             }
 
-            // AndroidManifest.xml
-            // er.... maybe even all the kotlin/java/gradle stuff?
-            BundleFormat::Android => {}
-
-            // The OpenHarmony project has no plist/manifest to emit here; the HAP
-            // metadata lives in the generated build-profile/module.json5 files.
-            BundleFormat::Ohos => {}
-
-            // Probably some custom format or a plist file (haha)
-            // When we do the proper bundle, we'll need to do something with wix templates, I think?
-            BundleFormat::Windows => {}
-
-            // eventually we'll create the .appimage file, I guess?
-            BundleFormat::Linux => {}
-
-            // These are served as folders, not appimages, so we don't need to do anything special (I think?)
-            // Eventually maybe write some secrets/.env files for the server?
-            // We could also distribute them as a deb/rpm for linux and msi for windows
-            BundleFormat::Web => {}
-            BundleFormat::Server => {}
+            // These platforms emit no standalone plist/manifest metadata here.
+            BundleFormat::Android
+            | BundleFormat::Ohos
+            | BundleFormat::Windows
+            | BundleFormat::Linux
+            | BundleFormat::Web
+            | BundleFormat::Server => {}
         }
 
         Ok(())
@@ -2353,6 +2397,7 @@ impl BuildRequest {
                 }
             }
 
+            // Native bundle formats have no post-link optimization step here.
             BundleFormat::MacOS
             | BundleFormat::Windows
             | BundleFormat::Linux
@@ -2664,28 +2709,10 @@ impl BuildRequest {
     }
 
     fn ohos_env_vars(&self) -> Result<Vec<(Cow<'static, str>, OsString)>> {
-        fn cc_env(var_base: &str, triple: &str) -> (String, Option<String>) {
-            #[inline]
-            fn env_var_with_key(key: String) -> Option<(String, String)> {
-                std::env::var(&key).map(|value| (key, value)).ok()
-            }
-
-            let triple_u = triple.replace('-', "_");
-            let most_specific_key = format!("{}_{}", var_base, triple);
-
-            env_var_with_key(most_specific_key.to_string())
-                .or_else(|| env_var_with_key(format!("{}_{}", var_base, triple_u)))
-                .or_else(|| env_var_with_key(format!("TARGET_{}", var_base)))
-                .or_else(|| env_var_with_key(var_base.to_string()))
-                .map(|(key, value)| (key, Some(value)))
-                .unwrap_or_else(|| (most_specific_key, None))
-        }
-
         fn cargo_env_target_cfg(triple: &str, key: &str) -> String {
             format!("CARGO_TARGET_{}_{}", &triple.replace('-', "_"), key).to_uppercase()
         }
 
-        let mut env_vars: Vec<(Cow<'static, str>, OsString)> = vec![];
         let tools = self.workspace.ohos_tools()?;
         let linker = tools.ohos_linker(&self.triple)?;
         let target_cc = tools.ohos_cc(&self.triple);
@@ -2710,12 +2737,12 @@ impl BuildRequest {
             "#
         );
 
-        let (cc_key, _cc_value) = cc_env("CC", &triple);
-        let (cflags_key, cflags_value) = cc_env("CFLAGS", &triple);
-        let (cxx_key, _cxx_value) = cc_env("CXX", &triple);
-        let (cxxflags_key, cxxflags_value) = cc_env("CXXFLAGS", &triple);
-        let (ar_key, _ar_value) = cc_env("AR", &triple);
-        let (ranlib_key, _ranlib_value) = cc_env("RANLIB", &triple);
+        let cc_key = cc_env_key("CC", &triple);
+        let cxx_key = cc_env_key("CXX", &triple);
+        let ar_key = cc_env_key("AR", &triple);
+        let ranlib_key = cc_env_key("RANLIB", &triple);
+        let (cflags_key, cflags_value) = cc_env_value("CFLAGS", &triple);
+        let (cxxflags_key, cxxflags_value) = cc_env_value("CXXFLAGS", &triple);
 
         let bindgen_clang_args_key =
             format!("BINDGEN_EXTRA_CLANG_ARGS_{}", &triple.replace('-', "_"));
@@ -2736,31 +2763,11 @@ impl BuildRequest {
         // On Windows `clang.exe` is a generic driver, so crates compiled through
         // the `cc` crate need the target/sysroot flags passed explicitly. Unix
         // setups use the SDK's target-prefixed wrapper scripts instead.
-        let default_target_flags = if cfg!(windows) {
-            format!(
-                "--target={} --sysroot=\"{}\"",
-                crate::OhosTools::sysroot_target(&self.triple)?,
-                sysroot.display()
-            )
-        } else {
-            String::new()
-        };
+        let default_target_flags = default_target_flags_for(cfg!(windows), &self.triple, &sysroot)?;
 
-        env_vars.extend([
+        let mut env_vars: Vec<(Cow<'static, str>, OsString)> = vec![
             (cc_key.into(), target_cc.clone().into_os_string()),
-            (
-                cflags_key.into(),
-                cflags_value
-                    .unwrap_or_else(|| default_target_flags.clone())
-                    .into(),
-            ),
             (cxx_key.into(), target_cxx.clone().into_os_string()),
-            (
-                cxxflags_key.into(),
-                cxxflags_value
-                    .unwrap_or_else(|| default_target_flags.clone())
-                    .into(),
-            ),
             (ar_key.into(), target_ar.clone().into_os_string()),
             (ranlib_key.into(), target_ranlib.clone().into_os_string()),
             (cargo_ar_key.into(), target_ar.into_os_string()),
@@ -2769,7 +2776,16 @@ impl BuildRequest {
             ("OHOS_SDK_NATIVE".into(), sdk_native.into_os_string()),
             ("CLANG_PATH".into(), target_cc.into_os_string()),
             (bindgen_clang_args_key.into(), bindgen_args.into()),
-        ]);
+        ];
+
+        if let Some(flags) = merge_compiler_flags(&default_target_flags, cflags_value.as_deref()) {
+            env_vars.push((cflags_key.into(), flags.into()));
+        }
+        if let Some(flags) =
+            merge_compiler_flags(&default_target_flags, cxxflags_value.as_deref())
+        {
+            env_vars.push((cxxflags_key.into(), flags.into()));
+        }
 
         Ok(env_vars)
     }
@@ -3527,6 +3543,10 @@ impl BuildRequest {
         ) || self.triple.operating_system == target_lexicon::OperatingSystem::Wasi
     }
 
+    fn is_ohos_target(&self) -> bool {
+        matches!(self.bundle, BundleFormat::Ohos) || self.triple.to_string().ends_with("-ohos")
+    }
+
     /// Does the app specify:
     ///
     /// - Dioxus with "fullstack" enabled? (access to serverfns, etc)
@@ -3828,8 +3848,13 @@ impl BuildRequest {
 
             BundleFormat::Android => self.start_android_sim()?,
 
-            // nothing - maybe on the web we should open the browser?
-            _ => {}
+            // These platforms have no simulator to boot.
+            BundleFormat::Web
+            | BundleFormat::MacOS
+            | BundleFormat::Windows
+            | BundleFormat::Linux
+            | BundleFormat::Ohos
+            | BundleFormat::Server => {}
         };
 
         Ok(())
@@ -4773,6 +4798,65 @@ mod tests {
         assert_eq!(
             merge_with_previous(Some(previous_no_field), MERGE_RENDERED),
             MERGE_RENDERED
+        );
+    }
+
+    /// UT: Windows compiler flags keep defaults and append user flags.
+    #[test]
+    fn ohos_flags_merge_default_with_user() {
+        let triple: Triple = "aarch64-unknown-linux-ohos".parse().unwrap();
+        let default = default_target_flags_for(true, &triple, Path::new("/sdk/sysroot")).unwrap();
+        assert_eq!(default, r#"--target=aarch64-linux-ohos --sysroot="/sdk/sysroot""#);
+        let merged = merge_compiler_flags(&default, Some("-O2 -DFOO=1")).unwrap();
+        assert_eq!(merged, format!("{default} -O2 -DFOO=1"));
+        assert!(merged.contains("--target=aarch64-linux-ohos"));
+        assert!(merged.contains("--sysroot=\"/sdk/sysroot\""));
+        assert!(merged.contains("-O2 -DFOO=1"));
+        assert_eq!(
+            default_target_flags_for(false, &triple, Path::new("/sdk/sysroot")).unwrap(),
+            ""
+        );
+    }
+
+    /// UT: missing or blank user flags keep defaults; both empty yields none.
+    #[test]
+    fn ohos_flags_default_when_user_missing() {
+        let default = "--target=aarch64-linux-ohos";
+        assert_eq!(
+            merge_compiler_flags(default, None),
+            Some(default.to_string())
+        );
+        assert_eq!(
+            merge_compiler_flags(default, Some("")),
+            Some(default.to_string())
+        );
+        assert_eq!(
+            merge_compiler_flags(default, Some("  ")),
+            Some(default.to_string())
+        );
+        assert_eq!(
+            merge_compiler_flags("", Some("-O2")),
+            Some("-O2".to_string())
+        );
+        assert_eq!(merge_compiler_flags("", None), None);
+        assert_eq!(merge_compiler_flags("  ", Some(" ")), None);
+    }
+
+    /// UT: OpenHarmony targets skip desktop rpath linker arguments.
+    #[test]
+    fn linux_rpath_args_skipped_for_ohos() {
+        assert!(linux_rpath_link_args(true).is_empty());
+    }
+
+    /// UT: desktop Linux keeps its rpath linker arguments.
+    #[test]
+    fn linux_rpath_args_kept_for_linux_desktop() {
+        assert_eq!(
+            linux_rpath_link_args(false),
+            vec![
+                "-Clink-arg=-Wl,-rpath,$ORIGIN/../lib".to_string(),
+                "-Clink-arg=-Wl,-rpath,$ORIGIN".to_string(),
+            ]
         );
     }
 
