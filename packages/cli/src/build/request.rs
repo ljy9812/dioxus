@@ -275,6 +275,115 @@ fn cc_env_value(var_base: &str, triple: &str) -> (String, Option<String>) {
     (key, value)
 }
 
+struct OhosEnvToolPaths {
+    linker: PathBuf,
+    cc: PathBuf,
+    cxx: PathBuf,
+    ar: PathBuf,
+    ranlib: PathBuf,
+    sdk_root: PathBuf,
+    sdk_native: PathBuf,
+    sysroot: PathBuf,
+}
+
+fn cargo_env_target_cfg(triple: &str, key: &str) -> String {
+    format!("CARGO_TARGET_{}_{}", &triple.replace('-', "_"), key).to_uppercase()
+}
+
+fn ohos_env_vars_with(
+    triple: &Triple,
+    paths: &OhosEnvToolPaths,
+) -> Result<Vec<(Cow<'static, str>, OsString)>> {
+    let triple_string = triple.to_string();
+
+    tracing::debug!(
+        r#"Using OpenHarmony:
+        linker: {:?}
+        target_cc: {:?}
+        target_cxx: {:?}
+        target_ar: {:?}
+        target_ranlib: {:?}
+        sdk_root: {:?}
+        sdk_native: {:?}
+        sysroot: {:?}
+        "#,
+        paths.linker,
+        paths.cc,
+        paths.cxx,
+        paths.ar,
+        paths.ranlib,
+        paths.sdk_root,
+        paths.sdk_native,
+        paths.sysroot,
+    );
+
+    let cc_key = cc_env_key("CC", &triple_string);
+    let cxx_key = cc_env_key("CXX", &triple_string);
+    let ar_key = cc_env_key("AR", &triple_string);
+    let ranlib_key = cc_env_key("RANLIB", &triple_string);
+    let (cflags_key, cflags_value) = cc_env_value("CFLAGS", &triple_string);
+    let (cxxflags_key, cxxflags_value) = cc_env_value("CXXFLAGS", &triple_string);
+
+    let bindgen_clang_args_key = format!(
+        "BINDGEN_EXTRA_CLANG_ARGS_{}",
+        &triple_string.replace('-', "_")
+    );
+    let cargo_ar_key = cargo_env_target_cfg(&triple_string, "ar");
+    let cargo_linker_key = cargo_env_target_cfg(&triple_string, "linker");
+    let sysroot_target = crate::OhosTools::sysroot_target(triple)?;
+    let bindgen_args = format!(
+        "--sysroot={} -I{} -I{}",
+        paths.sysroot.display(),
+        paths
+            .sysroot
+            .join("usr")
+            .join("include")
+            .join(sysroot_target)
+            .display(),
+        paths.sysroot.join("usr").join("include").display(),
+    );
+
+    // On Windows `clang.exe` is a generic driver, so crates compiled through
+    // the `cc` crate need the target/sysroot flags passed explicitly. Unix
+    // setups use the SDK's target-prefixed wrapper scripts instead.
+    let default_target_flags = default_target_flags_for(cfg!(windows), triple, &paths.sysroot)?;
+
+    let mut env_vars: Vec<(Cow<'static, str>, OsString)> = vec![
+        (cc_key.into(), paths.cc.clone().into_os_string()),
+        (cxx_key.into(), paths.cxx.clone().into_os_string()),
+        (ar_key.into(), paths.ar.clone().into_os_string()),
+        (ranlib_key.into(), paths.ranlib.clone().into_os_string()),
+        (cargo_ar_key.into(), paths.ar.clone().into_os_string()),
+        (
+            cargo_linker_key.into(),
+            paths.linker.clone().into_os_string(),
+        ),
+        (
+            "OHOS_NDK_HOME".into(),
+            paths.sdk_root.clone().into_os_string(),
+        ),
+        (
+            "OHOS_SDK_NATIVE".into(),
+            paths.sdk_native.clone().into_os_string(),
+        ),
+        ("CLANG_PATH".into(), paths.cc.clone().into_os_string()),
+        (bindgen_clang_args_key.into(), bindgen_args.into()),
+    ];
+
+    if let Some(flags) = merge_compiler_flags(&default_target_flags, cflags_value.as_deref()) {
+        env_vars.push((cflags_key.into(), flags.into()));
+    }
+    if let Some(flags) = merge_compiler_flags(&default_target_flags, cxxflags_value.as_deref()) {
+        env_vars.push((cxxflags_key.into(), flags.into()));
+    }
+
+    Ok(env_vars)
+}
+
+fn is_ohos_target_for(bundle: BundleFormat, triple: &Triple) -> bool {
+    bundle == BundleFormat::Ohos || triple.to_string().ends_with("-ohos")
+}
+
 fn linux_rpath_link_args(is_ohos: bool) -> Vec<String> {
     if is_ohos {
         return Vec::new();
@@ -2484,7 +2593,10 @@ impl BuildRequest {
                 }
 
                 std::fs::create_dir_all(&oh_modules).with_context(|| {
-                    format!("failed to create OHOS dependency state {}", oh_modules.display())
+                    format!(
+                        "failed to create OHOS dependency state {}",
+                        oh_modules.display()
+                    )
                 })?;
                 std::fs::write(&fingerprint_path, &fingerprint).with_context(|| {
                     format!(
@@ -2732,85 +2844,18 @@ impl BuildRequest {
     }
 
     fn ohos_env_vars(&self) -> Result<Vec<(Cow<'static, str>, OsString)>> {
-        fn cargo_env_target_cfg(triple: &str, key: &str) -> String {
-            format!("CARGO_TARGET_{}_{}", &triple.replace('-', "_"), key).to_uppercase()
-        }
-
         let tools = self.workspace.ohos_tools()?;
-        let linker = tools.ohos_linker(&self.triple)?;
-        let target_cc = tools.ohos_cc(&self.triple);
-        let target_cxx = tools.ohos_cxx(&self.triple);
-        let target_ar = tools.ar_path();
-        let target_ranlib = tools.ranlib();
-        let sdk_root = tools.sdk_root.clone();
-        let sdk_native = tools.native_root.clone();
-        let sysroot = tools.sysroot();
-        let triple = self.triple.to_string();
-
-        tracing::debug!(
-            r#"Using OpenHarmony:
-            linker: {linker:?}
-            target_cc: {target_cc:?}
-            target_cxx: {target_cxx:?}
-            target_ar: {target_ar:?}
-            target_ranlib: {target_ranlib:?}
-            sdk_root: {sdk_root:?}
-            sdk_native: {sdk_native:?}
-            sysroot: {sysroot:?}
-            "#
-        );
-
-        let cc_key = cc_env_key("CC", &triple);
-        let cxx_key = cc_env_key("CXX", &triple);
-        let ar_key = cc_env_key("AR", &triple);
-        let ranlib_key = cc_env_key("RANLIB", &triple);
-        let (cflags_key, cflags_value) = cc_env_value("CFLAGS", &triple);
-        let (cxxflags_key, cxxflags_value) = cc_env_value("CXXFLAGS", &triple);
-
-        let bindgen_clang_args_key =
-            format!("BINDGEN_EXTRA_CLANG_ARGS_{}", &triple.replace('-', "_"));
-        let cargo_ar_key = cargo_env_target_cfg(&triple, "ar");
-        let cargo_linker_key = cargo_env_target_cfg(&triple, "linker");
-        let sysroot_target = crate::OhosTools::sysroot_target(&self.triple)?;
-        let bindgen_args = format!(
-            "--sysroot={} -I{} -I{}",
-            sysroot.display(),
-            sysroot
-                .join("usr")
-                .join("include")
-                .join(sysroot_target)
-                .display(),
-            sysroot.join("usr").join("include").display(),
-        );
-
-        // On Windows `clang.exe` is a generic driver, so crates compiled through
-        // the `cc` crate need the target/sysroot flags passed explicitly. Unix
-        // setups use the SDK's target-prefixed wrapper scripts instead.
-        let default_target_flags = default_target_flags_for(cfg!(windows), &self.triple, &sysroot)?;
-
-        let mut env_vars: Vec<(Cow<'static, str>, OsString)> = vec![
-            (cc_key.into(), target_cc.clone().into_os_string()),
-            (cxx_key.into(), target_cxx.clone().into_os_string()),
-            (ar_key.into(), target_ar.clone().into_os_string()),
-            (ranlib_key.into(), target_ranlib.clone().into_os_string()),
-            (cargo_ar_key.into(), target_ar.into_os_string()),
-            (cargo_linker_key.into(), linker.clone().into_os_string()),
-            ("OHOS_NDK_HOME".into(), sdk_root.clone().into_os_string()),
-            ("OHOS_SDK_NATIVE".into(), sdk_native.into_os_string()),
-            ("CLANG_PATH".into(), target_cc.into_os_string()),
-            (bindgen_clang_args_key.into(), bindgen_args.into()),
-        ];
-
-        if let Some(flags) = merge_compiler_flags(&default_target_flags, cflags_value.as_deref()) {
-            env_vars.push((cflags_key.into(), flags.into()));
-        }
-        if let Some(flags) =
-            merge_compiler_flags(&default_target_flags, cxxflags_value.as_deref())
-        {
-            env_vars.push((cxxflags_key.into(), flags.into()));
-        }
-
-        Ok(env_vars)
+        let paths = OhosEnvToolPaths {
+            linker: tools.ohos_linker(&self.triple)?,
+            cc: tools.ohos_cc(&self.triple),
+            cxx: tools.ohos_cxx(&self.triple),
+            ar: tools.ar_path(),
+            ranlib: tools.ranlib(),
+            sdk_root: tools.sdk_root.clone(),
+            sdk_native: tools.native_root.clone(),
+            sysroot: tools.sysroot(),
+        };
+        ohos_env_vars_with(&self.triple, &paths)
     }
 
     /// Get an estimate of the number of units in the crate. If nightly rustc is not available, this
@@ -3449,7 +3494,7 @@ impl BuildRequest {
     }
 
     fn is_ohos_target(&self) -> bool {
-        matches!(self.bundle, BundleFormat::Ohos) || self.triple.to_string().ends_with("-ohos")
+        is_ohos_target_for(self.bundle, &self.triple)
     }
 
     /// Does the app specify:
@@ -4710,7 +4755,10 @@ mod tests {
     fn ohos_flags_merge_default_with_user() {
         let triple: Triple = "aarch64-unknown-linux-ohos".parse().unwrap();
         let default = default_target_flags_for(true, &triple, Path::new("/sdk/sysroot")).unwrap();
-        assert_eq!(default, r#"--target=aarch64-linux-ohos --sysroot="/sdk/sysroot""#);
+        assert_eq!(
+            default,
+            r#"--target=aarch64-linux-ohos --sysroot="/sdk/sysroot""#
+        );
         let merged = merge_compiler_flags(&default, Some("-O2 -DFOO=1")).unwrap();
         assert_eq!(merged, format!("{default} -O2 -DFOO=1"));
         assert!(merged.contains("--target=aarch64-linux-ohos"));
@@ -4746,6 +4794,114 @@ mod tests {
         assert_eq!(merge_compiler_flags("  ", Some(" ")), None);
     }
 
+    /// UT: OHOS compiler env vars merge default target flags with user flags.
+    #[test]
+    fn ohos_env_vars_with_merges_flags_and_tool_paths() {
+        let triple: Triple = "aarch64-unknown-linux-ohos".parse().unwrap();
+        let sdk_root = PathBuf::from("/sdk/12");
+        let native_root = sdk_root.join("native");
+        let sysroot = native_root.join("sysroot");
+        let paths = OhosEnvToolPaths {
+            linker: PathBuf::from("/sdk/12/linker"),
+            cc: PathBuf::from("/sdk/12/clang"),
+            cxx: PathBuf::from("/sdk/12/clang++"),
+            ar: PathBuf::from("/sdk/12/llvm-ar"),
+            ranlib: PathBuf::from("/sdk/12/llvm-ranlib"),
+            sdk_root: sdk_root.clone(),
+            sdk_native: native_root.clone(),
+            sysroot: sysroot.clone(),
+        };
+
+        let cflags_env = "CFLAGS_aarch64_unknown_linux_ohos";
+        std::env::set_var(cflags_env, "-O2 -DFOO=1");
+        let vars = ohos_env_vars_with(&triple, &paths).expect("compile env vars");
+        std::env::remove_var(cflags_env);
+
+        let get = |key: &str| {
+            vars.iter()
+                .find(|(name, _)| name.as_ref() == key)
+                .map(|(_, value)| value.to_string_lossy().replace('\\', "/"))
+        };
+        assert!(vars.iter().any(|(name, value)| name.as_ref().contains("CC")
+            && value.to_string_lossy().replace('\\', "/") == "/sdk/12/clang"));
+        assert_eq!(get("OHOS_NDK_HOME").as_deref(), Some("/sdk/12"));
+        assert_eq!(get("OHOS_SDK_NATIVE").as_deref(), Some("/sdk/12/native"));
+        assert_eq!(
+            get("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER").as_deref(),
+            Some("/sdk/12/linker")
+        );
+        assert!(get("BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_ohos")
+            .expect("bindgen args")
+            .contains("--sysroot=/sdk/12/native/sysroot"));
+
+        let cflags = get(cflags_env).expect("merged CFLAGS");
+        assert!(cflags.contains("-O2 -DFOO=1"), "{cflags}");
+        if cfg!(windows) {
+            assert!(cflags.contains("--target=aarch64-linux-ohos"), "{cflags}");
+            assert!(
+                cflags.contains("--sysroot=\"/sdk/12/native/sysroot\""),
+                "{cflags}"
+            );
+        } else {
+            assert_eq!(cflags, "-O2 -DFOO=1");
+        }
+        assert!(get("CXXFLAGS_aarch64_unknown_linux_ohos").is_none());
+    }
+
+    /// UT: `cc_env_key` honors triple-specific and generic environment keys.
+    #[test]
+    fn cc_env_key_selects_first_matching_candidate() {
+        let triple = "aarch64-unknown-linux-ohos";
+        let base = "DIOXUS_TEST_CC_KEY";
+        let underscored = format!("{base}_aarch64_unknown_linux_ohos");
+        assert_eq!(
+            cc_env_value(base, triple),
+            (
+                format!("{base}_{triple}"),
+                std::env::var(format!("{base}_{triple}")).ok()
+            )
+        );
+
+        std::env::set_var(&underscored, "clang");
+        let (key, value) = cc_env_value(base, triple);
+        std::env::remove_var(&underscored);
+        assert_eq!(key, underscored);
+        assert_eq!(value.as_deref(), Some("clang"));
+    }
+
+    /// UT: the host-derived OHOS triple maps each host architecture family.
+    #[test]
+    fn host_ohos_triple_maps_architectures() {
+        let parse_arch = |triple: &str| -> Architecture {
+            triple
+                .parse::<Triple>()
+                .expect("valid host triple")
+                .architecture
+        };
+        assert_eq!(
+            host_ohos_triple(parse_arch("x86_64-unknown-linux-gnu")).to_string(),
+            "x86_64-unknown-linux-ohos"
+        );
+        assert_eq!(
+            host_ohos_triple(parse_arch("armv7-unknown-linux-gnueabihf")).to_string(),
+            "armv7-unknown-linux-ohos"
+        );
+        assert_eq!(
+            host_ohos_triple(parse_arch("aarch64-unknown-linux-gnu")).to_string(),
+            "aarch64-unknown-linux-ohos"
+        );
+    }
+
+    /// UT: OHOS target detection covers bundle format and target triples.
+    #[test]
+    fn ohos_target_detection_uses_bundle_and_triple() {
+        let ohos = "aarch64-unknown-linux-ohos".parse::<Triple>().unwrap();
+        let linux = "x86_64-unknown-linux-gnu".parse::<Triple>().unwrap();
+        assert!(is_ohos_target_for(BundleFormat::Ohos, &linux));
+        assert!(is_ohos_target_for(BundleFormat::Linux, &ohos));
+        assert!(!is_ohos_target_for(BundleFormat::Linux, &linux));
+    }
+
     /// UT: OpenHarmony targets skip desktop rpath linker arguments.
     #[test]
     fn linux_rpath_args_skipped_for_ohos() {
@@ -4775,7 +4931,10 @@ mod tests {
             .expect_err("missing hvigorw must fail");
         let message = error.to_string();
         assert!(message.contains("hvigorw"), "{message}");
-        assert!(message.contains("/deveco/tools/hvigor/bin/hvigorw"), "{message}");
+        assert!(
+            message.contains("/deveco/tools/hvigor/bin/hvigorw"),
+            "{message}"
+        );
         for name in [
             "OHOS_SDK_NATIVE",
             "OHOS_NDK_HOME",
@@ -4862,6 +5021,33 @@ mod tests {
             std::fs::read_to_string(&dst).expect("read destination"),
             "shared-library"
         );
+    }
+
+    /// UT: link_or_copy_dir creates a readable directory tree with or without symlink privileges.
+    #[test]
+    fn link_or_copy_dir_makes_directory_content_readable() {
+        let workspace = TempDir::new().expect("temp dir");
+        let src = workspace.path().join("src-dir");
+        std::fs::create_dir_all(src.join("nested")).expect("create source dir");
+        std::fs::write(src.join("nested").join("leaf.txt"), "leaf").expect("write source file");
+        let dst = workspace.path().join("bundled").join("src-dir");
+
+        link_or_copy_dir(&src, &dst).expect("link or copy directory must succeed");
+        assert_eq!(
+            std::fs::read_to_string(dst.join("nested").join("leaf.txt")).expect("read leaf"),
+            "leaf"
+        );
+    }
+
+    /// UT: link_or_copy_with returns Ok when symlink creation succeeds.
+    #[test]
+    fn link_or_copy_with_succeeds_when_link_succeeds() {
+        let workspace = TempDir::new().expect("temp dir");
+        let src = workspace.path().join("lib.so");
+        std::fs::write(&src, "so").expect("write source");
+        let dst = workspace.path().join("out").join("lib.so");
+        link_or_copy_with(&src, &dst, false, |_, _, _| Ok(()))
+            .expect("successful link must return Ok");
     }
 
     /// UT: copy_dir_recursive preserves nested directory contents.

@@ -434,12 +434,10 @@ mod tests {
     #[test]
     fn validate_package_types_ohos_rejects_non_empty() {
         for package_types in [vec![PackageType::Apk], vec![PackageType::Dmg]] {
-            let error = Bundle::validate_package_types_for_bundle(
-                BundleFormat::Ohos,
-                Some(&package_types),
-            )
-            .expect_err("non-empty package types must fail")
-            .to_string();
+            let error =
+                Bundle::validate_package_types_for_bundle(BundleFormat::Ohos, Some(&package_types))
+                    .expect_err("non-empty package types must fail")
+                    .to_string();
             assert!(error.contains("not supported"), "{error}");
         }
     }
@@ -452,5 +450,96 @@ mod tests {
         Bundle::validate_package_types_for_bundle(BundleFormat::Ohos, None)
             .expect("missing list is accepted");
         assert!(Bundle::default_package_types(BundleFormat::Ohos).is_empty());
+    }
+
+    /// UT: every bundle format accepts its supported package types and rejects
+    /// a package type that belongs to another platform.
+    #[test]
+    fn validate_package_types_matches_each_bundle_format() {
+        let supported = [
+            (
+                BundleFormat::MacOS,
+                vec![
+                    PackageType::MacOsBundle,
+                    PackageType::Dmg,
+                    PackageType::Updater,
+                ],
+                PackageType::Deb,
+            ),
+            (
+                BundleFormat::Linux,
+                vec![
+                    PackageType::Deb,
+                    PackageType::Rpm,
+                    PackageType::AppImage,
+                    PackageType::Updater,
+                ],
+                PackageType::Apk,
+            ),
+            (
+                BundleFormat::Windows,
+                vec![
+                    PackageType::WindowsMsi,
+                    PackageType::Nsis,
+                    PackageType::Updater,
+                ],
+                PackageType::Dmg,
+            ),
+            (
+                BundleFormat::Android,
+                vec![PackageType::Apk, PackageType::Aab],
+                PackageType::Ipa,
+            ),
+            (
+                BundleFormat::Ios,
+                vec![PackageType::IosApp, PackageType::Ipa],
+                PackageType::Apk,
+            ),
+        ];
+        for (format, accepted, rejected) in supported {
+            Bundle::validate_package_types_for_bundle(format, Some(&accepted))
+                .expect("supported package types are accepted");
+            let error = Bundle::validate_package_types_for_bundle(format, Some(&[rejected]))
+                .expect_err("unsupported package types must fail")
+                .to_string();
+            assert!(error.contains("not supported"), "{error}");
+        }
+
+        for format in [BundleFormat::Web, BundleFormat::Server] {
+            Bundle::validate_package_types_for_bundle(format, Some(&[]))
+                .expect("empty list is accepted");
+            let error =
+                Bundle::validate_package_types_for_bundle(format, Some(&[PackageType::Apk]))
+                    .expect_err("non-empty list must fail")
+                    .to_string();
+            assert!(error.contains("not supported"), "{error}");
+        }
+    }
+
+    /// UT: HAP copy reports whether the bundle directory could be created or
+    /// cleaned before copying.
+    #[test]
+    fn ohos_bundle_reports_bundle_dir_failures() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("entry-default-signed.hap");
+        std::fs::write(&source, b"hap").expect("write HAP");
+
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"x").expect("write blocker");
+        let create_error = copy_ohos_hap_to_bundle_dir(&source, &blocker.join("bundle"))
+            .expect_err("uncreatable bundle dir must fail")
+            .to_string();
+        assert!(
+            create_error.contains("failed to create bundle dir"),
+            "{create_error}"
+        );
+
+        let clean_error = copy_ohos_hap_to_bundle_dir(&source, &blocker)
+            .expect_err("existing file as bundle dir must fail")
+            .to_string();
+        assert!(
+            clean_error.contains("failed to clean bundle dir"),
+            "{clean_error}"
+        );
     }
 }

@@ -1219,11 +1219,7 @@ impl AppBuilder {
         Ok(())
     }
 
-    async fn ensure_ohos_sandbox_dir(
-        hdc: &Path,
-        device: Option<&str>,
-        dir: &Path,
-    ) -> Result<()> {
+    async fn ensure_ohos_sandbox_dir(hdc: &Path, device: Option<&str>, dir: &Path) -> Result<()> {
         let target_args = super::ohos::ohos_hdc_target_args(device);
         let create = Command::new(hdc)
             .args(&target_args)
@@ -2180,11 +2176,7 @@ impl AppBuilder {
                 let device = self.build.device_name.as_deref();
                 let bundle_id = self.build.bundle_identifier();
                 let mut pidof_args = super::ohos::ohos_hdc_target_args(device);
-                pidof_args.extend([
-                    "shell".to_string(),
-                    "pidof".to_string(),
-                    bundle_id.clone(),
-                ]);
+                pidof_args.extend(["shell".to_string(), "pidof".to_string(), bundle_id.clone()]);
                 let pidof = Command::new(&hdc)
                     .args(&pidof_args)
                     .output()
@@ -2199,9 +2191,7 @@ impl AppBuilder {
                 };
 
                 let expected_lldb = tools.llvm_bin().join("lldb-server");
-                let lldb_server = expected_lldb
-                    .is_file()
-                    .then_some(expected_lldb.as_path());
+                let lldb_server = expected_lldb.is_file().then_some(expected_lldb.as_path());
                 let plan = ohos_debugger_attach_plan_or_err(
                     url_scheme,
                     device,
@@ -2615,10 +2605,7 @@ mod tests {
     #[test]
     fn ohos_force_stop_args_target_bundle() {
         let args = ohos_force_stop_command(None, "com.example.app");
-        assert_eq!(
-            args,
-            vec!["shell", "aa", "force-stop", "com.example.app"]
-        );
+        assert_eq!(args, vec!["shell", "aa", "force-stop", "com.example.app"]);
         assert!(!args.iter().any(|arg| arg == "-t"));
     }
 

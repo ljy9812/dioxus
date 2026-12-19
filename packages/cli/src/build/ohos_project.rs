@@ -42,10 +42,7 @@ pub(crate) fn new_ohos_handlebars() -> Handlebars<'static> {
 }
 
 /// Renders one OHOS template with [`new_ohos_handlebars`].
-pub(crate) fn render_ohos_template(
-    template: &str,
-    data: &OhosHandlebarsObjects,
-) -> Result<String> {
+pub(crate) fn render_ohos_template(template: &str, data: &OhosHandlebarsObjects) -> Result<String> {
     new_ohos_handlebars()
         .render_template(template, data)
         .context("failed to render OHOS template")
@@ -59,12 +56,7 @@ pub(crate) fn render_ohos_template(
 pub(crate) fn ohos_dependency_fingerprint(manifests: &[(PathBuf, String)]) -> String {
     let mut entries: Vec<(String, &str)> = manifests
         .iter()
-        .map(|(path, contents)| {
-            (
-                path.to_string_lossy().replace('\\', "/"),
-                contents.as_str(),
-            )
-        })
+        .map(|(path, contents)| (path.to_string_lossy().replace('\\', "/"), contents.as_str()))
         .collect();
     entries.sort_by(|left, right| left.0.cmp(&right.0));
 
@@ -117,7 +109,12 @@ fn collect_vendor_manifests(
     let entries = std::fs::read_dir(dir)
         .with_context(|| format!("failed to read OHOS vendor directory {}", dir.display()))?
         .collect::<std::io::Result<Vec<_>>>()
-        .with_context(|| format!("failed to enumerate OHOS vendor directory {}", dir.display()))?;
+        .with_context(|| {
+            format!(
+                "failed to enumerate OHOS vendor directory {}",
+                dir.display()
+            )
+        })?;
     let mut entries = entries;
     entries.sort_by_key(|entry| entry.file_name());
 
@@ -152,7 +149,10 @@ pub(crate) fn ohos_install_needed(
 
 /// Removes the `ohpm` install outputs and lockfiles before a fresh install.
 pub(crate) fn clean_ohos_ohpm_state(root: &Path) -> Result<()> {
-    for dir in [root.join("oh_modules"), root.join("entry").join("oh_modules")] {
+    for dir in [
+        root.join("oh_modules"),
+        root.join("entry").join("oh_modules"),
+    ] {
         remove_existing_dir(&dir)?;
     }
     for lock in [
@@ -180,8 +180,7 @@ pub(crate) fn ohos_clean_stale_artifacts(root: &Path, current_abi: &str) -> Resu
         let entries = std::fs::read_dir(&libs)
             .with_context(|| format!("failed to read {}", libs.display()))?;
         for entry in entries {
-            let entry =
-                entry.with_context(|| format!("failed to enumerate {}", libs.display()))?;
+            let entry = entry.with_context(|| format!("failed to enumerate {}", libs.display()))?;
             let path = entry.path();
             let file_type = entry
                 .file_type()
@@ -270,13 +269,15 @@ pub(crate) fn skip_arkts_api11_check(module_dir: &Path) -> Result<()> {
     });
     match module.get_mut("metadata") {
         None => {
-            module.insert("metadata".to_string(), serde_json::Value::Array(vec![entry]));
+            module.insert(
+                "metadata".to_string(),
+                serde_json::Value::Array(vec![entry]),
+            );
         }
         Some(serde_json::Value::Array(items)) => {
-            if items
-                .iter()
-                .any(|item| item.get("name").and_then(|name| name.as_str()) == Some("Api11ArkTSCheck"))
-            {
+            if items.iter().any(|item| {
+                item.get("name").and_then(|name| name.as_str()) == Some("Api11ArkTSCheck")
+            }) {
                 return Ok(());
             }
             items.push(entry);
@@ -338,18 +339,18 @@ pub(crate) fn previous_ohos_signing_profile(path: &Path) -> Result<Option<(Strin
     let Some(first_name) = first_name else {
         bail!("previous build-profile.json5 has signingConfigs without a valid first `name`");
     };
-    let json = serde_json::to_string(configs)
-        .context("failed to serialize previous signingConfigs")?;
+    let json =
+        serde_json::to_string(configs).context("failed to serialize previous signingConfigs")?;
     Ok(Some((json, first_name.to_string())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DioxusConfig;
     use crate::build::ohos_manifest::{
         ohos_template_settings, DEFAULT_OHOS_COMPATIBLE_SDK_VERSION, DEFAULT_OHOS_RUNTIME_OS,
     };
+    use crate::DioxusConfig;
     use std::fs;
 
     const BUILD_PROFILE_TEMPLATE: &str =
@@ -432,22 +433,10 @@ mod tests {
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
 
-        let changed_b = (
-            b.0.clone(),
-            "{\"b\":2}".to_string(),
-        );
-        assert_ne!(
-            first,
-            ohos_dependency_fingerprint(&[a.clone(), changed_b])
-        );
-        let changed_a = (
-            a.0.clone(),
-            "{\"a\":2}".to_string(),
-        );
-        assert_ne!(
-            first,
-            ohos_dependency_fingerprint(&[changed_a, b])
-        );
+        let changed_b = (b.0.clone(), "{\"b\":2}".to_string());
+        assert_ne!(first, ohos_dependency_fingerprint(&[a.clone(), changed_b]));
+        let changed_a = (a.0.clone(), "{\"a\":2}".to_string());
+        assert_ne!(first, ohos_dependency_fingerprint(&[changed_a, b]));
     }
 
     /// UT: dependency manifest collection covers root, entry and vendored
@@ -457,13 +446,20 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         write_file(&root.join("oh-package.json5"), b"{\"root\":true}");
-        write_file(&root.join("entry").join("oh-package.json5"), b"{\"entry\":true}");
+        write_file(
+            &root.join("entry").join("oh-package.json5"),
+            b"{\"entry\":true}",
+        );
         write_file(
             &root.join("vendor").join("a").join("oh-package.json5"),
             b"{\"a\":1}",
         );
         write_file(
-            &root.join("vendor").join("nested").join("b").join("oh-package.json5"),
+            &root
+                .join("vendor")
+                .join("nested")
+                .join("b")
+                .join("oh-package.json5"),
             b"{\"b\":1}",
         );
 
@@ -484,7 +480,11 @@ mod tests {
 
         let before = ohos_dependency_fingerprint(&manifests);
         write_file(
-            &root.join("vendor").join("nested").join("b").join("oh-package.json5"),
+            &root
+                .join("vendor")
+                .join("nested")
+                .join("b")
+                .join("oh-package.json5"),
             b"{\"b\":2}",
         );
         let after = ohos_dependency_fingerprint(
@@ -507,7 +507,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         write_file(&root.join("oh_modules").join("pkg").join("a.txt"), b"a");
-        write_file(&root.join("entry").join("oh_modules").join("pkg").join("a.txt"), b"a");
+        write_file(
+            &root
+                .join("entry")
+                .join("oh_modules")
+                .join("pkg")
+                .join("a.txt"),
+            b"a",
+        );
         write_file(&root.join("oh-package-lock.json5"), b"{}");
         write_file(&root.join("entry").join("oh-package-lock.json5"), b"{}");
 
@@ -562,8 +569,8 @@ mod tests {
         let mut data = hbs_data();
         data.app_name = r#"A&B<C>"'"#.to_string();
         data.description = "x&y".to_string();
-        let rendered = render_ohos_template("{{app_name}} {{description}}", &data)
-            .expect("render template");
+        let rendered =
+            render_ohos_template("{{app_name}} {{description}}", &data).expect("render template");
         assert!(rendered.contains(r#"A&B<C>"'"#), "{rendered}");
         assert!(rendered.contains("x&y"), "{rendered}");
         for escaped in ["&amp;", "&lt;", "&gt;", "&quot;", "&#x27;"] {
@@ -660,7 +667,10 @@ mod tests {
         let error = skip_arkts_api11_check(dir.path())
             .expect_err("non-object module must fail")
             .to_string();
-        assert!(error.contains(&manifest.to_string_lossy().to_string()), "{error}");
+        assert!(
+            error.contains(&manifest.to_string_lossy().to_string()),
+            "{error}"
+        );
 
         write_module_json5(dir.path(), r#"{"module":{"metadata":"x"}}"#);
         let error = skip_arkts_api11_check(dir.path())
@@ -694,7 +704,10 @@ mod tests {
             rendered.contains("\"compatibleSdkVersion\": \"5.0.0(12)\""),
             "{rendered}"
         );
-        assert!(rendered.contains("\"runtimeOS\": \"HarmonyOS\""), "{rendered}");
+        assert!(
+            rendered.contains("\"runtimeOS\": \"HarmonyOS\""),
+            "{rendered}"
+        );
         assert!(rendered.contains("\"signingConfigs\": []"), "{rendered}");
         assert!(!rendered.contains("\"signingConfig\":"), "{rendered}");
         let value: serde_json::Value = serde_json5::from_str(&rendered).expect("valid json5");
@@ -721,7 +734,10 @@ mod tests {
             rendered.contains("\"compatibleSdkVersion\": \"5.1.0(13)\""),
             "{rendered}"
         );
-        assert!(rendered.contains("\"runtimeOS\": \"OpenHarmony\""), "{rendered}");
+        assert!(
+            rendered.contains("\"runtimeOS\": \"OpenHarmony\""),
+            "{rendered}"
+        );
 
         for field in ["compatible_sdk_version", "runtime_os"] {
             for invalid in ["", " ", "bad\"value", "line\nbreak"] {

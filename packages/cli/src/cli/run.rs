@@ -197,7 +197,35 @@ mod tests {
         let line = build_stage_log_line(&BuildStage::RunningOhpm)
             .expect("RunningOhpm must have a log line");
         assert!(line.contains("ohpm"), "{line}");
-        assert!(!line.contains("Gradle") && !line.contains("gradle"), "{line}");
+        assert!(
+            !line.contains("Gradle") && !line.contains("gradle"),
+            "{line}"
+        );
+    }
+
+    /// UT: every progress stage maps to its dedicated log line.
+    #[test]
+    fn build_stage_log_line_covers_every_progress_stage() {
+        let stages = [
+            (BuildStage::RunningBindgen, "Running WASM bindgen"),
+            (
+                BuildStage::OptimizingWasm,
+                "Optimizing WASM with `wasm-opt`",
+            ),
+            (BuildStage::Linking, "Linking app"),
+            (BuildStage::Bundling, "Bundling app"),
+            (BuildStage::RunningGradle, "Running Gradle"),
+            (BuildStage::RunningOhpm, "Running ohpm install"),
+            (BuildStage::CodeSigning, "Code signing app"),
+            (BuildStage::Prerendering, "Prerendering app"),
+        ];
+        for (stage, expected) in stages {
+            assert_eq!(
+                build_stage_log_line(&stage).as_deref(),
+                Some(expected),
+                "{stage:?}"
+            );
+        }
     }
 
     /// UT: unrelated stages without a dedicated message return None.

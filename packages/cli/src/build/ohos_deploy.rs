@@ -44,7 +44,7 @@ pub(crate) fn ensure_hdc_success(
 /// Check whether `ps -ef` output contains a `bftpd` process listening on port 9021.
 pub(crate) fn ohos_bftpd_process_running(ps_output: &str) -> bool {
     ps_output
-        .split(|c| c == '\n' || c == '\r')
+        .split(['\n', '\r'])
         .any(|line| line.contains("bftpd") && line.contains("-p 9021"))
 }
 
@@ -64,15 +64,23 @@ pub(crate) fn write_ohos_env_file(
     envs: &[(String, String)],
 ) -> Result<PathBuf> {
     let env_path = session_cache.join(".env");
-    std::fs::create_dir_all(session_cache)
-        .with_context(|| format!("failed to create OpenHarmony session cache for {}", env_path.display()))?;
+    std::fs::create_dir_all(session_cache).with_context(|| {
+        format!(
+            "failed to create OpenHarmony session cache for {}",
+            env_path.display()
+        )
+    })?;
     let contents = envs
         .iter()
         .map(|(key, value)| format!("{key}={value}"))
         .collect::<Vec<_>>()
         .join("\n");
-    std::fs::write(&env_path, contents)
-        .with_context(|| format!("failed to write OpenHarmony env file {}", env_path.display()))?;
+    std::fs::write(&env_path, contents).with_context(|| {
+        format!(
+            "failed to write OpenHarmony env file {}",
+            env_path.display()
+        )
+    })?;
     Ok(env_path)
 }
 
@@ -266,7 +274,14 @@ mod tests {
     fn ohos_force_stop_command_uses_device_serial() {
         assert_eq!(
             ohos_force_stop_command(Some("SERIAL"), "com.example.app"),
-            vec!["-t", "SERIAL", "shell", "aa", "force-stop", "com.example.app"]
+            vec![
+                "-t",
+                "SERIAL",
+                "shell",
+                "aa",
+                "force-stop",
+                "com.example.app"
+            ]
         );
         assert_eq!(
             ohos_force_stop_args("com.example.app"),
@@ -386,19 +401,37 @@ mod tests {
         );
         assert_eq!(commands.len(), 6);
         for command in &commands {
-            assert_eq!(command.get(0).map(String::as_str), Some("-t"));
+            assert_eq!(command.first().map(String::as_str), Some("-t"));
             assert_eq!(command.get(1).map(String::as_str), Some("SERIAL"));
         }
         let strings = commands
             .iter()
             .map(|command| command.join(" ").replace('\\', "/"))
             .collect::<Vec<_>>();
-        assert!(strings[0].contains("rport tcp:8080 tcp:8080"), "{strings:?}");
-        assert!(strings[1].contains("shell mkdir -p /data/local/tmp/dx"), "{strings:?}");
-        assert!(strings[2].contains("file send /tmp/.env /data/local/tmp/dx/.env"), "{strings:?}");
-        assert!(strings[3].contains("force-stop com.example.app"), "{strings:?}");
-        assert!(strings[4].contains("install -r /tmp/entry-default-signed.hap"), "{strings:?}");
-        assert!(strings[5].contains("aa start -a EntryAbility -b com.example.app"), "{strings:?}");
+        assert!(
+            strings[0].contains("rport tcp:8080 tcp:8080"),
+            "{strings:?}"
+        );
+        assert!(
+            strings[1].contains("shell mkdir -p /data/local/tmp/dx"),
+            "{strings:?}"
+        );
+        assert!(
+            strings[2].contains("file send /tmp/.env /data/local/tmp/dx/.env"),
+            "{strings:?}"
+        );
+        assert!(
+            strings[3].contains("force-stop com.example.app"),
+            "{strings:?}"
+        );
+        assert!(
+            strings[4].contains("install -r /tmp/entry-default-signed.hap"),
+            "{strings:?}"
+        );
+        assert!(
+            strings[5].contains("aa start -a EntryAbility -b com.example.app"),
+            "{strings:?}"
+        );
 
         let implicit = ohos_open_command_plan(
             None,
@@ -429,7 +462,33 @@ mod tests {
         .expect_err("missing lldb-server must fail")
         .to_string();
         assert!(error.contains("lldb-server"), "{error}");
-        assert!(error.contains("/sdk/native/llvm/bin/lldb-server"), "{error}");
+        assert!(
+            error.contains("/sdk/native/llvm/bin/lldb-server"),
+            "{error}"
+        );
+    }
+
+    /// UT: a valid pid and lldb-server produce the attach plan without errors.
+    #[test]
+    fn ohos_debugger_attach_plan_or_err_returns_plan_on_success() {
+        let server = Path::new("/sdk/native/llvm/bin/lldb-server");
+        let plan = ohos_debugger_attach_plan_or_err(
+            "vscode",
+            Some("SERIAL"),
+            "com.example.app",
+            "4321\n",
+            Some(server),
+            server,
+            10086,
+        )
+        .expect("valid debugger inputs must produce a plan");
+        assert!(plan.attach_url.contains("'pid':'4321'"));
+        assert!(plan
+            .attach_url
+            .contains("platform connect connect://localhost:10086"));
+        for command in &plan.setup_commands {
+            assert_eq!(&command[..2], ["-t", "SERIAL"]);
+        }
     }
 
     /// UT: pidof output must be a single decimal PID; errors name the bundle.
@@ -441,10 +500,17 @@ mod tests {
         assert_eq!(parse_ohos_pidof_output("4321").expect("valid pid"), 4321);
 
         let server = Path::new("/sdk/native/llvm/bin/lldb-server");
-        let error =
-            ohos_debugger_attach_plan_or_err("vscode", None, "com.example.app", "", Some(server), server, 10086)
-                .expect_err("empty pid output must fail")
-                .to_string();
+        let error = ohos_debugger_attach_plan_or_err(
+            "vscode",
+            None,
+            "com.example.app",
+            "",
+            Some(server),
+            server,
+            10086,
+        )
+        .expect_err("empty pid output must fail")
+        .to_string();
         assert!(error.contains("com.example.app"), "{error}");
     }
 

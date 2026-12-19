@@ -1157,7 +1157,10 @@ mod tests {
         let line = build_stage_tui_line(&BuildStage::RunningOhpm)
             .expect("RunningOhpm must have a TUI line");
         assert!(line.contains("ohpm"), "{line}");
-        assert!(!line.contains("Gradle") && !line.contains("gradle"), "{line}");
+        assert!(
+            !line.contains("Gradle") && !line.contains("gradle"),
+            "{line}"
+        );
         assert_eq!(
             build_stage_tui_line(&BuildStage::RunningGradle).as_deref(),
             Some("Running gradle assemble")

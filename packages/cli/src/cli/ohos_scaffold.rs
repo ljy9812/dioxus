@@ -33,8 +33,10 @@ dx bundle --platform ohos
 ```
 
 Pass `--ohos` to `dx new` / `dx init` to opt into the OpenHarmony scaffold.
-Placeholder icons live under `entry/src/main/resources/` and are only written
-when absent, so custom `background.png` / `foreground.png` files are preserved.
+Placeholder icons live under `AppScope/resources/base/media/` and
+`entry/src/main/resources/base/media/` and are only written when absent, so
+custom `background.png` / `foreground.png` (and `startIcon.png`) files are
+preserved.
 
 Debugger attachment depends on `lldb-server` shipped with the OpenHarmony SDK
 native toolchain (`llvm/bin/lldb-server`). On a device, the CLI forwards port
@@ -131,8 +133,7 @@ pub(crate) fn should_adapt_ohos(path: &Path, explicit: bool) -> bool {
 pub(crate) fn is_ohos_project(path: &Path) -> bool {
     let cargo_has_marker = std::fs::read_to_string(path.join("Cargo.toml"))
         .map(|contents| {
-            contents.contains("target_env = \"ohos\"")
-                || contents.contains("openharmony-ability")
+            contents.contains("target_env = \"ohos\"") || contents.contains("openharmony-ability")
         })
         .unwrap_or(false);
     if cargo_has_marker {
@@ -367,8 +368,8 @@ pub(crate) fn write_ohos_lib_rs(path: &Path, has_public_app: bool) -> Result<Lib
         return Ok(LibWriteOutcome::UpdatedManaged);
     }
 
-    let looks_legacy = content.contains("with_openharmony_app")
-        && content.contains(r#"#[path = "main.rs"]"#);
+    let looks_legacy =
+        content.contains("with_openharmony_app") && content.contains(r#"#[path = "main.rs"]"#);
     if looks_legacy {
         std::fs::write(&lib_rs_path, &template)
             .with_context(|| format!("failed to write {}", lib_rs_path.display()))?;
@@ -526,10 +527,7 @@ pub(crate) fn toml_path_string(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn rewrite_dioxus_dependency(
-    doc: &mut toml_edit::DocumentMut,
-    dioxus_path: &Path,
-) -> Result<()> {
+fn rewrite_dioxus_dependency(doc: &mut toml_edit::DocumentMut, dioxus_path: &Path) -> Result<()> {
     let dependencies = ensure_table(&mut doc["dependencies"])?;
     let existing = dependencies.get("dioxus").cloned();
     let mut inline = toml_edit::InlineTable::default();
@@ -696,8 +694,16 @@ desktop = ["dioxus/desktop"]
                 "[package]\nname = \"x\"\n# openharmony-ability\n",
             ),
             ("dioxus-toml", "Dioxus.toml", "[ohos]\n"),
-            ("lib-rs", "src/lib.rs", "fn x() { with_openharmony_app(); }\n"),
-            ("build-rs", "build.rs", "fn main() { napi_build_ohos::setup(); }\n"),
+            (
+                "lib-rs",
+                "src/lib.rs",
+                "fn x() { with_openharmony_app(); }\n",
+            ),
+            (
+                "build-rs",
+                "build.rs",
+                "fn main() { napi_build_ohos::setup(); }\n",
+            ),
         ];
         for (name, file, contents) in cases {
             let project = dir.path().join(name);
@@ -789,7 +795,10 @@ desktop = ["dioxus/desktop"]
         let app = dir.path().join("app");
         fs::create_dir_all(&app)?;
         let build_path = app.join("build.rs");
-        fs::write(&build_path, "fn main() {\n    println!(\"cargo:rerun-if-changed=foo\");\n}\n")?;
+        fs::write(
+            &build_path,
+            "fn main() {\n    println!(\"cargo:rerun-if-changed=foo\");\n}\n",
+        )?;
 
         let outcome = write_ohos_build_rs(&app)?;
         assert_eq!(outcome, BuildWriteOutcome::Appended);
@@ -870,7 +879,8 @@ fn openharmony(app: OpenHarmonyApp) {
     /// UT: non-table Cargo.toml entries are replaced with tables without panicking.
     #[test]
     fn ensure_child_table_replaces_non_table_without_panic() -> Result<()> {
-        let mut doc: toml_edit::DocumentMut = "[target]\n'cfg(target_env = \"ohos\")' = \"x\"\n".parse()?;
+        let mut doc: toml_edit::DocumentMut =
+            "[target]\n'cfg(target_env = \"ohos\")' = \"x\"\n".parse()?;
         let target = doc["target"].as_table_mut().context("target table")?;
         let ohos = ensure_child_table(target, r#"cfg(target_env = "ohos")"#)?;
         assert!(ohos.is_empty());
@@ -891,8 +901,14 @@ fn openharmony(app: OpenHarmonyApp) {
         let deps = ohos_dependencies(&doc).context("ohos dependencies")?;
         for name in ["openharmony-ability", "openharmony-ability-derive"] {
             let dep = inline_dep(deps, name).context("inline dep")?;
-            assert_eq!(dep.get("git").and_then(|v| v.as_str()), Some(OHOS_ABILITY_REPO));
-            assert_eq!(dep.get("rev").and_then(|v| v.as_str()), Some(OHOS_ABILITY_REV));
+            assert_eq!(
+                dep.get("git").and_then(|v| v.as_str()),
+                Some(OHOS_ABILITY_REPO)
+            );
+            assert_eq!(
+                dep.get("rev").and_then(|v| v.as_str()),
+                Some(OHOS_ABILITY_REV)
+            );
         }
         for name in ["napi-ohos", "napi-derive-ohos"] {
             assert_eq!(

@@ -227,10 +227,7 @@ impl OhosTools {
     pub(crate) fn autodetect_device_triple_for(&self, device: Option<&str>) -> Option<Triple> {
         let hdc = self.hdc().ok()?;
         self.autodetect_device_triple_for_with(device, |args| {
-            let output = std::process::Command::new(&hdc)
-                .args(args)
-                .output()
-                .ok()?;
+            let output = std::process::Command::new(&hdc).args(args).output().ok()?;
             if !output.status.success() {
                 return None;
             }
@@ -330,9 +327,7 @@ fn autodetect_ohos_native_root() -> Option<PathBuf> {
         list_versions_desc,
         list_entries_desc,
     );
-    first_existing_native_root(&candidates, |path| {
-        path.join("llvm").join("bin").exists()
-    })
+    first_existing_native_root(&candidates, |path| path.join("llvm").join("bin").exists())
 }
 
 /// Build the ordered list of candidate native roots for autodetection.
@@ -413,7 +408,7 @@ fn first_existing_native_root(
 
 fn list_versions_desc(dir: &Path) -> Vec<String> {
     let mut versions = list_entries_desc(dir);
-    versions.sort_by(|a, b| version_sort_key(b).cmp(&version_sort_key(a)));
+    versions.sort_by_key(|version| std::cmp::Reverse(version_sort_key(version)));
     versions
 }
 
@@ -671,7 +666,10 @@ mod tests {
 
         assert_eq!(
             resolve_ohos_native_root_with(
-                env_with(vec![("OHOS_SDK_NATIVE", a.clone()), ("OHOS_NDK_HOME", b.clone())]),
+                env_with(vec![
+                    ("OHOS_SDK_NATIVE", a.clone()),
+                    ("OHOS_NDK_HOME", b.clone())
+                ]),
                 || None,
             ),
             Some(a.clone())
@@ -681,7 +679,10 @@ mod tests {
             Some(b)
         );
         assert_eq!(
-            resolve_ohos_native_root_with(env_with(vec![("OHOS_SDK_HOME", c_root.clone())]), || None),
+            resolve_ohos_native_root_with(
+                env_with(vec![("OHOS_SDK_HOME", c_root.clone())]),
+                || None
+            ),
             Some(c_native)
         );
         assert_eq!(
@@ -735,10 +736,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let invalid = temp.path().join("invalid");
         let detected = create_native(&temp.path().join("detected"));
-        let resolved = resolve_ohos_native_root_with(
-            |_| Some(invalid.clone()),
-            || Some(detected.clone()),
-        );
+        let resolved =
+            resolve_ohos_native_root_with(|_| Some(invalid.clone()), || Some(detected.clone()));
         assert_eq!(resolved, Some(detected));
     }
 
@@ -787,6 +786,32 @@ mod tests {
         );
     }
 
+    /// UT: Windows SDK versions under `%LOCALAPPDATA%` are listed as candidates.
+    #[test]
+    fn autodetect_candidates_include_windows_sdk_paths() {
+        let local_appdata = PathBuf::from("C:/Users/ohos/AppData/Local");
+        let sdk_dir = local_appdata.join("OpenHarmony").join("Sdk");
+        let list_versions = |dir: &Path| -> Vec<String> {
+            if dir == sdk_dir {
+                vec!["12".to_string()]
+            } else {
+                Vec::new()
+            }
+        };
+        let list_entries = |_: &Path| -> Vec<String> { Vec::new() };
+
+        let candidates = ohos_autodetect_candidate_roots(
+            None,
+            Some(&local_appdata),
+            list_versions,
+            list_entries,
+        );
+        assert!(
+            candidates.contains(&sdk_dir.join("12").join("native")),
+            "missing Windows candidate: {candidates:?}"
+        );
+    }
+
     /// UT: every candidate kind is selectable when it is the first existing one.
     #[test]
     fn autodetect_finds_each_candidate_kind() {
@@ -824,14 +849,22 @@ mod tests {
     #[test]
     fn sysroot_target_and_lib_dir_map_known_architectures() {
         let cases = [
-            ("aarch64-unknown-linux-ohos", "aarch64-linux-ohos", "arm64-v8a"),
+            (
+                "aarch64-unknown-linux-ohos",
+                "aarch64-linux-ohos",
+                "arm64-v8a",
+            ),
             ("armv7-unknown-linux-ohos", "arm-linux-ohos", "armeabi-v7a"),
             ("x86_64-unknown-linux-ohos", "x86_64-linux-ohos", "x86_64"),
             ("i686-unknown-linux-ohos", "i686-linux-ohos", "x86"),
         ];
         for (triple, target, lib_dir) in cases {
             let parsed: Triple = triple.parse().unwrap();
-            assert_eq!(OhosTools::sysroot_target(&parsed).unwrap(), target, "{triple}");
+            assert_eq!(
+                OhosTools::sysroot_target(&parsed).unwrap(),
+                target,
+                "{triple}"
+            );
             assert_eq!(ohos_lib_dir(&parsed).unwrap(), lib_dir, "{triple}");
         }
     }
@@ -897,7 +930,8 @@ mod tests {
         let host: Triple = "x86_64-unknown-linux-ohos".parse().unwrap();
 
         assert_eq!(
-            choose_ohos_triple(Some(explicit.clone()), Some(probed.clone()), || host.clone()),
+            choose_ohos_triple(Some(explicit.clone()), Some(probed.clone()), || host
+                .clone()),
             explicit
         );
         assert_eq!(

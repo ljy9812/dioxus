@@ -252,3 +252,26 @@ impl BuildContext {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_channel::mpsc::unbounded;
+
+    /// UT: the OHOS progress status reports the `RunningOhpm` stage and profile label.
+    #[test]
+    fn status_running_ohpm_reports_stage_and_profile() {
+        let (tx, mut rx) = unbounded();
+        let ctx = BuildContext::new(tx, BuildMode::Base { run: false }, BuildId::PRIMARY);
+        ctx.status_running_ohpm();
+
+        match rx.try_recv().expect("profile message") {
+            BuilderUpdate::ProfilePhase { profile } => assert_eq!(profile.label, "ohpm"),
+            _ => panic!("expected ProfilePhase update"),
+        }
+        match rx.try_recv().expect("progress message") {
+            BuilderUpdate::Progress { stage } => assert_eq!(stage, BuildStage::RunningOhpm),
+            _ => panic!("expected Progress update"),
+        }
+    }
+}

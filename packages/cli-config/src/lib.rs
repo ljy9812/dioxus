@@ -368,7 +368,10 @@ mod tests {
     fn ohos_dirs_return_documented_constants() {
         assert_eq!(OHOS_SESSION_CACHE_DIR, "/data/local/tmp/dx/");
         assert_eq!(OHOS_ASSET_OVERRIDE_DIR, "/data/storage/el2/base/files/dx/");
-        assert_eq!(ohos_session_cache_dir(), PathBuf::from(OHOS_SESSION_CACHE_DIR));
+        assert_eq!(
+            ohos_session_cache_dir(),
+            PathBuf::from(OHOS_SESSION_CACHE_DIR)
+        );
         assert_eq!(
             ohos_asset_override_dir(),
             PathBuf::from(OHOS_ASSET_OVERRIDE_DIR)
