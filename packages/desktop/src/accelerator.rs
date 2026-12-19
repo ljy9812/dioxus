@@ -109,6 +109,33 @@ pub enum AcceleratorKey {
     Digit8,
     /// Digit `9`.
     Digit9,
+    /// Numeric keypad digit `0` (`KEYCODE_NUMPAD_0` = 2103).
+    Numpad0,
+    /// Numeric keypad digit `1` (`KEYCODE_NUMPAD_1` = 2104).
+    Numpad1,
+    /// Numeric keypad digit `2` (`KEYCODE_NUMPAD_2` = 2105).
+    Numpad2,
+    /// Numeric keypad digit `3` (`KEYCODE_NUMPAD_3` = 2106).
+    Numpad3,
+    /// Numeric keypad digit `4` (`KEYCODE_NUMPAD_4` = 2107).
+    Numpad4,
+    /// Numeric keypad digit `5` (`KEYCODE_NUMPAD_5` = 2108).
+    Numpad5,
+    /// Numeric keypad digit `6` (`KEYCODE_NUMPAD_6` = 2109).
+    Numpad6,
+    /// Numeric keypad digit `7` (`KEYCODE_NUMPAD_7` = 2110).
+    Numpad7,
+    /// Numeric keypad digit `8` (`KEYCODE_NUMPAD_8` = 2111).
+    Numpad8,
+    /// Numeric keypad digit `9` (`KEYCODE_NUMPAD_9` = 2112).
+    Numpad9,
+    /// Pause key (`KEYCODE_BREAK` = 2080).
+    Pause,
+    /// Caps Lock key (`KEYCODE_CAPS_LOCK` = 2074).
+    CapsLock,
+    /// Clear key. OHOS has no dedicated keycode; maps to `KEYCODE_NUMPAD_5`
+    /// (2108), which is Clear when NumLock is off (approximation).
+    Clear,
     /// Function key `F1`.
     F1,
     /// Function key `F2`.
@@ -228,6 +255,24 @@ const ACCELERATOR_KEY_INFO: &[(AcceleratorKey, &str, i32)] = &[
     (AcceleratorKey::Digit7, "7", 2007),
     (AcceleratorKey::Digit8, "8", 2008),
     (AcceleratorKey::Digit9, "9", 2009),
+    // OHOS KeyCode constants from `@ohos.multimodalInput.keyCode.d.ts`:
+    // KEYCODE_NUMPAD_0..9 = 2103..2112, KEYCODE_BREAK = 2080,
+    // KEYCODE_CAPS_LOCK = 2074.
+    (AcceleratorKey::Numpad0, "numpad0", 2103),
+    (AcceleratorKey::Numpad1, "numpad1", 2104),
+    (AcceleratorKey::Numpad2, "numpad2", 2105),
+    (AcceleratorKey::Numpad3, "numpad3", 2106),
+    (AcceleratorKey::Numpad4, "numpad4", 2107),
+    (AcceleratorKey::Numpad5, "numpad5", 2108),
+    (AcceleratorKey::Numpad6, "numpad6", 2109),
+    (AcceleratorKey::Numpad7, "numpad7", 2110),
+    (AcceleratorKey::Numpad8, "numpad8", 2111),
+    (AcceleratorKey::Numpad9, "numpad9", 2112),
+    (AcceleratorKey::Pause, "pause", 2080),
+    (AcceleratorKey::CapsLock, "capslock", 2074),
+    // Approximation: OHOS has no dedicated Clear keycode; KEYCODE_NUMPAD_5
+    // (2108) is Clear when NumLock is off.
+    (AcceleratorKey::Clear, "clear", 2108),
     (AcceleratorKey::F1, "f1", 2090),
     (AcceleratorKey::F2, "f2", 2091),
     (AcceleratorKey::F3, "f3", 2092),
@@ -914,6 +959,19 @@ mod tests {
             Digit7,
             Digit8,
             Digit9,
+            Numpad0,
+            Numpad1,
+            Numpad2,
+            Numpad3,
+            Numpad4,
+            Numpad5,
+            Numpad6,
+            Numpad7,
+            Numpad8,
+            Numpad9,
+            Pause,
+            CapsLock,
+            Clear,
             F1,
             F2,
             F3,
@@ -958,10 +1016,45 @@ mod tests {
         wire_names.sort_unstable();
         wire_names.dedup();
         assert_eq!(wire_names.len(), all.len());
+        let mut keycodes: Vec<i32> = all.iter().map(|key| ohos_keycode(*key)).collect();
+        keycodes.sort_unstable();
+        let unique_keycodes = keycodes
+            .windows(2)
+            .filter(|pair| pair[0] == pair[1])
+            .count();
+        // `Clear` intentionally borrows `KEYCODE_NUMPAD_5` (2108) when NumLock is off.
+        assert_eq!(unique_keycodes, 1);
+        assert_eq!(ohos_keycode(Clear), ohos_keycode(Numpad5));
         for key in all {
             assert_eq!(AcceleratorKey::parse_token(key.wire_name()), Some(key));
             assert!(ohos_keycode(key) > 0);
             assert!(ohos_keycode(key) < 65536);
+        }
+    }
+
+    /// UT for the newly added accelerator keys and their exact OHOS keycodes.
+    /// # Brief: numpad0..9, pause, capslock and clear map to the documented constants.
+    #[test]
+    fn ut_new_accelerator_keys_match_ohos_constants() {
+        let expected: &[(AcceleratorKey, &str, i32)] = &[
+            (AcceleratorKey::Numpad0, "numpad0", 2103),
+            (AcceleratorKey::Numpad1, "numpad1", 2104),
+            (AcceleratorKey::Numpad2, "numpad2", 2105),
+            (AcceleratorKey::Numpad3, "numpad3", 2106),
+            (AcceleratorKey::Numpad4, "numpad4", 2107),
+            (AcceleratorKey::Numpad5, "numpad5", 2108),
+            (AcceleratorKey::Numpad6, "numpad6", 2109),
+            (AcceleratorKey::Numpad7, "numpad7", 2110),
+            (AcceleratorKey::Numpad8, "numpad8", 2111),
+            (AcceleratorKey::Numpad9, "numpad9", 2112),
+            (AcceleratorKey::Pause, "pause", 2080),
+            (AcceleratorKey::CapsLock, "capslock", 2074),
+            (AcceleratorKey::Clear, "clear", 2108),
+        ];
+        for (key, wire, code) in expected {
+            assert_eq!(key.wire_name(), *wire);
+            assert_eq!(AcceleratorKey::parse_token(wire), Some(*key));
+            assert_eq!(ohos_keycode(*key), *code);
         }
     }
 }
