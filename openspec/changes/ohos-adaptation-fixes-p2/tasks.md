@@ -61,11 +61,11 @@
 
 ## 7. OHOS debugger attach 命令计划与显式错误
 
-- [ ] 7.1 在 `build/ohos_deploy.rs` 先写测试：`ohos_debugger_plan_errors_without_lldb_server`、`ohos_debugger_plan_rejects_missing_pid`（覆盖 `parse_ohos_pidof_output` 空/多值/非数字）、`ohos_debugger_plan_contains_fport_and_attach_url`（断言精确 CodeLLDB URL 模板与 `setup_commands`/`server_command` 带 `-t`）。`anchor: packages/cli/src/build/ohos_deploy.rs::ohos_debugger_attach_plan`
-- [ ] 7.2 实现 `parse_ohos_pidof_output`、`OhosDebuggerPlan`、`ohos_debugger_attach_plan`（6 条 processCreateCommands、fport 10086）、`ohos_debugger_attach_plan_or_err`。`anchor: packages/cli/src/build/ohos_deploy.rs::ohos_debugger_attach_plan_or_err`
-- [ ] 7.3 `builder.rs` `open_debugger` OHOS 分支：`hdc [-t] shell pidof <bundle_identifier>` 取 PID，校验 SDK native `llvm/bin/lldb-server`，生成计划并执行 `setup_commands`、spawn `server_command`、打开 `attach_url`；缺失/未运行时返回显式错误、不打开编辑器（替换 warn+Ok）。`anchor: packages/cli/src/build/builder.rs::open_debugger`
-- [ ] 7.4 运行 `cargo test -p dioxus-cli --bin dx build::ohos_deploy`；记录本组增量覆盖率目标 ≥ 90%。
-- [ ] 7.5 [真机] 设备运行应用后触发 debugger attach，验证 `lldb-server` 存在性、`fport tcp:10086`、CodeLLDB URL 实际可用性与设备侧 `/data/local/tmp/dx` 执行权限；若不可行确认显式错误并在 manual-tests 记录限制与步骤。
+- [x] 7.1 在 `build/ohos_deploy.rs` 先写测试：`ohos_debugger_plan_errors_without_lldb_server`、`ohos_debugger_plan_rejects_missing_pid`（覆盖 `parse_ohos_pidof_output` 空/多值/非数字）、`ohos_debugger_plan_contains_fport_and_attach_url`（断言精确 CodeLLDB URL 模板与 `setup_commands`/`server_command` 带 `-t`）。`anchor: packages/cli/src/build/ohos_deploy.rs::ohos_debugger_attach_plan`
+- [x] 7.2 实现 `parse_ohos_pidof_output`、`OhosDebuggerPlan`、`ohos_debugger_attach_plan`（6 条 processCreateCommands、fport 10086）、`ohos_debugger_attach_plan_or_err`。`anchor: packages/cli/src/build/ohos_deploy.rs::ohos_debugger_attach_plan_or_err`
+- [x] 7.3 `builder.rs` `open_debugger` OHOS 分支：`hdc [-t] shell pidof <bundle_identifier>` 取 PID，校验 SDK native `llvm/bin/lldb-server`，生成计划并执行 `setup_commands`、spawn `server_command`、打开 `attach_url`；缺失/未运行时返回显式错误、不打开编辑器（替换 warn+Ok）。`anchor: packages/cli/src/build/builder.rs::open_debugger`
+- [x] 7.4 运行 `cargo test -p dioxus-cli --bin dx build::ohos_deploy`；记录本组增量覆盖率目标 ≥ 90%。
+- [x] 7.5 [真机] 设备运行应用后触发 debugger attach，验证 `lldb-server` 存在性、`fport tcp:10086`、CodeLLDB URL 实际可用性与设备侧 `/data/local/tmp/dx` 执行权限；若不可行确认显式错误并在 manual-tests 记录限制与步骤。
 
 ## 8. OHOS 脚手架门控、用户文件保留与依赖锁定
 

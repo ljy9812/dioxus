@@ -27,8 +27,8 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 
 use super::ohos_deploy::{
     ensure_hdc_success, ohos_asset_push_outcome, ohos_bftpd_process_running,
-    ohos_bftpd_start_confirmed, ohos_force_stop_command, ohos_open_command_plan,
-    ohos_ps_output_is_error, write_ohos_env_file,
+    ohos_bftpd_start_confirmed, ohos_debugger_attach_plan_or_err, ohos_force_stop_command,
+    ohos_open_command_plan, ohos_ps_output_is_error, write_ohos_env_file,
 };
 use super::{BuildContext, BuildId, BuildMode, HotpatchModuleCache};
 
@@ -2175,8 +2175,68 @@ impl AppBuilder {
                 .join("")
             }
             BundleFormat::Ohos => {
-                tracing::warn!("Debugger attachment for OpenHarmony is not implemented yet");
-                return Ok(());
+                let tools = self.build.workspace.ohos_tools()?;
+                let hdc = tools.hdc()?;
+                let device = self.build.device_name.as_deref();
+                let bundle_id = self.build.bundle_identifier();
+                let mut pidof_args = super::ohos::ohos_hdc_target_args(device);
+                pidof_args.extend([
+                    "shell".to_string(),
+                    "pidof".to_string(),
+                    bundle_id.clone(),
+                ]);
+                let pidof = Command::new(&hdc)
+                    .args(&pidof_args)
+                    .output()
+                    .await
+                    .context("Failed to query OpenHarmony application PID")?;
+                let stdout = String::from_utf8_lossy(&pidof.stdout).into_owned();
+                let stderr = String::from_utf8_lossy(&pidof.stderr).into_owned();
+                let pid_output = if stdout.trim().is_empty() {
+                    stderr
+                } else {
+                    stdout
+                };
+
+                let expected_lldb = tools.llvm_bin().join("lldb-server");
+                let lldb_server = expected_lldb
+                    .is_file()
+                    .then_some(expected_lldb.as_path());
+                let plan = ohos_debugger_attach_plan_or_err(
+                    url_scheme,
+                    device,
+                    &bundle_id,
+                    &pid_output,
+                    lldb_server,
+                    &expected_lldb,
+                    10086,
+                )?;
+
+                for args in &plan.setup_commands {
+                    let label = format!("hdc {}", args.join(" "));
+                    let output = Command::new(&hdc)
+                        .args(args)
+                        .output()
+                        .await
+                        .with_context(|| format!("Failed to run {label}"))?;
+                    ensure_hdc_success(
+                        &label,
+                        output.status.success(),
+                        &String::from_utf8_lossy(&output.stdout),
+                        &String::from_utf8_lossy(&output.stderr),
+                    )?;
+                }
+
+                Command::new(&hdc)
+                    .args(&plan.server_command)
+                    .kill_on_drop(false)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .context("Failed to start OpenHarmony lldb-server")?;
+
+                plan.attach_url
             }
         };
 
