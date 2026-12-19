@@ -8,10 +8,10 @@
 use dioxus::prelude::*;
 
 #[cfg(not(target_env = "ohos"))]
-use dioxus::desktop::{HotKeyState, use_global_shortcut};
+use dioxus::desktop as platform;
 
 #[cfg(target_env = "ohos")]
-use dioxus::mobile::{HotKeyState, use_global_shortcut};
+use dioxus::mobile as platform;
 
 #[cfg(not(target_env = "ohos"))]
 fn main() {
@@ -26,8 +26,8 @@ fn main() {
 pub fn app() -> Element {
     let mut toggled = use_signal(|| false);
 
-    _ = use_global_shortcut("ctrl+s", move |state| {
-        if state == HotKeyState::Pressed {
+    _ = platform::use_global_shortcut("ctrl+s", move |state| {
+        if state == platform::HotKeyState::Pressed {
             toggled.toggle();
         }
     });

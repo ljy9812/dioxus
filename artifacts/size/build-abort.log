@@ -1,0 +1,428 @@
+  0.04s  INFO Building project...
+ 22.43s  INFO Compiled [  1/445]: cfg_if
+ 22.45s  INFO Compiled [  2/445]: unicode_ident
+ 22.65s  INFO Compiled [  3/445]: pin_project_lite
+ 22.74s  INFO Compiled [  4/445]: futures_core
+ 22.93s  INFO Compiled [  5/445]: futures_io
+ 22.94s  INFO Compiled [  6/445]: slab
+ 23.08s  INFO Compiled [  7/445]: futures_sink
+ 23.23s  INFO Compiled [  8/445]: build-script-build
+ 23.23s  INFO Compiled [  9/445]: build-script-build
+ 23.26s  INFO Compiled [ 10/445]: unicode_segmentation
+ 23.35s  INFO Compiled [ 11/445]: build-script-build
+ 23.79s  INFO Compiled [ 12/445]: libloading
+ 23.80s  INFO Compiled [ 13/445]: ohos_native_buffer_sys
+ 23.81s  INFO Compiled [ 14/445]: build-script-build
+ 23.87s  INFO Compiled [ 16/445]: rustc_hash
+ 23.87s  INFO Compiled [ 17/445]: futures_task
+ 23.88s  INFO Compiled [ 18/445]: futures_channel
+ 24.07s  INFO Compiled [ 19/445]: convert_case
+ 24.31s  INFO Compiled [ 21/445]: memchr
+ 24.69s  INFO Compiled [ 22/445]: napi_sys_ohos
+ 25.17s  INFO Compiled [ 25/445]: version_check
+ 25.44s  INFO Compiled [ 26/445]: value_bag
+ 25.63s  INFO Compiled [ 27/445]: napi_build_ohos
+ 25.72s  INFO Compiled [ 28/445]: ohos_resource_manager_sys
+ 25.81s  INFO Compiled [ 29/445]: ohos_native_window_sys
+ 25.82s  INFO Compiled [ 30/445]: ohos_arkui_input_sys
+ 25.87s  INFO Compiled [ 31/445]: once_cell
+ 26.13s  INFO Compiled [ 32/445]: build-script-build
+ 26.16s  INFO Compiled [ 33/445]: build-script-build
+ 26.82s  INFO Compiled [ 34/445]: ohos_image_native_sys
+ 26.83s  INFO Compiled [ 36/445]: ohos_image_sys
+ 26.88s  INFO Compiled [ 37/445]: ohos_native_buffer_binding
+ 26.91s  INFO Compiled [ 38/445]: convert_case
+ 26.92s  INFO Compiled [ 39/445]: ohos_accessibility_sys
+ 26.92s  INFO Compiled [ 40/445]: log
+ 26.95s  INFO Compiled [ 41/445]: build-script-build
+ 27.59s  INFO Compiled [ 43/445]: proc_macro2
+ 28.08s  INFO Compiled [ 45/445]: libc
+ 28.11s  INFO Compiled [ 46/445]: ctor
+ 28.14s  INFO Compiled [ 47/445]: nohash_hasher
+ 28.24s  INFO Compiled [ 48/445]: ohos_udmf_sys
+ 28.32s  INFO Compiled [ 49/445]: semver
+ 28.38s  INFO Compiled [ 50/445]: ctor
+ 28.54s  INFO Compiled [ 51/445]: ohos_native_drawing_sys
+ 28.55s  INFO Compiled [ 52/445]: quote
+ 28.76s  INFO Compiled [ 53/445]: smallvec
+ 28.79s  INFO Compiled [ 54/445]: ohos_multi_modal_input_sys
+ 28.89s  INFO Compiled [ 55/445]: ohos_native_window_manager_sys
+ 29.08s  INFO Compiled [ 56/445]: ohos_input_method_sys
+ 29.22s  INFO Compiled [ 57/445]: ohos_init_sys
+ 29.32s  INFO Compiled [ 58/445]: ohos_device_sys
+ 30.05s  INFO Compiled [ 59/445]: autocfg
+ 30.08s  INFO Compiled [ 60/445]: ohos_arkui_sys
+ 30.18s  INFO Compiled [ 61/445]: crossbeam_utils
+ 30.21s  INFO Compiled [ 62/445]: ohos_display_sys
+ 30.27s  INFO Compiled [ 63/445]: raw_window_handle
+ 30.39s  INFO Compiled [ 64/445]: ohos_device_binding
+ 30.45s  INFO Compiled [ 65/445]: ohos_xcomponent_sys
+ 30.67s  INFO Compiled [ 66/445]: build-script-build
+ 30.74s  INFO Compiled [ 67/445]: build-script-build
+ 30.93s  INFO Compiled [ 68/445]: build-script-build
+ 31.01s  INFO Compiled [ 69/445]: ohos_init_binding
+ 31.07s  INFO Compiled [ 70/445]: stable_deref_trait
+ 31.73s  INFO Compiled [ 72/445]: scopeguard
+ 31.76s  INFO Compiled [ 73/445]: serde_core
+ 31.80s  INFO Compiled [ 74/445]: bitflags
+ 31.85s  INFO Compiled [ 75/445]: build-script-build
+ 32.14s  INFO Compiled [ 76/445]: build-script-build
+ 32.20s  INFO Compiled [ 77/445]: build-script-build
+ 32.41s  INFO Compiled [ 78/445]: unicode_xid
+ 32.85s  INFO Compiled [ 81/445]: konst_macro_rules
+ 32.96s  INFO Compiled [ 82/445]: build-script-build
+ 33.05s  INFO Compiled [ 83/445]: tracing_core
+ 33.07s  INFO Compiled [ 84/445]: lock_api
+ 33.40s  INFO Compiled [ 88/445]: itoa
+ 34.58s  INFO Compiled [ 89/445]: konst
+ 34.70s  INFO Compiled [ 90/445]: dioxus_core_types
+ 34.71s  INFO Compiled [ 91/445]: longest_increasing_subsequence
+ 34.85s  INFO Compiled [ 92/445]: libloading
+ 35.07s  INFO Compiled [ 93/445]: memmap2
+ 35.09s  INFO Compiled [ 94/445]: anyhow
+ 35.38s  INFO Compiled [ 96/445]: parking_lot_core
+ 35.53s  INFO Compiled [ 97/445]: shlex
+ 35.60s  INFO Compiled [ 98/445]: writeable
+ 36.02s  INFO Compiled [ 99/445]: litemap
+ 36.37s  INFO Compiled [100/445]: simd_adler32
+ 36.62s  INFO Compiled [101/445]: build-script-build
+ 36.85s  INFO Compiled [102/445]: fnv
+ 36.99s  INFO Compiled [103/445]: rustversion
+ 37.02s  INFO Compiled [104/445]: const_format_proc_macros
+ 37.10s  INFO Compiled [105/445]: build-script-build
+ 37.38s  INFO Compiled [106/445]: concurrent_queue
+ 37.42s  INFO Compiled [107/445]: num_traits
+ 37.47s  INFO Compiled [108/445]: crossbeam_epoch
+ 38.04s  INFO Compiled [110/445]: ident_case
+ 38.18s  INFO Compiled [111/445]: parking_lot
+ 38.48s  INFO Compiled [112/445]: find_msvc_tools
+ 38.63s  INFO Compiled [113/445]: utf8_iter
+ 39.30s  INFO Compiled [114/445]: const_format
+ 39.34s  INFO Compiled [115/445]: parking
+ 39.34s  INFO Compiled [116/445]: build-script-build
+ 39.34s  INFO Compiled [117/445]: synstructure
+ 39.56s  INFO Compiled [118/445]: build-script-build
+ 39.86s  INFO Compiled [120/445]: build-script-build
+ 39.88s  INFO Compiled [121/445]: lazy_js_bundle
+ 40.51s  INFO Compiled [123/445]: crossbeam_deque
+ 41.24s  INFO Compiled [126/445]: build-script-build
+ 41.64s  INFO Compiled [127/445]: adler2
+ 42.01s  INFO Compiled [128/445]: zeroize
+ 42.03s  INFO Compiled [129/445]: cc
+ 42.47s  INFO Compiled [130/445]: convert_case
+ 43.89s  INFO Compiled [132/445]: build-script-build
+ 43.92s  INFO Compiled [133/445]: icu_properties_data
+ 44.12s  INFO Compiled [134/445]: build-script-build
+ 44.37s  INFO Compiled [135/445]: build-script-build
+ 44.79s  INFO Compiled [137/445]: syn
+ 44.82s  INFO Compiled [138/445]: rustls_pki_types
+ 44.86s  INFO Compiled [139/445]: typenum
+ 45.43s  INFO Compiled [141/445]: icu_normalizer_data
+ 45.43s  INFO Compiled [142/445]: miniz_oxide
+ 45.68s  INFO Compiled [144/445]: build-script-build
+ 46.44s  INFO Compiled [145/445]: napi_derive_backend_ohos
+ 46.65s  INFO Compiled [146/445]: rayon_core
+ 47.86s  INFO Compiled [147/445]: generic_array
+ 49.60s  INFO Compiled [148/445]: darling_core
+ 49.69s  INFO Compiled [149/445]: ohos_enum_derive
+ 49.85s  INFO Compiled [150/445]: futures_macro
+ 51.43s  INFO Compiled [151/445]: displaydoc
+ 51.43s  INFO Compiled [152/445]: zerovec_derive
+ 51.79s  INFO Compiled [153/445]: thiserror_impl
+ 51.83s  INFO Compiled [154/445]: zerofrom_derive
+ 51.94s  INFO Compiled [155/445]: yoke_derive
+ 52.97s  INFO Compiled [156/445]: ohos_arkui_input_binding
+ 52.97s  INFO Compiled [157/445]: ohos_image_native_binding
+ 53.42s  INFO Compiled [158/445]: napi_derive_ohos
+ 53.54s  INFO Compiled [159/445]: tracing_attributes
+ 54.01s  INFO Compiled [160/445]: thiserror
+ 54.03s  INFO Compiled [161/445]: zerofrom
+ 54.05s  INFO Compiled [162/445]: ohos_display_binding
+ 54.09s  INFO Compiled [163/445]: ohos_window_manager_binding
+ 54.65s  INFO Compiled [164/445]: pin_project_internal
+ 55.44s  INFO Compiled [165/445]: tracing
+ 55.52s  INFO Compiled [166/445]: ohos_accessibility_binding
+ 55.55s  INFO Compiled [167/445]: ohos_ime_binding
+ 55.60s  INFO Compiled [168/445]: yoke
+ 55.67s  INFO Compiled [169/445]: zerocopy_derive
+ 56.07s  INFO Compiled [170/445]: warnings_macro
+ 56.31s  INFO Compiled [171/445]: darling_macro
+ 56.85s  INFO Compiled [172/445]: zerovec
+ 56.86s  INFO Compiled [173/445]: pin_project
+ 57.05s  INFO Compiled [174/445]: const_serialize_macro
+ 57.17s  INFO Compiled [175/445]: equator_macro
+ 58.40s  INFO Compiled [176/445]: tinystr
+ 58.40s  INFO Compiled [177/445]: potential_utf
+ 58.43s  INFO Compiled [178/445]: zerotrie
+ 58.50s  INFO Compiled [179/445]: futures_util
+ 58.58s  INFO Compiled [180/445]: futures_executor
+ 58.63s  INFO Compiled [181/445]: num_integer
+ 58.64s  INFO Compiled [182/445]: warnings
+ 58.69s  INFO Compiled [183/445]: serde_derive
+ 58.80s  INFO Compiled [184/445]: generational_box
+ 60.15s  INFO Compiled [185/445]: build-script-build
+ 60.29s  INFO Compiled [186/445]: equator
+ 60.30s  INFO Compiled [187/445]: futures
+ 60.32s  INFO Compiled [188/445]: either
+ 60.41s  INFO Compiled [189/445]: build-script-build
+ 61.35s  INFO Compiled [191/445]: darling
+ 62.04s  INFO Compiled [192/445]: serde
+ 62.11s  INFO Compiled [194/445]: icu_collections
+ 62.14s  INFO Compiled [195/445]: aligned_vec
+ 63.57s  INFO Compiled [196/445]: icu_provider
+ 64.88s  INFO Compiled [197/445]: bytes
+ 65.03s  INFO Compiled [198/445]: crc32fast
+ 65.04s  INFO Compiled [199/445]: icu_locale_core
+ 65.05s  INFO Compiled [200/445]: subsecond_types
+ 65.11s  INFO Compiled [201/445]: slotmap
+ 65.15s  INFO Compiled [202/445]: getrandom
+ 66.35s  INFO Compiled [203/445]: proc_macro2_diagnostics
+ 67.66s  INFO Compiled [204/445]: zmij
+ 67.66s  INFO Compiled [205/445]: icu_properties
+ 67.84s  INFO Compiled [206/445]: getrandom
+ 67.90s  INFO Compiled [207/445]: num_bigint
+ 67.96s  INFO Compiled [208/445]: percent_encoding
+ 67.99s  INFO Compiled [209/445]: icu_normalizer
+ 68.06s  INFO Compiled [210/445]: subsecond
+ 68.29s  INFO Compiled [211/445]: const_serialize_macro
+ 69.23s  INFO Compiled [212/445]: untrusted
+ 69.26s  INFO Compiled [213/445]: fastrand
+ 69.49s  INFO Compiled [214/445]: arrayvec
+ 69.52s  INFO Compiled [215/445]: zerocopy
+ 69.68s  INFO Compiled [216/445]: built
+ 69.75s  INFO Compiled [217/445]: dioxus_cli_config
+ 69.94s  INFO Compiled [218/445]: build-script-build
+ 69.98s  INFO Compiled [219/445]: build-script-build
+ 70.61s  INFO Compiled [220/445]: http
+ 70.62s  INFO Compiled [221/445]: ppv_lite86
+ 71.25s  INFO Compiled [222/445]: build-script-build
+ 72.12s  INFO Compiled [225/445]: idna_adapter
+ 72.42s  INFO Compiled [226/445]: build-script-build
+ 73.09s  INFO Compiled [227/445]: rand_core
+ 73.44s  INFO Compiled [229/445]: flate2
+ 74.32s  INFO Compiled [230/445]: crypto_common
+ 75.27s  INFO Compiled [231/445]: num_rational
+ 75.85s  INFO Compiled [232/445]: v_frame
+ 76.51s  INFO Compiled [233/445]: ohos_resource_manager_binding
+ 77.02s  INFO Compiled [234/445]: block_buffer
+ 78.60s  INFO Compiled [235/445]: dioxus_rsx
+ 78.71s  INFO Compiled [236/445]: serde_json
+ 78.97s  INFO Compiled [237/445]: serde_core
+ 79.59s  INFO Compiled [238/445]: ohos_xcomponent_binding
+ 80.03s  INFO Compiled [239/445]: enumset_derive
+ 80.82s  INFO Compiled [240/445]: num_conv
+ 81.52s  INFO Compiled [241/445]: napi_ohos
+ 81.60s  INFO Compiled [242/445]: rayon
+ 81.64s  INFO Compiled [243/445]: profiling_procmacros
+ 81.64s  INFO Compiled [244/445]: event_listener
+ 81.83s  INFO Compiled [245/445]: dioxus_signals
+ 82.36s  INFO Compiled [246/445]: time_core
+ 82.52s  INFO Compiled [247/445]: profiling
+ 82.58s  INFO Compiled [248/445]: build-script-build
+ 82.84s  INFO Compiled [249/445]: tokio_macros
+ 83.21s  INFO Compiled [250/445]: powerfmt
+ 83.25s  INFO Compiled [251/445]: thiserror_impl
+ 83.79s  INFO Compiled [252/445]: build-script-build
+ 85.07s  INFO Compiled [253/445]: build-script-build
+ 86.32s  INFO Compiled [255/445]: enumset
+ 86.32s  INFO Compiled [256/445]: thiserror
+ 86.42s  INFO Compiled [257/445]: maybe_rayon
+ 86.85s  INFO Compiled [259/445]: dioxus_core
+ 87.32s  INFO Compiled [260/445]: deranged
+ 87.38s  INFO Compiled [261/445]: event_listener_strategy
+ 87.67s  INFO Compiled [262/445]: digest
+ 88.85s  INFO Compiled [264/445]: serde
+ 90.04s  INFO Compiled [265/445]: nom
+ 90.99s  INFO Compiled [266/445]: rand_chacha
+ 91.12s  INFO Compiled [267/445]: dioxus_hooks
+ 91.20s  INFO Compiled [268/445]: futures_lite
+ 91.28s  INFO Compiled [269/445]: time_macros
+ 91.34s  INFO Compiled [270/445]: paste
+ 92.30s  INFO Compiled [271/445]: form_urlencoded
+ 92.79s  INFO Compiled [272/445]: const_serialize
+ 93.26s  INFO Compiled [273/445]: idna
+ 95.09s  INFO Compiled [274/445]: av1_grain
+ 95.36s  INFO Compiled [275/445]: euclid
+ 96.14s  INFO Compiled [276/445]: serde_repr
+ 96.23s  INFO Compiled [277/445]: dioxus_core_macro
+ 96.29s  INFO Compiled [278/445]: itertools
+ 96.79s  INFO Compiled [279/445]: dioxus_html_internal_macro
+ 98.09s  INFO Compiled [280/445]: webpki_roots
+ 98.39s  INFO Compiled [281/445]: async_trait
+ 98.77s  INFO Compiled [282/445]: arg_enum_proc_macro
+ 99.07s  INFO Compiled [283/445]: simd_helpers
+ 99.27s  INFO Compiled [284/445]: cpufeatures
+ 99.31s  INFO Compiled [285/445]: keyboard_types
+ 99.36s  INFO Compiled [286/445]: fdeflate
+ 99.40s  INFO Compiled [287/445]: crossbeam_channel
+ 99.50s  INFO Compiled [288/445]: num_derive
+ 99.77s  INFO Compiled [289/445]: build-script-build
+ 99.87s  INFO Compiled [290/445]: imgref
+ 99.87s  INFO Compiled [291/445]: quick_error
+ 99.93s  INFO Compiled [292/445]: ohos_arkui_binding
+100.46s  INFO Compiled [293/445]: bitflags
+100.47s  INFO Compiled [294/445]: time_core
+100.52s  INFO Compiled [295/445]: num_conv
+100.55s  INFO Compiled [296/445]: debug_unreachable
+100.60s  INFO Compiled [297/445]: fnv
+101.63s  INFO Compiled [298/445]: bitstream_io
+101.64s  INFO Compiled [299/445]: ohos_web_sys
+101.67s  INFO Compiled [300/445]: subtle
+103.04s  INFO Compiled [301/445]: weezl
+103.10s  INFO Compiled [302/445]: uuid
+103.11s  INFO Compiled [303/445]: byteorder
+103.17s  INFO Compiled [304/445]: tokio
+103.23s  INFO Compiled [305/445]: noop_proc_macro
+105.44s  INFO Compiled [307/445]: linux_raw_sys
+105.49s  INFO Compiled [308/445]: ohos_web_binding
+105.51s  INFO Compiled [309/445]: loop9
+106.15s  INFO Compiled [310/445]: cfb
+106.66s  INFO Compiled [311/445]: webpki_roots
+106.69s  INFO Compiled [312/445]: sha1
+106.99s  INFO Compiled [313/445]: png
+109.26s  INFO Compiled [314/445]: httparse
+110.35s  INFO Compiled [316/445]: rand
+110.60s  INFO Compiled [317/445]: const_serialize
+111.78s  INFO Compiled [319/445]: regex_syntax
+112.03s  INFO Compiled [320/445]: time
+112.98s  INFO Compiled [321/445]: avif_serialize
+113.33s  INFO Compiled [322/445]: const_serialize
+113.57s  INFO Compiled [323/445]: url
+113.86s  INFO Compiled [324/445]: half
+114.87s  INFO Compiled [325/445]: ohos_udmf_binding
+115.11s  INFO Compiled [326/445]: openharmony_ability
+115.51s  INFO Compiled [327/445]: zune_inflate
+115.93s  INFO Compiled [328/445]: ohos_native_pasteboard_sys
+116.34s  INFO Compiled [329/445]: build-script-build
+116.41s  INFO Compiled [330/445]: openharmony_ability_derive
+116.46s  INFO Compiled [331/445]: build-script-build
+116.80s  INFO Compiled [332/445]: build-script-build
+117.23s  INFO Compiled [333/445]: errno
+118.49s  INFO Compiled [334/445]: bytemuck
+119.06s  INFO Compiled [335/445]: byteorder_lite
+119.93s  INFO Compiled [336/445]: rustc_hash
+120.38s  INFO Compiled [337/445]: sledgehammer_bindgen_macro
+120.49s  INFO Compiled [338/445]: build-script-build
+122.10s  INFO Compiled [339/445]: color_quant
+122.12s  INFO Compiled [340/445]: async_task
+122.48s  INFO Compiled [341/445]: atomic_waker
+122.50s  INFO Compiled [342/445]: ring
+123.42s  INFO Compiled [343/445]: lebe
+123.53s  INFO Compiled [344/445]: lazy_static
+123.77s  INFO Compiled [345/445]: rgb
+123.97s  INFO Compiled [346/445]: zune_core
+124.95s  INFO Compiled [347/445]: regex_automata
+125.24s  INFO Compiled [348/445]: rustix
+125.25s  INFO Compiled [349/445]: dpi
+125.32s  INFO Compiled [350/445]: utf8
+125.33s  INFO Compiled [351/445]: webpki
+125.37s  INFO Compiled [352/445]: bit_field
+125.39s  INFO Compiled [353/445]: build-script-build
+125.42s  INFO Compiled [354/445]: data_encoding
+125.62s  INFO Compiled [355/445]: winnow
+126.86s  INFO Compiled [358/445]: rav1e
+127.58s  INFO Compiled [359/445]: piper
+127.63s  INFO Compiled [360/445]: sledgehammer_bindgen
+128.60s  INFO Compiled [361/445]: sharded_slab
+129.23s  INFO Compiled [362/445]: sledgehammer_utils
+129.32s  INFO Compiled [363/445]: zune_jpeg
+130.08s  INFO Compiled [365/445]: gif
+130.93s  INFO Compiled [366/445]: jpeg_decoder
+130.96s  INFO Compiled [367/445]: qoi
+131.47s  INFO Compiled [369/445]: signal_hook_registry
+131.63s  INFO Compiled [371/445]: dioxus_html
+131.65s  INFO Compiled [372/445]: polling
+132.55s  INFO Compiled [373/445]: ohos_pasteboard_binding
+133.19s  INFO Compiled [374/445]: matchers
+133.40s  INFO Compiled [375/445]: tiff
+134.06s  INFO Compiled [376/445]: manganis_core
+134.56s  INFO Compiled [377/445]: image_webp
+135.10s  INFO Compiled [378/445]: infer
+135.37s  INFO Compiled [379/445]: openharmony_ability_plugin_resource
+135.58s  INFO Compiled [380/445]: const_serialize
+136.17s  INFO Compiled [381/445]: async_channel
+136.39s  INFO Compiled [382/445]: cookie
+137.93s  INFO Compiled [383/445]: thread_local
+137.94s  INFO Compiled [384/445]: macro_string
+138.09s  INFO Compiled [385/445]: dioxus_devtools_types
+138.73s  INFO Compiled [386/445]: build-script-build
+138.78s  INFO Compiled [387/445]: dunce
+139.34s  INFO Compiled [388/445]: openharmony_ability_plugin_app_control
+140.22s  INFO Compiled [390/445]: openharmony_ability_plugin_menu
+141.90s  INFO Compiled [391/445]: tungstenite
+142.89s  INFO Compiled [392/445]: blocking
+143.55s  INFO Compiled [393/445]: openharmony_ability_plugin_window
+144.12s  INFO Compiled [394/445]: exr
+147.80s  INFO Compiled [395/445]: winnow
+148.53s  INFO Compiled [396/445]: manganis_macro
+150.49s  INFO Compiled [397/445]: dioxus_asset_resolver
+151.76s  INFO Compiled [398/445]: openharmony_ability_plugin_statusbar
+152.34s  INFO Compiled [399/445]: openharmony_ability_plugin_clipboard
+153.99s  INFO Compiled [400/445]: signal_hook
+155.13s  INFO Compiled [401/445]: async_io
+157.36s  INFO Compiled [402/445]: async_executor
+158.52s  INFO Compiled [403/445]: rustls
+159.33s  INFO Compiled [404/445]: tracing_subscriber
+159.50s  INFO Compiled [405/445]: manganis_core
+159.85s  INFO Compiled [406/445]: dioxus_interpreter_js
+160.06s  INFO Compiled [407/445]: openharmony_ability_plugin_deep_link
+160.59s  INFO Compiled [408/445]: dioxus_document
+161.54s  INFO Compiled [409/445]: openharmony_ability_plugin_permission
+161.67s  INFO Compiled [410/445]: openharmony_ability_plugin_webview
+162.04s  INFO Compiled [411/445]: openharmony_ability_plugin_autostart
+162.08s  INFO Compiled [412/445]: openharmony_ability_plugin_notification
+162.12s  INFO Compiled [413/445]: wry
+162.13s  INFO Compiled [414/445]: openharmony_ability_plugin_url
+162.93s  INFO Compiled [415/445]: webbrowser
+163.33s  INFO Compiled [416/445]: event_listener
+163.76s  INFO Compiled [417/445]: dunce
+163.80s  INFO Compiled [418/445]: openharmony_ability_plugin_files
+164.15s  INFO Compiled [419/445]: async_lock
+164.18s  INFO Compiled [420/445]: dioxus_history
+164.34s  INFO Compiled [421/445]: base64
+164.36s  INFO Compiled [422/445]: ohos_multi_modal_input_binding
+164.79s  INFO Compiled [423/445]: async_channel
+165.26s  INFO Compiled [424/445]: kv_log_macro
+165.90s  INFO Compiled [425/445]: manganis
+165.97s  INFO  [1m[93mwarning[0m[1m[97m: unused import: `time::Duration`[0m
+  [1m[96m--> [0mpackages\desktop\src\app.rs:15:5
+   [1m[96m|[0m
+[1m[96m15[0m [1m[96m|[0m     time::Duration,
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+
+166.44s  INFO Compiled [426/445]: dioxus_devtools
+166.71s  INFO Compiled [427/445]: pin_utils
+167.07s  INFO Compiled [428/445]: dioxus_config_macros
+167.28s  INFO Compiled [429/445]: dioxus_config_macro
+167.61s  INFO Compiled [430/445]: build-script-build
+167.74s  INFO Compiled [431/445]: ohos_hilogs_sys
+167.95s  INFO Compiled [432/445]: dioxus_stores_macro
+168.21s  INFO Compiled [433/445]: async_global_executor
+169.44s  INFO Compiled [435/445]: ohos_hilog_binding
+169.53s  INFO Compiled [436/445]: futures_timer
+169.82s  INFO  [1m[93mwarning[0m[1m[97m: method `show_toast` is never used[0m
+   [1m[96m--> [0mpackages\desktop\src\webview.rs:707:19
+    [1m[96m|[0m
+[1m[96m264[0m [1m[96m|[0m impl WebviewInstance {
+    [1m[96m|[0m [1m[96m--------------------[0m [1m[96mmethod in this implementation[0m
+[1m[96m...[0m
+[1m[96m707[0m [1m[96m|[0m     pub(crate) fn show_toast(
+    [1m[96m|[0m                   [1m[93m^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+
+169.84s  INFO Compiled [437/445]: dioxus_logger
+172.96s  INFO Compiled [438/445]: dioxus_stores
+174.81s  INFO Compiled [439/445]: tao
+175.12s  INFO Compiled [440/445]: dioxus
+176.59s  INFO Compiled [441/445]: async_std
+183.27s  INFO Compiled [442/445]: ravif
+207.15s  INFO Compiled [443/445]: dioxus_desktop
+233.88s  INFO Compiled [444/445]: image
+298.06s  INFO Compiled [445/445]: example_ohos_runner
+298.16s  INFO Bundling app...
+331.32s  INFO Client build completed successfully! 🚀 path="D:\\xuqiu\\dioxus-ohos\\dioxus\\target\\dx\\example_ohos_runner\\release\\ohos"

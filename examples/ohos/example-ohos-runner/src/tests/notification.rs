@@ -12,12 +12,12 @@ use std::time::Duration;
 #[cfg(target_env = "ohos")]
 use crate::harness::timeout;
 
-#[cfg(feature = "mobile")]
-#[allow(unused_imports)]
-use dioxus::mobile as platform;
 #[cfg(all(not(feature = "mobile"), feature = "desktop"))]
 #[allow(unused_imports)]
 use dioxus::desktop as platform;
+#[cfg(feature = "mobile")]
+#[allow(unused_imports)]
+use dioxus::mobile as platform;
 
 /// The EntryAbility template registers `NotificationPlugin({ scheme: "dioxus" })`;
 /// a tap response URI using that scheme must resolve back to its tag/action,
@@ -32,11 +32,10 @@ pub fn parse_response() -> TestFuture {
                 )
                 .await
                 .map_err(|error| error.to_string())?;
-                let other_scheme = platform::notification::parse_response(
-                    "other://response?tag=demo-tag",
-                )
-                .await
-                .map_err(|error| error.to_string())?;
+                let other_scheme =
+                    platform::notification::parse_response("other://response?tag=demo-tag")
+                        .await
+                        .map_err(|error| error.to_string())?;
                 Ok::<_, String>((matched, other_scheme))
             })
             .await;
@@ -56,9 +55,7 @@ pub fn parse_response() -> TestFuture {
                     TestOutcome::Pass
                 }
                 Some(Err(error)) => TestOutcome::Fail(format!("parse-response error: {error}")),
-                None => {
-                    TestOutcome::Fail("parse-response did not return within 10s".to_string())
-                }
+                None => TestOutcome::Fail("parse-response did not return within 10s".to_string()),
             }
         }
         #[cfg(not(target_env = "ohos"))]

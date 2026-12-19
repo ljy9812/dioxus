@@ -1,0 +1,24 @@
+{
+    "mode":  "static",
+    "target":  "aarch64-unknown-linux-ohos",
+    "featuresClean":  true,
+    "tokens":  [
+                   "simulate_menu_click",
+                   "query_menu_items",
+                   "query_statusbar_items",
+                   "simulate_click_error",
+                   "DIOXUS_AUTOTEST",
+                   "libssl.so",
+                   "libcrypto.so"
+               ],
+    "hits":  [
+
+             ],
+    "errors":  [
+
+               ],
+    "checkedArtifacts":  [
+
+                         ],
+    "ok":  true
+}

@@ -39,10 +39,10 @@ mod ohos {
 
     // `dioxus::mobile` is the OHOS alias for `dioxus-desktop`; the runner
     // enables it, the desktop example target uses `dioxus::desktop`.
-    #[cfg(feature = "mobile")]
-    use dioxus::mobile::notification::{self, Notification};
     #[cfg(not(feature = "mobile"))]
     use dioxus::desktop::notification::{self, Notification};
+    #[cfg(feature = "mobile")]
+    use dioxus::mobile::notification::{self, Notification};
 
     const TAG: &str = "example-notification";
 

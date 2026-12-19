@@ -13,6 +13,14 @@ use std::{
 use target_lexicon::Triple;
 use tracing_subscriber::{prelude::*, util::SubscriberInitExt, EnvFilter, Layer};
 
+fn skip_ohos_harness_if_unavailable(case: &str) -> bool {
+    if let Some(reason) = crate::build::ohos_harness_skip_reason() {
+        println!("SKIP {case}: {reason}");
+        return true;
+    }
+    false
+}
+
 #[tokio::test]
 async fn run_harness() {
     test_harnesses().await;
@@ -51,6 +59,9 @@ async fn test_harnesses() {
             .deps(r#"dioxus = { workspace = true, features = ["mobile"] }"#)
             .lib_cdylib()
             .asrt(r#"dx build --ohos"#, |targets| async move {
+                if skip_ohos_harness_if_unavailable("harness-mobile-cdylib") {
+                    return;
+                }
                 let t = targets.unwrap();
                 assert_eq!(t.client.bundle, BundleFormat::Ohos);
                 assert_eq!(t.client.executable_type(), TargetKind::CDyLib);
@@ -136,6 +147,9 @@ async fn test_harnesses() {
                 assert_eq!(t.client.triple, "aarch64-linux-android".parse().unwrap());
             })
             .asrt(r#"dx build --ohos"#, |targets| async move {
+                if skip_ohos_harness_if_unavailable("harness-fullstack-multi-target") {
+                    return;
+                }
                 let t = targets.unwrap();
                 assert_eq!(t.client.bundle, BundleFormat::Ohos);
                 // A connected OHOS device's CPU ABI takes precedence over the

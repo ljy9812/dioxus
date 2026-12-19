@@ -425,6 +425,28 @@ inherits = "dev"
 [profile.android-dev]
 inherits = "dev"
 
+# OHOS release profile selected by `dx --release` (BundleFormat::Ohos maps to
+# `ohos-release`). `strip = "symbols"` is applied by dx post-processing because
+# `profile_args` always passes `--config profile.<p>.strip=false` first.
+[profile.ohos-release]
+inherits = "release"
+incremental = false
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# Evaluation-only fat LTO variant (select with `dx --profile ohos-release-fat`).
+[profile.ohos-release-fat]
+inherits = "ohos-release"
+lto = true
+
+# Evaluation-only panic=abort variant (select with `dx --profile
+# ohos-release-abort`). Not the default: the ability bridge uses catch_unwind
+# to isolate node/task panics, which abort would terminate the process on.
+[profile.ohos-release-abort]
+inherits = "ohos-release"
+panic = "abort"
+
 # This is a "virtual package"
 # It is not meant to be published, but is used so "cargo run --example XYZ" works properly
 [package]

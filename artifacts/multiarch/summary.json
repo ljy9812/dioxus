@@ -1,0 +1,30 @@
+[
+    {
+        "triple":  "armv7-unknown-linux-ohos",
+        "abi":  "armeabi-v7a",
+        "hapPath":  "D:\\xuqiu\\dioxus-ohos\\dioxus\\artifacts\\multiarch\\armv7-unknown-linux-ohos\\entry-default-unsigned.hap",
+        "hapBytes":  21547282,
+        "unsigned":  true,
+        "elfMachine":  40,
+        "soName":  "libexample_ohos_runner.so",
+        "buildMs":  37589,
+        "ok":  true,
+        "errors":  [
+
+                   ]
+    },
+    {
+        "triple":  "x86_64-unknown-linux-ohos",
+        "abi":  "x86_64",
+        "hapPath":  "D:\\xuqiu\\dioxus-ohos\\dioxus\\artifacts\\multiarch\\x86_64-unknown-linux-ohos\\entry-default-unsigned.hap",
+        "hapBytes":  27428280,
+        "unsigned":  true,
+        "elfMachine":  62,
+        "soName":  "libexample_ohos_runner.so",
+        "buildMs":  30765,
+        "ok":  true,
+        "errors":  [
+
+                   ]
+    }
+]

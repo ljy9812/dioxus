@@ -78,6 +78,10 @@ openharmony-ability-plugin-window = { path = "../../../deps-tauri3/openharmony-a
 ohos-multi-modal-input-binding = { version = "0.1.3", features = ["api-14"] }
 crossbeam-channel = "0.5"
 futures = { workspace = true }
+# OHOS uses rustls (ring + tls12 provider via the workspace rustls) instead of
+# native-tls/OpenSSL; direct dependency pins the provider.
+tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+rustls = { workspace = true }
 
 [target.'cfg(all(any(target_os = "windows",target_os = "macos",target_os = "linux",target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"), not(target_env = "ohos")))'.dependencies]
 global-hotkey = "0.7.0"
@@ -96,16 +100,14 @@ jni = "0.21.1"
 ndk = { version = "0.9.0" }
 ndk-sys = { version = "0.6.0" }
 ndk-context = { version = "0.1.1" }
+tungstenite = { workspace = true }
 
 # Hot reload needs tungstenite everywhere: the desktop process hosts the
-# ws:// server the webview connects to (edits.rs). Only the host platforms add
-# native-tls (for wss://); Android and OHOS stay on plain ws:// so they do not
-# pull native-tls/openssl.
+# ws:// server the webview connects to (edits.rs). Host platforms add
+# native-tls (for wss://); Android stays on plain ws://; OHOS uses rustls via
+# the target block above.
 [target.'cfg(all(not(target_os = "android"), not(target_env = "ohos")))'.dependencies]
 tungstenite = { workspace = true, features = ["native-tls"] }
-
-[target.'cfg(any(target_os = "android", target_env = "ohos"))'.dependencies]
-tungstenite = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cocoa = "0.26.1"

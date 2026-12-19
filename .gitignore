@@ -51,3 +51,7 @@ tmp/
 # Generated OHOS example artifacts
 /examples/ohos/hello-ohos/assets/large-8mb.bin
 /examples/ohos/hello-ohos/build-ohos.log
+
+# Local OHOS release evidence binaries (HAPs)
+/artifacts/**/*.hap
+/.botgate-gate/

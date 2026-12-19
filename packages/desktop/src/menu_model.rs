@@ -697,6 +697,7 @@ pub fn menu_event_from_open(window_id: String) -> MenuEvent {
 }
 
 /// Returns the stable error message for a synthetic menu click send attempt.
+#[cfg(any(all(feature = "autotest", target_env = "ohos"), test))]
 pub fn simulate_click_error(registered: bool, disconnected: bool) -> Option<&'static str> {
     if !registered {
         Some("menu event sender is not registered")

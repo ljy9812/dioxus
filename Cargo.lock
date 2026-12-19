@@ -3606,6 +3606,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "rustc-hash 2.1.2",
+ "rustls",
  "separator",
  "serde",
  "serde_json",
@@ -3632,6 +3633,7 @@ dependencies = [
  "dioxus-signals",
  "futures-channel",
  "futures-util",
+ "rustls",
  "serde",
  "serde_json",
  "subsecond",
@@ -14537,9 +14539,12 @@ dependencies = [
  "log",
  "native-tls",
  "rand 0.9.4",
+ "rustls",
+ "rustls-pki-types",
  "sha1",
  "thiserror 2.0.18",
  "utf-8",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]

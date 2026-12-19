@@ -1,0 +1,2 @@
+# Obfuscation is disabled for the generated OHOS release build profile.
+# The file exists so hvigor's release buildOption validation can find it.

@@ -199,8 +199,8 @@ use crate::{
     WorkspaceRustcArgs,
 };
 use crate::{
-    AndroidTools, BuildContext, BuildId, BundleFormat, DioxusConfig, LinkAction, OhosTools,
-    Platform, Renderer, Result, RustcArgs, TargetArgs, Workspace, DX_RUSTC_WRAPPER_ENV_VAR,
+    AndroidTools, BuildContext, BuildId, BundleFormat, DioxusConfig, LinkAction, Platform,
+    Renderer, Result, RustcArgs, TargetArgs, Workspace, DX_RUSTC_WRAPPER_ENV_VAR,
 };
 use anyhow::{bail, Context};
 use cargo_metadata::diagnostic::Diagnostic;
@@ -1057,10 +1057,9 @@ impl BuildRequest {
         .await;
 
         // We want to copy over the prebuilt OpenSSL binaries to ~/.dx/prebuilt/openssl-<version>
-        match self.bundle {
-            BundleFormat::Android => AndroidTools::unpack_prebuilt_openssl()?,
-            BundleFormat::Ohos => OhosTools::unpack_prebuilt_openssl()?,
-            _ => {}
+        // (Android only; OHOS uses rustls and has no OpenSSL dependency).
+        if self.bundle == BundleFormat::Android {
+            AndroidTools::unpack_prebuilt_openssl()?;
         }
 
         // Compile the Windows resource (.res) so it's ready to be linked in later
@@ -1551,13 +1550,12 @@ impl BuildRequest {
             }
         }
 
-        let needs_mobile_openssl =
-            matches!(self.bundle, BundleFormat::Android | BundleFormat::Ohos)
-                && !openssl_dir_disp.is_empty()
-                && (link_args
-                    .iter()
-                    .any(|arg| arg.contains(openssl_dir_disp.as_str()))
-                    || Self::binary_needs_mobile_openssl(&artifacts.exe));
+        let needs_mobile_openssl = self.bundle == BundleFormat::Android
+            && !openssl_dir_disp.is_empty()
+            && (link_args
+                .iter()
+                .any(|arg| arg.contains(openssl_dir_disp.as_str()))
+                || Self::binary_needs_mobile_openssl(&artifacts.exe));
 
         if needs_mobile_openssl {
             if let Some(openssl_dir) = openssl_dir.as_ref() {
@@ -1650,7 +1648,6 @@ impl BuildRequest {
     fn bundle_openssl_lib_dir(&self) -> Option<PathBuf> {
         match self.bundle {
             BundleFormat::Android => Some(AndroidTools::openssl_lib_dir(&self.triple)),
-            BundleFormat::Ohos => Some(OhosTools::openssl_lib_dir(&self.triple)),
             _ => None,
         }
     }
@@ -2751,24 +2748,6 @@ impl BuildRequest {
             sysroot.join("usr").join("include").display(),
         );
 
-        let target_u = triple.replace('-', "_").to_ascii_uppercase();
-        let openssl_dir = std::env::var_os(format!("{target_u}_OPENSSL_DIR"))
-            .or_else(|| std::env::var_os("OPENSSL_DIR"))
-            .map(PathBuf::from);
-        let openssl_lib_dir = std::env::var_os(format!("{target_u}_OPENSSL_LIB_DIR"))
-            .or_else(|| std::env::var_os("OPENSSL_LIB_DIR"))
-            .map(PathBuf::from)
-            .or_else(|| openssl_dir.as_ref().map(|dir| dir.join("lib")))
-            .unwrap_or_else(|| OhosTools::openssl_lib_dir(&self.triple));
-        let openssl_include_dir = std::env::var_os(format!("{target_u}_OPENSSL_INCLUDE_DIR"))
-            .or_else(|| std::env::var_os("OPENSSL_INCLUDE_DIR"))
-            .map(PathBuf::from)
-            .or_else(|| openssl_dir.as_ref().map(|dir| dir.join("include")))
-            .unwrap_or_else(OhosTools::openssl_include_dir);
-        let openssl_libs = std::env::var_os(format!("{target_u}_OPENSSL_LIBS"))
-            .or_else(|| std::env::var_os("OPENSSL_LIBS"))
-            .unwrap_or_else(|| OsString::from("ssl:crypto"));
-
         // On Windows `clang.exe` is a generic driver, so crates compiled through
         // the `cc` crate need the target/sysroot flags passed explicitly. Unix
         // setups use the SDK's target-prefixed wrapper scripts instead.
@@ -2806,16 +2785,6 @@ impl BuildRequest {
             ("CLANG_PATH".into(), target_cc.into_os_string()),
             (bindgen_clang_args_key.into(), bindgen_args.into()),
         ]);
-
-        if let Some(openssl_dir) = openssl_dir {
-            env_vars.push(("OPENSSL_DIR".into(), openssl_dir.into_os_string()));
-        }
-        env_vars.push(("OPENSSL_LIB_DIR".into(), openssl_lib_dir.into_os_string()));
-        env_vars.push((
-            "OPENSSL_INCLUDE_DIR".into(),
-            openssl_include_dir.into_os_string(),
-        ));
-        env_vars.push(("OPENSSL_LIBS".into(), openssl_libs));
 
         Ok(env_vars)
     }
@@ -3213,6 +3182,10 @@ impl BuildRequest {
         write(
             entry.join("build-profile.json5"),
             include_bytes!("../../assets/ohos/gen/entry/build-profile.json5"),
+        )?;
+        write(
+            entry.join("obfuscation-rules.txt"),
+            include_bytes!("../../assets/ohos/gen/entry/obfuscation-rules.txt"),
         )?;
         write(
             entry.join("hvigorfile.ts"),
@@ -3798,10 +3771,9 @@ impl BuildRequest {
                     .join(arch)
             }
             // OHOS packs everything under `entry/libs/<abi>/` into the HAP, so
-            // extra shared libraries (e.g. the prebuilt OpenSSL `libssl.so` /
-            // `libcrypto.so`) must land next to the app cdylib. Copying them to
-            // the project root leaves them out of the HAP and the native module
-            // fails to load on device.
+            // extra shared libraries must land next to the app cdylib. Copying
+            // them to the project root leaves them out of the HAP and the
+            // native module fails to load on device.
             OperatingSystem::Linux if self.bundle == BundleFormat::Ohos => self
                 .ohos_entry_dir()
                 .join("libs")

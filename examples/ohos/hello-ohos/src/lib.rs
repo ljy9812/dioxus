@@ -6,10 +6,8 @@ mod main_app;
 #[cfg(target_env = "ohos")]
 use dioxus::{
     mobile::{
-        tao::event_loop::EventLoopBuilder,
-        tao::platform::ohos::EventLoopBuilderExtOpenHarmony,
-        Config,
-        UserWindowEvent,
+        tao::event_loop::EventLoopBuilder, tao::platform::ohos::EventLoopBuilderExtOpenHarmony,
+        Config, UserWindowEvent,
     },
     LaunchBuilder,
 };

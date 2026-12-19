@@ -1,0 +1,17 @@
+{
+    "variant":  "debug",
+    "package":  "example-ohos-runner",
+    "hap":  "D:\\xuqiu\\dioxus-ohos\\dioxus\\target\\dx\\example_ohos_runner\\debug\\ohos\\entry\\build\\default\\outputs\\default\\entry-default-signed.hap",
+    "hapBytes":  26438769,
+    "buildMs":  60117,
+    "libs":  [
+                 {
+                     "abi":  "arm64-v8a",
+                     "name":  "libexample_ohos_runner.so",
+                     "uncompressedBytes":  23660568,
+                     "compressedBytes":  23660568
+                 }
+             ],
+    "cdylibBytes":  23660568,
+    "totalLibBytes":  23660568
+}

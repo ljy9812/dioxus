@@ -1,0 +1,26 @@
+{
+    "debug":  {
+                  "variant":  "debug",
+                  "hapBytes":  26438769,
+                  "cdylibBytes":  23660568,
+                  "buildMs":  60117
+              },
+    "release":  {
+                    "variant":  "release",
+                    "hapBytes":  7889649,
+                    "cdylibBytes":  6832880,
+                    "buildMs":  59133
+                },
+    "fat":  {
+                "variant":  "fat",
+                "hapBytes":  7172081,
+                "cdylibBytes":  6129224,
+                "buildMs":  407512
+            },
+    "abort":  {
+                  "variant":  "abort",
+                  "hapBytes":  6722433,
+                  "cdylibBytes":  5673712,
+                  "buildMs":  331645
+              }
+}

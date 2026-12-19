@@ -1,0 +1,4 @@
+﻿
+12-18 18:56:42.608 57154 57154 I A00000/com.example.example_ohos_runner/DioxusRunner: first frame 502ms
+
+

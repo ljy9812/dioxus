@@ -115,8 +115,8 @@ jobs:
               cargo clippy -p example-ohos-runner --features "mobile autotest" -- -D warnings
               ;;
             test)
-              cargo test -p dioxus-cli --bin dx
-              cargo test -p dioxus-desktop --lib
+              cargo test -p dioxus-cli --bin dx -- --nocapture
+              cargo test -p dioxus-desktop --lib -- --nocapture
               ;;
             *)
               echo "::error::Unknown matrix check: $CHECK"

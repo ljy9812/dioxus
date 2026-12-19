@@ -1,0 +1,17 @@
+{
+    "hapPath":  "D:\\xuqiu\\dioxus-ohos\\dioxus\\target\\dx\\example_ohos_runner\\release\\ohos\\entry\\build\\default\\outputs\\default\\entry-default-signed.hap",
+    "bundleId":  "com.example.example_ohos_runner",
+    "installed":  true,
+    "launched":  true,
+    "pidAlive":  true,
+    "firstFrameMs":  501,
+    "forbiddenHits":  [
+
+                      ],
+    "hookScanOk":  true,
+    "ok":  true,
+    "logPath":  "D:\\xuqiu\\dioxus-ohos\\dioxus\\artifacts\\release-smoke\\hilog.txt",
+    "errors":  [
+
+               ]
+}

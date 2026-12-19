@@ -1,0 +1,19 @@
+{
+    "firstFrameMs":  501,
+    "ipc":  {
+                "evalRoundtripMs":  null,
+                "clickRoundtripMs":  null
+            },
+    "assets":  {
+                   "singleMs":  null,
+                   "concurrentMs":  null
+               },
+    "skipped":  [
+                    "ipc",
+                    "assets"
+                ],
+    "reasons":  [
+
+                ],
+    "ok":  true
+}

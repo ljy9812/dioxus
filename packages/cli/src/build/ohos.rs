@@ -22,15 +22,22 @@ pub(crate) struct OhosTools {
     pub(crate) native_root: PathBuf,
 }
 
-pub(crate) fn get_ohos_tools() -> Option<Arc<OhosTools>> {
-    let native_root = var_or_debug("OHOS_SDK_NATIVE")
+pub(crate) fn resolve_ohos_native_root_with(
+    env: impl Fn(&str) -> Option<PathBuf>,
+    autodetect: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    env("OHOS_SDK_NATIVE")
         .or_else(|| {
-            var_or_debug("OHOS_NDK_HOME")
-                .or_else(|| var_or_debug("OHOS_SDK_HOME"))
-                .or_else(|| var_or_debug("DEVECO_SDK_HOME"))
+            env("OHOS_NDK_HOME")
+                .or_else(|| env("OHOS_SDK_HOME"))
+                .or_else(|| env("DEVECO_SDK_HOME"))
                 .and_then(|path| resolve_ohos_native_root(&path))
         })
-        .or_else(autodetect_ohos_native_root)?;
+        .or_else(autodetect)
+}
+
+pub(crate) fn get_ohos_tools() -> Option<Arc<OhosTools>> {
+    let native_root = resolve_ohos_native_root_with(var_or_debug, autodetect_ohos_native_root)?;
 
     let sdk_root = native_root.parent()?.to_path_buf();
 
@@ -40,60 +47,29 @@ pub(crate) fn get_ohos_tools() -> Option<Arc<OhosTools>> {
     }))
 }
 
+/// Return why the OHOS test harness cannot run, or `None` when a complete
+/// native toolchain directory is available.
+pub(crate) fn ohos_harness_skip_reason_with(
+    env: impl Fn(&str) -> Option<PathBuf>,
+    autodetect: impl FnOnce() -> Option<PathBuf>,
+    is_dir: impl Fn(&Path) -> bool,
+) -> Option<&'static str> {
+    const REASON: &str = "OHOS SDK toolchain not available; set OHOS_SDK_NATIVE, OHOS_NDK_HOME, OHOS_SDK_HOME, or DEVECO_SDK_HOME";
+
+    match resolve_ohos_native_root_with(env, autodetect) {
+        Some(root) if is_dir(&root.join("llvm").join("bin")) => None,
+        _ => Some(REASON),
+    }
+}
+
+/// Check whether the current process has a usable OHOS SDK native toolchain.
+pub(crate) fn ohos_harness_skip_reason() -> Option<&'static str> {
+    ohos_harness_skip_reason_with(var_or_debug, autodetect_ohos_native_root, |path| {
+        path.is_dir()
+    })
+}
+
 impl OhosTools {
-    const OPENSSL_PREBUILT_NAME: &str = "openssl-3.4.0-dev-ohos-1";
-
-    pub(crate) fn openssl_prebuilt_archive() -> &'static [u8] {
-        include_bytes!("../../assets/ohos/prebuilt/openssl-3.4.0-dev-ohos-1.tar.gz")
-    }
-
-    pub(crate) fn openssl_prebuilt_dest() -> PathBuf {
-        crate::Workspace::dioxus_data_dir()
-            .join("prebuilt")
-            .join(Self::OPENSSL_PREBUILT_NAME)
-    }
-
-    pub(crate) fn openssl_lib_dir(arch: &Triple) -> PathBuf {
-        let libs_dir = Self::openssl_prebuilt_dest().join("ssl").join("libs");
-
-        match arch.architecture {
-            Architecture::Arm(_) => libs_dir.join("ohos.armeabi-v7a"),
-            Architecture::Aarch64(_) => libs_dir.join("ohos.arm64-v8a"),
-            Architecture::X86_64 => libs_dir.join("ohos.x86_64"),
-            _ => libs_dir.join("ohos.arm64-v8a"),
-        }
-    }
-
-    pub(crate) fn openssl_include_dir() -> PathBuf {
-        Self::openssl_prebuilt_dest().join("ssl").join("include")
-    }
-
-    pub(crate) fn unpack_prebuilt_openssl() -> Result<()> {
-        let archive_bytes = Self::openssl_prebuilt_archive();
-        let archive_dest = Self::openssl_prebuilt_dest();
-
-        if archive_dest.exists() {
-            tracing::trace!("Prebuilt OpenSSL already exists at {:?}", archive_dest);
-            return Ok(());
-        }
-
-        std::fs::create_dir_all(archive_dest.parent().context("no parent for archive")?)
-            .context("failed to create prebuilt OpenSSL directory")?;
-
-        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(archive_bytes as &[u8]));
-        archive
-            .unpack(
-                archive_dest
-                    .parent()
-                    .context("no parent for archive dest")?,
-            )
-            .context("failed to unpack prebuilt OpenSSL archive")?;
-
-        tracing::debug!("Unpacked prebuilt OpenSSL to {:?}", archive_dest);
-
-        Ok(())
-    }
-
     pub(crate) fn llvm_bin(&self) -> PathBuf {
         self.native_root.join("llvm").join("bin")
     }
@@ -382,6 +358,172 @@ fn var_or_debug(name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn target_dependency_block(manifest: &str, cfg: &str) -> String {
+        let header = format!("[target.'cfg({cfg})'.dependencies]");
+        let start = manifest
+            .find(&header)
+            .unwrap_or_else(|| panic!("missing target dependency block: {header}"))
+            + header.len();
+        let rest = &manifest[start..];
+        let end = rest.find("\n[").unwrap_or(rest.len());
+        rest[..end]
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn tungstenite_line(block: &str) -> &str {
+        block
+            .lines()
+            .find(|line| line.trim_start().starts_with("tungstenite"))
+            .expect("target dependency block must declare tungstenite")
+    }
+
+    /// UT for OHOS desktop TLS dependency contract.
+    #[test]
+    fn ohos_cargo_target_uses_rustls_without_native_tls() {
+        let desktop = include_str!("../../../desktop/Cargo.toml");
+
+        let ohos = target_dependency_block(desktop, r#"target_env = "ohos""#);
+        assert!(ohos.contains("rustls-tls-webpki-roots"));
+        assert!(ohos.contains("rustls = { workspace = true }"));
+        assert!(!ohos.contains("native-tls"));
+
+        let host_cfg = r#"all(not(target_os = "android"), not(target_env = "ohos"))"#;
+        let host = target_dependency_block(desktop, host_cfg);
+        let host_tungstenite = tungstenite_line(&host);
+        assert!(host_tungstenite.contains("native-tls"));
+
+        let android = target_dependency_block(desktop, r#"target_os = "android""#);
+        let android_tungstenite = tungstenite_line(&android);
+        assert!(!android_tungstenite.contains("features"));
+        assert!(!android.contains("rustls"));
+        assert!(!android.contains("native-tls"));
+    }
+
+    /// UT for OHOS devtools TLS dependency contract.
+    #[test]
+    fn devtools_cargo_target_uses_rustls() {
+        let devtools = include_str!("../../../devtools/Cargo.toml");
+
+        let ohos = target_dependency_block(devtools, r#"target_env = "ohos""#);
+        assert!(ohos.contains("rustls-tls-webpki-roots"));
+        assert!(ohos.contains("rustls = { workspace = true }"));
+        assert!(!ohos.contains("native-tls"));
+
+        let host_cfg = r#"all(not(target_arch = "wasm32"), not(target_env = "ohos"))"#;
+        let host = target_dependency_block(devtools, host_cfg);
+        let host_tungstenite = tungstenite_line(&host);
+        assert!(!host_tungstenite.contains("features"));
+        assert!(!host.contains("native-tls"));
+    }
+
+    /// UT for removed OHOS OpenSSL prebuilt archive.
+    #[test]
+    fn ohos_openssl_prebuilt_asset_removed() {
+        let prebuilt_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("ohos")
+            .join("prebuilt");
+        let archive = prebuilt_dir.join("openssl-3.4.0-dev-ohos-1.tar.gz");
+        assert!(
+            !archive.exists(),
+            "prebuilt OpenSSL archive must be removed: {}",
+            archive.display()
+        );
+        assert!(
+            !prebuilt_dir.exists(),
+            "prebuilt OpenSSL directory must be removed: {}",
+            prebuilt_dir.display()
+        );
+    }
+
+    /// UT for OHOS harness skip reason formatting.
+    #[test]
+    fn ohos_harness_skip_reason_missing_sdk_is_reported() {
+        let reason = ohos_harness_skip_reason_with(|_| None, || None, |_| true);
+        assert!(reason.unwrap_or_default().contains("OHOS_SDK_NATIVE"));
+    }
+
+    /// UT for OHOS harness skip detection through the SDK env var.
+    #[test]
+    fn ohos_harness_skip_reason_detects_ohos_sdk_env() {
+        let temp = tempfile::tempdir().unwrap();
+        let native = temp.path().join("native");
+        std::fs::create_dir_all(native.join("llvm/bin")).unwrap();
+
+        let native_for_env = native.clone();
+        let reason = ohos_harness_skip_reason_with(
+            move |name| {
+                if name == "OHOS_SDK_NATIVE" {
+                    Some(native_for_env.clone())
+                } else {
+                    None
+                }
+            },
+            || None,
+            |path| path.is_dir(),
+        );
+        assert_eq!(reason, None);
+    }
+
+    /// UT for OHOS harness skip detection through autodetection.
+    #[test]
+    fn ohos_harness_skip_reason_autodetect_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let native = temp.path().join("native");
+        std::fs::create_dir_all(native.join("llvm/bin")).unwrap();
+
+        let native_for_detect = native.clone();
+        let reason = ohos_harness_skip_reason_with(
+            |_| None,
+            move || Some(native_for_detect.clone()),
+            |path| path.is_dir(),
+        );
+        assert_eq!(reason, None);
+    }
+
+    /// UT for incomplete SDK detection.
+    #[test]
+    fn ohos_harness_skip_reason_ignores_incomplete_sdk() {
+        let temp = tempfile::tempdir().unwrap();
+        let incomplete = temp.path().join("native");
+        std::fs::create_dir_all(&incomplete).unwrap();
+
+        let incomplete_for_env = incomplete.clone();
+        let reason = ohos_harness_skip_reason_with(
+            move |name| {
+                if name == "OHOS_SDK_NATIVE" {
+                    Some(incomplete_for_env.clone())
+                } else {
+                    None
+                }
+            },
+            || None,
+            |path| path.is_dir(),
+        );
+        assert!(reason.is_some());
+    }
+
+    /// UT for env over autodetect precedence.
+    #[test]
+    fn resolve_ohos_native_root_prefers_env_over_autodetect() {
+        let env_root = PathBuf::from("env-native");
+        let detected_root = PathBuf::from("autodetect-native");
+        let resolved = resolve_ohos_native_root_with(
+            |name| {
+                if name == "OHOS_SDK_NATIVE" {
+                    Some(env_root.clone())
+                } else {
+                    None
+                }
+            },
+            || Some(detected_root),
+        );
+        assert_eq!(resolved, Some(env_root));
+    }
 
     #[test]
     fn ohos_tools_prefers_bundled_hdc() {

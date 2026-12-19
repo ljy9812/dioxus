@@ -9,11 +9,7 @@
 use dioxus::prelude::*;
 
 #[cfg(not(target_env = "ohos"))]
-use dioxus::desktop::{
-    WindowCloseBehaviour,
-    trayicon::{default_tray_icon, init_tray_icon},
-    window,
-};
+use dioxus::desktop::trayicon::{default_tray_icon, init_tray_icon};
 
 #[cfg(not(target_env = "ohos"))]
 fn main() {
@@ -31,7 +27,8 @@ pub fn app() -> Element {
         // This will hide the window instead of closing it when the user clicks the close button
         #[cfg(not(target_env = "ohos"))]
         {
-            window().set_close_behavior(WindowCloseBehaviour::WindowHides);
+            dioxus::desktop::window()
+                .set_close_behavior(dioxus::desktop::WindowCloseBehaviour::WindowHides);
 
             // Initialize the tray icon with a default icon and no menu
             // This will provide the tray into context for the application
@@ -41,9 +38,9 @@ pub fn app() -> Element {
         #[cfg(target_env = "ohos")]
         {
             use dioxus::mobile::trayicon::{TrayIconImage, TrayItem, TrayQuickOperation};
-            use dioxus::mobile::{WindowCloseBehaviour, window};
 
-            window().set_close_behavior(WindowCloseBehaviour::WindowHides);
+            dioxus::mobile::window()
+                .set_close_behavior(dioxus::mobile::WindowCloseBehaviour::WindowHides);
 
             // The status bar tray is global, so the add future is not tied to a
             // component lifetime; failures are reported to the log.

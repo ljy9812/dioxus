@@ -11,6 +11,10 @@ use crate::views::{autostart, Page, RunnerState};
 
 #[component]
 pub fn App() -> Element {
+    use_hook(|| {
+        crate::harness::hilog::info(&crate::first_frame_message(crate::boot_elapsed_ms()));
+    });
+
     // Outer None: no autostart at all. Inner: optional id-prefix filter baked
     // in by `DIOXUS_AUTOTEST_FILTER`.
     let autostart = autostart();

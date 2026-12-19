@@ -54,14 +54,12 @@ pub fn app() -> Element {
 
     #[cfg(target_env = "ohos")]
     {
-        use dioxus::mobile::menubar::{
-            Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, set_menubar,
-        };
+        use dioxus::mobile::menubar;
         use dioxus::mobile::{use_menu_event_handler, window};
 
         // OHOS uses the in-process menu model instead of muda's native menu bar.
         use_menu_event_handler(move |event| {
-            if let MenuEvent::ItemClick { menu_id, .. } = event {
+            if let menubar::MenuEvent::ItemClick { menu_id, .. } = event {
                 if menu_id == "switch-text" {
                     text.set("Switched to text".to_string());
                 }
@@ -69,21 +67,26 @@ pub fn app() -> Element {
         });
 
         use_hook(|| {
-            let mut menu = Menu::new();
-            let mut edit_menu = Submenu::new("Edit", true);
+            let mut menu = menubar::Menu::new();
+            let mut edit_menu = menubar::Submenu::new("Edit", true);
             edit_menu
-                .append(PredefinedMenuItem::undo())
-                .append(PredefinedMenuItem::redo())
-                .append(PredefinedMenuItem::separator())
-                .append(PredefinedMenuItem::cut())
-                .append(PredefinedMenuItem::copy())
-                .append(PredefinedMenuItem::paste())
-                .append(PredefinedMenuItem::select_all())
-                .append(MenuItem::with_id("switch-text", "Switch text", true, None));
+                .append(menubar::PredefinedMenuItem::undo())
+                .append(menubar::PredefinedMenuItem::redo())
+                .append(menubar::PredefinedMenuItem::separator())
+                .append(menubar::PredefinedMenuItem::cut())
+                .append(menubar::PredefinedMenuItem::copy())
+                .append(menubar::PredefinedMenuItem::paste())
+                .append(menubar::PredefinedMenuItem::select_all())
+                .append(menubar::MenuItem::with_id(
+                    "switch-text",
+                    "Switch text",
+                    true,
+                    None,
+                ));
             menu.append(edit_menu);
 
             spawn(async move {
-                if let Err(error) = set_menubar(&menu, &window()).await {
+                if let Err(error) = menubar::set_menubar(&menu, &window()).await {
                     eprintln!("failed to install custom menu: {error}");
                 }
             });

@@ -1,0 +1,25 @@
+{
+    "mode":  "artifacts",
+    "target":  "aarch64-unknown-linux-ohos",
+    "featuresClean":  true,
+    "tokens":  [
+                   "simulate_menu_click",
+                   "query_menu_items",
+                   "query_statusbar_items",
+                   "simulate_click_error",
+                   "DIOXUS_AUTOTEST",
+                   "libssl.so",
+                   "libcrypto.so"
+               ],
+    "hits":  [
+
+             ],
+    "errors":  [
+
+               ],
+    "checkedArtifacts":  [
+                             "D:\\xuqiu\\dioxus-ohos\\dioxus\\target\\dx\\example_ohos_runner\\release\\ohos\\entry\\build\\default\\outputs\\default\\entry-default-signed.hap",
+                             "D:\\xuqiu\\dioxus-ohos\\dioxus\\target\\dx\\example_ohos_runner\\release\\ohos\\entry\\build\\default\\outputs\\default\\entry-default-signed.hap:libs/arm64-v8a/libexample_ohos_runner.so"
+                         ],
+    "ok":  true
+}

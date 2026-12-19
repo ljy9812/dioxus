@@ -48,9 +48,7 @@ impl Notification {
     ///
     /// Returns a human readable reason when the payload would be rejected.
     pub fn validate(&self) -> Result<(), String> {
-        if self.tag.trim().is_empty()
-            || self.title.trim().is_empty()
-            || self.body.trim().is_empty()
+        if self.tag.trim().is_empty() || self.title.trim().is_empty() || self.body.trim().is_empty()
         {
             return Err("notification tag, title and body must not be empty".into());
         }
@@ -72,9 +70,7 @@ pub use imp::*;
 mod imp {
     use super::{Notification, MAX_ICON_BYTES};
     use openharmony_ability::OpenHarmonyApp;
-    use openharmony_ability_plugin_notification::{
-        NotificationClient, ShowNotificationRequest,
-    };
+    use openharmony_ability_plugin_notification::{NotificationClient, ShowNotificationRequest};
     use std::sync::OnceLock;
 
     static CLIENT: OnceLock<NotificationClient> = OnceLock::new();
@@ -120,12 +116,14 @@ mod imp {
             }
             Ok(client().map_err(anyhow::Error::msg)?.show(request).await?)
         }
-
     }
 
     /// Dismisses the notification with the given tag.
     pub async fn dismiss(tag: impl Into<String>) -> anyhow::Result<bool> {
-        Ok(client().map_err(anyhow::Error::msg)?.dismiss(tag.into()).await?)
+        Ok(client()
+            .map_err(anyhow::Error::msg)?
+            .dismiss(tag.into())
+            .await?)
     }
 
     /// Dismisses every notification posted by this app.
@@ -135,7 +133,10 @@ mod imp {
 
     /// Updates the app badge number.
     pub async fn set_badge(count: u32) -> anyhow::Result<bool> {
-        Ok(client().map_err(anyhow::Error::msg)?.set_badge(count).await?)
+        Ok(client()
+            .map_err(anyhow::Error::msg)?
+            .set_badge(count)
+            .await?)
     }
 
     /// Resolves a response URI (delivered through `onNewWant`) back to the

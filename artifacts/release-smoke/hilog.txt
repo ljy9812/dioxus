@@ -1,0 +1,2 @@
+12-18 19:30:53.589  2573  2573 I A00000/com.example.example_ohos_runner/DioxusRunner: OHOS_AUTOTEST report_dir=/data/storage/el2/base/haps/entry/files/ohos-autotest
+12-18 19:30:54.091  2573  2573 I A00000/com.example.example_ohos_runner/DioxusRunner: first frame 501ms
