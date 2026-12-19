@@ -96,7 +96,7 @@ function Test-PatchManifest {
     }
     $manifest = $null
     try {
-        $manifest = Get-Content -Raw -LiteralPath $ManifestPath | ConvertFrom-Json
+        $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $ManifestPath | ConvertFrom-Json
     } catch {
         $errors.Add("manifest JSON parse failed: $($_.Exception.Message)")
         return $errors.ToArray()
@@ -300,7 +300,7 @@ function Test-PatchFreshness {
     }
     $manifest = $null
     try {
-        $manifest = Get-Content -Raw -LiteralPath $ManifestPath | ConvertFrom-Json
+        $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $ManifestPath | ConvertFrom-Json
     } catch {
         $errors.Add("manifest JSON parse failed: $($_.Exception.Message)")
         return $errors.ToArray()
@@ -356,7 +356,7 @@ function Test-PatchReplay {
     }
     $manifest = $null
     try {
-        $manifest = Get-Content -Raw -LiteralPath $ManifestPath | ConvertFrom-Json
+        $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $ManifestPath | ConvertFrom-Json
     } catch {
         $errors.Add("manifest JSON parse failed: $($_.Exception.Message)")
         return $errors.ToArray()
@@ -524,7 +524,7 @@ function Invoke-SelfTest {
 
         function Save-Manifest { param($m) [System.IO.File]::WriteAllText($manifestPath, (($m | ConvertTo-Json -Depth 8) + "`n"), (New-Object System.Text.UTF8Encoding($false))) }
         function Reset-Manifest {
-            $m = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+            $m = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
             $m.schemaVersion = 1
             $m.branch = "ours/ohos/v0.7.11"
             $m.upstream.tag = "v0.7.11"
@@ -540,7 +540,7 @@ function Invoke-SelfTest {
         if ($base.Count -ne 0) { throw "selftest baseline manifest errors: $($base -join '; ')" }
 
         # Tampered sha256
-        $m = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+        $m = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
         $m.patches[0].sha256 = ("0" * 64)
         Save-Manifest $m
         if (@(Test-PatchManifest -RepoRoot $tempRoot -ManifestPath $manifestPath).Count -eq 0) { throw "expected sha mismatch error" }
@@ -558,35 +558,35 @@ function Invoke-SelfTest {
         Remove-Item -LiteralPath (Join-Path $tempRoot "patches\v0.7.11\0002-extra.patch")
 
         # Missing rwh_04
-        $m = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+        $m = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
         $m.unsupportedFeatures = @("rwh_05")
         Save-Manifest $m
         if (@(Test-PatchManifest -RepoRoot $tempRoot -ManifestPath $manifestPath).Count -eq 0) { throw "expected missing rwh_04 error" }
         Reset-Manifest
 
         # Missing rwh_05
-        $m = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+        $m = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
         $m.unsupportedFeatures = @("rwh_04")
         Save-Manifest $m
         if (@(Test-PatchManifest -RepoRoot $tempRoot -ManifestPath $manifestPath).Count -eq 0) { throw "expected missing rwh_05 error" }
         Reset-Manifest
 
         # Missing upstreamDocs
-        $m = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+        $m = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
         $m.upstreamDocs = @()
         Save-Manifest $m
         if (@(Test-PatchManifest -RepoRoot $tempRoot -ManifestPath $manifestPath).Count -eq 0) { throw "expected missing upstreamDocs error" }
         Reset-Manifest
 
         # Invalid branch
-        $m = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+        $m = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
         $m.branch = "ohos/v0.7.11"
         Save-Manifest $m
         if (@(Test-PatchManifest -RepoRoot $tempRoot -ManifestPath $manifestPath).Count -eq 0) { throw "expected invalid branch error" }
         Reset-Manifest
 
         # Stale/nonexistent sourceCommit
-        $m = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+        $m = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
         $m.sourceCommit = ("0" * 40)
         Save-Manifest $m
         if (@(Test-PatchManifest -RepoRoot $tempRoot -ManifestPath $manifestPath).Count -eq 0) { throw "expected stale sourceCommit error" }
@@ -603,14 +603,14 @@ function Invoke-SelfTest {
         Rename-Item -LiteralPath (Join-Path $tempRoot "patches\UPSTREAM_MATRIX.bak") -NewName "UPSTREAM_MATRIX.md"
 
         # Wrong schemaVersion
-        $m = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+        $m = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
         $m.schemaVersion = 2
         Save-Manifest $m
         if (@(Test-PatchManifest -RepoRoot $tempRoot -ManifestPath $manifestPath).Count -eq 0) { throw "expected schemaVersion error" }
         Reset-Manifest
 
         # Wrong upstream.commit
-        $m = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+        $m = Get-Content -Raw -Encoding UTF8 -LiteralPath $manifestPath | ConvertFrom-Json
         $m.upstream.commit = ("1" * 40)
         Save-Manifest $m
         if (@(Test-PatchManifest -RepoRoot $tempRoot -ManifestPath $manifestPath).Count -eq 0) { throw "expected upstream commit error" }

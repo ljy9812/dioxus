@@ -543,4 +543,63 @@ mod tests {
 
         assert_eq!(tools.hdc().unwrap(), bundled_hdc);
     }
+
+    /// UT for the generated OHOS patch manifest contract (design D4).
+    #[test]
+    fn ohos_patch_manifest_contract() {
+        let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("patches")
+            .join("manifest.json");
+        let raw = std::fs::read_to_string(&manifest_path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", manifest_path.display()));
+        let manifest: serde_json::Value =
+            serde_json::from_str(&raw).expect("patch manifest must be valid JSON");
+
+        assert_eq!(
+            manifest["schemaVersion"].as_u64(),
+            Some(1),
+            "manifest schemaVersion must be 1"
+        );
+        assert_eq!(
+            manifest["seriesDir"].as_str(),
+            Some("patches/v0.7.11"),
+            "manifest seriesDir must be patches/v0.7.11"
+        );
+
+        let matrix = manifest["upstreamMatrix"]
+            .as_array()
+            .expect("manifest upstreamMatrix must be an array");
+        let v0711 = matrix
+            .iter()
+            .find(|entry| entry["version"].as_str() == Some("v0.7.11"))
+            .expect("upstreamMatrix must contain v0.7.11");
+        assert_eq!(
+            v0711["status"].as_str(),
+            Some("supported"),
+            "v0.7.11 must be supported"
+        );
+
+        let unsupported = manifest["unsupportedFeatures"]
+            .as_array()
+            .expect("manifest unsupportedFeatures must be an array");
+        let features: Vec<&str> = unsupported
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        assert!(
+            features.contains(&"rwh_04"),
+            "unsupportedFeatures must contain rwh_04: {features:?}"
+        );
+        assert!(
+            features.contains(&"rwh_05"),
+            "unsupportedFeatures must contain rwh_05: {features:?}"
+        );
+
+        let patches = manifest["patches"]
+            .as_array()
+            .expect("manifest patches must be an array");
+        assert!(!patches.is_empty(), "manifest patches must be non-empty");
+    }
 }
