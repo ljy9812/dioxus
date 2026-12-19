@@ -1,0 +1,575 @@
+use super::*;
+
+fn target_dependency_block(manifest: &str, cfg: &str) -> String {
+    let header = format!("[target.'cfg({cfg})'.dependencies]");
+    let start = manifest
+        .find(&header)
+        .unwrap_or_else(|| panic!("missing target dependency block: {header}"))
+        + header.len();
+    let rest = &manifest[start..];
+    let end = rest.find("\n[").unwrap_or(rest.len());
+    rest[..end]
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn tungstenite_line(block: &str) -> &str {
+    block
+        .lines()
+        .find(|line| line.trim_start().starts_with("tungstenite"))
+        .expect("target dependency block must declare tungstenite")
+}
+
+/// UT for OHOS desktop TLS dependency contract.
+#[test]
+fn ohos_cargo_target_uses_rustls_without_native_tls() {
+    let desktop = include_str!("../../../../desktop/Cargo.toml");
+
+    let ohos = target_dependency_block(desktop, r#"target_env = "ohos""#);
+    assert!(ohos.contains("rustls-tls-webpki-roots"));
+    assert!(ohos.contains("rustls = { workspace = true }"));
+    assert!(!ohos.contains("native-tls"));
+
+    let host_cfg = r#"all(not(target_os = "android"), not(target_env = "ohos"))"#;
+    let host = target_dependency_block(desktop, host_cfg);
+    let host_tungstenite = tungstenite_line(&host);
+    assert!(host_tungstenite.contains("native-tls"));
+
+    let android = target_dependency_block(desktop, r#"target_os = "android""#);
+    let android_tungstenite = tungstenite_line(&android);
+    assert!(!android_tungstenite.contains("features"));
+    assert!(!android.contains("rustls"));
+    assert!(!android.contains("native-tls"));
+}
+
+/// UT for OHOS devtools TLS dependency contract.
+#[test]
+fn devtools_cargo_target_uses_rustls() {
+    let devtools = include_str!("../../../../devtools/Cargo.toml");
+
+    let ohos = target_dependency_block(devtools, r#"target_env = "ohos""#);
+    assert!(ohos.contains("rustls-tls-webpki-roots"));
+    assert!(ohos.contains("rustls = { workspace = true }"));
+    assert!(!ohos.contains("native-tls"));
+
+    let host_cfg = r#"all(not(target_arch = "wasm32"), not(target_env = "ohos"))"#;
+    let host = target_dependency_block(devtools, host_cfg);
+    let host_tungstenite = tungstenite_line(&host);
+    assert!(!host_tungstenite.contains("features"));
+    assert!(!host.contains("native-tls"));
+}
+
+/// UT for removed OHOS OpenSSL prebuilt archive.
+#[test]
+fn ohos_openssl_prebuilt_asset_removed() {
+    let prebuilt_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join("ohos")
+        .join("prebuilt");
+    let archive = prebuilt_dir.join("openssl-3.4.0-dev-ohos-1.tar.gz");
+    assert!(
+        !archive.exists(),
+        "prebuilt OpenSSL archive must be removed: {}",
+        archive.display()
+    );
+    assert!(
+        !prebuilt_dir.exists(),
+        "prebuilt OpenSSL directory must be removed: {}",
+        prebuilt_dir.display()
+    );
+}
+
+/// UT for OHOS harness skip reason formatting.
+#[test]
+fn ohos_harness_skip_reason_missing_sdk_is_reported() {
+    let reason = ohos_harness_skip_reason_with(|_| None, || None, |_| true);
+    assert!(reason.unwrap_or_default().contains("OHOS_SDK_NATIVE"));
+}
+
+/// UT for OHOS harness skip detection through the SDK env var.
+#[test]
+fn ohos_harness_skip_reason_detects_ohos_sdk_env() {
+    let temp = tempfile::tempdir().unwrap();
+    let native = temp.path().join("native");
+    std::fs::create_dir_all(native.join("llvm/bin")).unwrap();
+
+    let native_for_env = native.clone();
+    let reason = ohos_harness_skip_reason_with(
+        move |name| {
+            if name == "OHOS_SDK_NATIVE" {
+                Some(native_for_env.clone())
+            } else {
+                None
+            }
+        },
+        || None,
+        |path| path.is_dir(),
+    );
+    assert_eq!(reason, None);
+}
+
+/// UT for OHOS harness skip detection through autodetection.
+#[test]
+fn ohos_harness_skip_reason_autodetect_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let native = temp.path().join("native");
+    std::fs::create_dir_all(native.join("llvm/bin")).unwrap();
+
+    let native_for_detect = native.clone();
+    let reason = ohos_harness_skip_reason_with(
+        |_| None,
+        move || Some(native_for_detect.clone()),
+        |path| path.is_dir(),
+    );
+    assert_eq!(reason, None);
+}
+
+/// UT for incomplete SDK detection.
+#[test]
+fn ohos_harness_skip_reason_ignores_incomplete_sdk() {
+    let temp = tempfile::tempdir().unwrap();
+    let incomplete = temp.path().join("native");
+    std::fs::create_dir_all(&incomplete).unwrap();
+
+    let incomplete_for_env = incomplete.clone();
+    let reason = ohos_harness_skip_reason_with(
+        move |name| {
+            if name == "OHOS_SDK_NATIVE" {
+                Some(incomplete_for_env.clone())
+            } else {
+                None
+            }
+        },
+        || None,
+        |path| path.is_dir(),
+    );
+    assert!(reason.is_some());
+}
+
+/// UT for env over autodetect precedence.
+#[test]
+fn resolve_ohos_native_root_prefers_env_over_autodetect() {
+    let temp = tempfile::tempdir().unwrap();
+    let env_root = temp.path().join("env-native");
+    std::fs::create_dir_all(env_root.join("llvm/bin")).unwrap();
+    let detected_root = temp.path().join("autodetect-native");
+    let resolved = resolve_ohos_native_root_with(
+        |name| {
+            if name == "OHOS_SDK_NATIVE" {
+                Some(env_root.clone())
+            } else {
+                None
+            }
+        },
+        || Some(detected_root),
+    );
+    assert_eq!(resolved, Some(env_root));
+}
+
+fn create_native(root: &std::path::Path) -> PathBuf {
+    std::fs::create_dir_all(root.join("llvm").join("bin")).unwrap();
+    root.to_path_buf()
+}
+
+/// UT: each env var is validated in order and normalized to its native dir.
+#[test]
+fn resolve_native_root_accepts_each_env_var_in_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let a = create_native(&temp.path().join("a"));
+    let b = create_native(&temp.path().join("b"));
+    let c_root = temp.path().join("c");
+    let c_native = create_native(&c_root.join("native"));
+    let d_root = temp.path().join("d");
+    let d_native = create_native(&d_root.join("default/openharmony/native"));
+
+    let env_with = |pairs: Vec<(&'static str, PathBuf)>| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, path)| path.clone())
+        }
+    };
+
+    assert_eq!(
+        resolve_ohos_native_root_with(
+            env_with(vec![
+                ("OHOS_SDK_NATIVE", a.clone()),
+                ("OHOS_NDK_HOME", b.clone())
+            ]),
+            || None,
+        ),
+        Some(a.clone())
+    );
+    assert_eq!(
+        resolve_ohos_native_root_with(env_with(vec![("OHOS_NDK_HOME", b.clone())]), || None),
+        Some(b)
+    );
+    assert_eq!(
+        resolve_ohos_native_root_with(env_with(vec![("OHOS_SDK_HOME", c_root.clone())]), || None),
+        Some(c_native)
+    );
+    assert_eq!(
+        resolve_ohos_native_root_with(env_with(vec![("DEVECO_SDK_HOME", d_root.clone())]), || None),
+        Some(d_native)
+    );
+}
+
+/// UT: invalid env vars fall back to the next candidate.
+#[test]
+fn resolve_native_root_falls_back_when_ndk_home_invalid() {
+    let temp = tempfile::tempdir().unwrap();
+    let invalid_a = temp.path().join("invalid-a");
+    let invalid_b = temp.path().join("invalid-b");
+    let sdk_root = temp.path().join("sdk");
+    let sdk_native = create_native(&sdk_root.join("native"));
+    let deveco_root = temp.path().join("deveco");
+    let deveco_native = create_native(&deveco_root.join("default/openharmony/native"));
+
+    let resolved = resolve_ohos_native_root_with(
+        |name| match name {
+            "OHOS_SDK_NATIVE" => Some(invalid_a.clone()),
+            "OHOS_NDK_HOME" => Some(invalid_b.clone()),
+            "OHOS_SDK_HOME" => Some(sdk_root.clone()),
+            "DEVECO_SDK_HOME" => Some(deveco_root.clone()),
+            _ => None,
+        },
+        || None,
+    );
+    assert_eq!(resolved, Some(sdk_native));
+
+    let resolved = resolve_ohos_native_root_with(
+        |name| match name {
+            "OHOS_SDK_NATIVE" => Some(invalid_a.clone()),
+            "OHOS_NDK_HOME" => Some(invalid_b.clone()),
+            "OHOS_SDK_HOME" => Some(invalid_b.clone()),
+            "DEVECO_SDK_HOME" => Some(deveco_root.clone()),
+            _ => None,
+        },
+        || None,
+    );
+    assert_eq!(resolved, Some(deveco_native));
+}
+
+/// UT: all invalid env vars fall back to autodetection.
+#[test]
+fn resolve_native_root_uses_autodetect_when_env_invalid() {
+    let temp = tempfile::tempdir().unwrap();
+    let invalid = temp.path().join("invalid");
+    let detected = create_native(&temp.path().join("detected"));
+    let resolved =
+        resolve_ohos_native_root_with(|_| Some(invalid.clone()), || Some(detected.clone()));
+    assert_eq!(resolved, Some(detected));
+}
+
+/// UT: Linux SDK candidates are generated from the standard install paths.
+#[test]
+fn autodetect_candidates_include_linux_sdk_paths() {
+    let home = PathBuf::from("/home/ohos-user");
+    let list_versions = |dir: &Path| -> Vec<String> {
+        if dir == home.join("OpenHarmony").join("Sdk")
+            || dir == Path::new("/opt/OpenHarmony/Sdk")
+            || dir == Path::new("/opt/Huawei/Sdk")
+        {
+            vec!["12".to_string()]
+        } else {
+            Vec::new()
+        }
+    };
+    let list_entries = |dir: &Path| -> Vec<String> {
+        if dir == home.join(".meat").join("sdk") {
+            vec!["s1".to_string()]
+        } else {
+            Vec::new()
+        }
+    };
+
+    let candidates =
+        ohos_autodetect_candidate_roots(Some(&home), None, list_versions, list_entries);
+    let expected = [
+        home.join("OpenHarmony/Sdk/12/native"),
+        PathBuf::from("/opt/OpenHarmony/Sdk/12/native"),
+        PathBuf::from("/opt/Huawei/Sdk/12/native"),
+        home.join(".meat/sdk/s1/default/openharmony/native"),
+    ];
+    let positions: Vec<usize> = expected
+        .iter()
+        .map(|path| {
+            candidates
+                .iter()
+                .position(|candidate| candidate == path)
+                .unwrap_or_else(|| panic!("missing candidate {}", path.display()))
+        })
+        .collect();
+    assert!(
+        positions.windows(2).all(|pair| pair[0] < pair[1]),
+        "candidate order must follow Linux paths: {positions:?}"
+    );
+}
+
+/// UT: Windows SDK versions under `%LOCALAPPDATA%` are listed as candidates.
+#[test]
+fn autodetect_candidates_include_windows_sdk_paths() {
+    let local_appdata = PathBuf::from("C:/Users/ohos/AppData/Local");
+    let sdk_dir = local_appdata.join("OpenHarmony").join("Sdk");
+    let list_versions = |dir: &Path| -> Vec<String> {
+        if dir == sdk_dir {
+            vec!["12".to_string()]
+        } else {
+            Vec::new()
+        }
+    };
+    let list_entries = |_: &Path| -> Vec<String> { Vec::new() };
+
+    let candidates =
+        ohos_autodetect_candidate_roots(None, Some(&local_appdata), list_versions, list_entries);
+    assert!(
+        candidates.contains(&sdk_dir.join("12").join("native")),
+        "missing Windows candidate: {candidates:?}"
+    );
+}
+
+/// UT: every candidate kind is selectable when it is the first existing one.
+#[test]
+fn autodetect_finds_each_candidate_kind() {
+    let home = PathBuf::from("/home/ohos-user");
+    let list_versions = |dir: &Path| -> Vec<String> {
+        if dir == home.join("OpenHarmony").join("Sdk")
+            || dir == Path::new("/opt/OpenHarmony/Sdk")
+            || dir == Path::new("/opt/Huawei/Sdk")
+        {
+            vec!["12".to_string()]
+        } else {
+            Vec::new()
+        }
+    };
+    let list_entries = |dir: &Path| -> Vec<String> {
+        if dir == home.join(".meat").join("sdk") {
+            vec!["s1".to_string()]
+        } else {
+            Vec::new()
+        }
+    };
+    let candidates =
+        ohos_autodetect_candidate_roots(Some(&home), None, list_versions, list_entries);
+    for candidate in &candidates {
+        let selected = first_existing_native_root(&candidates, |path| path == candidate);
+        assert_eq!(selected.as_ref(), Some(candidate));
+    }
+
+    let opt_oh = PathBuf::from("/opt/OpenHarmony/Sdk/12/native");
+    let selected = first_existing_native_root(&candidates, |path| path == opt_oh.as_path());
+    assert_eq!(selected, Some(opt_oh));
+}
+
+/// UT: known OHOS architectures keep their sysroot target and ABI dir mapping.
+#[test]
+fn sysroot_target_and_lib_dir_map_known_architectures() {
+    let cases = [
+        (
+            "aarch64-unknown-linux-ohos",
+            "aarch64-linux-ohos",
+            "arm64-v8a",
+        ),
+        ("armv7-unknown-linux-ohos", "arm-linux-ohos", "armeabi-v7a"),
+        ("x86_64-unknown-linux-ohos", "x86_64-linux-ohos", "x86_64"),
+        ("i686-unknown-linux-ohos", "i686-linux-ohos", "x86"),
+    ];
+    for (triple, target, lib_dir) in cases {
+        let parsed: Triple = triple.parse().unwrap();
+        assert_eq!(
+            OhosTools::sysroot_target(&parsed).unwrap(),
+            target,
+            "{triple}"
+        );
+        assert_eq!(ohos_lib_dir(&parsed).unwrap(), lib_dir, "{triple}");
+    }
+}
+
+/// UT: unknown OHOS architectures return errors instead of silent fallback.
+#[test]
+fn unknown_architecture_returns_error() {
+    let triple: Triple = "riscv64-unknown-linux-ohos".parse().unwrap();
+    let target_err = OhosTools::sysroot_target(&triple).unwrap_err().to_string();
+    assert!(target_err.contains("riscv64"), "{target_err}");
+    let lib_err = ohos_lib_dir(&triple).unwrap_err().to_string();
+    assert!(lib_err.contains("riscv64"), "{lib_err}");
+}
+
+/// UT: device probing passes the target serial and maps the abilist output.
+#[test]
+fn ohos_device_probe_uses_target_serial_and_returns_abilist_triple() {
+    let tools = OhosTools {
+        sdk_root: PathBuf::from("/sdk"),
+        native_root: PathBuf::from("/sdk/native"),
+    };
+    let seen = std::cell::RefCell::new(Vec::new());
+    let probed = tools
+        .autodetect_device_triple_for_with(Some("SERIAL"), |args| {
+            *seen.borrow_mut() = args.to_vec();
+            Some("armeabi-v7a".to_string())
+        })
+        .unwrap();
+    assert_eq!(probed, "armv7-unknown-linux-ohos".parse().unwrap());
+    assert_eq!(
+        seen.into_inner(),
+        vec![
+            "-t".to_string(),
+            "SERIAL".to_string(),
+            "shell".to_string(),
+            "param".to_string(),
+            "get".to_string(),
+            "const.product.cpu.abilist".to_string(),
+        ]
+    );
+
+    let cases = [
+        ("arm64-v8a", "aarch64-unknown-linux-ohos"),
+        ("x86_64", "x86_64-unknown-linux-ohos"),
+        ("x86", "i686-unknown-linux-ohos"),
+    ];
+    for (abilist, expected) in cases {
+        let probed = tools
+            .autodetect_device_triple_for_with(Some("SERIAL"), |_| Some(abilist.to_string()))
+            .unwrap();
+        assert_eq!(probed, expected.parse().unwrap(), "{abilist}");
+    }
+    assert!(tools
+        .autodetect_device_triple_for_with(Some("SERIAL"), |_| Some("unknown".to_string()))
+        .is_none());
+}
+
+/// UT: triple selection prefers explicit, then probed, then host.
+#[test]
+fn choose_ohos_triple_prefers_explicit_then_probed_then_host() {
+    let explicit: Triple = "aarch64-unknown-linux-ohos".parse().unwrap();
+    let probed: Triple = "armv7-unknown-linux-ohos".parse().unwrap();
+    let host: Triple = "x86_64-unknown-linux-ohos".parse().unwrap();
+
+    assert_eq!(
+        choose_ohos_triple(Some(explicit.clone()), Some(probed.clone()), || host
+            .clone()),
+        explicit
+    );
+    assert_eq!(
+        choose_ohos_triple(None, Some(probed.clone()), || host.clone()),
+        probed
+    );
+    assert_eq!(choose_ohos_triple(None, None, || host.clone()), host);
+}
+
+/// UT: hdc target args are omitted without a device serial.
+#[test]
+fn ohos_hdc_target_args_none_is_empty() {
+    assert!(ohos_hdc_target_args(None).is_empty());
+    assert!(ohos_hdc_target_args(Some("  ")).is_empty());
+    assert_eq!(
+        ohos_hdc_target_args(Some("SERIAL")),
+        vec!["-t".to_string(), "SERIAL".to_string()]
+    );
+}
+
+#[test]
+fn ohos_tools_prefers_bundled_hdc() {
+    let temp = tempfile::tempdir().unwrap();
+    let sdk_root = temp.path().join("sdk");
+    let native_root = sdk_root.join("native");
+    let bundled_hdc = sdk_root.join("toolchains").join("hdc");
+
+    std::fs::create_dir_all(bundled_hdc.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(native_root.join("llvm/bin")).unwrap();
+    std::fs::write(&bundled_hdc, b"").unwrap();
+
+    let tools = OhosTools {
+        sdk_root,
+        native_root,
+    };
+
+    assert_eq!(tools.hdc().unwrap(), bundled_hdc);
+}
+
+/// UT: missing DevEco/SDK tools still report an expected path for errors.
+#[test]
+fn ohos_tools_report_expected_paths_for_missing_tools() {
+    let temp = tempfile::tempdir().unwrap();
+    let sdk_root = temp.path().join("sdk");
+    let tools = OhosTools {
+        sdk_root: sdk_root.clone(),
+        native_root: sdk_root.join("native"),
+    };
+
+    let expected_hdc = tools.expected_hdc_path();
+    assert!(expected_hdc.starts_with(sdk_root.join("toolchains")));
+    let hdc_name = expected_hdc
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    assert!(hdc_name == "hdc" || hdc_name == "hdc.exe", "{hdc_name}");
+
+    let hvigorw =
+        tools.expected_deveco_tool_path(&["tools", "hvigor", "bin"], &["hvigorw.bat", "hvigorw"]);
+    assert!(hvigorw.to_string_lossy().contains("hvigorw"));
+    let ohpm = tools.expected_deveco_tool_path(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"]);
+    assert!(ohpm.to_string_lossy().contains("ohpm"));
+}
+
+/// UT for the generated OHOS patch manifest contract (design D4).
+#[test]
+fn ohos_patch_manifest_contract() {
+    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("patches")
+        .join("manifest.json");
+    let raw = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", manifest_path.display()));
+    let manifest: serde_json::Value =
+        serde_json::from_str(&raw).expect("patch manifest must be valid JSON");
+
+    assert_eq!(
+        manifest["schemaVersion"].as_u64(),
+        Some(1),
+        "manifest schemaVersion must be 1"
+    );
+    assert_eq!(
+        manifest["seriesDir"].as_str(),
+        Some("patches/v0.7.11"),
+        "manifest seriesDir must be patches/v0.7.11"
+    );
+
+    let matrix = manifest["upstreamMatrix"]
+        .as_array()
+        .expect("manifest upstreamMatrix must be an array");
+    let v0711 = matrix
+        .iter()
+        .find(|entry| entry["version"].as_str() == Some("v0.7.11"))
+        .expect("upstreamMatrix must contain v0.7.11");
+    assert_eq!(
+        v0711["status"].as_str(),
+        Some("supported"),
+        "v0.7.11 must be supported"
+    );
+
+    let unsupported = manifest["unsupportedFeatures"]
+        .as_array()
+        .expect("manifest unsupportedFeatures must be an array");
+    let features: Vec<&str> = unsupported
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        features.contains(&"rwh_04"),
+        "unsupportedFeatures must contain rwh_04: {features:?}"
+    );
+    assert!(
+        features.contains(&"rwh_05"),
+        "unsupportedFeatures must contain rwh_05: {features:?}"
+    );
+
+    let patches = manifest["patches"]
+        .as_array()
+        .expect("manifest patches must be an array");
+    assert!(!patches.is_empty(), "manifest patches must be non-empty");
+}

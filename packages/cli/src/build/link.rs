@@ -235,7 +235,10 @@ impl BuildRequest {
             for arg in &artifacts.workspace_rustc.link_args {
                 if arg.ends_with(".dylib") || arg.ends_with(".so") {
                     let path = PathBuf::from(arg);
-                    dylibs.push(self.frameworks_folder()?.join(path.file_name().unwrap()));
+                    let file_name = path.file_name().with_context(|| {
+                        format!("linked library has no file name: {}", path.display())
+                    })?;
+                    dylibs.push(self.frameworks_folder()?.join(file_name));
                 }
             }
         }

@@ -1811,9 +1811,14 @@ impl BuildRequest {
     fn verify_tooling_ohos(&self) -> Result<()> {
         let tools = self.workspace.ohos_tools()?;
         let linker = tools.ohos_linker(&self.triple)?;
-        let hdc = tools.hdc()?;
-        let hvigorw = tools.hvigorw()?;
-        let ohpm = tools.ohpm()?;
+        let hdc = tools.hdc().unwrap_or_else(|_| tools.expected_hdc_path());
+        let hvigorw = tools.hvigorw().unwrap_or_else(|_| {
+            tools
+                .expected_deveco_tool_path(&["tools", "hvigor", "bin"], &["hvigorw.bat", "hvigorw"])
+        });
+        let ohpm = tools.ohpm().unwrap_or_else(|_| {
+            tools.expected_deveco_tool_path(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"])
+        });
         verify_ohos_tool_paths(&linker, &hdc, &hvigorw, &ohpm, is_executable_path)
     }
 
@@ -3162,7 +3167,10 @@ impl BuildRequest {
             match super::ohos_project::previous_ohos_signing_profile(
                 &root.join("build-profile.json5"),
             )? {
-                Some((json, name)) => (json, Some(name)),
+                Some((json, name)) => (
+                    json,
+                    Some(super::ohos_project::escape_json_string_content(&name)?),
+                ),
                 None => ("[]".to_string(), None),
             };
         let hbs_data = super::ohos_project::OhosHandlebarsObjects {

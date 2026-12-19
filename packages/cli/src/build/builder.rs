@@ -737,25 +737,35 @@ impl AppBuilder {
             if let Some(spawn_handle) = self.spawn_handle.take() {
                 spawn_handle.abort();
             }
-            if let Ok(tools) = self.build.workspace.ohos_tools() {
-                if let Ok(hdc) = tools.hdc() {
-                    let args = ohos_force_stop_command(
-                        self.build.device_name.as_deref(),
-                        &self.build.bundle_identifier(),
+            let bundle_id = self.build.bundle_identifier();
+            let tools = match self.build.workspace.ohos_tools() {
+                Ok(tools) => tools,
+                Err(err) => {
+                    tracing::warn!(
+                        "Failed to resolve OpenHarmony tools for force-stop of {bundle_id}: {err}"
                     );
-                    match Command::new(hdc).args(&args).output().await {
-                        Ok(output) if output.status.success() => {}
-                        Ok(output) => tracing::warn!(
-                            "OpenHarmony force-stop did not succeed for {}: {}{}",
-                            self.build.bundle_identifier(),
-                            String::from_utf8_lossy(&output.stdout),
-                            String::from_utf8_lossy(&output.stderr)
-                        ),
-                        Err(err) => tracing::warn!(
-                            "Failed to run OpenHarmony force-stop for {}: {err}",
-                            self.build.bundle_identifier()
-                        ),
-                    }
+                    return;
+                }
+            };
+            let hdc = match tools.hdc() {
+                Ok(hdc) => hdc,
+                Err(err) => {
+                    tracing::warn!(
+                        "Failed to locate hdc for OpenHarmony force-stop of {bundle_id}: {err}"
+                    );
+                    return;
+                }
+            };
+            let args = ohos_force_stop_command(self.build.device_name.as_deref(), &bundle_id);
+            match Command::new(hdc).args(&args).output().await {
+                Ok(output) if output.status.success() => {}
+                Ok(output) => tracing::warn!(
+                    "OpenHarmony force-stop did not succeed for {bundle_id}: {}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ),
+                Err(err) => {
+                    tracing::warn!("Failed to run OpenHarmony force-stop for {bundle_id}: {err}")
                 }
             }
             return;
