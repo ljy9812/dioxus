@@ -14,8 +14,7 @@ pub(crate) const OHOS_FFI_BRIDGE_PLUGIN_ETS: &str =
     include_str!("../../assets/ohos/ffi/ManganisFfiPlugin.ets");
 
 /// Default `ffi/plugins.ets` template (no plugins registered).
-pub(crate) const OHOS_FFI_PLUGINS_ETS: &str =
-    include_str!("../../assets/ohos/ffi/plugins.ets");
+pub(crate) const OHOS_FFI_PLUGINS_ETS: &str = include_str!("../../assets/ohos/ffi/plugins.ets");
 
 /// Validate an OpenHarmony FFI plugin name against `[a-z][a-z0-9_]*`.
 pub(crate) fn is_valid_ohos_plugin_name(name: &str) -> bool {

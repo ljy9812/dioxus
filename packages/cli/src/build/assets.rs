@@ -970,8 +970,10 @@ mod tests {
         assert_eq!(roundtrip.ohos_plugins[0].plugin_name.as_str(), "echo");
         assert_eq!(roundtrip.ohos_plugins[0].source_path.as_str(), "/src/ohos");
 
-        let old_json = r#"{"cli_version":"0.7.0","assets":{},"android_artifacts":[],"swift_sources":[]}"#;
-        let old: AppManifest = serde_json::from_str(old_json).expect("old manifest should deserialize");
+        let old_json =
+            r#"{"cli_version":"0.7.0","assets":{},"android_artifacts":[],"swift_sources":[]}"#;
+        let old: AppManifest =
+            serde_json::from_str(old_json).expect("old manifest should deserialize");
         assert!(old.ohos_plugins.is_empty());
     }
 

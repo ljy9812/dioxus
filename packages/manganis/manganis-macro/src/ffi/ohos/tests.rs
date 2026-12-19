@@ -98,13 +98,10 @@ fn ohos_ffi_generates_async_methods() {
     });
     assert!(output.contains("pub struct Echo"));
     assert!(output.contains("ensure_available"));
-    assert!(output.contains(
-        "pub async fn echo (& self , message : & str) -> Result < String , String >"
-    ));
+    assert!(output
+        .contains("pub async fn echo (& self , message : & str) -> Result < String , String >"));
     assert!(output.contains("invoke_plugin_method (\"echo\" , \"echo\" , & args) . await"));
-    assert!(output.contains(
-        "pub async fn ping () -> Result < String , String >"
-    ));
+    assert!(output.contains("pub async fn ping () -> Result < String , String >"));
     assert!(output.contains("invoke_plugin_method (\"echo\" , \"ping\" , & args) . await"));
 
     let impl_start = output.find("impl Echo {").expect("expected impl Echo");
@@ -125,9 +122,9 @@ fn ohos_ffi_generates_unit_return_method() {
         }
     });
     assert!(output.contains("pub async fn reset (& self) -> Result < () , String >"));
-    assert!(output.contains(
-        "invoke_plugin_method (\"echo\" , \"reset\" , & args) . await ? ; Ok (())"
-    ));
+    assert!(
+        output.contains("invoke_plugin_method (\"echo\" , \"reset\" , & args) . await ? ; Ok (())")
+    );
 }
 
 #[test]
@@ -148,13 +145,11 @@ fn ohos_ffi_generates_metadata_link_section() {
     assert!(output.contains("__LINK_SECTION"));
     let marker = "__ASSETS__";
     let start = output.find(marker).expect("expected __ASSETS__ symbol");
-    let hash: String = output[start + marker.len()..]
-        .chars()
-        .take(16)
-        .collect();
+    let hash: String = output[start + marker.len()..].chars().take(16).collect();
     assert_eq!(hash.len(), 16, "expected 16-char hash, got {hash:?}");
     assert!(
-        hash.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+        hash.chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
         "unexpected hash: {hash}"
     );
 }
@@ -218,4 +213,24 @@ fn ohos_ffi_rejects_invalid_types_and_names() {
         bad_unicode.contains("Invalid ArkTS plugin name"),
         "unexpected error: {bad_unicode}"
     );
+}
+
+#[test]
+fn arkts_abi_dispatches_to_ohos_generator() {
+    use super::{FfiAttribute, FfiBridgeParser, ForeignAbi};
+
+    let attr: FfiAttribute = syn::parse_quote!("/src/ohos");
+    let item: syn::ItemForeignMod = syn::parse_quote! {
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo, message: &str) -> String;
+            pub fn ping() -> String;
+        }
+    };
+    let parser = FfiBridgeParser::parse_with_attr(attr, item).expect("parse ArkTS bridge");
+    assert_eq!(parser.abi, ForeignAbi::ArkTs);
+    let output = parser.generate().to_string();
+    assert!(output.contains("__ffi_ohos"), "unexpected output: {output}");
+    assert!(output.contains("invoke_plugin_method"));
+    assert!(!output.contains("block_on"));
 }

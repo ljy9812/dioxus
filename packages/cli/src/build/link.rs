@@ -56,10 +56,7 @@ pub(crate) fn fat_link_export_args(flavor: &LinkerFlavor, is_ohos: bool) -> Vec<
             args
         }
         LinkerFlavor::Darwin => vec!["-Wl,-exported_symbol,_main".to_string()],
-        LinkerFlavor::Msvc => vec![
-            "/HIGHENTROPYVA:NO".to_string(),
-            "/EXPORT:main".to_string(),
-        ],
+        LinkerFlavor::Msvc => vec!["/HIGHENTROPYVA:NO".to_string(), "/EXPORT:main".to_string()],
         LinkerFlavor::WasmLld | LinkerFlavor::Unsupported => Vec::new(),
     }
 }

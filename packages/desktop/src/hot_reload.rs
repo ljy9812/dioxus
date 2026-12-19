@@ -7,10 +7,7 @@ pub(crate) enum PatchStatus {
     Failed(String),
 }
 
-pub(crate) fn patch_status(
-    jump_table_present: bool,
-    apply_error: Option<&str>,
-) -> PatchStatus {
+pub(crate) fn patch_status(jump_table_present: bool, apply_error: Option<&str>) -> PatchStatus {
     match (jump_table_present, apply_error) {
         (_, Some(err)) => PatchStatus::Failed(err.to_string()),
         (true, None) => PatchStatus::Succeeded,

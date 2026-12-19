@@ -5271,7 +5271,10 @@ mod tests {
             "Duplicate ohos.ffi provider",
             "No ohos.ffi provider registered",
         ] {
-            assert!(registry.contains(needle), "missing {needle} in registry template");
+            assert!(
+                registry.contains(needle),
+                "missing {needle} in registry template"
+            );
         }
     }
 
@@ -5306,7 +5309,10 @@ mod tests {
             "Invalid ohos.ffi action",
             "expected '<plugin>.<method>'",
         ] {
-            assert!(plugin.contains(needle), "missing {needle} in bridge plugin template");
+            assert!(
+                plugin.contains(needle),
+                "missing {needle} in bridge plugin template"
+            );
         }
     }
 }

@@ -1098,4 +1098,10 @@ mod tests {
             .expect("lookup should succeed");
         assert_eq!(resolved, pointer);
     }
+
+    #[test]
+    fn subsecond_host_aslr_reference_resolves() {
+        let reference = aslr_reference();
+        assert_eq!(reference, aslr_reference());
+    }
 }

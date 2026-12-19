@@ -95,9 +95,7 @@ fn ohos_invoker_passes_plugin_method_args() {
     let recorded: Arc<Mutex<Option<Call>>> = Arc::new(Mutex::new(None));
     let recorded_clone = recorded.clone();
     install_ffi_invoker_with(move |plugin, method, args| {
-        *recorded_clone
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some((plugin, method, args));
+        *recorded_clone.lock().unwrap_or_else(|e| e.into_inner()) = Some((plugin, method, args));
         async { Ok("done".to_string()) }
     });
 
@@ -156,8 +154,8 @@ fn ohos_json_string_array_escaping() {
     let second = chars(&[98, 34, 99, 92, 100, 10, 9, 1]);
     let args = vec!["a".to_string(), second];
     let expected = chars(&[
-        91, 34, 97, 34, 44, 34, 98, 92, 34, 99, 92, 92, 100, 92, 110, 92, 116, 92, 117, 48, 48,
-        48, 49, 34, 93,
+        91, 34, 97, 34, 44, 34, 98, 92, 34, 99, 92, 92, 100, 92, 110, 92, 116, 92, 117, 48, 48, 48,
+        49, 34, 93,
     ]);
     assert_eq!(json_string_array(&args), expected);
     assert_eq!(json_escape("中文"), "中文");
@@ -178,9 +176,12 @@ fn ohos_plugin_metadata_buffer_matches_symbol_data() {
     const BUFFER: metadata::OhosPluginMetadataBuffer =
         metadata::serialize_ohos_plugin_metadata(&META);
 
-    let direct = crate::macro_helpers::serialize_symbol_data(
-        &manganis_core::SymbolData::OhosPlugin(META),
-    );
+    let direct =
+        crate::macro_helpers::serialize_symbol_data(&manganis_core::SymbolData::OhosPlugin(META));
     assert_eq!(BUFFER.as_ref(), direct.as_ref());
     assert_eq!(BUFFER.len(), 4096);
+
+    let runtime_meta = OhosPluginMetadata::new("echo", "/src/ohos");
+    let runtime_buffer = metadata::serialize_ohos_plugin_metadata(&runtime_meta);
+    assert_eq!(runtime_buffer.as_ref(), BUFFER.as_ref());
 }

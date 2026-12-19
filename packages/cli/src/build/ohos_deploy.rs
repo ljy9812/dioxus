@@ -385,22 +385,11 @@ pub(crate) async fn stage_ohos_file_to_sandbox(
             bundled_name.display()
         )
     })?;
-    let staged_target = stage_ohos_file_to_session_cache(
-        hdc,
-        device,
-        source,
-        Path::new(file_name),
-    )
-    .await?;
+    let staged_target =
+        stage_ohos_file_to_session_cache(hdc, device, source, Path::new(file_name)).await?;
     let sandbox_target = PathBuf::from(ohos_staged_patch_target(&file_name.to_string_lossy()));
-    copy_ohos_staged_file_to_sandbox(
-        hdc,
-        device,
-        application_id,
-        &staged_target,
-        &sandbox_target,
-    )
-    .await?;
+    copy_ohos_staged_file_to_sandbox(hdc, device, application_id, &staged_target, &sandbox_target)
+        .await?;
     Ok(sandbox_target.to_string_lossy().into_owned())
 }
 
@@ -799,5 +788,261 @@ mod tests {
         assert!(plan.attach_url.contains("attach --pid 4321"));
         assert!(!plan.attach_url.contains('\n'));
         assert!(!plan.attach_url.contains('\r'));
+    }
+
+    #[cfg(windows)]
+    const FAKE_HDC_SCRIPT: &str = r#"@echo off
+set "mode=%~2"
+set "cmd=%~4"
+if /I "%mode%"=="fail" exit /b 1
+if /I "%mode%"=="mkdir_fail" if /I "%cmd%"=="mkdir" exit /b 1
+if /I "%mode%"=="send_fail" if /I "%cmd%"=="send" exit /b 1
+if /I "%mode%"=="ps_fail" if /I "%cmd%"=="ps" exit /b 1
+if /I "%mode%"=="ps_missing" if /I "%cmd%"=="ps" goto ps_init
+if /I "%mode%"=="ps_start" if /I "%cmd%"=="aa" goto ps_started
+if /I "%mode%"=="ps_start" if /I "%cmd%"=="ps" goto ps_start_ps
+if /I "%mode%"=="aa_fail" if /I "%cmd%"=="aa" exit /b 1
+if /I "%mode%"=="aa_fail" if /I "%cmd%"=="ps" goto ps_init
+if /I "%mode%"=="sandbox_exists" goto check_m_exists
+if /I "%mode%"=="sandbox_error" goto check_m_error
+if /I "%mode%"=="copy_fail" goto check_s_fail
+goto tail
+
+:ps_init
+echo init
+exit /b 0
+
+:ps_started
+echo started>"%~dp0started"
+exit /b 0
+
+:ps_start_ps
+if exist "%~dp0started" echo /system/bin/bftpd -D -p 9021 -S
+if not exist "%~dp0started" echo init
+exit /b 0
+
+:check_m_exists
+echo %* | findstr /C:" -M " >nul
+if errorlevel 1 goto tail
+echo File exists 1>&2
+exit /b 1
+
+:check_m_error
+echo %* | findstr /C:" -M " >nul
+if errorlevel 1 goto tail
+echo permission denied 1>&2
+exit /b 1
+
+:check_s_fail
+echo %* | findstr /C:" -s " >nul
+if errorlevel 1 goto tail
+echo copy failed 1>&2
+exit /b 1
+
+:tail
+if /I "%cmd%"=="ps" echo /system/bin/bftpd -D -p 9021 -S
+exit /b 0
+"#;
+
+    #[cfg(unix)]
+    const FAKE_HDC_SCRIPT: &str = r#"#!/bin/sh
+mode="$2"
+cmd="$4"
+case "$mode" in
+  fail) exit 1 ;;
+  mkdir_fail) [ "$cmd" = "mkdir" ] && exit 1 ;;
+  send_fail) [ "$cmd" = "send" ] && exit 1 ;;
+  ps_fail) [ "$cmd" = "ps" ] && exit 1 ;;
+  ps_missing) if [ "$cmd" = "ps" ]; then echo init; exit 0; fi ;;
+  ps_start)
+    if [ "$cmd" = "aa" ]; then : > "$(dirname "$0")/started"; exit 0; fi
+    if [ "$cmd" = "ps" ]; then
+      if [ -f "$(dirname "$0")/started" ]; then echo "/system/bin/bftpd -D -p 9021 -S"; else echo init; fi
+      exit 0
+    fi ;;
+  aa_fail)
+    if [ "$cmd" = "aa" ]; then exit 1; fi
+    if [ "$cmd" = "ps" ]; then echo init; exit 0; fi ;;
+  sandbox_exists)
+    case " $* " in *" -M "*) echo "File exists" >&2; exit 1 ;; esac ;;
+  sandbox_error)
+    case " $* " in *" -M "*) echo "permission denied" >&2; exit 1 ;; esac ;;
+  copy_fail)
+    case " $* " in *" -s "*) echo "copy failed" >&2; exit 1 ;; esac ;;
+esac
+if [ "$cmd" = "ps" ]; then echo "/system/bin/bftpd -D -p 9021 -S"; fi
+exit 0
+"#;
+
+    #[cfg(unix)]
+    fn fake_hdc(dir: &TempDir) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.path().join("fake-hdc");
+        std::fs::write(&path, FAKE_HDC_SCRIPT).expect("write fake hdc");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake hdc");
+        path
+    }
+
+    #[cfg(windows)]
+    fn fake_hdc(dir: &TempDir) -> PathBuf {
+        let path = dir.path().join("fake-hdc.cmd");
+        std::fs::write(&path, FAKE_HDC_SCRIPT.replace('\n', "\r\n")).expect("write fake hdc");
+        path
+    }
+
+    #[tokio::test]
+    async fn ohos_stage_helpers_with_fake_hdc() {
+        let dir = TempDir::new().expect("tempdir");
+        let hdc = fake_hdc(&dir);
+        let source = dir.path().join("libfoo-patch.so");
+        std::fs::write(&source, b"patch").expect("write source");
+
+        let staged = stage_ohos_file_to_session_cache(
+            &hdc,
+            Some("ok"),
+            &source,
+            Path::new("libfoo-patch.so"),
+        )
+        .await
+        .expect("session cache staging should succeed");
+        assert!(staged.ends_with("libfoo-patch.so"), "{staged:?}");
+
+        let mkdir_error = stage_ohos_file_to_session_cache(
+            &hdc,
+            Some("mkdir_fail"),
+            &source,
+            Path::new("libfoo-patch.so"),
+        )
+        .await
+        .expect_err("mkdir failure should surface")
+        .to_string();
+        assert!(
+            mkdir_error.contains("Failed to create OHOS staging directory"),
+            "{mkdir_error}"
+        );
+
+        let send_error = stage_ohos_file_to_session_cache(
+            &hdc,
+            Some("send_fail"),
+            &source,
+            Path::new("libfoo-patch.so"),
+        )
+        .await
+        .expect_err("send failure should surface")
+        .to_string();
+        assert!(
+            send_error.contains("Failed to stage OHOS hotreloaded asset"),
+            "{send_error}"
+        );
+
+        let sandbox = stage_ohos_file_to_sandbox(
+            &hdc,
+            Some("ok"),
+            "com.example.app",
+            &source,
+            Path::new("libfoo-patch.so"),
+        )
+        .await
+        .expect("sandbox staging should succeed");
+        assert_eq!(sandbox, "/data/storage/el2/base/files/dx/libfoo-patch.so");
+
+        let no_name = stage_ohos_file_to_sandbox(
+            &hdc,
+            Some("ok"),
+            "com.example.app",
+            &source,
+            Path::new("/"),
+        )
+        .await
+        .expect_err("missing bundled file name should fail")
+        .to_string();
+        assert!(
+            no_name.contains("Failed to determine OHOS staged file name"),
+            "{no_name}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ohos_bftpd_helper_with_fake_hdc() {
+        let dir = TempDir::new().expect("tempdir");
+        let hdc = fake_hdc(&dir);
+
+        ensure_ohos_bftpd(&hdc, Some("ok"), "com.example.app")
+            .await
+            .expect("already running bftpd should return Ok");
+        ensure_ohos_bftpd(&hdc, Some("ps_start"), "com.example.app")
+            .await
+            .expect("bftpd should start and be confirmed");
+
+        let ps_error = ensure_ohos_bftpd(&hdc, Some("ps_fail"), "com.example.app")
+            .await
+            .expect_err("ps failure should surface")
+            .to_string();
+        assert!(
+            ps_error.contains("Failed to inspect OpenHarmony processes"),
+            "{ps_error}"
+        );
+
+        let start_error = ensure_ohos_bftpd(&hdc, Some("aa_fail"), "com.example.app")
+            .await
+            .expect_err("aa process failure should surface")
+            .to_string();
+        assert!(
+            start_error.contains("hdc shell aa process -p bftpd"),
+            "{start_error}"
+        );
+
+        let not_started = ensure_ohos_bftpd(&hdc, Some("ps_missing"), "com.example.app")
+            .await
+            .expect_err("missing bftpd should time out")
+            .to_string();
+        assert!(
+            not_started.contains("bftpd did not start in time"),
+            "{not_started}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ohos_sandbox_dir_and_copy_with_fake_hdc() {
+        let dir = TempDir::new().expect("tempdir");
+        let hdc = fake_hdc(&dir);
+        let staged = dir.path().join("staged.so");
+        let sandbox = Path::new("/data/storage/el2/base/files/dx/libfoo.so");
+
+        ensure_ohos_sandbox_dir(&hdc, Some("ok"), sandbox)
+            .await
+            .expect("sandbox mkdir should succeed");
+        ensure_ohos_sandbox_dir(&hdc, Some("sandbox_exists"), sandbox)
+            .await
+            .expect("File exists should be accepted");
+
+        let dir_error = ensure_ohos_sandbox_dir(&hdc, Some("sandbox_error"), sandbox)
+            .await
+            .expect_err("sandbox mkdir failure should surface")
+            .to_string();
+        assert!(
+            dir_error.contains("Failed to create OpenHarmony sandbox directory"),
+            "{dir_error}"
+        );
+
+        copy_ohos_staged_file_to_sandbox(&hdc, Some("ok"), "com.example.app", &staged, sandbox)
+            .await
+            .expect("copy to sandbox should succeed");
+
+        let copy_error = copy_ohos_staged_file_to_sandbox(
+            &hdc,
+            Some("copy_fail"),
+            "com.example.app",
+            &staged,
+            sandbox,
+        )
+        .await
+        .expect_err("ftpget failure should surface")
+        .to_string();
+        assert!(
+            copy_error.contains("Failed to copy OHOS staged asset"),
+            "{copy_error}"
+        );
     }
 }

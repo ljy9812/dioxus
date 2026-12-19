@@ -14,11 +14,7 @@ use std::sync::{Arc, RwLock};
 ///
 /// The invoker receives the plugin name, method name, and a JSON-encoded string
 /// array of arguments, and returns a future producing the string result.
-pub type FfiInvoker = dyn Fn(
-        &str,
-        &str,
-        &str,
-    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+pub type FfiInvoker = dyn Fn(&str, &str, &str) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
     + Send
     + Sync;
 

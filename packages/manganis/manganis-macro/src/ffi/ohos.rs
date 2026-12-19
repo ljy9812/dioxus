@@ -165,11 +165,8 @@ fn generate_metadata(parser: &FfiBridgeParser, plugin_name: &str) -> TokenStream
 /// Validate an ArkTS parser result and generate the OHOS-gated code.
 pub(crate) fn generate_ohos(parser: &FfiBridgeParser) -> syn::Result<TokenStream2> {
     let plugin_name = plugin_name_for(&parser.types)?;
-    let declared_types: HashSet<String> = parser
-        .types
-        .iter()
-        .map(|ty| ty.name.to_string())
-        .collect();
+    let declared_types: HashSet<String> =
+        parser.types.iter().map(|ty| ty.name.to_string()).collect();
     for func in &parser.functions {
         validate_function(func, &declared_types)?;
     }
@@ -178,11 +175,7 @@ pub(crate) fn generate_ohos(parser: &FfiBridgeParser) -> syn::Result<TokenStream
     let mut top_level = Vec::new();
     for func in &parser.functions {
         if let Some(receiver) = &func.receiver {
-            if let Some(index) = parser
-                .types
-                .iter()
-                .position(|ty| ty.name == *receiver)
-            {
+            if let Some(index) = parser.types.iter().position(|ty| ty.name == *receiver) {
                 methods[index].push(generate_function(&plugin_name, func, true));
             }
         } else {
@@ -275,10 +268,7 @@ pub(crate) fn parse_arkts_and_generate(tokens: TokenStream2) -> syn::Result<Toke
     let input = syn::parse2::<ArktsInput>(tokens)?;
     let parser = FfiBridgeParser::parse_with_attr(input.attr, input.item)?;
     if parser.abi != super::ForeignAbi::ArkTs {
-        return Err(syn::Error::new(
-            Span::call_site(),
-            "Expected 'ArkTS' ABI",
-        ));
+        return Err(syn::Error::new(Span::call_site(), "Expected 'ArkTS' ABI"));
     }
     generate_ohos(&parser)
 }

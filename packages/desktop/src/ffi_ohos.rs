@@ -76,9 +76,9 @@ mod imp {
                 let args_json = args_json.to_string();
                 let app = app.clone();
                 Box::pin(async move {
-                    let bridge = app.bridge().map_err(|e| {
-                        format!("ohos.ffi bridge unavailable for '{action}': {e}")
-                    })?;
+                    let bridge = app
+                        .bridge()
+                        .map_err(|e| format!("ohos.ffi bridge unavailable for '{action}': {e}"))?;
                     bridge
                         .call_async::<ManganisFfiBridgePlugin, String, String>(
                             action.clone(),
@@ -134,7 +134,10 @@ mod tests {
         ));
         assert_eq!(result, Ok("ok".to_string()));
         let seen = seen.lock().unwrap_or_else(|err| err.into_inner()).clone();
-        assert_eq!(seen, Some(("echo.echo".to_string(), "[\"hi\"]".to_string())));
+        assert_eq!(
+            seen,
+            Some(("echo.echo".to_string(), "[\"hi\"]".to_string()))
+        );
         manganis::ohos::clear_invoker();
     }
 
@@ -155,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn ohos_ffi_no_block_on_contract() {
+    fn ohos_ffi_invoker_is_nonblocking() {
         let source = include_str!("ffi_ohos.rs");
         let start = source
             .find("mod imp {")

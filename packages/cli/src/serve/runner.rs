@@ -1554,8 +1554,11 @@ mod tests {
         assert!(result.is_ok(), "{result:?}");
         let source = include_str!("runner.rs");
         let old_const = ["HOTPATCH_", "UNSUPPORTED_OHOS"].concat();
-        let old_message =
-            ["Hot-patching (--hot-patch) is not supported for the ", "OpenHarmony target"].concat();
+        let old_message = [
+            "Hot-patching (--hot-patch) is not supported for the ",
+            "OpenHarmony target",
+        ]
+        .concat();
         assert!(!source.contains(&old_const));
         assert!(!source.contains(&old_message));
     }
@@ -1582,9 +1585,7 @@ mod tests {
     #[test]
     fn hot_reload_lib_path_normalizes() {
         assert_eq!(
-            hot_reload_lib_path(Path::new(
-                "/data/storage/el2/base/files/dx/libfoo-patch.so"
-            )),
+            hot_reload_lib_path(Path::new("/data/storage/el2/base/files/dx/libfoo-patch.so")),
             PathBuf::from("/data/storage/el2/base/files/dx/libfoo-patch.so")
         );
         assert_eq!(

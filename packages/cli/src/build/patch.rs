@@ -1793,11 +1793,7 @@ mod tests {
                 let data = section.data().expect("anchor section data must exist");
                 let start = symbol.address() as usize;
                 let end = start + symbol.size() as usize;
-                found = Some((
-                    symbol.is_weak(),
-                    symbol.kind(),
-                    data[start..end].to_vec(),
-                ));
+                found = Some((symbol.is_weak(), symbol.kind(), data[start..end].to_vec()));
             }
         }
 
@@ -1819,9 +1815,9 @@ mod tests {
         let bytes = create_undefined_symbol_stub(&cache, &[], &gnu, 0x2000)
             .expect("non-OHOS stub should be generated");
         let file = File::parse(bytes.as_slice()).expect("stub must be a valid object");
-        assert!(file.symbols().all(|symbol| {
-            symbol.name().unwrap_or_default() != OHOS_ANCHOR_SYMBOL
-        }));
+        assert!(file
+            .symbols()
+            .all(|symbol| { symbol.name().unwrap_or_default() != OHOS_ANCHOR_SYMBOL }));
     }
 
     #[test]
@@ -1829,13 +1825,8 @@ mod tests {
         let riscv: Triple = "riscv64-unknown-linux-ohos"
             .parse()
             .expect("riscv ohos triple must parse");
-        let error = create_undefined_symbol_stub(
-            &HotpatchModuleCache::default(),
-            &[],
-            &riscv,
-            0,
-        )
-        .expect_err("unsupported architecture must fail");
+        let error = create_undefined_symbol_stub(&HotpatchModuleCache::default(), &[], &riscv, 0)
+            .expect_err("unsupported architecture must fail");
         match error {
             PatchError::UnsupportedPlatform(platform) => {
                 assert_eq!(platform, "riscv64-unknown-linux-ohos");
@@ -1851,7 +1842,10 @@ mod tests {
             anchor_instruction_bytes(object::Architecture::X86_64),
             Some(&[0xC3][..])
         );
-        assert_eq!(anchor_instruction_bytes(object::Architecture::Riscv64), None);
+        assert_eq!(
+            anchor_instruction_bytes(object::Architecture::Riscv64),
+            None
+        );
         assert_eq!(anchor_instruction_bytes(object::Architecture::Wasm32), None);
     }
 

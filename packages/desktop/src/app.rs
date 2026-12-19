@@ -505,8 +505,7 @@ impl App {
                         // If we're patching the app, we want to make sure it's not going to progress in the interim.
                         #[cfg(target_os = "android")]
                         let _lock = crate::android_sync_lock::android_runtime_lock();
-                        if let Err(err) =
-                            dioxus_devtools::try_apply_changes(&webview.dom, &hr_msg)
+                        if let Err(err) = dioxus_devtools::try_apply_changes(&webview.dom, &hr_msg)
                         {
                             tracing::error!("Failed to apply hot-patch: {err}");
                             if apply_error.is_none() {
@@ -524,12 +523,9 @@ impl App {
                     }
                 }
 
-                let build_id_matches =
-                    hr_msg.for_build_id == Some(dioxus_cli_config::build_id());
-                let status = crate::hot_reload::patch_status(
-                    has_jump_table,
-                    apply_error.as_deref(),
-                );
+                let build_id_matches = hr_msg.for_build_id == Some(dioxus_cli_config::build_id());
+                let status =
+                    crate::hot_reload::patch_status(has_jump_table, apply_error.as_deref());
                 if let Some(toast) = crate::hot_reload::patch_toast(&status, build_id_matches) {
                     let timeout = if matches!(status, crate::hot_reload::PatchStatus::Failed(_)) {
                         TOAST_TIMEOUT_LONG

@@ -166,6 +166,9 @@ mod tests {
         const META: OhosPluginMetadata = OhosPluginMetadata::new("echo", "/src/ohos");
         assert_eq!(META.plugin_name.as_str(), "echo");
         assert_eq!(META.source_path.as_str(), "/src/ohos");
+        let runtime = OhosPluginMetadata::new("ping", "/src/ohos-runtime");
+        assert_eq!(runtime.plugin_name.as_str(), "ping");
+        assert_eq!(runtime.source_path.as_str(), "/src/ohos-runtime");
         let data = SymbolData::OhosPlugin(META);
         match data {
             SymbolData::OhosPlugin(meta) => {

@@ -8,9 +8,7 @@ use subsecond::PatchError;
 
 pub(crate) const APPLY_PATCH_FAILED_LOG: &str = "Failed to apply hot-patch";
 
-pub(crate) fn apply_patch_result_logged(
-    result: Result<(), subsecond::PatchError>,
-) -> bool {
+pub(crate) fn apply_patch_result_logged(result: Result<(), subsecond::PatchError>) -> bool {
     match result {
         Ok(()) => true,
         Err(err) => {

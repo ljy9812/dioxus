@@ -332,9 +332,7 @@ mod tests {
 
     #[test]
     fn hotpatch_failure_decision_matrix() {
-        let staging = anyhow::Error::new(crate::build::PatchError::DeviceStaging(
-            "x".to_string(),
-        ));
+        let staging = anyhow::Error::new(crate::build::PatchError::DeviceStaging("x".to_string()));
         assert_eq!(
             hotpatch_failure_decision(&staging),
             HotpatchFailureAction::FullRebuild
