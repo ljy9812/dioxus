@@ -69,12 +69,30 @@ function Invoke-TlsTreeQuery {
         [string[]]$CargoArgs = @()
     )
     $treeArgs = @("tree", "-p", $Package) + $CargoArgs
-    $output = & cargo @treeArgs 2>&1 | ForEach-Object { $_.ToString() }
-    $code = $LASTEXITCODE
-    if ($code -ne 0) {
-        throw "cargo tree failed for ${Name} (exit $code): cargo $($treeArgs -join ' ')`n$($output -join "`n")"
+    $stderrFile = [System.IO.Path]::GetTempFileName()
+    try {
+        $oldErrorActionPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = "Continue"
+            $stdoutLines = @(& cargo @treeArgs 2> $stderrFile | ForEach-Object { $_.ToString() })
+            $code = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $oldErrorActionPreference
+        }
+        $stderrLines = @()
+        if (Test-Path -LiteralPath $stderrFile) {
+            $stderrLines = @(Get-Content -LiteralPath $stderrFile -ErrorAction SilentlyContinue | ForEach-Object { $_.ToString() })
+        }
+        if ($code -ne 0) {
+            $detailLines = @()
+            foreach ($line in $stderrLines) { $detailLines += "stderr: $line" }
+            foreach ($line in $stdoutLines) { $detailLines += "stdout: $line" }
+            throw "cargo tree failed for ${Name} (exit $code): cargo $($treeArgs -join ' ')`n$($detailLines -join "`n")"
+        }
+        return @($stdoutLines)
+    } finally {
+        Remove-Item -LiteralPath $stderrFile -Force -ErrorAction SilentlyContinue
     }
-    return @($output)
 }
 
 function Get-TlsCaseTarget {
