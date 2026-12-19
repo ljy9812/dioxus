@@ -50,16 +50,16 @@ pub fn simulate_click() -> TestFuture {
                 ));
             }
 
-            let captured = Arc::new(Mutex::new(None::<String>));
+            let captured = Arc::new(Mutex::new(None::<(String, Option<String>)>));
             let captured_for_handler = Arc::clone(&captured);
             let handler = window_context.create_wry_event_handler(move |event, _| {
                 if let Event::UserEvent(UserWindowEvent::OhosMenuEvent(MenuEvent::ItemClick {
                     menu_id,
-                    ..
+                    window_id,
                 })) = event
                 {
                     if let Ok(mut slot) = captured_for_handler.lock() {
-                        *slot = Some(menu_id.clone());
+                        *slot = Some((menu_id.clone(), window_id.clone()));
                     }
                 }
             });
@@ -73,11 +73,16 @@ pub fn simulate_click() -> TestFuture {
                         let guard = captured
                             .lock()
                             .map_err(|_| "captured menu click lock poisoned".to_string())?;
-                        if let Some(menu_id) = guard.as_ref() {
-                            if menu_id == "runner-menu-click" {
-                                return Ok(());
+                        if let Some((menu_id, window_id)) = guard.as_ref() {
+                            if menu_id != "runner-menu-click" {
+                                return Err(format!("captured unexpected menu id: {menu_id}"));
                             }
-                            return Err(format!("captured unexpected menu id: {menu_id}"));
+                            if window_id.as_deref().map(str::is_empty).unwrap_or(true) {
+                                return Err(format!(
+                                    "captured menu click missing recorded window key: {window_id:?}"
+                                ));
+                            }
+                            return Ok(());
                         }
                     }
                     futures_timer::Delay::new(Duration::from_millis(50)).await;

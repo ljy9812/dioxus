@@ -32,6 +32,10 @@ pub(crate) struct App {
     pub(crate) control_flow: ControlFlow,
     pub(crate) is_visible_before_start: bool,
     pub(crate) exit_on_last_window_close: bool,
+    #[cfg_attr(
+        not(all(target_os = "linux", not(target_env = "ohos"))),
+        allow(dead_code)
+    )]
     pub(crate) disable_dma_buf_on_wayland: bool,
     pub(crate) webviews: HashMap<WindowId, WebviewInstance>,
     pub(crate) float_all: bool,
@@ -124,6 +128,7 @@ impl App {
         app.connect_preserve_window_state_handler();
 
         // Make sure to disable DMA buffer rendering on Linux Wayland sessions
+        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
         app.disable_dma_buf();
 
         (event_loop, app)
@@ -183,8 +188,8 @@ impl App {
 
     #[cfg(target_env = "ohos")]
     pub fn handle_ohos_tray_icon_event(&mut self, event: crate::trayicon::TrayIconEvent) {
-        if matches!(event, crate::trayicon::TrayIconEvent::LeftClick)
-            && self.tray_icon_show_window_on_click
+        if let Some(crate::trayicon::TrayClickAction::ShowAll) =
+            crate::trayicon::builtin_tray_click_action(event, self.tray_icon_show_window_on_click)
         {
             for webview in self.webviews.values() {
                 webview.desktop_context.window.set_visible(true);
@@ -419,7 +424,7 @@ impl App {
         if let Some(temp) = msg.params().as_object() {
             if temp.contains_key("href") {
                 if let Some(href) = temp.get("href").and_then(|v| v.as_str()) {
-                    if let Err(err) = webbrowser::open(href) {
+                    if let Err(err) = crate::url::open_url_detached(href) {
                         tracing::error!("Failed to open URL: {}", err);
                     }
                 }
@@ -795,8 +800,9 @@ impl App {
     }
 
     /// Disable DMA buffer rendering on Linux Wayland sessions to avoid bugs with WebKitGTK
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
     fn disable_dma_buf(&self) {
-        if cfg!(target_os = "linux") && self.disable_dma_buf_on_wayland {
+        if self.disable_dma_buf_on_wayland {
             static INIT: std::sync::Once = std::sync::Once::new();
             INIT.call_once(|| {
                 if std::path::Path::new("/dev/dri").exists()

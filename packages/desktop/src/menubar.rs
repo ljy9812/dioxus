@@ -153,27 +153,62 @@ mod desktop_platforms {
 #[cfg(target_env = "ohos")]
 mod ohos_platforms {
     use super::{
-        classify_menu_error, window_key, Menu, MenuError, MenuEvent, MenuItemData, PredefinedType,
+        classify_menu_error, Menu, MenuError, MenuEvent, MenuItemData, MenuWindowRegistry,
+        MenuWriteCoordinator, MenuWriteToken, PredefinedType,
     };
     use crate::ipc::UserWindowEvent;
+    use crate::menu_model::{menu_event_from_click, menu_event_from_open};
+    use crate::util::{init_into_slot, RefreshableSlot};
     use openharmony_ability::OpenHarmonyApp;
     use openharmony_ability_plugin_menu::{
         MenuClickEvent, MenuClient, MenuOpenEvent, MenuPopupRequest, MenuPredefinedRequest,
         MenuSetMenubarRequest, MenuSetVisibleRequest,
     };
     use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Arc, Mutex, OnceLock};
     use tao::event_loop::EventLoopProxy;
     use tao::platform::ohos::WindowExtOpenHarmony;
     use tao::window::Window;
 
-    static CLIENT: OnceLock<MenuClient> = OnceLock::new();
+    static CLIENT: RefreshableSlot<Arc<MenuClient>> = RefreshableSlot::new();
     static SNAPSHOT: Mutex<Option<HashMap<String, Vec<MenuItemData>>>> = Mutex::new(None);
-    static MENU_CLICK_SENDER: OnceLock<crossbeam_channel::Sender<MenuClickEvent>> = OnceLock::new();
+    static MENU_CLICK_SENDER: Mutex<Option<crossbeam_channel::Sender<MenuClickEvent>>> =
+        Mutex::new(None);
+    static WINDOW_REGISTRY: Mutex<MenuWindowRegistry> = Mutex::new(MenuWindowRegistry::new());
+    static WRITE_COORDINATOR: OnceLock<Mutex<MenuWriteCoordinator>> = OnceLock::new();
+    static MENU_WRITE_LOCK: OnceLock<futures::lock::Mutex<()>> = OnceLock::new();
+
+    fn coordinator() -> &'static Mutex<MenuWriteCoordinator> {
+        WRITE_COORDINATOR.get_or_init(|| Mutex::new(MenuWriteCoordinator::new()))
+    }
+
+    fn menu_write_lock() -> &'static futures::lock::Mutex<()> {
+        MENU_WRITE_LOCK.get_or_init(|| futures::lock::Mutex::new(()))
+    }
+
+    /// Clears all process-global menu session state and disconnects the old
+    /// forwarding thread.
+    fn reset_session() {
+        if let Some(client) = CLIENT.take() {
+            let _ = client.set_click_sender(None);
+            let _ = client.set_open_sender(None);
+        }
+        *MENU_CLICK_SENDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        WINDOW_REGISTRY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        coordinator()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
 
     pub(crate) fn init(app: &OpenHarmonyApp, proxy: EventLoopProxy<UserWindowEvent>) {
+        reset_session();
         let client = match MenuClient::new(app) {
-            Ok(client) => client,
+            Ok(client) => Arc::new(client),
             Err(err) => {
                 tracing::error!("failed to create the OHOS menu client: {err}");
                 return;
@@ -183,13 +218,11 @@ mod ohos_platforms {
             tracing::error!("failed to register the OHOS menu event sender: {err}");
             return;
         }
-        if CLIENT.set(client).is_err() {
-            tracing::debug!("OHOS menu client was already initialized");
-        }
+        let _ = init_into_slot(&CLIENT, Ok::<_, ()>(client));
     }
 
-    fn client() -> Result<&'static MenuClient, MenuError> {
-        CLIENT.get().ok_or(MenuError::BridgeUnavailable)
+    fn client() -> Result<Arc<MenuClient>, MenuError> {
+        CLIENT.get_cloned().ok_or(MenuError::BridgeUnavailable)
     }
 
     fn map_plugin_error(err: impl std::fmt::Display) -> MenuError {
@@ -197,17 +230,20 @@ mod ohos_platforms {
     }
 
     fn window_key_for(window: &Window) -> Result<String, MenuError> {
-        window_key(window.window_id())
+        let window_id = window.window_id();
+        let mut registry = WINDOW_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+        registry.record(window_id)
     }
 
     /// Registers the plugin click/open senders and starts the forwarding thread.
+    ///
+    /// Each call creates a fresh channel pair and installs it on the client so
+    /// a re-initialized session replaces the previous sender; the old thread
+    /// exits when its previous channel disconnects.
     pub fn register_menu_event_sender(
         client: &MenuClient,
         proxy: EventLoopProxy<UserWindowEvent>,
     ) -> Result<(), MenuError> {
-        if MENU_CLICK_SENDER.get().is_some() {
-            return Ok(());
-        }
         let (click_tx, click_rx) = crossbeam_channel::unbounded::<MenuClickEvent>();
         let (open_tx, open_rx) = crossbeam_channel::unbounded::<MenuOpenEvent>();
         if let Err(err) = client.set_click_sender(Some(click_tx.clone())) {
@@ -221,18 +257,13 @@ mod ohos_platforms {
         let spawn_result = std::thread::Builder::new()
             .name("dioxus-menu-events".to_string())
             .spawn(move || loop {
-                let event = crossbeam_channel::select! {
+                let event: MenuEvent = crossbeam_channel::select! {
                     recv(click_rx) -> event => match event {
-                        Ok(click) => MenuEvent::ItemClick {
-                            menu_id: click.menu_id,
-                            window_id: click.window_id,
-                        },
+                        Ok(click) => menu_event_from_click(click.menu_id, click.window_id),
                         Err(_) => break,
                     },
                     recv(open_rx) -> event => match event {
-                        Ok(open) => MenuEvent::WillOpen {
-                            window_id: open.window_id,
-                        },
+                        Ok(open) => menu_event_from_open(open.window_id),
                         Err(_) => break,
                     },
                 };
@@ -249,17 +280,34 @@ mod ohos_platforms {
             tracing::error!("failed to spawn the OHOS menu event thread: {err}");
             return Err(MenuError::BridgeUnavailable);
         }
-        let _ = MENU_CLICK_SENDER.set(click_tx);
+        *MENU_CLICK_SENDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(click_tx);
         Ok(())
     }
 
     /// Sets the menu bar for a window using the tao window id.
     pub async fn set_menubar(menu: &Menu, window: &Window) -> Result<(), MenuError> {
         let key = window_key_for(window)?;
-        set_menubar_key(menu.clone(), key).await
+        let token = coordinator()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .schedule_user(key.clone());
+        set_menubar_key(menu.clone(), key, token).await
     }
 
-    async fn set_menubar_key(menu: Menu, key: String) -> Result<(), MenuError> {
+    async fn set_menubar_key(
+        menu: Menu,
+        key: String,
+        token: MenuWriteToken,
+    ) -> Result<(), MenuError> {
+        let _write_guard = menu_write_lock().lock().await;
+        let should_apply = coordinator()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .should_apply(&token);
+        if !should_apply {
+            tracing::debug!("skipping stale OHOS menu write for window {key}");
+            return Ok(());
+        }
         let client = client()?;
         let items = menu.to_menu_item_data();
         let request = MenuSetMenubarRequest {
@@ -342,11 +390,15 @@ mod ohos_platforms {
             tracing::warn!("cannot initialize the OHOS menu bar: window id unavailable");
             return;
         };
+        let token = coordinator()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .schedule_default(key.clone());
         let menu = menu.clone();
         let spawn_result = std::thread::Builder::new()
             .name("dioxus-menu-init".to_string())
             .spawn(move || {
-                if let Err(err) = futures::executor::block_on(set_menubar_key(menu, key)) {
+                if let Err(err) = futures::executor::block_on(set_menubar_key(menu, key, token)) {
                     tracing::error!("failed to set the OHOS menu bar: {err}");
                 }
             });
@@ -358,14 +410,22 @@ mod ohos_platforms {
     /// Injects a synthetic menu click into the registered sender (autotest only).
     #[cfg(all(feature = "autotest", target_env = "ohos"))]
     pub fn simulate_menu_click(item_id: &str) -> Result<(), String> {
-        let sender = MENU_CLICK_SENDER.get().ok_or_else(|| {
-            crate::menu_model::simulate_click_error(false, false)
-                .unwrap_or("menu event sender is not registered")
-                .to_string()
-        })?;
+        let window_key = WINDOW_REGISTRY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .resolve()?;
+        let sender = MENU_CLICK_SENDER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                crate::menu_model::simulate_click_error(false, false)
+                    .unwrap_or("menu event sender is not registered")
+                    .to_string()
+            })?;
         let event = MenuClickEvent {
             menu_id: item_id.to_owned(),
-            window_id: Some("main".into()),
+            window_id: Some(window_key),
         };
         sender.send(event).map_err(|_| {
             crate::menu_model::simulate_click_error(true, true)
@@ -378,10 +438,14 @@ mod ohos_platforms {
     #[cfg(all(feature = "autotest", target_env = "ohos"))]
     pub fn query_menu_items() -> Result<Vec<MenuItemData>, String> {
         client().map_err(|err| err.to_string())?;
+        let window_key = WINDOW_REGISTRY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .resolve()?;
         let guard = SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
         Ok(guard
             .as_ref()
-            .and_then(|snapshot| snapshot.get("main").cloned())
+            .and_then(|snapshot| snapshot.get(&window_key).cloned())
             .unwrap_or_default())
     }
 }

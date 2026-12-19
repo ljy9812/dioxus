@@ -4,26 +4,16 @@
 mod main_app;
 
 #[cfg(target_env = "ohos")]
-use dioxus::{
-    mobile::{
-        tao::event_loop::EventLoopBuilder, tao::platform::ohos::EventLoopBuilderExtOpenHarmony,
-        Config, UserWindowEvent,
-    },
-    LaunchBuilder,
-};
+use dioxus::LaunchBuilder;
 #[cfg(target_env = "ohos")]
 use openharmony_ability::OpenHarmonyApp;
 #[cfg(target_env = "ohos")]
 use openharmony_ability_derive::ability;
 
+/// Default launch path: no explicit event loop or config. On OpenHarmony the
+/// runtime builds the event loop from the current Ability session.
 #[cfg(target_env = "ohos")]
 #[ability]
-fn openharmony(app: OpenHarmonyApp) {
-    let event_loop = EventLoopBuilder::<UserWindowEvent>::with_user_event()
-        .with_openharmony_app(app)
-        .build();
-
-    let config = Config::new().with_event_loop(event_loop);
-
-    LaunchBuilder::new().with_cfg(config).launch(main_app::App);
+fn openharmony(_app: OpenHarmonyApp) {
+    LaunchBuilder::new().launch(main_app::App);
 }

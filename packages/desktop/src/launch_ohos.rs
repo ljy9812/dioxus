@@ -1,22 +1,23 @@
+use crate::util::{classify_plugin_probe, PluginProbe, RefreshableSlot};
 use crate::Config;
 use crate::{
     app::App,
     ipc::{IpcMethod, UserWindowEvent},
 };
 use dioxus_core::*;
-use dioxus_document::eval;
 use openharmony_ability::OpenHarmonyApp;
 use std::any::Any;
 use tao::event::{Event, StartCause, WindowEvent};
 
-/// Shared ability handle, set once by [`setup_ohos_runtime`]. Capability
-/// modules (files, clipboard, url, deep-link, autostart, permission) use it to
-/// reach the registered bridge plugins.
-static OHOS_APP: std::sync::OnceLock<OpenHarmonyApp> = std::sync::OnceLock::new();
+/// Shared ability handle, refreshed by every [`setup_ohos_runtime`] call.
+/// Capability modules (files, clipboard, url, deep-link, autostart, permission)
+/// use it to reach the registered bridge plugins.
+static OHOS_APP: RefreshableSlot<OpenHarmonyApp> = RefreshableSlot::new();
 
-/// Returns the ability handle after [`setup_ohos_runtime`] has run.
-pub(crate) fn ohos_app() -> Option<&'static OpenHarmonyApp> {
-    OHOS_APP.get()
+/// Returns a clone of the current ability handle after [`setup_ohos_runtime`]
+/// has run.
+pub(crate) fn ohos_app() -> Option<OpenHarmonyApp> {
+    OHOS_APP.get_cloned()
 }
 
 fn load_debug_env_file() {
@@ -41,179 +42,162 @@ fn load_debug_env_file() {
     }
 }
 
+/// Registers a bridge plugin unless the app already has it registered.
+macro_rules! ensure_bridge_plugin {
+    ($app:expr, $plugin_ty:ty, $factory:expr, $label:expr) => {{
+        let probe = $app.registered_plugin::<$plugin_ty>();
+        let probe_error = probe.as_ref().err().map(|err| err.to_string());
+        match classify_plugin_probe(probe) {
+            PluginProbe::Registered => {}
+            PluginProbe::Unregistered => {
+                if let Err(err) = $app.register_plugin($factory) {
+                    tracing::error!(
+                        "failed to register the OHOS {} bridge plugin: {err}",
+                        $label
+                    );
+                }
+            }
+            PluginProbe::ProbeFailed => {
+                let detail = probe_error.unwrap_or_default();
+                tracing::error!(
+                    "failed to probe the OHOS {} bridge plugin: {detail}",
+                    $label
+                );
+            }
+        }
+    }};
+}
+
 /// Registers the bridge plugins the runtime layer owns and installs the rawfile
 /// asset reader. Must run on the NAPI main thread before the event loop starts.
+///
+/// When the caller did not supply an event loop, one is built from the current
+/// Ability session (see [`crate::util::RefreshableSlot`]) and stored back into
+/// `desktop_config` so the launch path uses it. Repeated calls refresh the
+/// process-global handles instead of keeping stale ones.
 #[cfg(target_env = "ohos")]
-fn setup_ohos_runtime(desktop_config: &Config) {
+fn setup_ohos_runtime(desktop_config: &mut Config) {
     use openharmony_ability_plugin_resource::{ResourceBridgePlugin, ResourceExt};
+    use tao::event_loop::EventLoopBuilder;
     use tao::platform::ohos::EventLoopExtOpenHarmony;
 
-    let Some(event_loop) = desktop_config.event_loop.as_ref() else {
-        return;
+    let event_loop = match desktop_config.event_loop.take() {
+        Some(event_loop) => event_loop,
+        None => EventLoopBuilder::<UserWindowEvent>::with_user_event().build(),
     };
     let ohos_app = event_loop.openharmony_app().clone();
 
     // Capability modules (files, clipboard, url, deep-link, autostart,
-    // permission) resolve the shared handle from here.
-    let _ = OHOS_APP.set(ohos_app.clone());
+    // permission) resolve the shared handle from here. Replacing the slot keeps
+    // a re-created Ability session visible to every caller.
+    OHOS_APP.replace(ohos_app.clone());
 
     // wry stores the app handle for main-thread detection and sandbox paths.
     wry::set_ohos_app(ohos_app.clone());
 
     // `WebviewClient::create` routes through this plugin; without it, webview
     // creation fails with "not installed for '<module>'".
-    if matches!(
-        ohos_app.registered_plugin::<wry::WebviewBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) = ohos_app.register_plugin(wry::WebviewBridgePlugin::new()) {
-            tracing::error!("failed to register the OHOS webview bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        wry::WebviewBridgePlugin,
+        wry::WebviewBridgePlugin::new(),
+        "webview"
+    );
 
     // tao routes OHOS window operations through this plugin; the ArkTS
     // counterpart (`WindowPlugin`) is in the EntryAbility template.
-    if matches!(
-        ohos_app.registered_plugin::<openharmony_ability_plugin_window::WindowBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) =
-            ohos_app.register_plugin(openharmony_ability_plugin_window::WindowBridgePlugin)
-        {
-            tracing::error!("failed to register the OHOS window bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_window::WindowBridgePlugin,
+        openharmony_ability_plugin_window::WindowBridgePlugin,
+        "window"
+    );
 
     // tao's exit chain and lifecycle events route through this plugin.
-    if matches!(
-        ohos_app
-            .registered_plugin::<openharmony_ability_plugin_app_control::AppControlBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) = ohos_app
-            .register_plugin(openharmony_ability_plugin_app_control::AppControlBridgePlugin::new())
-        {
-            tracing::error!("failed to register the OHOS app-control bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_app_control::AppControlBridgePlugin,
+        openharmony_ability_plugin_app_control::AppControlBridgePlugin::new(),
+        "app-control"
+    );
 
     // Serves bundled rawfile assets (`rawfile/assets/...`) at runtime.
-    if matches!(
-        ohos_app.registered_plugin::<ResourceBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) = ohos_app.register_plugin(ResourceBridgePlugin::new()) {
-            tracing::error!("failed to register the OHOS resource bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        ResourceBridgePlugin,
+        ResourceBridgePlugin::new(),
+        "resource"
+    );
 
     // System notifications (`crate::notification`); the ArkTS counterpart
     // (`NotificationPlugin`) is in the EntryAbility template.
-    if matches!(
-        ohos_app
-            .registered_plugin::<openharmony_ability_plugin_notification::NotificationBridgePlugin>(
-            ),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) = ohos_app
-            .register_plugin(openharmony_ability_plugin_notification::NotificationBridgePlugin)
-        {
-            tracing::error!("failed to register the OHOS notification bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_notification::NotificationBridgePlugin,
+        openharmony_ability_plugin_notification::NotificationBridgePlugin,
+        "notification"
+    );
 
     // P4 capability plugins. Each ArkTS factory lives in the EntryAbility
     // template; the Rust bridge must be present for the corresponding module
     // (files, clipboard, url, deep-link, autostart, permission).
-    if matches!(
-        ohos_app.registered_plugin::<openharmony_ability_plugin_files::FilesBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) =
-            ohos_app.register_plugin(openharmony_ability_plugin_files::FilesBridgePlugin)
-        {
-            tracing::error!("failed to register the OHOS files bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_files::FilesBridgePlugin,
+        openharmony_ability_plugin_files::FilesBridgePlugin,
+        "files"
+    );
 
-    if matches!(
-        ohos_app.registered_plugin::<openharmony_ability_plugin_clipboard::ClipboardBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) =
-            ohos_app.register_plugin(openharmony_ability_plugin_clipboard::ClipboardBridgePlugin)
-        {
-            tracing::error!("failed to register the OHOS clipboard bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_clipboard::ClipboardBridgePlugin,
+        openharmony_ability_plugin_clipboard::ClipboardBridgePlugin,
+        "clipboard"
+    );
 
-    if matches!(
-        ohos_app.registered_plugin::<openharmony_ability_plugin_url::UrlBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) = ohos_app.register_plugin(openharmony_ability_plugin_url::UrlBridgePlugin)
-        {
-            tracing::error!("failed to register the OHOS url bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_url::UrlBridgePlugin,
+        openharmony_ability_plugin_url::UrlBridgePlugin,
+        "url"
+    );
 
-    if matches!(
-        ohos_app.registered_plugin::<openharmony_ability_plugin_deep_link::DeepLinkBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) =
-            ohos_app.register_plugin(openharmony_ability_plugin_deep_link::DeepLinkBridgePlugin)
-        {
-            tracing::error!("failed to register the OHOS deep-link bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_deep_link::DeepLinkBridgePlugin,
+        openharmony_ability_plugin_deep_link::DeepLinkBridgePlugin,
+        "deep-link"
+    );
 
-    if matches!(
-        ohos_app.registered_plugin::<openharmony_ability_plugin_autostart::AutostartBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) =
-            ohos_app.register_plugin(openharmony_ability_plugin_autostart::AutostartBridgePlugin)
-        {
-            tracing::error!("failed to register the OHOS autostart bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_autostart::AutostartBridgePlugin,
+        openharmony_ability_plugin_autostart::AutostartBridgePlugin,
+        "autostart"
+    );
 
-    if matches!(
-        ohos_app
-            .registered_plugin::<openharmony_ability_plugin_permission::PermissionBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) =
-            ohos_app.register_plugin(openharmony_ability_plugin_permission::PermissionBridgePlugin)
-        {
-            tracing::error!("failed to register the OHOS permission bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_permission::PermissionBridgePlugin,
+        openharmony_ability_plugin_permission::PermissionBridgePlugin,
+        "permission"
+    );
 
     // P5 capability plugins. The menu bridge is registered before the status
     // bar bridge; both ArkTS factories live in the EntryAbility template.
-    if matches!(
-        ohos_app.registered_plugin::<openharmony_ability_plugin_menu::MenuBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) =
-            ohos_app.register_plugin(openharmony_ability_plugin_menu::MenuBridgePlugin::new())
-        {
-            tracing::error!("failed to register the OHOS menu bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_menu::MenuBridgePlugin,
+        openharmony_ability_plugin_menu::MenuBridgePlugin::new(),
+        "menu"
+    );
 
-    if matches!(
-        ohos_app.registered_plugin::<openharmony_ability_plugin_statusbar::StatusBarBridgePlugin>(),
-        std::result::Result::Ok(None)
-    ) {
-        if let Err(err) = ohos_app
-            .register_plugin(openharmony_ability_plugin_statusbar::StatusBarBridgePlugin::new())
-        {
-            tracing::error!("failed to register the OHOS status bar bridge plugin: {err}");
-        }
-    }
+    ensure_bridge_plugin!(
+        ohos_app,
+        openharmony_ability_plugin_statusbar::StatusBarBridgePlugin,
+        openharmony_ability_plugin_statusbar::StatusBarBridgePlugin::new(),
+        "status-bar"
+    );
 
     // Menu and status bar clients resolve the shared bridge plugins above and
     // forward native events to the event loop. Failures are logged so the app
@@ -222,22 +206,29 @@ fn setup_ohos_runtime(desktop_config: &Config) {
     crate::menubar::init(&ohos_app, proxy.clone());
     crate::trayicon::init(&ohos_app, proxy);
 
-    #[cfg(target_env = "ohos")]
     crate::notification::init(&ohos_app);
-    dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(move || {
-        ohos_app.resource_manager()
+    dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(|| {
+        crate::launch::ohos_app().and_then(|app| app.resource_manager())
     }));
+
+    desktop_config.event_loop = Some(event_loop);
 }
 
 /// Launch the WebView and run the event loop, with configuration and root props.
 ///
 /// This will block the main thread, and *must* be spawned on the main thread. This function does not assume any runtime
 /// and is equivalent to calling launch_with_props with the tokio feature disabled.
+///
+/// # OpenHarmony
+///
+/// OHOS's tao `EventLoop::run` registers a platform callback and returns
+/// immediately, so this entry point returns `()` instead of `!` (see design
+/// D10). The Ability lifecycle is driven by the NAPI callback channel.
 pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) -> () {
     load_debug_env_file();
 
     #[cfg(target_env = "ohos")]
-    setup_ohos_runtime(&desktop_config);
+    setup_ohos_runtime(&mut desktop_config);
 
     let mut custom_event_handler = desktop_config.custom_event_handler.take();
     let (event_loop, app) = App::new(desktop_config, virtual_dom);
@@ -268,30 +259,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                 UserWindowEvent::CloseWindow(id) => app.handle_close_requested(id),
                 UserWindowEvent::Shutdown => app.control_flow = tao::event_loop::ControlFlow::Exit,
 
-                #[cfg(all(
-                    any(target_os = "windows", target_os = "linux", target_os = "macos"),
-                    not(target_env = "ohos")
-                ))]
-                UserWindowEvent::GlobalHotKeyEvent(evnt) => app.handle_global_hotkey(evnt),
-
-                #[cfg(all(
-                    any(target_os = "windows", target_os = "linux", target_os = "macos"),
-                    not(target_env = "ohos")
-                ))]
-                UserWindowEvent::MudaMenuEvent(evnt) => app.handle_menu_event(evnt),
-
-                #[cfg(all(
-                    any(target_os = "windows", target_os = "linux", target_os = "macos"),
-                    not(target_env = "ohos")
-                ))]
-                UserWindowEvent::TrayMenuEvent(evnt) => app.handle_tray_menu_event(evnt),
-
-                #[cfg(all(
-                    any(target_os = "windows", target_os = "linux", target_os = "macos"),
-                    not(target_env = "ohos")
-                ))]
-                UserWindowEvent::TrayIconEvent(evnt) => app.handle_tray_icon_event(evnt),
-
                 #[cfg(target_env = "ohos")]
                 UserWindowEvent::OhosMenuEvent(evnt) => app.handle_ohos_menu_event(evnt),
 
@@ -306,38 +273,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
 
                 #[cfg(all(feature = "devtools", debug_assertions))]
                 UserWindowEvent::HotReloadEvent(msg) => app.handle_hot_reload_msg(msg),
-
-                // Windows-only drag-n-drop fix events. We need to call the interpreter drag-n-drop code.
-                UserWindowEvent::WindowsDragDrop(id) => {
-                    if let Some(webview) = app.webviews.get(&id) {
-                        webview.dom.in_scope(ScopeId::ROOT, || {
-                            eval("window.interpreter.handleWindowsDragDrop();");
-                        });
-                    }
-                }
-                UserWindowEvent::WindowsDragLeave(id) => {
-                    if let Some(webview) = app.webviews.get(&id) {
-                        webview.dom.in_scope(ScopeId::ROOT, || {
-                            eval("window.interpreter.handleWindowsDragLeave();");
-                        });
-                    }
-                }
-                UserWindowEvent::WindowsDragOver(id, x_pos, y_pos) => {
-                    if let Some(webview) = app.webviews.get(&id) {
-                        webview.dom.in_scope(ScopeId::ROOT, || {
-                            let e = eval(
-                                r#"
-                                    const xPos = await dioxus.recv();
-                                    const yPos = await dioxus.recv();
-                                    window.interpreter.handleWindowsDragOver(xPos, yPos)
-                                    "#,
-                            );
-
-                            _ = e.send(x_pos);
-                            _ = e.send(y_pos);
-                        });
-                    }
-                }
 
                 UserWindowEvent::Ipc { id, msg } => match msg.method() {
                     IpcMethod::Initialize => app.handle_initialize_msg(id),

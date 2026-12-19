@@ -2,6 +2,7 @@
 //! and menu events. Compiled for OpenHarmony and host unit tests only.
 
 use crate::accelerator::Accelerator;
+use std::collections::HashMap;
 use std::fmt;
 
 /// A menu consisting of top-level entries.
@@ -649,6 +650,125 @@ pub fn window_key(window_id: Option<i64>) -> Result<String, MenuError> {
     }
 }
 
+/// Exact error message returned when the menu window key was never recorded.
+pub const MENU_WINDOW_NOT_INITIALIZED: &str = "menu window is not initialized";
+
+/// Tracks the menu window key derived from the actual runtime window id.
+///
+/// The autotest hooks and event forwarding must use the key recorded from the
+/// real window rather than a hard-coded `"main"`.
+#[derive(Debug, Clone, Default)]
+pub struct MenuWindowRegistry {
+    key: Option<String>,
+}
+
+impl MenuWindowRegistry {
+    /// Creates an empty registry with no recorded window key.
+    pub const fn new() -> Self {
+        Self { key: None }
+    }
+
+    /// Records and returns the plugin key for the given tao window id.
+    ///
+    /// On mapping failure the previously recorded key is left unchanged.
+    pub fn record(&mut self, window_id: Option<i64>) -> Result<String, MenuError> {
+        let key = window_key(window_id)?;
+        self.key = Some(key.clone());
+        Ok(key)
+    }
+
+    /// Returns the recorded window key, or the exact uninitialized error message.
+    pub fn resolve(&self) -> Result<String, String> {
+        self.key
+            .clone()
+            .ok_or_else(|| MENU_WINDOW_NOT_INITIALIZED.to_string())
+    }
+
+    /// Clears the recorded key.
+    pub fn clear(&mut self) {
+        self.key = None;
+    }
+}
+
+/// Token identifying one scheduled menu write for a window key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuWriteToken {
+    key: String,
+    seq: u64,
+    user: bool,
+}
+
+impl MenuWriteToken {
+    /// Returns the window key this write targets.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Returns the monotonically increasing sequence assigned when scheduled.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    /// Returns whether this token represents a user-initiated write.
+    pub fn is_user(&self) -> bool {
+        self.user
+    }
+}
+
+/// Per-window-key write ordering coordinator for menu updates.
+///
+/// Default initialization writes are skipped when a user write was scheduled
+/// after them, while user writes always apply.
+#[derive(Debug, Default)]
+pub struct MenuWriteCoordinator {
+    next_seq: u64,
+    last_user_seq: HashMap<String, u64>,
+}
+
+impl MenuWriteCoordinator {
+    /// Creates a coordinator with no scheduled writes.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Schedules a default initialization write for `key`.
+    pub fn schedule_default(&mut self, key: impl Into<String>) -> MenuWriteToken {
+        self.schedule(key.into(), false)
+    }
+
+    /// Schedules a user-initiated write for `key`.
+    pub fn schedule_user(&mut self, key: impl Into<String>) -> MenuWriteToken {
+        self.schedule(key.into(), true)
+    }
+
+    fn schedule(&mut self, key: String, user: bool) -> MenuWriteToken {
+        self.next_seq += 1;
+        let seq = self.next_seq;
+        if user {
+            self.last_user_seq.insert(key.clone(), seq);
+        }
+        MenuWriteToken { key, seq, user }
+    }
+
+    /// Returns whether `token` should still be applied.
+    ///
+    /// User writes always apply. Default writes apply only when their sequence
+    /// is greater than the last scheduled user write for the same window key.
+    pub fn should_apply(&self, token: &MenuWriteToken) -> bool {
+        if token.user {
+            return true;
+        }
+        let last_user = self.last_user_seq.get(&token.key).copied().unwrap_or(0);
+        token.seq > last_user
+    }
+
+    /// Resets all scheduling state.
+    pub fn clear(&mut self) {
+        self.next_seq = 0;
+        self.last_user_seq.clear();
+    }
+}
+
 /// Classifies an error message returned by the menu bridge into [`MenuError`].
 pub fn classify_menu_error(message: &str) -> MenuError {
     if message.contains("MenuBridgePlugin is not registered")
@@ -971,6 +1091,60 @@ mod tests {
         assert_eq!(window_key(Some(5)).unwrap(), "5");
         assert_eq!(window_key(None), Err(MenuError::WindowUnavailable));
         assert_eq!(window_key(Some(-1)), Err(MenuError::WindowUnavailable));
+    }
+
+    /// UT for the menu window registry record/resolve behavior.
+    /// # Brief: 0 records "main", positive ids record decimal keys, unrecorded resolves to the exact error.
+    #[test]
+    fn ut_menu_window_registry_record_and_resolve() {
+        let mut registry = MenuWindowRegistry::new();
+        assert_eq!(
+            registry.resolve(),
+            Err("menu window is not initialized".to_string())
+        );
+        assert_eq!(registry.record(Some(0)), Ok("main".to_string()));
+        assert_eq!(registry.resolve(), Ok("main".to_string()));
+        assert_eq!(registry.record(Some(7)), Ok("7".to_string()));
+        assert_eq!(registry.resolve(), Ok("7".to_string()));
+        assert_eq!(registry.record(None), Err(MenuError::WindowUnavailable));
+        assert_eq!(registry.resolve(), Ok("7".to_string()));
+        registry.clear();
+        assert_eq!(
+            registry.resolve(),
+            Err("menu window is not initialized".to_string())
+        );
+    }
+
+    /// UT for menu write coordinator ordering.
+    /// # Brief: default writes skip after a later user schedule; user tokens always apply; keys are independent.
+    #[test]
+    fn ut_menu_write_coordinator_ordering() {
+        let mut coordinator = MenuWriteCoordinator::new();
+        let default_token = coordinator.schedule_default("main");
+        let user_token = coordinator.schedule_user("main");
+        assert_eq!(default_token.key(), "main");
+        assert_eq!(user_token.key(), "main");
+        assert!(user_token.seq() > default_token.seq());
+        assert!(!default_token.is_user());
+        assert!(user_token.is_user());
+        assert!(!coordinator.should_apply(&default_token));
+        assert!(coordinator.should_apply(&user_token));
+
+        // User failure does not roll back the user sequence, so an earlier
+        // default write is still skipped.
+        let later_default = coordinator.schedule_default("main");
+        assert!(coordinator.should_apply(&later_default));
+        let other_key_default = coordinator.schedule_default("7");
+        let other_key_user = coordinator.schedule_user("7");
+        assert!(!coordinator.should_apply(&other_key_default));
+        assert!(coordinator.should_apply(&other_key_user));
+
+        let second_default_main = coordinator.schedule_default("main");
+        assert!(coordinator.should_apply(&second_default_main));
+
+        coordinator.clear();
+        let fresh_default = coordinator.schedule_default("main");
+        assert!(coordinator.should_apply(&fresh_default));
     }
 
     /// UT for menu error Display strings.

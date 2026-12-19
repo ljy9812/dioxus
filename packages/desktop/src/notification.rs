@@ -69,28 +69,27 @@ pub use imp::*;
 #[cfg(target_env = "ohos")]
 mod imp {
     use super::{Notification, MAX_ICON_BYTES};
+    use crate::util::{init_into_slot, RefreshableSlot};
     use openharmony_ability::OpenHarmonyApp;
     use openharmony_ability_plugin_notification::{NotificationClient, ShowNotificationRequest};
-    use std::sync::OnceLock;
+    use std::sync::Arc;
 
-    static CLIENT: OnceLock<NotificationClient> = OnceLock::new();
+    static CLIENT: RefreshableSlot<Arc<NotificationClient>> = RefreshableSlot::new();
 
-    /// Installs the notification bridge client. Called once during OHOS launch
+    /// Installs the notification bridge client. Called during OHOS launch
     /// setup, after the ability app exists and the plugin is registered.
+    ///
+    /// Repeated calls replace the previous client; a failed initialization
+    /// leaves the slot empty.
     pub(crate) fn init(app: &OpenHarmonyApp) {
-        match NotificationClient::new(app) {
-            Ok(client) => {
-                let _ = CLIENT.set(client);
-            }
-            Err(err) => {
-                tracing::error!("failed to create the OHOS notification client: {err}");
-            }
+        if let Err(err) = init_into_slot(&CLIENT, NotificationClient::new(app).map(Arc::new)) {
+            tracing::error!("failed to create the OHOS notification client: {err}");
         }
     }
 
-    fn client() -> Result<&'static NotificationClient, String> {
+    fn client() -> Result<Arc<NotificationClient>, String> {
         CLIENT
-            .get()
+            .get_cloned()
             .ok_or_else(|| "the OHOS notification bridge is not initialized".to_string())
     }
 

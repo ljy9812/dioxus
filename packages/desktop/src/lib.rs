@@ -49,6 +49,7 @@ mod query;
 mod shortcut;
 /// External URL opening and file-manager reveal.
 pub mod url;
+mod util;
 mod waker;
 mod webview;
 /// OHOS window operation mapping and window state conversion.

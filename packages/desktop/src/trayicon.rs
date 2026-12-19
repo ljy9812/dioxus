@@ -179,7 +179,9 @@ mod ohos_model {
     impl Default for TrayQuickOperation {
         fn default() -> Self {
             Self {
-                ability_name: "EntryAbility".to_string(),
+                // Empty is the plugin contract for "no QuickOperation panel;
+                // fire statusBarIconClick instead".
+                ability_name: String::new(),
                 title: "App".to_string(),
                 height: 200,
                 module_name: Some("entry".to_string()),
@@ -424,6 +426,28 @@ mod ohos_model {
         RightClick,
     }
 
+    /// Built-in tray click actions supplied by the runtime.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum TrayClickAction {
+        /// Show and focus all application windows.
+        ShowAll,
+    }
+
+    /// Maps a tray icon click to the built-in action when enabled.
+    ///
+    /// Only left clicks with `show_on_click` enabled trigger the built-in
+    /// "show all windows" action; right clicks never have a built-in action
+    /// and remain available to user event handlers.
+    pub fn builtin_tray_click_action(
+        event: TrayIconEvent,
+        show_on_click: bool,
+    ) -> Option<TrayClickAction> {
+        match event {
+            TrayIconEvent::LeftClick if show_on_click => Some(TrayClickAction::ShowAll),
+            TrayIconEvent::LeftClick | TrayIconEvent::RightClick => None,
+        }
+    }
+
     /// Menu click event delivered by the status bar.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct TrayMenuEvent {
@@ -619,7 +643,7 @@ mod ohos_model {
             assert_eq!(payload.white_icon, Some(vec![0; 16]));
             assert_eq!(payload.black_icon, None);
             assert_eq!(payload.icon_size, 2);
-            assert_eq!(payload.ability_name, "EntryAbility");
+            assert_eq!(payload.ability_name, "");
             assert_eq!(payload.title, "App");
             assert_eq!(payload.height, 200);
             assert_eq!(payload.module_name.as_deref(), Some("entry"));
@@ -858,7 +882,29 @@ mod ohos_model {
             );
         }
 
-        /// UT for icon click type mapping.
+        /// UT for built-in tray click action mapping.
+        /// # Brief: left click with show_on_click shows all; disabled left and right clicks have no built-in action.
+        #[test]
+        fn ut_builtin_tray_click_action_matrix() {
+            assert_eq!(
+                builtin_tray_click_action(TrayIconEvent::LeftClick, true),
+                Some(TrayClickAction::ShowAll)
+            );
+            assert_eq!(
+                builtin_tray_click_action(TrayIconEvent::LeftClick, false),
+                None
+            );
+            assert_eq!(
+                builtin_tray_click_action(TrayIconEvent::RightClick, true),
+                None
+            );
+            assert_eq!(
+                builtin_tray_click_action(TrayIconEvent::RightClick, false),
+                None
+            );
+        }
+
+        /// UT for statusbar event thread icon click mapping.
         /// # Brief: left/right click map and unknown click types are discarded.
         #[test]
         fn ut_statusbar_event_thread_maps_icon_click() {
@@ -921,9 +967,9 @@ mod ohos_model {
 
 #[cfg(target_env = "ohos")]
 pub use ohos_model::{
-    TrayAddPayload, TrayError, TrayIconEvent, TrayIconImage, TrayItem, TrayMenuAction,
-    TrayMenuEvent, TrayMenuItem, TrayMenuItemOptions, TrayQuickOperation, TraySubMenuItem,
-    TrayUpdateIconPayload,
+    builtin_tray_click_action, TrayAddPayload, TrayClickAction, TrayError, TrayIconEvent,
+    TrayIconImage, TrayItem, TrayMenuAction, TrayMenuEvent, TrayMenuItem, TrayMenuItemOptions,
+    TrayQuickOperation, TraySubMenuItem, TrayUpdateIconPayload,
 };
 
 #[cfg(target_env = "ohos")]
@@ -935,6 +981,7 @@ mod ohos_platforms {
     };
     use crate::ipc::UserWindowEvent;
     use crate::menu_model::{to_plugin_about_metadata, PredefinedType};
+    use crate::util::{init_into_slot, RefreshableSlot};
     use openharmony_ability::OpenHarmonyApp;
     use openharmony_ability_plugin_statusbar::{
         StatusBarAddRequest, StatusBarClickEvent, StatusBarClient, StatusBarMenuAction,
@@ -942,17 +989,23 @@ mod ohos_platforms {
         StatusBarRemoveRequest, StatusBarSubMenuItem, StatusBarUpdateIconRequest,
         StatusBarUpdateMenuRequest, StatusBarUpdateTipsRequest,
     };
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Arc, Mutex};
     use tao::event_loop::EventLoopProxy;
 
-    static CLIENT: OnceLock<StatusBarClient> = OnceLock::new();
+    static CLIENT: RefreshableSlot<Arc<StatusBarClient>> = RefreshableSlot::new();
     static ITEM: Mutex<Option<TrayItem>> = Mutex::new(None);
+    static SHUTDOWN: Mutex<Option<crossbeam_channel::Sender<()>>> = Mutex::new(None);
+
+    fn reset_state() {
+        if let Some(stop) = SHUTDOWN.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = stop.send(());
+        }
+        CLIENT.clear();
+        *ITEM.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 
     pub(crate) fn init(app: &OpenHarmonyApp, proxy: EventLoopProxy<UserWindowEvent>) {
-        if CLIENT.get().is_some() {
-            tracing::debug!("OHOS status bar client was already initialized");
-            return;
-        }
+        reset_state();
         let client = match StatusBarClient::new(app) {
             Ok(client) => client,
             Err(err) => {
@@ -967,41 +1020,46 @@ mod ohos_platforms {
                 return;
             }
         };
+        let (stop_tx, stop_rx) = crossbeam_channel::unbounded::<()>();
         let spawn_result = std::thread::Builder::new()
             .name("dioxus-statusbar-events".to_string())
-            .spawn(move || {
-                while let Ok(event) = rx.recv() {
-                    let user_event = match event {
-                        StatusBarClickEvent::IconClick { click_type } => {
-                            let Some(icon_event) = tray_icon_event_from_click_type(&click_type)
-                            else {
-                                tracing::warn!(
-                                    "ignoring unknown OHOS status bar click type: {click_type}"
-                                );
-                                continue;
-                            };
-                            UserWindowEvent::OhosTrayIconEvent(icon_event)
-                        }
-                        StatusBarClickEvent::MenuClick { menu_code } => {
-                            UserWindowEvent::OhosTrayMenuEvent(tray_menu_event_from_code(menu_code))
-                        }
-                    };
-                    if proxy.send_event(user_event).is_err() {
-                        break;
+            .spawn(move || loop {
+                let event = crossbeam_channel::select! {
+                    recv(rx) -> event => match event {
+                        Ok(event) => event,
+                        Err(_) => break,
+                    },
+                    recv(stop_rx) -> _ => break,
+                };
+                let user_event = match event {
+                    StatusBarClickEvent::IconClick { click_type } => {
+                        let Some(icon_event) = tray_icon_event_from_click_type(&click_type) else {
+                            tracing::warn!(
+                                "ignoring unknown OHOS status bar click type: {click_type}"
+                            );
+                            continue;
+                        };
+                        UserWindowEvent::OhosTrayIconEvent(icon_event)
                     }
+                    StatusBarClickEvent::MenuClick { menu_code } => {
+                        UserWindowEvent::OhosTrayMenuEvent(tray_menu_event_from_code(menu_code))
+                    }
+                };
+                if proxy.send_event(user_event).is_err() {
+                    break;
                 }
             });
         if let Err(err) = spawn_result {
             tracing::error!("failed to spawn the OHOS status bar event thread: {err}");
+            reset_state();
             return;
         }
-        if CLIENT.set(client).is_err() {
-            tracing::debug!("OHOS status bar client was already initialized");
-        }
+        *SHUTDOWN.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop_tx);
+        let _ = init_into_slot(&CLIENT, Ok::<_, ()>(Arc::new(client)));
     }
 
-    fn client() -> Result<&'static StatusBarClient, TrayError> {
-        CLIENT.get().ok_or(TrayError::BridgeUnavailable)
+    fn client() -> Result<Arc<StatusBarClient>, TrayError> {
+        CLIENT.get_cloned().ok_or(TrayError::BridgeUnavailable)
     }
 
     fn map_plugin_error(err: impl std::fmt::Display) -> TrayError {

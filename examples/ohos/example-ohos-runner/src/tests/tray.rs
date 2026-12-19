@@ -13,9 +13,7 @@ use crate::harness::{TestFuture, TestOutcome};
 #[cfg(all(target_env = "ohos", feature = "autotest"))]
 pub fn add() -> TestFuture {
     Box::pin(async {
-        use dioxus::mobile::trayicon::{
-            self, TrayError, TrayIconImage, TrayItem, TrayQuickOperation,
-        };
+        use dioxus::mobile::trayicon::{self, TrayError, TrayIconImage, TrayItem};
 
         let icon = TrayIconImage::new(2)
             .with_white(vec![0xFF; 16])
@@ -24,15 +22,8 @@ pub fn add() -> TestFuture {
         // (a missing variant fails addToStatusBar with 401 "The icon is
         // undefined or null"). An empty ability name is the plugin's legacy
         // contract for "no QuickOperation panel; fire statusBarIconClick
-        // instead"; the default "EntryAbility" names this app's main UIAbility
-        // singleton, which the platform rejects with 16000078 → 401.
-        let quick_operation = TrayQuickOperation {
-            ability_name: String::new(),
-            ..TrayQuickOperation::default()
-        };
-        let item = TrayItem::new(icon)
-            .with_quick_operation(quick_operation)
-            .with_hover_tips("runner tray");
+        // instead"; the default now matches that contract.
+        let item = TrayItem::new(icon).with_hover_tips("runner tray");
 
         let add_result =
             match timeout::with_timeout(Duration::from_secs(5), trayicon::add(item)).await {
@@ -75,6 +66,12 @@ pub fn add() -> TestFuture {
             }
             if item.hover_tips.as_deref() != Some("runner tray") {
                 return Err(format!("unexpected hover tips: {:?}", item.hover_tips));
+            }
+            if !item.quick_operation.ability_name.is_empty() {
+                return Err(format!(
+                    "expected default empty ability_name, got {:?}",
+                    item.quick_operation.ability_name
+                ));
             }
 
             match timeout::with_timeout(Duration::from_secs(5), trayicon::remove()).await {
