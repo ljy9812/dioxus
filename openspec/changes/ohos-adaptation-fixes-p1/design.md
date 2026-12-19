@@ -170,8 +170,10 @@ OHOS 编译路径。
   `@ohos.multimodalInput.keyCode.d.ts`）：
   `numpad0..numpad9` / 2103..2112、`pause` / 2080 (`KEYCODE_BREAK`)、
   `capslock` / 2074 (`KEYCODE_CAPS_LOCK`)、`clear` / 2108 (`KEYCODE_NUMPAD_5`；
-  OHOS 无独立 Clear 键码，NumLock 关闭时数字键盘 5 语义为 Clear)。既有键码不变；
-  host UT 断言行精确映射、wire 名与 keycode 唯一且非零，并覆盖重复/未知 token 负例。
+  OHOS 无独立 Clear 键码，NumLock 关闭时数字键盘 5 语义为 Clear，因此
+  `Clear` 与 `Numpad5` 有意共享 2108，仅 `Clear` 为文档化近似)。既有键码不变；
+  host UT 断言精确映射、wire 名全部唯一且非零、keycode 非零且唯一（允许
+  `Clear`/`Numpad5` 这一处文档化重复），并覆盖重复/未知 token 负例。
 - `HotKeyState::Released`：插件只提供触发回调，OHOS 后端只发 `Pressed`，永不伪造
   `Released`；在枚举/事件文档标注 OHOS 不产生该状态；遵守现有
   `openspec/specs/ohos-global-shortcut/spec.md` 的 Pressed-only 要求（本 change 不重复
@@ -263,6 +265,9 @@ OHOS tao `EventLoop::run` 注册回调后立即返回，derive NAPI `init` 必�
 - 由 PM 在 apply 前确认并修订 roadmap SC8 文本（将“对齐 `!`”改为“明确记录 OHOS 回调模型
   与桌面阻塞模型的返回差异”）；若 PM 拒绝例外，则需架构级重设计 Ability 生命周期，不在
   p1 范围。该交流在最终 `<return>` concerns/questions 中显式提出。
+- **PM 裁决（2026-12-19）**：确认 D10 例外，OHOS 启动入口保留返回 `()`；本 change 在
+  design/本节、`../notes/manual-tests-ohos.md` 与 tasks 9.3 记录该例外，roadmap SC8
+  文本修订仍待 PM 办理（在最终 `<return>` questions 中跟踪）。
 
 ### D11. companion 验证、补丁契约与文档
 
@@ -325,7 +330,7 @@ SC/示例改为空是显式契约修正）；perf-baseline 正则（p2）。
 | desktop: 单项注销失败保留条目 | `HotkeyTable` MockBackend UT | release Err 后 `contains(id)==true`；返回原错误 |
 | desktop: 批量注销遇到中间失败继续处理 | `HotkeyTable` UT | a/c 已移除，b 保留；返回 b 的首个错误 |
 | desktop: remove_all 保留失败项 | `ShortcutRegistry`/表 helper UT | 成功项移除，失败项保留空 callbacks，记录首个错误 |
-| desktop: 新增按键正确映射 | `accelerator.rs`/`key_from_dioxus` UT | `Numpad0..9` wire `numpad0..9` keycode 2103..2112；`Pause` wire `pause` 2080；`CapsLock` `capslock` 2074；`Clear` `clear` 2108；全部唯一非零 |
+| desktop: 新增按键正确映射 | `accelerator.rs`/`key_from_dioxus` UT | `Numpad0..9` wire `numpad0..9` keycode 2103..2112；`Pause` wire `pause` 2080；`CapsLock` `capslock` 2074；`Clear` `clear` 2108；wire 名全部唯一非零，keycode 非零；仅 `Clear`/`Numpad5` 有意共享 2108（文档化近似） |
 | desktop: 不支持组合仍被拒绝 | 既有 `accelerator.rs` 测试 | `Accelerator::parse("ctrl++").is_err()` 且 `parse_token("+") == None` |
 | desktop: 根路径或空文件名 | `file_upload.rs` DesktopFileData UT | 普通路径返回文件名；根路径返回完整路径，不 panic |
 | desktop: 窗口创建取消 | `desktop_context.rs` dropped sender UT | `resolve().await` 与 `.await` 均 `Err(Canceled)` |

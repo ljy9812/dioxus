@@ -21,6 +21,15 @@ Excluded from patches: `openspec`, `notes`, `.github`, `scripts`, `patches`,
 `.claude`, `.openspec.yaml`, `AGENTS.md`, `.botgate-gate`, `.cargo/config.toml`,
 `.mcp.json` (the last two are not tracked in the repository).
 
+`deps-tauri3` source (companion repository `ljy9812/dioxus-ohos-deps`) is also
+never included in `patches/manifest.json` or the patch series; companion changes
+are pinned separately through `OHOS_DEPS_REPO` / `OHOS_DEPS_REF` (or
+`OHOS_DEPS_ARCHIVE_URL`). `ohos-adaptation-fixes-p1` carries local companion
+changes (ability `current_app`, tao fallback, wry `SYNC_APP` refresh) that are
+pending PM sync/push to the companion repository; the main-repo patch series
+only records the `includedPaths` delta and must be regenerated/validated after
+commits with `generate-patches.ps1` / `validate-patches.ps1`.
+
 ## Commands
 
 All scripts are PowerShell 5.1+/7 compatible and use the repository root by
