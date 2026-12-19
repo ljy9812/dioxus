@@ -46,10 +46,10 @@
 
 ## 5. `dx bundle --platform ohos` 打包 HAP
 
-- [ ] 5.1 先写测试并替换旧拒绝用例：`ohos_bundle_copies_hap_into_bundle_dir`、`ohos_bundle_reports_missing_hap`、`validate_package_types_ohos_rejects_non_empty`、`validate_package_types_ohos_accepts_empty`；移除/改写 `ensure_bundle_supported_rejects_ohos_with_build_guidance`、`ensure_bundle_supported_accepts_other_formats`、`ensure_bundle_supported_error_mentions_all_guidance_tokens`。`anchor: packages/cli/src/cli/bundle.rs::tests`
-- [ ] 5.2 删除 `BUNDLE_UNSUPPORTED_OHOS`、`ensure_bundle_supported` 及调用；新增 `copy_ohos_hap_to_bundle_dir`；`bundle()` 的 Ohos 分支复制 `client.ohos_hap_path()` 到 `client.bundle_dir(BundleFormat::Ohos)` 并写入 `BundleOutput.bundles`；`validate_package_types_for_bundle` 仅拒绝 OHOS 非空列表（`None`/空数组 Ok）。`anchor: packages/cli/src/cli/bundle.rs::copy_ohos_hap_to_bundle_dir`、`anchor: packages/cli/src/cli/bundle.rs::bundle`
-- [ ] 5.3 运行 `cargo test -p dioxus-cli --bin dx cli::bundle`；记录本组增量覆盖率目标 ≥ 90%（`copy_ohos_hap_to_bundle_dir` 行覆盖 100%）。
-- [ ] 5.4 [真机] 在真实工程执行 `dx bundle --platform ohos` 确认输出 `target/dx/<main_target>/bundle/ohos/entry-default-signed.hap`（或 unsigned）与 `--out-dir` 复制生效且 HAP 可安装；结果记入 manual-tests。
+- [x] 5.1 先写测试并替换旧拒绝用例：`ohos_bundle_copies_hap_into_bundle_dir`、`ohos_bundle_reports_missing_hap`、`validate_package_types_ohos_rejects_non_empty`、`validate_package_types_ohos_accepts_empty`；移除/改写 `ensure_bundle_supported_rejects_ohos_with_build_guidance`、`ensure_bundle_supported_accepts_other_formats`、`ensure_bundle_supported_error_mentions_all_guidance_tokens`。`anchor: packages/cli/src/cli/bundle.rs::tests`
+- [x] 5.2 删除 `BUNDLE_UNSUPPORTED_OHOS`、`ensure_bundle_supported` 及调用；新增 `copy_ohos_hap_to_bundle_dir`；`bundle()` 的 Ohos 分支复制 `client.ohos_hap_path()` 到 `client.bundle_dir(BundleFormat::Ohos)` 并写入 `BundleOutput.bundles`；`validate_package_types_for_bundle` 仅拒绝 OHOS 非空列表（`None`/空数组 Ok）。`anchor: packages/cli/src/cli/bundle.rs::copy_ohos_hap_to_bundle_dir`、`anchor: packages/cli/src/cli/bundle.rs::bundle`
+- [x] 5.3 运行 `cargo test -p dioxus-cli --bin dx cli::bundle`；记录本组增量覆盖率目标 ≥ 90%（`copy_ohos_hap_to_bundle_dir` 行覆盖 100%）。
+- [x] 5.4 [真机] 在真实工程执行 `dx bundle --platform ohos` 确认输出 `target/dx/<main_target>/bundle/ohos/entry-default-signed.hap`（或 unsigned）与 `--out-dir` 复制生效且 HAP 可安装；结果记入 manual-tests。
 
 ## 6. OHOS 设备部署修复（soft_kill / bftpd / open_ohos / hotreload）
 
