@@ -35,7 +35,7 @@
 |-------|------|--------|------|------|---------|------|
 | p1 | 启动链与桌面运行时修复 | ohos-adaptation-fixes-p1 | ✓ 设计完成 | — | host-check + cargo test（cli/desktop/runner）+ llvm-cov + 真机 smoke | W1 |
 | p2 | CLI 构建/部署/模板/脚手架/脚本修复 | ohos-adaptation-fixes-p2 | ✓ 设计完成 | — | cargo test -p dioxus-cli + clippy -D warnings + 脚本 SelfTest + 覆盖率 | W1 |
-| p3 | 资源 FFI 与热重载功能补齐 | ohos-adaptation-fixes-p3 | ○ 待设计 | p1 | cargo test + manganis 宏 UT + 真机热更新/资源 FFI smoke | W2 |
+| p3 | 资源 FFI 与热重载功能补齐 | ohos-adaptation-fixes-p3 | ✓ 设计完成 | p1 | cargo test + manganis 宏 UT + 真机热更新/资源 FFI smoke | W2 |
 
 ### Phase 1: 启动链与桌面运行时修复
 - **目标**: 修复报告 §1（启动与配置链）、§2（桌面 API）、§3（asset-resolver 部分，除 manganis FFI）、§8（运行时死代码）的全部 bug/panic/泄漏/cfg 外溢/卫生项及 HotKeyState::Released、file_dialog parent_window_id 等运行时功能项。
@@ -78,7 +78,7 @@
 - **目标**: 补齐报告 §3 的 manganis OHOS FFI 导出缺口与 §4 的 `dx serve` hotpatch OHOS 支持缺口。
 - **预估 Rust 代码量**: ≈1400 行（生产 ~800 + UT ~600）；另计可能的 ArkTS/插件非 Rust 改动。
 - **与 p1 的交接接口**: 复用 p1 交付的可刷新 `OHOS_APP` 句柄（`launch_ohos::ohos_app()`）+ `setup_ohos_runtime` 插件注册链（manganis FFI 插件注册钩子由 p3 在该链上追加）、asset-resolver `PROVIDER` 刷新入口（FFI 资源解析挂接点）；p3 如需改 asset-resolver，优先新增独立模块，不重写 p1 的 `read_asset_bytes`/`native.rs` 实现。
-- **预估文件**: `packages/manganis/manganis-core/src/{ffi.rs, lib.rs}`、`packages/manganis/manganis-macro/src/{ffi.rs, lib.rs}`、`packages/subsecond/subsecond/src/lib.rs`、`packages/cli/src/serve/runner.rs`、按需 `packages/cli/src/cli/hotpatch.rs`、`packages/asset-resolver/**` 或 `packages/desktop/src/assets.rs`、按需 `deps-tauri3/openharmony-ability` 插件与 companion repo
+- **预估文件**: `packages/manganis/manganis-core/src/ffi.rs`、`packages/manganis/manganis/src/{lib.rs, ohos.rs, ohos/tests.rs}`、`packages/manganis/manganis-macro/src/{ffi.rs, ffi/ohos.rs, ffi/ohos/tests.rs, lib.rs}`、`packages/cli/src/build/{assets.rs, ohos_ffi.rs, ohos_ffi/tests.rs, patch.rs, link.rs, request.rs, ohos_deploy.rs, builder.rs}`、`packages/cli/src/{serve/runner.rs, serve/mod.rs, opt/mod.rs, cli/hotpatch.rs}`、`packages/cli/assets/ohos/ffi/*` 与 `assets/ohos/gen/**/EntryAbility.ets.hbs`、`packages/desktop/src/{ffi_ohos.rs, launch_ohos.rs, lib.rs, hot_reload.rs, app.rs}`、`packages/desktop/Cargo.toml`、`packages/devtools/src/lib.rs`、`packages/subsecond/subsecond/src/lib.rs`、`examples/ohos/ohos-ffi-demo/**` 与根 `Cargo.toml`（不修改 `deps-tauri3`）
 - **Success Criteria**:
   1. `manganis-core` 平台模型加入 OHOS 平台表示（`Platform::Ohos`、flags、权限/路径标识），序列化与判定有 UT。
   2. `#[ffi]` 宏支持 OHOS 平台：`generate()` 分派 OHOS 导出代码（NAPI/FFI 契约由设计阶段确定），并用 cfg 门控只对 OHOS 编译；宏 UT 覆盖生成结果与其他平台 no-op。
