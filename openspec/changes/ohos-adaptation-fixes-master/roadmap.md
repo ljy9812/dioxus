@@ -33,9 +33,9 @@
 
 | Phase | 名称 | change | 状态 | 依赖 | 验证方式 | Wave |
 |-------|------|--------|------|------|---------|------|
-| p1 | 启动链与桌面运行时修复 | ohos-adaptation-fixes-p1 | ✓ 设计完成 | — | host-check + cargo test（cli/desktop/runner）+ llvm-cov + 真机 smoke | W1 |
-| p2 | CLI 构建/部署/模板/脚手架/脚本修复 | ohos-adaptation-fixes-p2 | ✓ 设计完成 | — | cargo test -p dioxus-cli + clippy -D warnings + 脚本 SelfTest + 覆盖率 | W1 |
-| p3 | 资源 FFI 与热重载功能补齐 | ohos-adaptation-fixes-p3 | ✓ 设计完成 | p1 | cargo test + manganis 宏 UT + 真机热更新/资源 FFI smoke | W2 |
+| p1 | 启动链与桌面运行时修复 | ohos-adaptation-fixes-p1 | ✅ 完成 2026-12-19 | — | host-check + cargo test（cli/desktop/runner）+ llvm-cov + 真机 smoke | W1 |
+| p2 | CLI 构建/部署/模板/脚手架/脚本修复 | ohos-adaptation-fixes-p2 | ✅ 完成 2026-12-19 | — | cargo test -p dioxus-cli + clippy -D warnings + 脚本 SelfTest + 覆盖率 | W1 |
+| p3 | 资源 FFI 与热重载功能补齐 | ohos-adaptation-fixes-p3 | ✅ 完成 2026-12-19 | p1 | cargo test + manganis 宏 UT + 真机热更新/资源 FFI smoke | W2 |
 
 ### Phase 1: 启动链与桌面运行时修复
 - **目标**: 修复报告 §1（启动与配置链）、§2（桌面 API）、§3（asset-resolver 部分，除 manganis FFI）、§8（运行时死代码）的全部 bug/panic/泄漏/cfg 外溢/卫生项及 HotKeyState::Released、file_dialog parent_window_id 等运行时功能项。
