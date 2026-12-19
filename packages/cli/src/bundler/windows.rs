@@ -75,7 +75,7 @@ impl BundleContext<'_> {
         }
         std::fs::create_dir_all(&staging_dir)?;
 
-        let main_binary_src = self.main_binary_path();
+        let main_binary_src = self.main_binary_path()?;
         let main_binary_name = format!("{}.exe", self.main_binary_name());
         let main_binary_dest = staging_dir.join(&main_binary_name);
         std::fs::copy(&main_binary_src, &main_binary_dest).with_context(|| {
@@ -402,7 +402,7 @@ impl BundleContext<'_> {
         }
         std::fs::create_dir_all(&staging_dir)?;
 
-        let main_binary_src = self.main_binary_path();
+        let main_binary_src = self.main_binary_path()?;
         let main_binary_name = if cfg!(target_os = "windows") || self.target().contains("windows") {
             format!("{}.exe", self.main_binary_name())
         } else {

@@ -6,6 +6,23 @@ use crate::{
 use anyhow::bail;
 use dioxus_dx_wire_format::BuildStage;
 
+/// Build a user-facing log line for a build stage, when it has one.
+pub(crate) fn build_stage_log_line(stage: &BuildStage) -> Option<String> {
+    let line = match stage {
+        BuildStage::Initializing => "Initializing build",
+        BuildStage::RunningBindgen => "Running WASM bindgen",
+        BuildStage::OptimizingWasm => "Optimizing WASM with `wasm-opt`",
+        BuildStage::Linking => "Linking app",
+        BuildStage::Bundling => "Bundling app",
+        BuildStage::RunningGradle => "Running Gradle",
+        BuildStage::RunningOhpm => "Running ohpm install",
+        BuildStage::CodeSigning => "Code signing app",
+        BuildStage::Prerendering => "Prerendering app",
+        _ => return None,
+    };
+    Some(line.to_string())
+}
+
 /// Run the project with the given arguments
 ///
 /// This is a shorthand for `dx serve` with interactive mode and hot-reload disabled.
@@ -73,11 +90,7 @@ impl RunArgs {
                             }
                         }
                         BuilderUpdate::Progress { stage } => match stage {
-                            BuildStage::Initializing => {
-                                tracing::info!("[{bundle_format}] Initializing build")
-                            }
-                            BuildStage::Starting { .. } => {}
-                            BuildStage::InstallingTooling => {}
+                            BuildStage::Starting { .. } | BuildStage::InstallingTooling => {}
                             BuildStage::Compiling {
                                 current,
                                 total,
@@ -88,15 +101,12 @@ impl RunArgs {
                                     "[{bundle_format}] ({current}/{total}) Compiling {krate} ",
                                 )
                             }
-                            BuildStage::RunningBindgen => {
-                                tracing::info!("[{bundle_format}] Running WASM bindgen")
-                            }
-                            BuildStage::SplittingBundle => {}
-                            BuildStage::OptimizingWasm => {
-                                tracing::info!("[{bundle_format}] Optimizing WASM with `wasm-opt`")
-                            }
-                            BuildStage::Linking => tracing::info!("Linking app"),
-                            BuildStage::Hotpatching => {}
+                            BuildStage::SplittingBundle
+                            | BuildStage::Hotpatching
+                            | BuildStage::Success
+                            | BuildStage::Restarting
+                            | BuildStage::CompressingAssets
+                            | BuildStage::ExtractingAssets => {}
                             BuildStage::CopyingAssets {
                                 current,
                                 total,
@@ -107,21 +117,19 @@ impl RunArgs {
                                     .map(|f| f.to_string_lossy())
                                     .unwrap_or_default(),
                             ),
-                            BuildStage::Bundling => {
-                                tracing::info!("[{bundle_format}] Bundling app")
-                            }
-                            BuildStage::RunningGradle => {
-                                tracing::info!("[{bundle_format}] Running Gradle")
-                            }
-                            BuildStage::CodeSigning => {
-                                tracing::info!("[{bundle_format}] Code signing app")
-                            }
-                            BuildStage::Success => {}
-                            BuildStage::Restarting => {}
-                            BuildStage::CompressingAssets => {}
-                            BuildStage::ExtractingAssets => {}
-                            BuildStage::Prerendering => {
-                                tracing::info!("[{bundle_format}] Prerendering app")
+                            BuildStage::Initializing
+                            | BuildStage::Compiling { .. }
+                            | BuildStage::RunningBindgen
+                            | BuildStage::OptimizingWasm
+                            | BuildStage::Linking
+                            | BuildStage::Bundling
+                            | BuildStage::RunningGradle
+                            | BuildStage::RunningOhpm
+                            | BuildStage::CodeSigning
+                            | BuildStage::Prerendering => {
+                                if let Some(line) = build_stage_log_line(&stage) {
+                                    tracing::info!("[{bundle_format}] {line}");
+                                }
                             }
                             BuildStage::Failed => {
                                 tracing::error!("[{bundle_format}] Build failed");
@@ -176,5 +184,29 @@ impl RunArgs {
         }
 
         Ok(StructuredOutput::Success)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT: the OpenHarmony build stage log line mentions ohpm instead of Gradle.
+    #[test]
+    fn build_stage_log_line_uses_ohpm_wording() {
+        let line = build_stage_log_line(&BuildStage::RunningOhpm)
+            .expect("RunningOhpm must have a log line");
+        assert!(line.contains("ohpm"), "{line}");
+        assert!(!line.contains("Gradle") && !line.contains("gradle"), "{line}");
+    }
+
+    /// UT: unrelated stages without a dedicated message return None.
+    #[test]
+    fn build_stage_log_line_is_none_for_silent_stages() {
+        assert!(build_stage_log_line(&BuildStage::SplittingBundle).is_none());
+        assert_eq!(
+            build_stage_log_line(&BuildStage::Linking).as_deref(),
+            Some("Linking app")
+        );
     }
 }

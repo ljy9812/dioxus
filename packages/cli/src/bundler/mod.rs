@@ -300,7 +300,7 @@ impl<'a> BundleContext<'a> {
     }
 
     /// The path to the main binary.
-    pub(crate) fn main_binary_path(&self) -> PathBuf {
+    pub(crate) fn main_binary_path(&self) -> Result<PathBuf> {
         self.build.main_exe()
     }
 

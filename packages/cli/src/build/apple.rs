@@ -327,7 +327,7 @@ impl BuildRequest {
         let target_exe = match self.bundle {
             BundleFormat::MacOS => self.root_dir(),
             BundleFormat::Ios => self.root_dir(),
-            BundleFormat::Server => self.main_exe(),
+            BundleFormat::Server => self.main_exe()?,
             _ => bail!("Codesigning is only supported for MacOS and iOS bundles"),
         };
 
@@ -865,7 +865,7 @@ We checked the folders:
 
     /// Install a Swift framework bundle into the app's Frameworks directory.
     async fn install_swift_framework(&self, framework_path: &Path) -> Result<()> {
-        let frameworks_dir = self.frameworks_folder();
+        let frameworks_dir = self.frameworks_folder()?;
         std::fs::create_dir_all(&frameworks_dir)?;
 
         let framework_name = framework_path
@@ -909,10 +909,10 @@ We checked the folders:
             _ => return Ok(()),
         };
 
-        let frameworks_dir = self.frameworks_folder();
+        let frameworks_dir = self.frameworks_folder()?;
         std::fs::create_dir_all(&frameworks_dir)?;
 
-        let exe_path = self.main_exe();
+        let exe_path = self.main_exe()?;
         if !exe_path.exists() {
             anyhow::bail!(
                 "Expected executable at {} when embedding Swift stdlibs",

@@ -161,7 +161,7 @@ impl Workspace {
 
     pub fn ohos_tools(&self) -> Result<Arc<OhosTools>> {
         self.ohos_tools.clone().context(
-            "OpenHarmony tooling not installed properly. Please set `OHOS_SDK_NATIVE`, `OHOS_NDK_HOME`, or `DEVECO_SDK_HOME`.",
+            "OpenHarmony tooling not installed properly. Please set `OHOS_SDK_NATIVE`, `OHOS_NDK_HOME`, `OHOS_SDK_HOME`, or `DEVECO_SDK_HOME`.",
         )
     }
 

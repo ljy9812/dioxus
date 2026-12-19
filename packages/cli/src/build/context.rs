@@ -135,6 +135,13 @@ impl BuildContext {
         })
     }
 
+    pub(crate) fn status_running_ohpm(&self) {
+        self.profile_phase("ohpm");
+        _ = self.tx.unbounded_send(BuilderUpdate::Progress {
+            stage: BuildStage::RunningOhpm,
+        })
+    }
+
     pub(crate) fn status_compiling_native_plugins(&self, detail: impl Into<String>) {
         self.profile_phase("Compiling Native Plugins");
         _ = self.tx.unbounded_send(BuilderUpdate::Progress {

@@ -93,7 +93,7 @@ impl HotpatchTip {
         let artifacts = AppBuilder::started(request, mode, build_id)?
             .finish_build()
             .await?;
-        let patch_exe = request.patch_exe(artifacts.time_start);
+        let patch_exe = request.patch_exe(artifacts.time_start)?;
 
         Ok(StructuredOutput::Hotpatch {
             jump_table: request.create_jump_table(&patch_exe, &cache)?,

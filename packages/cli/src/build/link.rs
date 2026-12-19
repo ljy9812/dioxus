@@ -226,7 +226,7 @@ impl BuildRequest {
             .expect("failed to resolve patch symbols");
 
             // Currently we're dropping stub.o in the exe dir, but should probably just move to a tempfile?
-            let patch_file = self.main_exe().with_file_name("stub.o");
+            let patch_file = self.main_exe()?.with_file_name("stub.o");
             std::fs::write(&patch_file, stub_bytes)?;
             object_files.push(patch_file);
 
@@ -235,14 +235,14 @@ impl BuildRequest {
             for arg in &artifacts.workspace_rustc.link_args {
                 if arg.ends_with(".dylib") || arg.ends_with(".so") {
                     let path = PathBuf::from(arg);
-                    dylibs.push(self.frameworks_folder().join(path.file_name().unwrap()));
+                    dylibs.push(self.frameworks_folder()?.join(path.file_name().unwrap()));
                 }
             }
         }
 
         // And now we can run the linker with our new args
         let linker = self.select_linker()?;
-        let out_exe = self.patch_exe(artifacts.time_start);
+        let out_exe = self.patch_exe(artifacts.time_start)?;
         let out_arg = match self.triple.operating_system {
             OperatingSystem::Windows => vec![format!("/OUT:{}", out_exe.display())],
             _ => vec!["-o".to_string(), out_exe.display().to_string()],
@@ -293,7 +293,7 @@ impl BuildRequest {
 
         if !res.stderr.is_empty() {
             let errs = String::from_utf8_lossy(&res.stderr);
-            if !self.patch_exe(artifacts.time_start).exists() || !res.status.success() {
+            if !self.patch_exe(artifacts.time_start)?.exists() || !res.status.success() {
                 tracing::error!(
                     telemetry = %serde_json::json!({ "event": "hotpatch_linker_failed" }),
                     "Failed to generate patch: {}",
@@ -324,7 +324,7 @@ impl BuildRequest {
 
         // Now extract linker metadata from the fat binary (assets, plugin data)
         artifacts.assets = self
-            .collect_assets_and_metadata(&self.patch_exe(artifacts.time_start), ctx)
+            .collect_assets_and_metadata(&self.patch_exe(artifacts.time_start)?, ctx)
             .await?;
 
         // If this is a web build, reset the index.html file in case it was modified by SSG
@@ -734,8 +734,8 @@ impl BuildRequest {
     /// loader to consider it a shared library.
     ///
     /// todo: the time format might actually be problematic if two platforms share the same build folder.
-    pub(crate) fn patch_exe(&self, time_start: SystemTime) -> PathBuf {
-        let path = self.main_exe().with_file_name(format!(
+    pub(crate) fn patch_exe(&self, time_start: SystemTime) -> crate::Result<PathBuf> {
+        let path = self.main_exe()?.with_file_name(format!(
             "lib{}-patch-{}",
             self.executable_name(),
             time_start
@@ -752,7 +752,7 @@ impl BuildRequest {
             LinkerFlavor::Unsupported => "",
         };
 
-        path.with_extension(extension)
+        Ok(path.with_extension(extension))
     }
 
     /// When we link together the fat binary, we need to make sure every `.o` file in *every* rlib

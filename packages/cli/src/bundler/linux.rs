@@ -245,7 +245,7 @@ impl BundleContext<'_> {
         let mut builder = rpm::PackageBuilder::new(&name, &version, &license, arch, &description)
             .using_config(rpm::BuildConfig::v4().compression(rpm::CompressionType::Gzip));
 
-        let binary_path = self.main_binary_path();
+        let binary_path = self.main_binary_path()?;
         let dest_bin = format!("/usr/bin/{name}");
         builder = builder
             .with_file(
@@ -487,7 +487,7 @@ impl BundleContext<'_> {
         let bin_dir = data_dir.join("usr/bin");
         fs::create_dir_all(&bin_dir)?;
         let bin_dest = bin_dir.join(bin_name);
-        fs::copy(self.main_binary_path(), &bin_dest)
+        fs::copy(self.main_binary_path()?, &bin_dest)
             .with_context(|| format!("Failed to copy binary to {}", bin_dest.display()))?;
 
         #[cfg(unix)]

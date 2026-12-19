@@ -35,6 +35,15 @@ const VIEWPORT_MAX_WIDTH: u16 = 92;
 const VIEWPORT_HEIGHT_SMALL: u16 = 5;
 const VIEWPORT_HEIGHT_BIG: u16 = 14;
 
+/// Build a TUI status line for a build stage, when it has one.
+pub(crate) fn build_stage_tui_line(stage: &BuildStage) -> Option<String> {
+    match stage {
+        BuildStage::RunningGradle => Some("Running gradle assemble".to_string()),
+        BuildStage::RunningOhpm => Some("Running ohpm install".to_string()),
+        _ => None,
+    }
+}
+
 /// The TUI that drives the console output.
 ///
 /// We try not to store too much state about the world here, just the state about the tui itself.
@@ -582,7 +591,11 @@ impl Output {
             BuildStage::SplittingBundle => lines.push("Splitting bundle".yellow()),
             BuildStage::CompressingAssets => lines.push("Compressing assets".yellow()),
             BuildStage::RunningBindgen => lines.push("Running wasm-bindgen".yellow()),
-            BuildStage::RunningGradle => lines.push("Running gradle assemble".yellow()),
+            BuildStage::RunningGradle | BuildStage::RunningOhpm => {
+                if let Some(line) = build_stage_tui_line(&client.stage) {
+                    lines.push(line.yellow());
+                }
+            }
             BuildStage::CompilingNativePlugins { detail } => {
                 // detail is "Swift build: name" — split into label (yellow) and name (white)
                 if let Some((label, name)) = detail.split_once(": ") {
@@ -1131,5 +1144,24 @@ impl std::ops::Drop for Output {
 
         // Tear down the TUI if it's active at this point.
         _ = crate::serve::Output::remote_shutdown(self.interactive);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT: the OpenHarmony TUI line mentions ohpm instead of Gradle.
+    #[test]
+    fn build_stage_tui_line_uses_ohpm_wording() {
+        let line = build_stage_tui_line(&BuildStage::RunningOhpm)
+            .expect("RunningOhpm must have a TUI line");
+        assert!(line.contains("ohpm"), "{line}");
+        assert!(!line.contains("Gradle") && !line.contains("gradle"), "{line}");
+        assert_eq!(
+            build_stage_tui_line(&BuildStage::RunningGradle).as_deref(),
+            Some("Running gradle assemble")
+        );
+        assert!(build_stage_tui_line(&BuildStage::Linking).is_none());
     }
 }

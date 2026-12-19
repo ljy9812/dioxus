@@ -68,7 +68,7 @@ impl BundleContext<'_> {
         fs::create_dir_all(&macos_dir)?;
         fs::create_dir_all(&resources_dir)?;
 
-        let binary_src = self.main_binary_path();
+        let binary_src = self.main_binary_path()?;
         let binary_dest = macos_dir.join(self.main_binary_name());
         tracing::debug!(
             "Copying binary: {} -> {}",

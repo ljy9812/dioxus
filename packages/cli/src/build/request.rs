@@ -227,15 +227,20 @@ use target_lexicon::{Architecture, OperatingSystem, Triple};
 use tempfile::TempDir;
 use tokio::{io::AsyncBufReadExt, process::Command};
 
-fn ohos_lib_dir(triple: &Triple) -> &'static str {
-    match triple.architecture {
-        Architecture::Aarch64(_) => "arm64-v8a",
-        Architecture::Arm(_) => "armeabi-v7a",
-        Architecture::X86_64 => "x86_64",
-        _ => panic!(
-            "Unsupported architecture for OpenHarmony: {:?}",
-            triple.architecture
-        ),
+/// Build the host-derived OpenHarmony triple used when neither an explicit
+/// target nor a connected device determines the target.
+fn host_ohos_triple(arch: Architecture) -> Triple {
+    let target = match arch {
+        Architecture::X86_32(_) | Architecture::X86_64 => "x86_64-unknown-linux-ohos",
+        Architecture::Arm(_) => "armv7-unknown-linux-ohos",
+        _ => "aarch64-unknown-linux-ohos",
+    };
+    match target.parse() {
+        Ok(triple) => triple,
+        Err(error) => {
+            tracing::error!("Failed to parse built-in OpenHarmony host triple {target}: {error}");
+            Triple::host()
+        }
     }
 }
 
@@ -758,20 +763,11 @@ impl BuildRequest {
                 // Prefer the connected device's CPU ABI: hosts are usually
                 // x86_64 while OHOS phones are arm64. Fall back to the host
                 // architecture (emulator on x86_64) when no device is attached.
-                triple = triple
-                    .or_else(|| {
-                        super::get_ohos_tools().and_then(|tools| tools.autodetect_device_triple())
-                    })
-                    .or_else(|| {
-                        let host_target = match Triple::host().architecture {
-                            Architecture::X86_32(_) | Architecture::X86_64 => {
-                                "x86_64-unknown-linux-ohos"
-                            }
-                            Architecture::Arm(_) => "armv7-unknown-linux-ohos",
-                            _ => "aarch64-unknown-linux-ohos",
-                        };
-                        host_target.parse().ok()
-                    });
+                let probed = super::get_ohos_tools()
+                    .and_then(|tools| tools.autodetect_device_triple_for(device.as_deref()));
+                triple = Some(super::choose_ohos_triple(triple, probed, || {
+                    host_ohos_triple(Triple::host().architecture)
+                }));
             }
             Platform::Server => {
                 if main_package.features.contains_key("server") && renderer.is_none() {
@@ -1461,8 +1457,8 @@ impl BuildRequest {
             | BundleFormat::Ios
             | BundleFormat::Ohos
             | BundleFormat::Server => {
-                std::fs::create_dir_all(self.exe_dir())?;
-                std::fs::copy(&artifacts.exe, self.main_exe())?;
+                std::fs::create_dir_all(self.exe_dir()?)?;
+                std::fs::copy(&artifacts.exe, self.main_exe()?)?;
             }
         }
 
@@ -1484,7 +1480,7 @@ impl BuildRequest {
     /// Note: Windows `.dll` bundling is not yet implemented — system DLLs should not be
     /// bundled, and we don't yet distinguish user DLLs from system ones.
     async fn write_frameworks(&self, artifacts: &BuildArtifacts) -> Result<()> {
-        let framework_dir = self.frameworks_folder();
+        let framework_dir = self.frameworks_folder()?;
 
         // We use the rustc args for the tip crate `main.rs` because that's where the linking happens
         let link_args = artifacts.workspace_rustc.link_args.clone();
@@ -1507,7 +1503,7 @@ impl BuildRequest {
                 // The main bundle artifact is written separately by `write_executable`.
                 // On mobile bundles the frameworks folder can be the same directory as the main
                 // executable, so copying or symlinking it here would overwrite the patched output.
-                if to == self.main_exe() {
+                if to == self.main_exe()? {
                     continue;
                 }
 
@@ -1627,22 +1623,10 @@ impl BuildRequest {
     fn verify_tooling_ohos(&self) -> Result<()> {
         let tools = self.workspace.ohos_tools()?;
         let linker = tools.ohos_linker(&self.triple)?;
-        if !linker.exists() {
-            anyhow::bail!(
-                "OpenHarmony linker not found at {}. Please set `OHOS_SDK_NATIVE`, `OHOS_NDK_HOME`, or `DEVECO_SDK_HOME`.",
-                linker.display()
-            );
-        }
-
         let hdc = tools.hdc()?;
-        if !hdc.exists() {
-            anyhow::bail!("OpenHarmony `hdc` not found at {}.", hdc.display());
-        }
-
-        _ = tools.hvigorw()?;
-        _ = tools.ohpm()?;
-
-        Ok(())
+        let hvigorw = tools.hvigorw()?;
+        let ohpm = tools.ohpm()?;
+        verify_ohos_tool_paths(&linker, &hdc, &hvigorw, &ohpm, is_executable_path)
     }
 
     fn bundle_openssl_lib_dir(&self) -> Option<PathBuf> {
@@ -2392,7 +2376,7 @@ impl BuildRequest {
         }
 
         if let BundleFormat::Ohos = self.bundle {
-            ctx.status_running_gradle();
+            ctx.status_running_ohpm();
 
             let tools = self.workspace.ohos_tools()?;
             let ohpm = tools.ohpm()?;
@@ -2500,11 +2484,12 @@ impl BuildRequest {
 
         let success = initializer.get_or_init(|| {
             if ctx.is_primary_build() {
-                _ = remove_dir_all(self.exe_dir());
+                _ = remove_dir_all(self.exe_dir()?);
             }
 
             create_dir_all(self.root_dir())?;
-            create_dir_all(self.exe_dir())?;
+            let exe_dir = self.exe_dir()?;
+            create_dir_all(&exe_dir)?;
             create_dir_all(self.bundle_asset_dir())?;
 
             tracing::debug!(
@@ -2513,7 +2498,7 @@ impl BuildRequest {
                • exe dir: {:?}
                • asset dir: {:?}"#,
                 self.root_dir(),
-                self.exe_dir(),
+                exe_dir,
                 self.bundle_asset_dir(),
             );
 
@@ -2736,7 +2721,7 @@ impl BuildRequest {
             format!("BINDGEN_EXTRA_CLANG_ARGS_{}", &triple.replace('-', "_"));
         let cargo_ar_key = cargo_env_target_cfg(&triple, "ar");
         let cargo_linker_key = cargo_env_target_cfg(&triple, "linker");
-        let sysroot_target = crate::OhosTools::sysroot_target(&self.triple);
+        let sysroot_target = crate::OhosTools::sysroot_target(&self.triple)?;
         let bindgen_args = format!(
             "--sysroot={} -I{} -I{}",
             sysroot.display(),
@@ -2754,7 +2739,7 @@ impl BuildRequest {
         let default_target_flags = if cfg!(windows) {
             format!(
                 "--target={} --sysroot=\"{}\"",
-                crate::OhosTools::sysroot_target(&self.triple),
+                crate::OhosTools::sysroot_target(&self.triple)?,
                 sysroot.display()
             )
         } else {
@@ -3531,8 +3516,8 @@ impl BuildRequest {
     /// The item that we'll try to run directly if we need to.
     ///
     /// todo(jon): we should name the app properly instead of making up the exe name. It's kinda okay for dev mode, but def not okay for prod
-    pub(crate) fn main_exe(&self) -> PathBuf {
-        self.exe_dir().join(self.platform_exe_name())
+    pub(crate) fn main_exe(&self) -> Result<PathBuf> {
+        Ok(self.exe_dir()?.join(self.platform_exe_name()))
     }
 
     pub(crate) fn is_wasm_or_wasi(&self) -> bool {
@@ -3648,8 +3633,8 @@ impl BuildRequest {
     /// I think all others are just in the root folder
     ///
     /// todo(jon): investigate if we need to put .wasm in `wasm`. It kinda leaks implementation details, which ideally we don't want to do.
-    fn exe_dir(&self) -> PathBuf {
-        match self.bundle {
+    fn exe_dir(&self) -> Result<PathBuf> {
+        Ok(match self.bundle {
             BundleFormat::MacOS => self.root_dir().join("Contents").join("MacOS"),
             BundleFormat::Web => self.root_dir().join("wasm"),
 
@@ -3664,14 +3649,14 @@ impl BuildRequest {
             BundleFormat::Ohos => self
                 .ohos_entry_dir()
                 .join("libs")
-                .join(ohos_lib_dir(&self.triple)),
+                .join(super::ohos_lib_dir(&self.triple)?),
 
             // these are all the same, I think?
             BundleFormat::Windows
             | BundleFormat::Linux
             | BundleFormat::Ios
             | BundleFormat::Server => self.root_dir(),
-        }
+        })
     }
 
     /// Get the path to the app manifest file
@@ -3745,8 +3730,8 @@ impl BuildRequest {
         }
     }
 
-    pub(crate) fn frameworks_folder(&self) -> PathBuf {
-        match self.triple.operating_system {
+    pub(crate) fn frameworks_folder(&self) -> Result<PathBuf> {
+        Ok(match self.triple.operating_system {
             OperatingSystem::Darwin(_) | OperatingSystem::MacOSX(_) => {
                 self.root_dir().join("Contents").join("Frameworks")
             }
@@ -3777,10 +3762,10 @@ impl BuildRequest {
             OperatingSystem::Linux if self.bundle == BundleFormat::Ohos => self
                 .ohos_entry_dir()
                 .join("libs")
-                .join(ohos_lib_dir(&self.triple)),
+                .join(super::ohos_lib_dir(&self.triple)?),
             OperatingSystem::Linux | OperatingSystem::Windows => self.root_dir(),
             _ => self.root_dir(),
-        }
+        })
     }
 
     /// Resolve the configured public directory relative to the crate, if any.
@@ -4222,6 +4207,47 @@ fn ensure_ohos_har_hvigorfile(module_dir: &Path) -> Result<()> {
 /// Packaged HARs are not linted, which is why the published packages build;
 /// `Api11ArkTSCheck` is the ets-loader-supported way to get the same behavior
 /// for a source module.
+/// Validate the OpenHarmony toolchain binaries that `dx` invokes directly.
+///
+/// The check is ordered so the first missing tool is reported explicitly; on
+/// Unix a tool must also carry an execute bit.
+fn verify_ohos_tool_paths(
+    linker: &Path,
+    hdc: &Path,
+    hvigorw: &Path,
+    ohpm: &Path,
+    is_executable: impl Fn(&Path) -> bool,
+) -> Result<()> {
+    for (name, path) in [
+        ("linker", linker),
+        ("hdc", hdc),
+        ("hvigorw", hvigorw),
+        ("ohpm", ohpm),
+    ] {
+        if !is_executable(path) {
+            anyhow::bail!(
+                "OpenHarmony tool {name} is missing or not executable at {}; ensure OHOS_SDK_NATIVE, OHOS_NDK_HOME, OHOS_SDK_HOME or DEVECO_SDK_HOME points to a valid SDK",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn is_executable_path(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
 fn skip_arkts_api11_check(module_dir: &Path) -> Result<()> {
     let manifest = module_dir.join("src").join("main").join("module.json5");
     let Ok(source) = std::fs::read_to_string(&manifest) else {
@@ -4748,5 +4774,60 @@ mod tests {
             merge_with_previous(Some(previous_no_field), MERGE_RENDERED),
             MERGE_RENDERED
         );
+    }
+
+    /// UT: a missing hvigorw reports its path and every supported SDK env var.
+    #[test]
+    fn verify_ohos_tool_paths_reports_missing_hvigorw() {
+        let linker = Path::new("/sdk/llvm/bin/clang");
+        let hdc = Path::new("/sdk/toolchains/hdc");
+        let hvigorw = Path::new("/deveco/tools/hvigor/bin/hvigorw");
+        let ohpm = Path::new("/deveco/tools/ohpm/bin/ohpm");
+        let error = verify_ohos_tool_paths(linker, hdc, hvigorw, ohpm, |path| path != hvigorw)
+            .expect_err("missing hvigorw must fail");
+        let message = error.to_string();
+        assert!(message.contains("hvigorw"), "{message}");
+        assert!(message.contains("/deveco/tools/hvigor/bin/hvigorw"), "{message}");
+        for name in [
+            "OHOS_SDK_NATIVE",
+            "OHOS_NDK_HOME",
+            "OHOS_SDK_HOME",
+            "DEVECO_SDK_HOME",
+        ] {
+            assert!(message.contains(name), "{message}");
+        }
+    }
+
+    /// UT: missing or non-executable linker/hdc are reported in order.
+    #[test]
+    fn verify_ohos_tool_paths_reports_missing_linker_and_hdc() {
+        let linker = Path::new("/sdk/llvm/bin/clang");
+        let hdc = Path::new("/sdk/toolchains/hdc");
+        let hvigorw = Path::new("/deveco/hvigorw");
+        let ohpm = Path::new("/deveco/ohpm");
+
+        let error = verify_ohos_tool_paths(linker, hdc, hvigorw, ohpm, |path| path != linker)
+            .expect_err("missing linker must fail");
+        assert!(error.to_string().contains("linker"), "{error}");
+        assert!(error.to_string().contains("/sdk/llvm/bin/clang"), "{error}");
+
+        let error = verify_ohos_tool_paths(linker, hdc, hvigorw, ohpm, |path| path != hdc)
+            .expect_err("missing hdc must fail");
+        assert!(error.to_string().contains("hdc"), "{error}");
+        assert!(error.to_string().contains("/sdk/toolchains/hdc"), "{error}");
+    }
+
+    /// UT: a present but non-executable ohpm is rejected.
+    #[test]
+    fn verify_ohos_tool_paths_rejects_non_executable_ohpm() {
+        let linker = Path::new("/sdk/llvm/bin/clang");
+        let hdc = Path::new("/sdk/toolchains/hdc");
+        let hvigorw = Path::new("/deveco/hvigorw");
+        let ohpm = Path::new("/deveco/ohpm");
+        let error = verify_ohos_tool_paths(linker, hdc, hvigorw, ohpm, |path| path != ohpm)
+            .expect_err("non-executable ohpm must fail");
+        let message = error.to_string();
+        assert!(message.contains("ohpm"), "{message}");
+        assert!(message.contains("not executable"), "{message}");
     }
 }

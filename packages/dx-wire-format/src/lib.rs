@@ -109,6 +109,8 @@ pub enum BuildStage {
     },
     Bundling,
     RunningGradle,
+    /// OpenHarmony `ohpm install` step
+    RunningOhpm,
     CompilingNativePlugins {
         detail: String,
     },

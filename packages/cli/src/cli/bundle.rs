@@ -84,7 +84,7 @@ impl Bundle {
 
         // Copy the server over if it exists
         if let Some(server) = server.as_ref() {
-            bundles.push(server.main_exe());
+            bundles.push(server.main_exe()?);
         }
 
         // Create a list of bundles that we might need to copy.
@@ -167,7 +167,7 @@ impl Bundle {
             BundleFormat::MacOS | BundleFormat::Linux | BundleFormat::Windows
         ) {
             let krate = &build;
-            let exe = build.main_exe();
+            let exe = build.main_exe()?;
 
             _ = std::fs::remove_dir_all(krate.bundle_dir(build.bundle));
 

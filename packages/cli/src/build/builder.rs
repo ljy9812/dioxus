@@ -835,8 +835,8 @@ impl AppBuilder {
         res: &BuildArtifacts,
         cache: &HotpatchModuleCache,
     ) -> Result<JumpTable> {
-        let original = self.build.main_exe();
-        let new = self.build.patch_exe(res.time_start);
+        let original = self.build.main_exe()?;
+        let new = self.build.patch_exe(res.time_start)?;
         let asset_dir = self.build.bundle_asset_dir();
 
         // Hotpatch asset!() calls
@@ -1198,7 +1198,7 @@ impl AppBuilder {
     ///
     /// Server/liveview/desktop are all basically the same, though
     fn open_with_main_exe(&mut self, envs: Vec<(String, String)>, args: &[String]) -> Result<()> {
-        let main_exe = self.app_exe();
+        let main_exe = self.app_exe()?;
 
         tracing::debug!("Opening app with main exe: {main_exe:?}");
 
@@ -1943,8 +1943,8 @@ impl AppBuilder {
         entropy_server_exe
     }
 
-    fn app_exe(&mut self) -> PathBuf {
-        let mut main_exe = self.build.main_exe();
+    fn app_exe(&mut self) -> Result<PathBuf> {
+        let mut main_exe = self.build.main_exe()?;
 
         // The requirement here is based on the platform, not necessarily our current architecture.
         let requires_entropy = match self.build.bundle {
@@ -1962,7 +1962,7 @@ impl AppBuilder {
         if requires_entropy || crate::devcfg::should_force_entropy() {
             // If we already have an entropy app exe, return it - this is useful for re-opening the same app
             if let Some(existing_app_exe) = self.entropy_app_exe.clone() {
-                return existing_app_exe;
+                return Ok(existing_app_exe);
             }
 
             let entropy_app_exe = Self::make_entropy_path(&main_exe);
@@ -1970,7 +1970,7 @@ impl AppBuilder {
             main_exe = entropy_app_exe;
         }
 
-        main_exe
+        Ok(main_exe)
     }
 
     /// Get the total duration of the build, if all stages have completed
@@ -2161,7 +2161,7 @@ impl AppBuilder {
                     .stderr(Stdio::piped())
                     .spawn();
 
-                let program_path = self.build.main_exe();
+                let program_path = self.build.main_exe()?;
                 format!(
                     r#"{url_scheme}://vadimcn.vscode-lldb/launch/config?{{
                         'name':'Attach to Android',
@@ -2434,7 +2434,7 @@ impl AppBuilder {
                 })
                 .unwrap();
         }
-        let server_exe = self.build.main_exe();
+        let server_exe = self.build.main_exe()?;
 
         // Use the address passed in through environment variables or default to localhost:9999. We need
         // to default to a value that is different than the CLI default address to avoid conflicts

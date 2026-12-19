@@ -26,14 +26,76 @@ pub(crate) fn resolve_ohos_native_root_with(
     env: impl Fn(&str) -> Option<PathBuf>,
     autodetect: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<PathBuf> {
-    env("OHOS_SDK_NATIVE")
-        .or_else(|| {
-            env("OHOS_NDK_HOME")
-                .or_else(|| env("OHOS_SDK_HOME"))
-                .or_else(|| env("DEVECO_SDK_HOME"))
-                .and_then(|path| resolve_ohos_native_root(&path))
-        })
-        .or_else(autodetect)
+    for name in [
+        "OHOS_SDK_NATIVE",
+        "OHOS_NDK_HOME",
+        "OHOS_SDK_HOME",
+        "DEVECO_SDK_HOME",
+    ] {
+        if let Some(path) = env(name).and_then(|path| resolve_ohos_native_root(&path)) {
+            return Some(path);
+        }
+    }
+    autodetect()
+}
+
+/// Compatibility SDK directory kept in sync with local `.meat` tooling.
+const MEAT_SDK_DIR: &str = ".meat";
+
+/// Parse an `hdc shell param get const.product.cpu.abilist` response into the
+/// first recognizable OHOS Rust triple.
+pub(crate) fn parse_ohos_abilist_triple(abilist: &str) -> Option<Triple> {
+    for token in abilist.split(|c: char| c.is_whitespace() || c == ',') {
+        let target = match token.trim() {
+            "arm64-v8a" => "aarch64-unknown-linux-ohos",
+            "armeabi-v7a" => "armv7-unknown-linux-ohos",
+            "x86_64" => "x86_64-unknown-linux-ohos",
+            "x86" => "i686-unknown-linux-ohos",
+            _ => continue,
+        };
+        if let Ok(triple) = target.parse() {
+            return Some(triple);
+        }
+    }
+    None
+}
+
+/// Arguments selecting an `hdc` target serial, empty when no device is given.
+pub(crate) fn ohos_hdc_target_args(device: Option<&str>) -> Vec<String> {
+    match device.map(str::trim).filter(|serial| !serial.is_empty()) {
+        Some(serial) => vec!["-t".to_string(), serial.to_string()],
+        None => Vec::new(),
+    }
+}
+
+fn ohos_abilist_query_args(device: Option<&str>) -> Vec<String> {
+    let mut args = ohos_hdc_target_args(device);
+    args.extend(
+        ["shell", "param", "get", "const.product.cpu.abilist"]
+            .into_iter()
+            .map(str::to_string),
+    );
+    args
+}
+
+/// Select the explicit triple, then a probed device triple, then the host one.
+pub(crate) fn choose_ohos_triple(
+    explicit: Option<Triple>,
+    probed: Option<Triple>,
+    host: impl FnOnce() -> Triple,
+) -> Triple {
+    explicit.or(probed).unwrap_or_else(host)
+}
+
+/// ABI subdirectory of `entry/libs` for the given OHOS triple.
+pub(crate) fn ohos_lib_dir(triple: &Triple) -> Result<&'static str> {
+    match triple.architecture {
+        Architecture::Aarch64(_) => Ok("arm64-v8a"),
+        Architecture::Arm(_) => Ok("armeabi-v7a"),
+        Architecture::X86_64 => Ok("x86_64"),
+        Architecture::X86_32(_) => Ok("x86"),
+        _ => anyhow::bail!("Unsupported OpenHarmony architecture: {triple}"),
+    }
 }
 
 pub(crate) fn get_ohos_tools() -> Option<Arc<OhosTools>> {
@@ -114,7 +176,7 @@ impl OhosTools {
         let contents = format!(
             "@echo off\r\n\"{}\" --target={} --sysroot=\"{}\" %*\r\n",
             self.llvm_bin().join("clang.exe").display(),
-            Self::sysroot_target(triple),
+            Self::sysroot_target(triple)?,
             self.sysroot().display(),
         );
 
@@ -160,41 +222,35 @@ impl OhosTools {
             .context("Failed to find `ohpm`. Set `DEVECO_HOME` to your DevEco Studio installation.")
     }
 
-    /// Probe the first connected OHOS device and map its CPU ABI to a Rust triple.
-    ///
-    /// Most Windows/Linux hosts are x86_64 while real OHOS devices are arm64, so
-    /// defaulting the target to the host architecture produces .so files the
-    /// device cannot load. Returns `None` when no device is connected.
-    pub(crate) fn autodetect_device_triple(&self) -> Option<Triple> {
-        // `HOS_HDC_SERVER_PORT`-style noise is harmless; any parse failure just
-        // falls back to the host architecture.
+    /// Probe a connected OHOS device (or the explicit `device` serial) and map
+    /// its CPU ABI to a Rust triple.
+    pub(crate) fn autodetect_device_triple_for(&self, device: Option<&str>) -> Option<Triple> {
         let hdc = self.hdc().ok()?;
-        let serial = self.first_device_serial()?;
+        self.autodetect_device_triple_for_with(device, |args| {
+            let output = std::process::Command::new(&hdc)
+                .args(args)
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            Some(String::from_utf8_lossy(&output.stdout).into_owned())
+        })
+    }
 
-        let abi = std::process::Command::new(&hdc)
-            .args([
-                "-t",
-                serial.as_str(),
-                "shell",
-                "param",
-                "get",
-                "const.product.cpu.abilist",
-            ])
-            .output()
-            .ok()?;
-        let abi = String::from_utf8_lossy(&abi.stdout).to_lowercase();
-
-        let triple = if abi.contains("arm64") {
-            "aarch64-unknown-linux-ohos"
-        } else if abi.contains("armeabi") {
-            "armv7-unknown-linux-ohos"
-        } else if abi.contains("x86_64") {
-            "x86_64-unknown-linux-ohos"
-        } else {
-            return None;
+    /// Injectable variant of [`Self::autodetect_device_triple_for`] for tests.
+    pub(crate) fn autodetect_device_triple_for_with(
+        &self,
+        device: Option<&str>,
+        run: impl FnOnce(&[String]) -> Option<String>,
+    ) -> Option<Triple> {
+        let serial = match device {
+            Some(serial) => Some(serial.to_string()),
+            None => self.first_device_serial(),
         };
-
-        triple.parse().ok()
+        let args = ohos_abilist_query_args(serial.as_deref());
+        let output = run(&args)?;
+        parse_ohos_abilist_triple(&output)
     }
 
     /// Serial of the first connected OHOS device, if any.
@@ -232,13 +288,13 @@ impl OhosTools {
         self.llvm_bin().join(name)
     }
 
-    pub(crate) fn sysroot_target(triple: &Triple) -> &'static str {
+    pub(crate) fn sysroot_target(triple: &Triple) -> Result<&'static str> {
         match triple.architecture {
-            Architecture::Arm(_) => "arm-linux-ohos",
-            Architecture::Aarch64(_) => "aarch64-linux-ohos",
-            Architecture::X86_64 => "x86_64-linux-ohos",
-            Architecture::X86_32(_) => "i686-linux-ohos",
-            _ => "aarch64-linux-ohos",
+            Architecture::Arm(_) => Ok("arm-linux-ohos"),
+            Architecture::Aarch64(_) => Ok("aarch64-linux-ohos"),
+            Architecture::X86_64 => Ok("x86_64-linux-ohos"),
+            Architecture::X86_32(_) => Ok("i686-linux-ohos"),
+            _ => anyhow::bail!("Unsupported OpenHarmony architecture: {triple}"),
         }
     }
 }
@@ -266,6 +322,26 @@ fn resolve_ohos_native_root(path: &Path) -> Option<PathBuf> {
 }
 
 fn autodetect_ohos_native_root() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let local_appdata = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let candidates = ohos_autodetect_candidate_roots(
+        home.as_deref(),
+        local_appdata.as_deref(),
+        list_versions_desc,
+        list_entries_desc,
+    );
+    first_existing_native_root(&candidates, |path| {
+        path.join("llvm").join("bin").exists()
+    })
+}
+
+/// Build the ordered list of candidate native roots for autodetection.
+fn ohos_autodetect_candidate_roots(
+    home: Option<&Path>,
+    local_appdata: Option<&Path>,
+    list_versions: impl Fn(&Path) -> Vec<String>,
+    list_entries: impl Fn(&Path) -> Vec<String>,
+) -> Vec<PathBuf> {
     let mut candidates = vec![PathBuf::from(
         "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/native",
     )];
@@ -276,7 +352,6 @@ fn autodetect_ohos_native_root() -> Option<PathBuf> {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-
             if name.starts_with("DevEco") && name.ends_with(".app") {
                 candidates.push(
                     path.join("Contents")
@@ -291,33 +366,75 @@ fn autodetect_ohos_native_root() -> Option<PathBuf> {
 
     // Windows: DevEco Studio installs the OpenHarmony SDK under
     // `%LOCALAPPDATA%\OpenHarmony\Sdk\<version>\native`.
-    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        let sdk_dir = local_app_data.join("OpenHarmony").join("Sdk");
-        if let Ok(entries) = std::fs::read_dir(&sdk_dir) {
-            for entry in entries.flatten() {
-                candidates.push(entry.path().join("native"));
-            }
+    if let Some(local_appdata) = local_appdata {
+        let sdk_dir = local_appdata.join("OpenHarmony").join("Sdk");
+        for version in list_versions(&sdk_dir) {
+            candidates.push(sdk_dir.join(version).join("native"));
         }
     }
 
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        let meat_sdk = home.join(".meat").join("sdk");
-        if let Ok(entries) = std::fs::read_dir(&meat_sdk) {
-            for entry in entries.flatten() {
-                candidates.push(
-                    entry
-                        .path()
-                        .join("default")
-                        .join("openharmony")
-                        .join("native"),
-                );
-            }
+    // Linux: standard OpenHarmony and Huawei SDK locations.
+    for sdk_dir in [
+        home.map(|home| home.join("OpenHarmony").join("Sdk")),
+        Some(PathBuf::from("/opt").join("OpenHarmony").join("Sdk")),
+        Some(PathBuf::from("/opt").join("Huawei").join("Sdk")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for version in list_versions(&sdk_dir) {
+            candidates.push(sdk_dir.join(version).join("native"));
+        }
+    }
+
+    // Compatibility with the `.meat` HS toolchain layout.
+    if let Some(home) = home {
+        let meat_sdk = home.join(MEAT_SDK_DIR).join("sdk");
+        for entry in list_entries(&meat_sdk) {
+            candidates.push(
+                meat_sdk
+                    .join(entry)
+                    .join("default")
+                    .join("openharmony")
+                    .join("native"),
+            );
         }
     }
 
     candidates
-        .into_iter()
-        .find(|path| path.join("llvm").join("bin").exists())
+}
+
+fn first_existing_native_root(
+    candidates: &[PathBuf],
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    candidates.iter().find(|path| exists(path)).cloned()
+}
+
+fn list_versions_desc(dir: &Path) -> Vec<String> {
+    let mut versions = list_entries_desc(dir);
+    versions.sort_by(|a, b| version_sort_key(b).cmp(&version_sort_key(a)));
+    versions
+}
+
+fn list_entries_desc(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names.reverse();
+    names
+}
+
+fn version_sort_key(version: &str) -> Vec<u64> {
+    version
+        .split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
 }
 
 /// The DevEco Studio installation directory, if it can be found.
@@ -510,8 +627,10 @@ mod tests {
     /// UT for env over autodetect precedence.
     #[test]
     fn resolve_ohos_native_root_prefers_env_over_autodetect() {
-        let env_root = PathBuf::from("env-native");
-        let detected_root = PathBuf::from("autodetect-native");
+        let temp = tempfile::tempdir().unwrap();
+        let env_root = temp.path().join("env-native");
+        std::fs::create_dir_all(env_root.join("llvm/bin")).unwrap();
+        let detected_root = temp.path().join("autodetect-native");
         let resolved = resolve_ohos_native_root_with(
             |name| {
                 if name == "OHOS_SDK_NATIVE" {
@@ -523,6 +642,280 @@ mod tests {
             || Some(detected_root),
         );
         assert_eq!(resolved, Some(env_root));
+    }
+
+    fn create_native(root: &std::path::Path) -> PathBuf {
+        std::fs::create_dir_all(root.join("llvm").join("bin")).unwrap();
+        root.to_path_buf()
+    }
+
+    /// UT: each env var is validated in order and normalized to its native dir.
+    #[test]
+    fn resolve_native_root_accepts_each_env_var_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let a = create_native(&temp.path().join("a"));
+        let b = create_native(&temp.path().join("b"));
+        let c_root = temp.path().join("c");
+        let c_native = create_native(&c_root.join("native"));
+        let d_root = temp.path().join("d");
+        let d_native = create_native(&d_root.join("default/openharmony/native"));
+
+        let env_with = |pairs: Vec<(&'static str, PathBuf)>| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, path)| path.clone())
+            }
+        };
+
+        assert_eq!(
+            resolve_ohos_native_root_with(
+                env_with(vec![("OHOS_SDK_NATIVE", a.clone()), ("OHOS_NDK_HOME", b.clone())]),
+                || None,
+            ),
+            Some(a.clone())
+        );
+        assert_eq!(
+            resolve_ohos_native_root_with(env_with(vec![("OHOS_NDK_HOME", b.clone())]), || None),
+            Some(b)
+        );
+        assert_eq!(
+            resolve_ohos_native_root_with(env_with(vec![("OHOS_SDK_HOME", c_root.clone())]), || None),
+            Some(c_native)
+        );
+        assert_eq!(
+            resolve_ohos_native_root_with(
+                env_with(vec![("DEVECO_SDK_HOME", d_root.clone())]),
+                || None
+            ),
+            Some(d_native)
+        );
+    }
+
+    /// UT: invalid env vars fall back to the next candidate.
+    #[test]
+    fn resolve_native_root_falls_back_when_ndk_home_invalid() {
+        let temp = tempfile::tempdir().unwrap();
+        let invalid_a = temp.path().join("invalid-a");
+        let invalid_b = temp.path().join("invalid-b");
+        let sdk_root = temp.path().join("sdk");
+        let sdk_native = create_native(&sdk_root.join("native"));
+        let deveco_root = temp.path().join("deveco");
+        let deveco_native = create_native(&deveco_root.join("default/openharmony/native"));
+
+        let resolved = resolve_ohos_native_root_with(
+            |name| match name {
+                "OHOS_SDK_NATIVE" => Some(invalid_a.clone()),
+                "OHOS_NDK_HOME" => Some(invalid_b.clone()),
+                "OHOS_SDK_HOME" => Some(sdk_root.clone()),
+                "DEVECO_SDK_HOME" => Some(deveco_root.clone()),
+                _ => None,
+            },
+            || None,
+        );
+        assert_eq!(resolved, Some(sdk_native));
+
+        let resolved = resolve_ohos_native_root_with(
+            |name| match name {
+                "OHOS_SDK_NATIVE" => Some(invalid_a.clone()),
+                "OHOS_NDK_HOME" => Some(invalid_b.clone()),
+                "OHOS_SDK_HOME" => Some(invalid_b.clone()),
+                "DEVECO_SDK_HOME" => Some(deveco_root.clone()),
+                _ => None,
+            },
+            || None,
+        );
+        assert_eq!(resolved, Some(deveco_native));
+    }
+
+    /// UT: all invalid env vars fall back to autodetection.
+    #[test]
+    fn resolve_native_root_uses_autodetect_when_env_invalid() {
+        let temp = tempfile::tempdir().unwrap();
+        let invalid = temp.path().join("invalid");
+        let detected = create_native(&temp.path().join("detected"));
+        let resolved = resolve_ohos_native_root_with(
+            |_| Some(invalid.clone()),
+            || Some(detected.clone()),
+        );
+        assert_eq!(resolved, Some(detected));
+    }
+
+    /// UT: Linux SDK candidates are generated from the standard install paths.
+    #[test]
+    fn autodetect_candidates_include_linux_sdk_paths() {
+        let home = PathBuf::from("/home/ohos-user");
+        let list_versions = |dir: &Path| -> Vec<String> {
+            if dir == home.join("OpenHarmony").join("Sdk")
+                || dir == Path::new("/opt/OpenHarmony/Sdk")
+                || dir == Path::new("/opt/Huawei/Sdk")
+            {
+                vec!["12".to_string()]
+            } else {
+                Vec::new()
+            }
+        };
+        let list_entries = |dir: &Path| -> Vec<String> {
+            if dir == home.join(".meat").join("sdk") {
+                vec!["s1".to_string()]
+            } else {
+                Vec::new()
+            }
+        };
+
+        let candidates =
+            ohos_autodetect_candidate_roots(Some(&home), None, list_versions, list_entries);
+        let expected = [
+            home.join("OpenHarmony/Sdk/12/native"),
+            PathBuf::from("/opt/OpenHarmony/Sdk/12/native"),
+            PathBuf::from("/opt/Huawei/Sdk/12/native"),
+            home.join(".meat/sdk/s1/default/openharmony/native"),
+        ];
+        let positions: Vec<usize> = expected
+            .iter()
+            .map(|path| {
+                candidates
+                    .iter()
+                    .position(|candidate| candidate == path)
+                    .unwrap_or_else(|| panic!("missing candidate {}", path.display()))
+            })
+            .collect();
+        assert!(
+            positions.windows(2).all(|pair| pair[0] < pair[1]),
+            "candidate order must follow Linux paths: {positions:?}"
+        );
+    }
+
+    /// UT: every candidate kind is selectable when it is the first existing one.
+    #[test]
+    fn autodetect_finds_each_candidate_kind() {
+        let home = PathBuf::from("/home/ohos-user");
+        let list_versions = |dir: &Path| -> Vec<String> {
+            if dir == home.join("OpenHarmony").join("Sdk")
+                || dir == Path::new("/opt/OpenHarmony/Sdk")
+                || dir == Path::new("/opt/Huawei/Sdk")
+            {
+                vec!["12".to_string()]
+            } else {
+                Vec::new()
+            }
+        };
+        let list_entries = |dir: &Path| -> Vec<String> {
+            if dir == home.join(".meat").join("sdk") {
+                vec!["s1".to_string()]
+            } else {
+                Vec::new()
+            }
+        };
+        let candidates =
+            ohos_autodetect_candidate_roots(Some(&home), None, list_versions, list_entries);
+        for candidate in &candidates {
+            let selected = first_existing_native_root(&candidates, |path| path == candidate);
+            assert_eq!(selected.as_ref(), Some(candidate));
+        }
+
+        let opt_oh = PathBuf::from("/opt/OpenHarmony/Sdk/12/native");
+        let selected = first_existing_native_root(&candidates, |path| path == opt_oh.as_path());
+        assert_eq!(selected, Some(opt_oh));
+    }
+
+    /// UT: known OHOS architectures keep their sysroot target and ABI dir mapping.
+    #[test]
+    fn sysroot_target_and_lib_dir_map_known_architectures() {
+        let cases = [
+            ("aarch64-unknown-linux-ohos", "aarch64-linux-ohos", "arm64-v8a"),
+            ("armv7-unknown-linux-ohos", "arm-linux-ohos", "armeabi-v7a"),
+            ("x86_64-unknown-linux-ohos", "x86_64-linux-ohos", "x86_64"),
+            ("i686-unknown-linux-ohos", "i686-linux-ohos", "x86"),
+        ];
+        for (triple, target, lib_dir) in cases {
+            let parsed: Triple = triple.parse().unwrap();
+            assert_eq!(OhosTools::sysroot_target(&parsed).unwrap(), target, "{triple}");
+            assert_eq!(ohos_lib_dir(&parsed).unwrap(), lib_dir, "{triple}");
+        }
+    }
+
+    /// UT: unknown OHOS architectures return errors instead of silent fallback.
+    #[test]
+    fn unknown_architecture_returns_error() {
+        let triple: Triple = "riscv64-unknown-linux-ohos".parse().unwrap();
+        let target_err = OhosTools::sysroot_target(&triple).unwrap_err().to_string();
+        assert!(target_err.contains("riscv64"), "{target_err}");
+        let lib_err = ohos_lib_dir(&triple).unwrap_err().to_string();
+        assert!(lib_err.contains("riscv64"), "{lib_err}");
+    }
+
+    /// UT: device probing passes the target serial and maps the abilist output.
+    #[test]
+    fn ohos_device_probe_uses_target_serial_and_returns_abilist_triple() {
+        let tools = OhosTools {
+            sdk_root: PathBuf::from("/sdk"),
+            native_root: PathBuf::from("/sdk/native"),
+        };
+        let seen = std::cell::RefCell::new(Vec::new());
+        let probed = tools
+            .autodetect_device_triple_for_with(Some("SERIAL"), |args| {
+                *seen.borrow_mut() = args.to_vec();
+                Some("armeabi-v7a".to_string())
+            })
+            .unwrap();
+        assert_eq!(probed, "armv7-unknown-linux-ohos".parse().unwrap());
+        assert_eq!(
+            seen.into_inner(),
+            vec![
+                "-t".to_string(),
+                "SERIAL".to_string(),
+                "shell".to_string(),
+                "param".to_string(),
+                "get".to_string(),
+                "const.product.cpu.abilist".to_string(),
+            ]
+        );
+
+        let cases = [
+            ("arm64-v8a", "aarch64-unknown-linux-ohos"),
+            ("x86_64", "x86_64-unknown-linux-ohos"),
+            ("x86", "i686-unknown-linux-ohos"),
+        ];
+        for (abilist, expected) in cases {
+            let probed = tools
+                .autodetect_device_triple_for_with(Some("SERIAL"), |_| Some(abilist.to_string()))
+                .unwrap();
+            assert_eq!(probed, expected.parse().unwrap(), "{abilist}");
+        }
+        assert!(tools
+            .autodetect_device_triple_for_with(Some("SERIAL"), |_| Some("unknown".to_string()))
+            .is_none());
+    }
+
+    /// UT: triple selection prefers explicit, then probed, then host.
+    #[test]
+    fn choose_ohos_triple_prefers_explicit_then_probed_then_host() {
+        let explicit: Triple = "aarch64-unknown-linux-ohos".parse().unwrap();
+        let probed: Triple = "armv7-unknown-linux-ohos".parse().unwrap();
+        let host: Triple = "x86_64-unknown-linux-ohos".parse().unwrap();
+
+        assert_eq!(
+            choose_ohos_triple(Some(explicit.clone()), Some(probed.clone()), || host.clone()),
+            explicit
+        );
+        assert_eq!(
+            choose_ohos_triple(None, Some(probed.clone()), || host.clone()),
+            probed
+        );
+        assert_eq!(choose_ohos_triple(None, None, || host.clone()), host);
+    }
+
+    /// UT: hdc target args are omitted without a device serial.
+    #[test]
+    fn ohos_hdc_target_args_none_is_empty() {
+        assert!(ohos_hdc_target_args(None).is_empty());
+        assert!(ohos_hdc_target_args(Some("  ")).is_empty());
+        assert_eq!(
+            ohos_hdc_target_args(Some("SERIAL")),
+            vec!["-t".to_string(), "SERIAL".to_string()]
+        );
     }
 
     #[test]
