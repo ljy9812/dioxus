@@ -23,10 +23,6 @@ dioxus-hooks = { workspace = true, optional = true }
 dioxus-signals = { workspace = true, optional = true }
 dioxus-router = { workspace = true, optional = true }
 dioxus-web = { workspace = true, default-features = false, optional = true }
-# Default features stay off at the dependency level: OHOS apps launch through the
-# `mobile` feature without a tokio runtime (see packages/desktop/src/launch.rs).
-# The `desktop` feature re-enables them explicitly below.
-dioxus-desktop = { workspace = true, default-features = false, optional = true }
 dioxus-liveview = { workspace = true, optional = true }
 dioxus-ssr = { workspace = true, optional = true }
 dioxus-native = { workspace = true, optional = true }
@@ -96,7 +92,7 @@ fullstack = [
   "dioxus-web?/mounted",
   "dioxus-web?/document"
 ]
-desktop = ["dep:dioxus-desktop", "dioxus-desktop/default", "dioxus-config-macro/desktop"]
+desktop = ["dep:dioxus-desktop", "dioxus-desktop/transparent", "dioxus-desktop/devtools", "dioxus-config-macro/desktop"]
 mobile = ["dep:dioxus-desktop", "dioxus-config-macro/mobile"]
 web = [
   "dep:dioxus-web",
@@ -121,6 +117,15 @@ server = [
 third-party-renderer = []
 # OHOS autotest-only hooks forwarded to the desktop/mobile renderer.
 autotest = ["dioxus-desktop?/autotest"]
+
+[target.'cfg(target_env = "ohos")'.dependencies]
+# OHOS launches without a tokio runtime; the desktop runtime path is gated in
+# packages/desktop/src/{webview.rs,file_upload.rs}.
+dioxus-desktop = { workspace = true, default-features = false, optional = true }
+
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+# Non-OHOS desktops keep the tokio runtime for async webview/protocol support.
+dioxus-desktop = { workspace = true, default-features = false, features = ["tokio_runtime"], optional = true }
 
 [dev-dependencies]
 futures-util = { workspace = true }

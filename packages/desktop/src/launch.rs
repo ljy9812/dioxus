@@ -4,6 +4,7 @@ use crate::{
     ipc::{IpcMethod, UserWindowEvent},
 };
 use dioxus_core::*;
+#[cfg(target_os = "windows")]
 use dioxus_document::eval;
 use std::any::Any;
 use tao::event::{Event, StartCause, WindowEvent};
@@ -59,6 +60,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                 UserWindowEvent::HotReloadEvent(msg) => app.handle_hot_reload_msg(msg),
 
                 // Windows-only drag-n-drop fix events. We need to call the interpreter drag-n-drop code.
+                #[cfg(target_os = "windows")]
                 UserWindowEvent::WindowsDragDrop(id) => {
                     if let Some(webview) = app.webviews.get(&id) {
                         webview.dom.in_scope(ScopeId::ROOT, || {
@@ -66,6 +68,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                         });
                     }
                 }
+                #[cfg(target_os = "windows")]
                 UserWindowEvent::WindowsDragLeave(id) => {
                     if let Some(webview) = app.webviews.get(&id) {
                         webview.dom.in_scope(ScopeId::ROOT, || {
@@ -73,6 +76,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                         });
                     }
                 }
+                #[cfg(target_os = "windows")]
                 UserWindowEvent::WindowsDragOver(id, x_pos, y_pos) => {
                     if let Some(webview) = app.webviews.get(&id) {
                         webview.dom.in_scope(ScopeId::ROOT, || {

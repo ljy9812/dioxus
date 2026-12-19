@@ -1,8 +1,9 @@
-//! OHOS external URL handling: open a URL in the system handler and reveal a
-//! directory in the file manager.
+//! External URL handling shared by desktop platforms: open a URL with the
+//! system handler and, on OpenHarmony, reveal a directory in the file manager.
 //!
 //! Validation mirrors the `ohos.url` bridge plugin so bad input fails on the
-//! caller side before any system intent is started.
+//! caller side before any system intent is started. OHOS routes opening through
+//! the URL bridge plugin; other platforms use the `webbrowser` crate.
 
 /// Validates that `url` is an absolute URL with a scheme and no whitespace.
 ///
@@ -33,16 +34,81 @@ pub fn validate_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Validates a reveal path: it must not be empty or whitespace-only.
+/// Validates an absolute reveal path for the file manager.
+///
+/// The path must be non-empty, contain no NUL or ASCII control characters,
+/// start with `/`, and contain no `..` path component.
 pub fn validate_reveal_path(path: &str) -> Result<(), String> {
     if path.trim().is_empty() {
         return Err("path must not be empty".into());
     }
+    // ASCII control characters include NUL (`\0`).
+    if path.chars().any(|c| c.is_ascii_control()) {
+        return Err("path must not contain control characters".into());
+    }
+    if !path.starts_with('/') {
+        return Err("path must be an absolute path starting with '/'".into());
+    }
+    if path.split('/').any(|component| component == "..") {
+        return Err("path must not contain '..' components".into());
+    }
     Ok(())
 }
 
+/// Opens `url` with the platform's default URL handler.
+///
+/// The URL is validated before dispatch. On OpenHarmony the URL bridge plugin
+/// handles the request; on other desktop platforms `webbrowser` is used.
+pub async fn open_url(url: impl Into<String>) -> anyhow::Result<()> {
+    let url = url.into();
+    validate_url(&url).map_err(anyhow::Error::msg)?;
+
+    #[cfg(target_env = "ohos")]
+    {
+        imp::open_validated_url(url).await
+    }
+    #[cfg(not(target_env = "ohos"))]
+    {
+        webbrowser::open(&url)
+            .map(|_| ())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))
+    }
+}
+
+/// Validates `url` and opens it without blocking the caller for the handle
+/// result.
+///
+/// On OpenHarmony the validated URL is handed to a named background thread
+/// (`dioxus-open-url`) that drives the bridge future with
+/// `futures::executor::block_on`; failures are logged. On other desktop
+/// platforms `webbrowser::open` runs synchronously. Invalid URLs return `Err`
+/// before any platform dispatch.
+pub fn open_url_detached(url: impl Into<String>) -> Result<(), String> {
+    let url = url.into();
+    validate_url(&url)?;
+
+    #[cfg(target_env = "ohos")]
+    {
+        std::thread::Builder::new()
+            .name("dioxus-open-url".into())
+            .spawn(move || {
+                if let Err(error) = futures::executor::block_on(open_url(url)) {
+                    tracing::error!("failed to open URL: {error}");
+                }
+            })
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_env = "ohos"))]
+    {
+        webbrowser::open(&url)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+}
+
 #[cfg(target_env = "ohos")]
-pub use imp::*;
+pub use imp::reveal_in_dir;
 
 #[cfg(target_env = "ohos")]
 mod imp {
@@ -50,14 +116,12 @@ mod imp {
     use openharmony_ability_plugin_files::FilesExt;
     use openharmony_ability_plugin_url::UrlExt;
 
-    fn app() -> anyhow::Result<&'static openharmony_ability::OpenHarmonyApp> {
+    fn app() -> anyhow::Result<openharmony_ability::OpenHarmonyApp> {
         crate::launch::ohos_app()
             .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))
     }
 
-    /// Opens `url` with the system URL handler.
-    pub async fn open_url(url: impl Into<String>) -> anyhow::Result<()> {
-        let url = url.into();
+    pub(super) async fn open_validated_url(url: String) -> anyhow::Result<()> {
         validate_url(&url).map_err(anyhow::Error::msg)?;
         app()?
             .open_url(url)
@@ -114,5 +178,31 @@ mod tests {
             validate_reveal_path("/storage/Users/currentUser/Documents"),
             Ok(())
         );
+    }
+
+    #[test]
+    fn reveal_path_rejects_control_chars_relative_and_parent_components() {
+        for path in [
+            "relative/dir",
+            "storage/dir",
+            "/a/../b",
+            "/..",
+            "/storage/\0dir",
+            "/storage/\u{1}dir",
+            "/storage/dir\n",
+        ] {
+            assert!(validate_reveal_path(path).is_err(), "{path:?}");
+        }
+        assert_eq!(
+            validate_reveal_path("/storage/Users/currentUser/Documents/..hidden"),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn open_url_detached_rejects_invalid_url_before_dispatch() {
+        for url in ["", "example.com", "https:", "https://exa mple.com"] {
+            assert!(open_url_detached(url).is_err(), "{url}");
+        }
     }
 }

@@ -368,11 +368,11 @@ impl WebviewInstance {
                 edits
             ];
 
-            #[cfg(feature = "tokio_runtime")]
+            #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
             let tokio_rt = tokio::runtime::Handle::current();
 
             move |_id: WebViewId, request, responder: RequestAsyncResponder| {
-                #[cfg(feature = "tokio_runtime")]
+                #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
                 let _guard = tokio_rt.enter();
 
                 protocol::desktop_handler(
@@ -402,13 +402,11 @@ impl WebviewInstance {
 
         let file_drop_handler = {
             to_owned![file_hover];
+            #[cfg(target_os = "windows")]
             let (proxy, window_id) = (shared.proxy.to_owned(), window.id());
             move |evt: DragDropEvent| {
-                if cfg!(not(windows)) {
-                    // Update the most recent file drop event - when the event comes in from the webview we can use the
-                    // most recent event to build a new event with the files in it.
-                    file_hover.set(evt);
-                } else {
+                #[cfg(target_os = "windows")]
+                {
                     // Windows webview blocks HTML-native events when the drop handler is provided.
                     // The problem is that the HTML-native events don't provide the file, so we need this.
                     // Solution: this glue code to mimic drag drop events.
@@ -430,6 +428,12 @@ impl WebviewInstance {
                         }
                         _ => {}
                     }
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    // Update the most recent file drop event - when the event comes in from the webview we can use the
+                    // most recent event to build a new event with the files in it.
+                    file_hover.set(evt);
                 }
 
                 false
@@ -466,7 +470,9 @@ impl WebviewInstance {
                     || var.starts_with("https://")
                     || var.starts_with("mailto:")
                 {
-                    _ = webbrowser::open(&var);
+                    if let Err(err) = crate::url::open_url_detached(&var) {
+                        tracing::error!("failed to open external URL {var}: {err}");
+                    }
                     return false;
                 }
 
@@ -517,22 +523,22 @@ impl WebviewInstance {
         }
 
         for (name, handler) in cfg.protocols.drain(..) {
-            #[cfg(feature = "tokio_runtime")]
+            #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
             let tokio_rt = tokio::runtime::Handle::current();
 
             webview = webview.with_custom_protocol(name, move |a, b| {
-                #[cfg(feature = "tokio_runtime")]
+                #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
                 let _guard = tokio_rt.enter();
                 handler(a, b)
             });
         }
 
         for (name, handler) in cfg.asynchronous_protocols.drain(..) {
-            #[cfg(feature = "tokio_runtime")]
+            #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
             let tokio_rt = tokio::runtime::Handle::current();
 
             webview = webview.with_asynchronous_custom_protocol(name, move |a, b, c| {
-                #[cfg(feature = "tokio_runtime")]
+                #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
                 let _guard = tokio_rt.enter();
                 handler(a, b, c)
             });
