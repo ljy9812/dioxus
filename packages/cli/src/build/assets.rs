@@ -711,6 +711,7 @@ pub(crate) async fn extract_symbols_from_file(path: impl AsRef<Path>) -> Result<
     let mut assets = Vec::new();
     let mut android_artifacts = Vec::new();
     let mut swift_packages = Vec::new();
+    let mut ohos_plugins = Vec::new();
     let mut write_entries = Vec::new();
 
     // Read each symbol from the data section using the offsets
@@ -766,6 +767,13 @@ pub(crate) async fn extract_symbols_from_file(path: impl AsRef<Path>) -> Result<
                             meta.plugin_name.as_str()
                         );
                         swift_packages.push(meta);
+                    }
+                    SymbolData::OhosPlugin(meta) => {
+                        tracing::debug!(
+                            "Found OHOS plugin declaration for plugin {}",
+                            meta.plugin_name.as_str()
+                        );
+                        ohos_plugins.push(meta);
                     }
                     _ => {}
                 },
@@ -871,6 +879,7 @@ pub(crate) async fn extract_symbols_from_file(path: impl AsRef<Path>) -> Result<
 
     manifest.android_artifacts = android_artifacts;
     manifest.swift_sources = swift_packages;
+    manifest.ohos_plugins = ohos_plugins;
 
     Ok(manifest)
 }
@@ -935,4 +944,57 @@ fn manganis_symbols<'a, 'b, R: ReadRef<'a>>(
         let section = file.section_by_index(section_index).ok()?;
         Some((version, symbol, section))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use manganis::OhosPluginMetadata;
+
+    #[test]
+    fn ohos_plugin_manifest_roundtrip_and_default() {
+        let mut manifest = AppManifest::new();
+        manifest
+            .ohos_plugins
+            .push(OhosPluginMetadata::new("echo", "/src/ohos"));
+
+        let json = serde_json::to_string(&manifest).expect("manifest should serialize");
+        assert!(
+            json.contains(r#""ohos_plugins":[{"plugin_name":"echo","source_path":"/src/ohos"}]"#),
+            "unexpected json: {json}"
+        );
+
+        let roundtrip: AppManifest =
+            serde_json::from_str(&json).expect("manifest should deserialize");
+        assert_eq!(roundtrip.ohos_plugins, manifest.ohos_plugins);
+        assert_eq!(roundtrip.ohos_plugins[0].plugin_name.as_str(), "echo");
+        assert_eq!(roundtrip.ohos_plugins[0].source_path.as_str(), "/src/ohos");
+
+        let old_json = r#"{"cli_version":"0.7.0","assets":{},"android_artifacts":[],"swift_sources":[]}"#;
+        let old: AppManifest = serde_json::from_str(old_json).expect("old manifest should deserialize");
+        assert!(old.ohos_plugins.is_empty());
+    }
+
+    #[test]
+    fn manganis_version_new_ohos_plugin_padded_4096() {
+        let meta = OhosPluginMetadata::new("echo", "/src/ohos");
+        let bytes = ManganisVersion::New
+            .serialize_symbol_data(&SymbolData::OhosPlugin(meta))
+            .expect("new format should serialize symbol data");
+        assert_eq!(bytes.len(), 4096);
+
+        let deserialized = ManganisVersion::New
+            .deserialize(&bytes)
+            .expect("new format should deserialize symbol data");
+        match deserialized {
+            SymbolDataOrAsset::SymbolData(data) => match *data {
+                SymbolData::OhosPlugin(roundtrip) => {
+                    assert_eq!(roundtrip.plugin_name.as_str(), "echo");
+                    assert_eq!(roundtrip.source_path.as_str(), "/src/ohos");
+                }
+                other => panic!("unexpected symbol data: {other:?}"),
+            },
+            SymbolDataOrAsset::Asset(_) => panic!("expected SymbolData"),
+        }
+    }
 }

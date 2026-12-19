@@ -1,4 +1,4 @@
-use manganis::SwiftPackageMetadata;
+use manganis::{OhosPluginMetadata, SwiftPackageMetadata};
 use manganis_core::{AndroidArtifactMetadata, BundledAsset};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -31,6 +31,9 @@ pub(crate) struct AppManifest {
     pub android_artifacts: Vec<AndroidArtifactMetadata>,
 
     pub swift_sources: Vec<SwiftPackageMetadata>,
+
+    #[serde(default)]
+    pub ohos_plugins: Vec<OhosPluginMetadata>,
 }
 
 impl AppManifest {
@@ -39,6 +42,7 @@ impl AppManifest {
             cli_version: crate::VERSION.to_string(),
             android_artifacts: Default::default(),
             swift_sources: Default::default(),
+            ohos_plugins: Vec::new(),
             assets: Default::default(),
         }
     }

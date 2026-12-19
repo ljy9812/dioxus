@@ -33,9 +33,9 @@
 
 ## 4. CLI 资产提取与 AppManifest.ohos_plugins
 
-- [ ] 4.1 先在 `packages/cli/src/opt/mod.rs` 或 `packages/cli/src/build/assets.rs` 的测试中写 `ohos_plugin_manifest_roundtrip_and_default`（JSON 含 `"ohos_plugins":[{"plugin_name":"echo","source_path":"/src/ohos"}]`，往返字段相等；缺字段旧 JSON 反序列化后 `ohos_plugins.is_empty()`）与 `manganis_version_new_ohos_plugin_padded_4096`（`ManganisVersion::New` 序列化 `SymbolData::OhosPlugin(meta)` 得到 `bytes.len() == 4096` 且反序列化字段相等）。`anchor: packages/cli/src/build/assets.rs::tests`
-- [ ] 4.2 `opt/mod.rs` 的 `AppManifest` 新增 `#[serde(default)] pub ohos_plugins: Vec<OhosPluginMetadata>` 并在 `new()` 初始化为 `Vec::new()`；`build/assets.rs` 的 `extract_symbols_from_file` 增加 `ohos_plugins` 收集与 `SymbolData::OhosPlugin(meta) => ohos_plugins.push(meta)` 分支，末尾 `manifest.ohos_plugins = ohos_plugins;`。`anchor: packages/cli/src/opt/mod.rs::AppManifest`、`anchor: packages/cli/src/build/assets.rs::extract_symbols_from_file`
-- [ ] 4.3 运行 `cargo test -p dioxus-cli --bin dx ohos_plugin_manifest`、`... manganis_version_new_ohos_plugin_padded_4096`；记录增量覆盖率。
+- [x] 4.1 先在 `packages/cli/src/opt/mod.rs` 或 `packages/cli/src/build/assets.rs` 的测试中写 `ohos_plugin_manifest_roundtrip_and_default`（JSON 含 `"ohos_plugins":[{"plugin_name":"echo","source_path":"/src/ohos"}]`，往返字段相等；缺字段旧 JSON 反序列化后 `ohos_plugins.is_empty()`）与 `manganis_version_new_ohos_plugin_padded_4096`（`ManganisVersion::New` 序列化 `SymbolData::OhosPlugin(meta)` 得到 `bytes.len() == 4096` 且反序列化字段相等）。`anchor: packages/cli/src/build/assets.rs::tests`
+- [x] 4.2 `opt/mod.rs` 的 `AppManifest` 新增 `#[serde(default)] pub ohos_plugins: Vec<OhosPluginMetadata>` 并在 `new()` 初始化为 `Vec::new()`；`build/assets.rs` 的 `extract_symbols_from_file` 增加 `ohos_plugins` 收集与 `SymbolData::OhosPlugin(meta) => ohos_plugins.push(meta)` 分支，末尾 `manifest.ohos_plugins = ohos_plugins;`。`anchor: packages/cli/src/opt/mod.rs::AppManifest`、`anchor: packages/cli/src/build/assets.rs::extract_symbols_from_file`
+- [x] 4.3 运行 `cargo test -p dioxus-cli --bin dx ohos_plugin_manifest`、`... manganis_version_new_ohos_plugin_padded_4096`；记录增量覆盖率。
 
 ## 5. CLI OHOS FFI 插件目录与生成模板
 
