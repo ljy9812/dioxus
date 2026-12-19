@@ -144,8 +144,10 @@ mod imp {
 mod tests {
     use super::*;
 
+    /// UT for valid URL schemes.
+    /// # Brief: http/https/mailto/custom scheme URLs with a host or path pass validation.
     #[test]
-    fn absolute_urls_pass_validation() {
+    fn ut_absolute_urls_pass_validation() {
         for url in [
             "https://example.com",
             "mailto:a@b",
@@ -156,22 +158,28 @@ mod tests {
         }
     }
 
+    /// UT for URLs missing a scheme.
+    /// # Brief: empty strings, bare hosts and a scheme without payload are rejected.
     #[test]
-    fn url_without_scheme_is_rejected() {
+    fn ut_url_without_scheme_is_rejected() {
         for url in ["", "example.com", "https:"] {
             assert!(validate_url(url).is_err(), "{url}");
         }
     }
 
+    /// UT for URLs containing whitespace.
+    /// # Brief: embedded and leading whitespace are rejected.
     #[test]
-    fn url_with_whitespace_is_rejected() {
+    fn ut_url_with_whitespace_is_rejected() {
         for url in ["https://exa mple.com", " https://x"] {
             assert!(validate_url(url).is_err(), "{url}");
         }
     }
 
+    /// UT for empty reveal paths.
+    /// # Brief: empty/blank paths are rejected while an absolute storage path passes.
     #[test]
-    fn empty_reveal_path_is_rejected() {
+    fn ut_empty_reveal_path_is_rejected() {
         assert!(validate_reveal_path("").is_err());
         assert!(validate_reveal_path("   ").is_err());
         assert_eq!(
@@ -180,8 +188,10 @@ mod tests {
         );
     }
 
+    /// UT for unsafe reveal path components.
+    /// # Brief: relative paths, parent traversal, control characters and trailing newlines are rejected; dotted hidden names pass.
     #[test]
-    fn reveal_path_rejects_control_chars_relative_and_parent_components() {
+    fn ut_reveal_path_rejects_control_chars_relative_and_parent_components() {
         for path in [
             "relative/dir",
             "storage/dir",
@@ -199,8 +209,10 @@ mod tests {
         );
     }
 
+    /// UT for detached URL opening validation.
+    /// # Brief: invalid URLs are rejected synchronously before any dispatch.
     #[test]
-    fn open_url_detached_rejects_invalid_url_before_dispatch() {
+    fn ut_open_url_detached_rejects_invalid_url_before_dispatch() {
         for url in ["", "example.com", "https:", "https://exa mple.com"] {
             assert!(open_url_detached(url).is_err(), "{url}");
         }

@@ -71,6 +71,7 @@ pub struct FileDialogOptions {
 ///
 /// Negative ids are rejected by [`FileDialogOptions::validate`] and map to
 /// `None`; non-negative ids (including `0`) are forwarded as `Some(id)`.
+// Only the OHOS plugin bridge and host tests need the converted id.
 #[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
 pub(crate) fn plugin_parent_window_id(options: &FileDialogOptions) -> Option<i64> {
     let id = i64::from(options.parent_window_id);

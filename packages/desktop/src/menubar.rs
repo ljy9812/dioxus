@@ -1,7 +1,10 @@
 use tao::window::Window;
 
 #[cfg(target_env = "ohos")]
-pub use crate::menu_model::*;
+pub use crate::menu_model::{
+    default_menu, AboutMetadata, CheckMenuItem, Menu, MenuEntry, MenuError, MenuEvent, MenuItem,
+    MenuItemData, PredefinedMenuItem, PredefinedType, Submenu,
+};
 
 #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 pub type DioxusMenu = muda::Menu;
@@ -152,13 +155,13 @@ mod desktop_platforms {
 
 #[cfg(target_env = "ohos")]
 mod ohos_platforms {
-    use super::{
-        classify_menu_error, Menu, MenuError, MenuEvent, MenuItemData, MenuWindowRegistry,
-        MenuWriteCoordinator, MenuWriteToken, PredefinedType,
-    };
+    use super::{Menu, MenuError, MenuEvent, MenuItemData, PredefinedType};
     use crate::ipc::UserWindowEvent;
-    use crate::menu_model::{menu_event_from_click, menu_event_from_open};
-    use crate::util::{init_into_slot, RefreshableSlot};
+    use crate::menu_model::{
+        classify_menu_error, menu_event_from_click, menu_event_from_open, MenuWindowRegistry,
+        MenuWriteCoordinator, MenuWriteToken,
+    };
+    use crate::util::RefreshableSlot;
     use openharmony_ability::OpenHarmonyApp;
     use openharmony_ability_plugin_menu::{
         MenuClickEvent, MenuClient, MenuOpenEvent, MenuPopupRequest, MenuPredefinedRequest,
@@ -188,10 +191,18 @@ mod ohos_platforms {
 
     /// Clears all process-global menu session state and disconnects the old
     /// forwarding thread.
+    ///
+    /// Sender teardown failures are logged because the client is being
+    /// discarded anyway; the process-global channels and coordinator state are
+    /// still cleared so a later session cannot observe stale tokens.
     fn reset_session() {
         if let Some(client) = CLIENT.take() {
-            let _ = client.set_click_sender(None);
-            let _ = client.set_open_sender(None);
+            if let Err(err) = client.set_click_sender(None) {
+                tracing::warn!("failed to clear the previous OHOS menu click sender: {err}");
+            }
+            if let Err(err) = client.set_open_sender(None) {
+                tracing::warn!("failed to clear the previous OHOS menu open sender: {err}");
+            }
         }
         *MENU_CLICK_SENDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -218,7 +229,7 @@ mod ohos_platforms {
             tracing::error!("failed to register the OHOS menu event sender: {err}");
             return;
         }
-        let _ = init_into_slot(&CLIENT, Ok::<_, ()>(client));
+        CLIENT.replace(client);
     }
 
     fn client() -> Result<Arc<MenuClient>, MenuError> {
@@ -250,7 +261,11 @@ mod ohos_platforms {
             return Err(map_plugin_error(err));
         }
         if let Err(err) = client.set_open_sender(Some(open_tx)) {
-            let _ = client.set_click_sender(None);
+            if let Err(reset_err) = client.set_click_sender(None) {
+                tracing::warn!(
+                    "failed to clear the OHOS menu click sender after open sender setup failure: {reset_err}"
+                );
+            }
             return Err(map_plugin_error(err));
         }
 
@@ -275,8 +290,16 @@ mod ohos_platforms {
                 }
             });
         if let Err(err) = spawn_result {
-            let _ = client.set_click_sender(None);
-            let _ = client.set_open_sender(None);
+            if let Err(reset_err) = client.set_click_sender(None) {
+                tracing::warn!(
+                    "failed to clear the OHOS menu click sender after spawn failure: {reset_err}"
+                );
+            }
+            if let Err(reset_err) = client.set_open_sender(None) {
+                tracing::warn!(
+                    "failed to clear the OHOS menu open sender after spawn failure: {reset_err}"
+                );
+            }
             tracing::error!("failed to spawn the OHOS menu event thread: {err}");
             return Err(MenuError::BridgeUnavailable);
         }

@@ -981,7 +981,7 @@ mod ohos_platforms {
     };
     use crate::ipc::UserWindowEvent;
     use crate::menu_model::{to_plugin_about_metadata, PredefinedType};
-    use crate::util::{init_into_slot, RefreshableSlot};
+    use crate::util::RefreshableSlot;
     use openharmony_ability::OpenHarmonyApp;
     use openharmony_ability_plugin_statusbar::{
         StatusBarAddRequest, StatusBarClickEvent, StatusBarClient, StatusBarMenuAction,
@@ -998,7 +998,11 @@ mod ohos_platforms {
 
     fn reset_state() {
         if let Some(stop) = SHUTDOWN.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = stop.send(());
+            // A send failure only means the event thread already exited (its
+            // receiver was dropped), so there is nothing left to stop.
+            if let Err(err) = stop.send(()) {
+                tracing::debug!("OHOS status bar event thread already stopped: {err}");
+            }
         }
         CLIENT.clear();
         *ITEM.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -1055,7 +1059,7 @@ mod ohos_platforms {
             return;
         }
         *SHUTDOWN.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop_tx);
-        let _ = init_into_slot(&CLIENT, Ok::<_, ()>(Arc::new(client)));
+        CLIENT.replace(Arc::new(client));
     }
 
     fn client() -> Result<Arc<StatusBarClient>, TrayError> {

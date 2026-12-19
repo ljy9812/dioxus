@@ -642,7 +642,7 @@ impl fmt::Display for MenuError {
 impl std::error::Error for MenuError {}
 
 /// Maps a tao window id into the plugin's window key.
-pub fn window_key(window_id: Option<i64>) -> Result<String, MenuError> {
+pub(crate) fn window_key(window_id: Option<i64>) -> Result<String, MenuError> {
     match window_id {
         Some(0) => Ok("main".to_string()),
         Some(id) if id > 0 => Ok(id.to_string()),
@@ -651,66 +651,70 @@ pub fn window_key(window_id: Option<i64>) -> Result<String, MenuError> {
 }
 
 /// Exact error message returned when the menu window key was never recorded.
-pub const MENU_WINDOW_NOT_INITIALIZED: &str = "menu window is not initialized";
+pub(crate) const MENU_WINDOW_NOT_INITIALIZED: &str = "menu window is not initialized";
 
 /// Tracks the menu window key derived from the actual runtime window id.
 ///
 /// The autotest hooks and event forwarding must use the key recorded from the
 /// real window rather than a hard-coded `"main"`.
 #[derive(Debug, Clone, Default)]
-pub struct MenuWindowRegistry {
+pub(crate) struct MenuWindowRegistry {
     key: Option<String>,
 }
 
 impl MenuWindowRegistry {
     /// Creates an empty registry with no recorded window key.
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self { key: None }
     }
 
     /// Records and returns the plugin key for the given tao window id.
     ///
     /// On mapping failure the previously recorded key is left unchanged.
-    pub fn record(&mut self, window_id: Option<i64>) -> Result<String, MenuError> {
+    pub(crate) fn record(&mut self, window_id: Option<i64>) -> Result<String, MenuError> {
         let key = window_key(window_id)?;
         self.key = Some(key.clone());
         Ok(key)
     }
 
     /// Returns the recorded window key, or the exact uninitialized error message.
-    pub fn resolve(&self) -> Result<String, String> {
+    pub(crate) fn resolve(&self) -> Result<String, String> {
         self.key
             .clone()
             .ok_or_else(|| MENU_WINDOW_NOT_INITIALIZED.to_string())
     }
 
     /// Clears the recorded key.
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.key = None;
     }
 }
 
 /// Token identifying one scheduled menu write for a window key.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MenuWriteToken {
+pub(crate) struct MenuWriteToken {
     key: String,
     seq: u64,
     user: bool,
+    session_epoch: u64,
 }
 
+// Token accessors are used by host unit tests only; production scheduling
+// reads the token fields directly.
+#[cfg_attr(not(test), allow(dead_code))]
 impl MenuWriteToken {
     /// Returns the window key this write targets.
-    pub fn key(&self) -> &str {
+    pub(crate) fn key(&self) -> &str {
         &self.key
     }
 
     /// Returns the monotonically increasing sequence assigned when scheduled.
-    pub fn seq(&self) -> u64 {
+    pub(crate) fn seq(&self) -> u64 {
         self.seq
     }
 
     /// Returns whether this token represents a user-initiated write.
-    pub fn is_user(&self) -> bool {
+    pub(crate) fn is_user(&self) -> bool {
         self.user
     }
 }
@@ -719,25 +723,36 @@ impl MenuWriteToken {
 ///
 /// Default initialization writes are skipped when a user write was scheduled
 /// after them, while user writes always apply.
-#[derive(Debug, Default)]
-pub struct MenuWriteCoordinator {
+#[derive(Debug)]
+pub(crate) struct MenuWriteCoordinator {
     next_seq: u64,
     last_user_seq: HashMap<String, u64>,
+    session_epoch: u64,
+}
+
+impl Default for MenuWriteCoordinator {
+    fn default() -> Self {
+        Self {
+            next_seq: 0,
+            last_user_seq: HashMap::new(),
+            session_epoch: 1,
+        }
+    }
 }
 
 impl MenuWriteCoordinator {
     /// Creates a coordinator with no scheduled writes.
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Schedules a default initialization write for `key`.
-    pub fn schedule_default(&mut self, key: impl Into<String>) -> MenuWriteToken {
+    pub(crate) fn schedule_default(&mut self, key: impl Into<String>) -> MenuWriteToken {
         self.schedule(key.into(), false)
     }
 
     /// Schedules a user-initiated write for `key`.
-    pub fn schedule_user(&mut self, key: impl Into<String>) -> MenuWriteToken {
+    pub(crate) fn schedule_user(&mut self, key: impl Into<String>) -> MenuWriteToken {
         self.schedule(key.into(), true)
     }
 
@@ -747,14 +762,23 @@ impl MenuWriteCoordinator {
         if user {
             self.last_user_seq.insert(key.clone(), seq);
         }
-        MenuWriteToken { key, seq, user }
+        MenuWriteToken {
+            key,
+            seq,
+            user,
+            session_epoch: self.session_epoch,
+        }
     }
 
     /// Returns whether `token` should still be applied.
     ///
-    /// User writes always apply. Default writes apply only when their sequence
-    /// is greater than the last scheduled user write for the same window key.
-    pub fn should_apply(&self, token: &MenuWriteToken) -> bool {
+    /// Tokens from a cleared session never apply. User writes always apply.
+    /// Default writes apply only when their sequence is greater than the last
+    /// scheduled user write for the same window key.
+    pub(crate) fn should_apply(&self, token: &MenuWriteToken) -> bool {
+        if token.session_epoch != self.session_epoch {
+            return false;
+        }
         if token.user {
             return true;
         }
@@ -762,15 +786,16 @@ impl MenuWriteCoordinator {
         token.seq > last_user
     }
 
-    /// Resets all scheduling state.
-    pub fn clear(&mut self) {
+    /// Resets all scheduling state and invalidates outstanding tokens.
+    pub(crate) fn clear(&mut self) {
         self.next_seq = 0;
         self.last_user_seq.clear();
+        self.session_epoch = self.session_epoch.wrapping_add(1).max(1);
     }
 }
 
 /// Classifies an error message returned by the menu bridge into [`MenuError`].
-pub fn classify_menu_error(message: &str) -> MenuError {
+pub(crate) fn classify_menu_error(message: &str) -> MenuError {
     if message.contains("MenuBridgePlugin is not registered")
         || message.contains("Menu bridge session has been closed")
         || message.contains("Menu bridge session is no longer active")
@@ -807,18 +832,18 @@ pub enum MenuEvent {
 }
 
 /// Converts a menu click into a [`MenuEvent`].
-pub fn menu_event_from_click(menu_id: String, window_id: Option<String>) -> MenuEvent {
+pub(crate) fn menu_event_from_click(menu_id: String, window_id: Option<String>) -> MenuEvent {
     MenuEvent::ItemClick { menu_id, window_id }
 }
 
 /// Converts a menu open notification into a [`MenuEvent`].
-pub fn menu_event_from_open(window_id: String) -> MenuEvent {
+pub(crate) fn menu_event_from_open(window_id: String) -> MenuEvent {
     MenuEvent::WillOpen { window_id }
 }
 
 /// Returns the stable error message for a synthetic menu click send attempt.
 #[cfg(any(all(feature = "autotest", target_env = "ohos"), test))]
-pub fn simulate_click_error(registered: bool, disconnected: bool) -> Option<&'static str> {
+pub(crate) fn simulate_click_error(registered: bool, disconnected: bool) -> Option<&'static str> {
     if !registered {
         Some("menu event sender is not registered")
     } else if disconnected {
@@ -830,7 +855,9 @@ pub fn simulate_click_error(registered: bool, disconnected: bool) -> Option<&'st
 
 /// Converts pure menu data into the plugin's `MenuItemData` (OpenHarmony only).
 #[cfg(target_env = "ohos")]
-pub fn to_plugin_menu_item(item: &MenuItemData) -> openharmony_ability_plugin_menu::MenuItemData {
+pub(crate) fn to_plugin_menu_item(
+    item: &MenuItemData,
+) -> openharmony_ability_plugin_menu::MenuItemData {
     openharmony_ability_plugin_menu::MenuItemData {
         id: item.id.clone(),
         item_type: item.item_type.clone(),
@@ -852,7 +879,7 @@ pub fn to_plugin_menu_item(item: &MenuItemData) -> openharmony_ability_plugin_me
 
 /// Converts pure about metadata into the plugin's `AboutMetadataData` (OHOS only).
 #[cfg(target_env = "ohos")]
-pub fn to_plugin_about_metadata(
+pub(crate) fn to_plugin_about_metadata(
     metadata: &AboutMetadata,
 ) -> openharmony_ability_plugin_menu::AboutMetadataData {
     openharmony_ability_plugin_menu::AboutMetadataData {
@@ -1143,8 +1170,29 @@ mod tests {
         assert!(coordinator.should_apply(&second_default_main));
 
         coordinator.clear();
+        assert!(!coordinator.should_apply(&second_default_main));
+        assert!(!coordinator.should_apply(&user_token));
         let fresh_default = coordinator.schedule_default("main");
         assert!(coordinator.should_apply(&fresh_default));
+    }
+
+    /// UT for session epoch invalidation on coordinator clear.
+    /// # Brief: a stale token from a previous session never applies even when key and sequence collide with a fresh token.
+    #[test]
+    fn ut_menu_write_coordinator_clear_invalidates_old_session_tokens() {
+        let mut coordinator = MenuWriteCoordinator::new();
+        let old_default = coordinator.schedule_default("main");
+        coordinator.clear();
+        let new_default = coordinator.schedule_default("main");
+        assert_eq!(old_default.seq(), new_default.seq());
+        assert!(!coordinator.should_apply(&old_default));
+        assert!(coordinator.should_apply(&new_default));
+
+        let old_user = coordinator.schedule_user("main");
+        coordinator.clear();
+        assert!(!coordinator.should_apply(&old_user));
+        let new_user = coordinator.schedule_user("main");
+        assert!(coordinator.should_apply(&new_user));
     }
 
     /// UT for menu error Display strings.

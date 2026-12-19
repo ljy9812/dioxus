@@ -516,9 +516,27 @@ mod ohos_runtime {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
+    /// One active monitor together with the spec needed to restore it when
+    /// native unregistration fails.
+    struct MonitorEntry {
+        monitor: HotkeyMonitor,
+        spec: HotkeySpec,
+    }
+
+    fn register_monitor(id: u32, spec: &HotkeySpec) -> Result<HotkeyMonitor, HotkeyError> {
+        let spec = spec.clone();
+        HotkeyMonitor::register(&spec, move |_spec| {
+            GlobalHotKeyEvent::dispatch(GlobalHotKeyEvent {
+                id,
+                state: HotKeyState::Pressed,
+            });
+        })
+        .map_err(|err| hotkey_error_from_failure(failure_from_input_error(err)))
+    }
+
     /// InputKit-backed hotkey backend owning one monitor per active id.
     struct MonitorBackend {
-        monitors: HashMap<u32, HotkeyMonitor>,
+        monitors: HashMap<u32, MonitorEntry>,
     }
 
     impl HotkeyBackend for MonitorBackend {
@@ -528,24 +546,36 @@ mod ohos_runtime {
                 .ok_or_else(|| HotkeyError::Invalid("invalid shortcut".to_string()))?;
             let data = HotkeySpecData::from_accelerator(&accelerator);
             let spec = HotkeySpec::new(data.pre_keys, data.final_key).with_repeat(data.repeat);
-            let monitor = HotkeyMonitor::register(&spec, move |_spec| {
-                GlobalHotKeyEvent::dispatch(GlobalHotKeyEvent {
-                    id,
-                    state: HotKeyState::Pressed,
-                });
-            })
-            .map_err(|err| hotkey_error_from_failure(failure_from_input_error(err)))?;
-            self.monitors.insert(id, monitor);
+            let monitor = register_monitor(id, &spec)?;
+            self.monitors.insert(id, MonitorEntry { monitor, spec });
             Ok(())
         }
 
         fn release(&mut self, id: u32) -> Result<(), HotkeyError> {
-            let Some(monitor) = self.monitors.remove(&id) else {
+            let Some(entry) = self.monitors.remove(&id) else {
                 return Err(HotkeyError::NotRegistered(id));
             };
-            monitor
-                .unregister()
-                .map_err(|err| hotkey_error_from_failure(failure_from_input_error(err)))
+            let MonitorEntry { monitor, spec } = entry;
+            match monitor.unregister() {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    let mapped = hotkey_error_from_failure(failure_from_input_error(err));
+                    // The hotkey hub keeps its slot when native uninstall fails,
+                    // so re-registering the same spec restores the backend map
+                    // entry and keeps retries observable by the table.
+                    match register_monitor(id, &spec) {
+                        Ok(monitor) => {
+                            self.monitors.insert(id, MonitorEntry { monitor, spec });
+                        }
+                        Err(restore_err) => {
+                            tracing::error!(
+                                "failed to restore OHOS hotkey monitor {id} after release failure: {restore_err}"
+                            );
+                        }
+                    }
+                    Err(mapped)
+                }
+            }
         }
     }
 
@@ -1221,6 +1251,7 @@ mod tests {
         fail_release: Vec<u32>,
         registered: Vec<u32>,
         released: Vec<u32>,
+        active: Vec<u32>,
     }
 
     struct MockBackend {
@@ -1249,6 +1280,7 @@ mod tests {
                 });
             }
             state.registered.push(id);
+            state.active.push(id);
             Ok(())
         }
 
@@ -1260,6 +1292,7 @@ mod tests {
                     message: "release failed".to_string(),
                 });
             }
+            state.active.retain(|active| *active != id);
             state.released.push(id);
             Ok(())
         }
@@ -1314,10 +1347,26 @@ mod tests {
             Err(HotkeyError::Backend { .. })
         ));
         assert!(table.contains(hotkey.id()));
+        {
+            let state = state.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(state.active, vec![hotkey.id()]);
+            assert_eq!(state.released, Vec::<u32>::new());
+        }
         assert!(matches!(
             table.unregister(999),
             Err(HotkeyError::NotRegistered(999))
         ));
+
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .fail_release
+            .clear();
+        assert!(table.unregister(hotkey.id()).is_ok());
+        assert!(!table.contains(hotkey.id()));
+        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(state.active.is_empty());
+        assert_eq!(state.released, vec![hotkey.id()]);
     }
 
     /// UT for HotkeyTable bulk unregistration.

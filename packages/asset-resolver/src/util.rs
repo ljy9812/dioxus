@@ -1,3 +1,5 @@
+// The slot is used on OHOS production builds and host tests; other targets
+// compile this module only for its structure and tests.
 #![cfg_attr(not(test), allow(dead_code))]
 //! Process-global refreshable slot shared by the native asset resolver tests.
 
@@ -52,7 +54,7 @@ mod tests {
     /// UT for refreshable slot replace/clear/get_cloned semantics.
     /// # Brief: overwrites replace the value, clear empties the slot.
     #[test]
-    fn refreshable_slot_replace_clear() {
+    fn ut_refreshable_slot_replace_clear() {
         let slot: RefreshableSlot<u32> = RefreshableSlot::new();
         assert_eq!(slot.get_cloned(), None);
         slot.replace(1);
@@ -67,7 +69,7 @@ mod tests {
     /// UT for a non-Clone provider closure accessed through `with`.
     /// # Brief: a second provider replaces the first and `with` observes it.
     #[test]
-    fn refreshable_slot_non_clone_provider() {
+    fn ut_refreshable_slot_non_clone_provider() {
         let calls = Arc::new(AtomicU32::new(0));
         let first_calls = calls.clone();
         let slot: RefreshableSlot<Box<dyn Fn() -> u32 + Send + Sync>> = RefreshableSlot::new();

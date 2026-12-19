@@ -118,13 +118,13 @@ third-party-renderer = []
 # OHOS autotest-only hooks forwarded to the desktop/mobile renderer.
 autotest = ["dioxus-desktop?/autotest"]
 
-[target.'cfg(target_env = "ohos")'.dependencies]
-# OHOS launches without a tokio runtime; the desktop runtime path is gated in
-# packages/desktop/src/{webview.rs,file_upload.rs}.
+[target.'cfg(any(target_env = "ohos", target_os = "android", target_os = "ios"))'.dependencies]
+# OHOS and other mobile targets launch without a tokio runtime; the desktop
+# runtime path is gated in packages/desktop/src/{webview.rs,file_upload.rs}.
 dioxus-desktop = { workspace = true, default-features = false, optional = true }
 
-[target.'cfg(not(target_env = "ohos"))'.dependencies]
-# Non-OHOS desktops keep the tokio runtime for async webview/protocol support.
+[target.'cfg(not(any(target_env = "ohos", target_os = "android", target_os = "ios")))'.dependencies]
+# Non-mobile desktops keep the tokio runtime for async webview/protocol support.
 dioxus-desktop = { workspace = true, default-features = false, features = ["tokio_runtime"], optional = true }
 
 [dev-dependencies]

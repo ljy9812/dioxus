@@ -246,7 +246,7 @@ mod tests {
     /// UT for reading an existing native asset file without a tokio runtime.
     /// # Brief: block_on drives `read_asset_bytes` and returns the file bytes.
     #[test]
-    fn read_asset_bytes_reads_temp_file_without_tokio_runtime() {
+    fn ut_read_asset_bytes_reads_temp_file_without_tokio_runtime() {
         let path = unique_temp_path("read");
         let contents = b"asset-bytes-without-tokio";
         std::fs::write(&path, contents).expect("write temp asset");
@@ -258,7 +258,7 @@ mod tests {
     /// UT for a missing native asset path.
     /// # Brief: returns `Native(IoError(NotFound))` rather than a join error.
     #[test]
-    fn read_asset_bytes_missing_returns_io_not_found() {
+    fn ut_read_asset_bytes_missing_returns_io_not_found() {
         let path = unique_temp_path("missing");
         let result = futures::executor::block_on(read_asset_bytes(path.to_string_lossy()));
         let not_found = matches!(

@@ -32,6 +32,7 @@ pub(crate) struct App {
     pub(crate) control_flow: ControlFlow,
     pub(crate) is_visible_before_start: bool,
     pub(crate) exit_on_last_window_close: bool,
+    // Only Linux non-OHOS Wayland enables the DMA-BUF workaround.
     #[cfg_attr(
         not(all(target_os = "linux", not(target_env = "ohos"))),
         allow(dead_code)

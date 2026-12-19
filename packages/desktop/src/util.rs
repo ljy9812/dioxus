@@ -1,3 +1,5 @@
+// The slot/helpers are used by OHOS production modules and host tests; on
+// other targets only the helper structure and tests compile.
 #![cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
 //! Process-global runtime helpers shared by the OHOS bootstrap and capability
 //! modules: a refreshable slot for session handles and bridge plugin probing.

@@ -272,8 +272,9 @@ pub fn get_mime_from_ext(ext: Option<&str>) -> &'static str {
 
 #[cfg(target_env = "ohos")]
 mod ohos_resource {
-    use std::sync::{Mutex, RwLock};
+    use std::sync::Mutex;
 
+    use crate::util::RefreshableSlot;
     use openharmony_ability_plugin_resource::ResourceManager;
 
     /// Supplies the resource manager registered on the current `OpenHarmonyApp`.
@@ -285,25 +286,20 @@ mod ohos_resource {
     /// `set_provider` call replaces the previous provider.
     pub type ResourceManagerProvider = Box<dyn Fn() -> Option<ResourceManager> + Send + Sync>;
 
-    static PROVIDER: RwLock<Option<ResourceManagerProvider>> = RwLock::new(None);
+    static PROVIDER: RefreshableSlot<ResourceManagerProvider> = RefreshableSlot::new();
 
     /// `NativeResourceManager` is not thread-safe, so all reads are serialized.
     static READ_LOCK: Mutex<()> = Mutex::new(());
 
     pub fn set_provider(provider: ResourceManagerProvider) {
-        let mut guard = PROVIDER.write().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(provider);
+        PROVIDER.replace(provider);
     }
 
     pub fn read_rawfile(normalized: &str) -> Option<Vec<u8>> {
         // Take the manager under the provider lock, then release the provider
         // lock before acquiring the serialized read lock.
-        let manager = {
-            let guard = PROVIDER.read().ok()?;
-            let provider = guard.as_ref()?;
-            provider()?
-        };
-        let _guard = READ_LOCK.lock().ok()?;
+        let manager = PROVIDER.with(|provider| provider()).flatten()?;
+        let _guard = READ_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // `openharmony_ability_plugin_resource::ResourceManager` synchronizes access
         // to the native manager internally; `with` exposes the binding manager.
         manager.with(|manager| {
@@ -363,14 +359,14 @@ mod tests {
     /// UT for invalid percent-encoded UTF-8 in the filesystem path resolver.
     /// # Brief: invalid encoding resolves to `None` without panicking.
     #[test]
-    fn resolve_path_invalid_percent_utf8_returns_none() {
+    fn ut_resolve_path_invalid_percent_utf8_returns_none() {
         assert_eq!(resolve_asset_path_from_filesystem("%FF"), None);
     }
 
     /// UT for the asset root discovery helper.
     /// # Brief: returns the executable parent without panicking.
     #[test]
-    fn get_asset_root_is_available() {
+    fn ut_get_asset_root_is_available() {
         assert!(get_asset_root().is_some());
     }
 }
