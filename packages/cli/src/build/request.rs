@@ -254,7 +254,11 @@ fn merge_compiler_flags(default_flags: &str, user_value: Option<&str>) -> Option
     }
 }
 
-fn cc_env_key(var_base: &str, triple: &str) -> String {
+fn cc_env_key_with(
+    var_base: &str,
+    triple: &str,
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> String {
     let triple_u = triple.replace('-', "_");
     let candidates = [
         format!("{var_base}_{triple}"),
@@ -264,14 +268,18 @@ fn cc_env_key(var_base: &str, triple: &str) -> String {
     ];
     candidates
         .iter()
-        .find(|key| std::env::var(key).is_ok())
+        .find(|key| lookup(key).is_some())
         .cloned()
         .unwrap_or_else(|| format!("{var_base}_{triple}"))
 }
 
-fn cc_env_value(var_base: &str, triple: &str) -> (String, Option<String>) {
-    let key = cc_env_key(var_base, triple);
-    let value = std::env::var(&key).ok();
+fn cc_env_value_with(
+    var_base: &str,
+    triple: &str,
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> (String, Option<String>) {
+    let key = cc_env_key_with(var_base, triple, lookup);
+    let value = lookup(&key);
     (key, value)
 }
 
@@ -293,6 +301,14 @@ fn cargo_env_target_cfg(triple: &str, key: &str) -> String {
 fn ohos_env_vars_with(
     triple: &Triple,
     paths: &OhosEnvToolPaths,
+) -> Result<Vec<(Cow<'static, str>, OsString)>> {
+    ohos_env_vars_with_lookup(triple, paths, &|key| std::env::var(key).ok())
+}
+
+fn ohos_env_vars_with_lookup(
+    triple: &Triple,
+    paths: &OhosEnvToolPaths,
+    lookup: &impl Fn(&str) -> Option<String>,
 ) -> Result<Vec<(Cow<'static, str>, OsString)>> {
     let triple_string = triple.to_string();
 
@@ -317,12 +333,12 @@ fn ohos_env_vars_with(
         paths.sysroot,
     );
 
-    let cc_key = cc_env_key("CC", &triple_string);
-    let cxx_key = cc_env_key("CXX", &triple_string);
-    let ar_key = cc_env_key("AR", &triple_string);
-    let ranlib_key = cc_env_key("RANLIB", &triple_string);
-    let (cflags_key, cflags_value) = cc_env_value("CFLAGS", &triple_string);
-    let (cxxflags_key, cxxflags_value) = cc_env_value("CXXFLAGS", &triple_string);
+    let cc_key = cc_env_key_with("CC", &triple_string, lookup);
+    let cxx_key = cc_env_key_with("CXX", &triple_string, lookup);
+    let ar_key = cc_env_key_with("AR", &triple_string, lookup);
+    let ranlib_key = cc_env_key_with("RANLIB", &triple_string, lookup);
+    let (cflags_key, cflags_value) = cc_env_value_with("CFLAGS", &triple_string, lookup);
+    let (cxxflags_key, cxxflags_value) = cc_env_value_with("CXXFLAGS", &triple_string, lookup);
 
     let bindgen_clang_args_key = format!(
         "BINDGEN_EXTRA_CLANG_ARGS_{}",
@@ -4836,9 +4852,15 @@ mod tests {
         };
 
         let cflags_env = "CFLAGS_aarch64_unknown_linux_ohos";
-        std::env::set_var(cflags_env, "-O2 -DFOO=1");
-        let vars = ohos_env_vars_with(&triple, &paths).expect("compile env vars");
-        std::env::remove_var(cflags_env);
+        // Inject the environment so ambient `CFLAGS_*`/`CXXFLAGS_*` values from
+        // developer shells do not affect the result.
+        let env = [(cflags_env, "-O2 -DFOO=1")];
+        let lookup = |key: &str| {
+            env.iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| (*value).to_string())
+        };
+        let vars = ohos_env_vars_with_lookup(&triple, &paths, &lookup).expect("compile env vars");
 
         let get = |key: &str| {
             vars.iter()
@@ -4876,20 +4898,32 @@ mod tests {
     fn cc_env_key_selects_first_matching_candidate() {
         let triple = "aarch64-unknown-linux-ohos";
         let base = "DIOXUS_TEST_CC_KEY";
+        let dashed = format!("{base}_{triple}");
         let underscored = format!("{base}_aarch64_unknown_linux_ohos");
+
+        let missing = |_: &str| None;
+        assert_eq!(cc_env_key_with(base, triple, &missing), dashed);
         assert_eq!(
-            cc_env_value(base, triple),
-            (
-                format!("{base}_{triple}"),
-                std::env::var(format!("{base}_{triple}")).ok()
-            )
+            cc_env_value_with(base, triple, &missing),
+            (dashed.clone(), None)
         );
 
-        std::env::set_var(&underscored, "clang");
-        let (key, value) = cc_env_value(base, triple);
-        std::env::remove_var(&underscored);
-        assert_eq!(key, underscored);
-        assert_eq!(value.as_deref(), Some("clang"));
+        let lookup = |key: &str| (key == underscored).then(|| "clang".to_string());
+        assert_eq!(cc_env_key_with(base, triple, &lookup), underscored);
+        assert_eq!(
+            cc_env_value_with(base, triple, &lookup),
+            (underscored.clone(), Some("clang".to_string()))
+        );
+
+        let lookup = |key: &str| (key == dashed).then(|| "clang".to_string());
+        assert_eq!(cc_env_key_with(base, triple, &lookup), dashed);
+        let lookup = |key: &str| (key == "TARGET_DIOXUS_TEST_CC_KEY").then(|| "clang".to_string());
+        assert_eq!(
+            cc_env_key_with(base, triple, &lookup),
+            "TARGET_DIOXUS_TEST_CC_KEY"
+        );
+        let lookup = |key: &str| (key == base).then(|| "clang".to_string());
+        assert_eq!(cc_env_key_with(base, triple, &lookup), base);
     }
 
     /// UT: the host-derived OHOS triple maps each host architecture family.
