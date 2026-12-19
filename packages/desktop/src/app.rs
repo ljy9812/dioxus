@@ -497,13 +497,22 @@ impl App {
 
         match msg {
             DevserverMsg::HotReload(hr_msg) => {
+                let has_jump_table = hr_msg.jump_table.is_some();
+                let mut apply_error: Option<String> = None;
                 for webview in self.webviews.values_mut() {
                     {
                         // This is a place where wry says it's threadsafe but it's actually not.
                         // If we're patching the app, we want to make sure it's not going to progress in the interim.
                         #[cfg(target_os = "android")]
                         let _lock = crate::android_sync_lock::android_runtime_lock();
-                        dioxus_devtools::apply_changes(&webview.dom, &hr_msg);
+                        if let Err(err) =
+                            dioxus_devtools::try_apply_changes(&webview.dom, &hr_msg)
+                        {
+                            tracing::error!("Failed to apply hot-patch: {err}");
+                            if apply_error.is_none() {
+                                apply_error = Some(err.to_string());
+                            }
+                        }
                     }
 
                     webview.poll_vdom();
@@ -515,14 +524,23 @@ impl App {
                     }
                 }
 
-                if hr_msg.jump_table.is_some()
-                    && hr_msg.for_build_id == Some(dioxus_cli_config::build_id())
-                {
+                let build_id_matches =
+                    hr_msg.for_build_id == Some(dioxus_cli_config::build_id());
+                let status = crate::hot_reload::patch_status(
+                    has_jump_table,
+                    apply_error.as_deref(),
+                );
+                if let Some(toast) = crate::hot_reload::patch_toast(&status, build_id_matches) {
+                    let timeout = if matches!(status, crate::hot_reload::PatchStatus::Failed(_)) {
+                        TOAST_TIMEOUT_LONG
+                    } else {
+                        TOAST_TIMEOUT
+                    };
                     self.send_toast_to_all(
-                        "Hot-patch success!",
-                        &format!("App successfully patched in {} ms", hr_msg.ms_elapsed),
-                        "success",
-                        TOAST_TIMEOUT,
+                        toast.title,
+                        &toast.message,
+                        toast.level,
+                        timeout,
                         false,
                     );
                 }

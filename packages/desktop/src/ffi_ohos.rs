@@ -8,8 +8,6 @@
 #[cfg(any(target_env = "ohos", test))]
 use std::future::Future;
 #[cfg(any(target_env = "ohos", test))]
-use std::pin::Pin;
-#[cfg(any(target_env = "ohos", test))]
 use std::sync::Arc;
 
 #[cfg(any(target_env = "ohos", test))]
@@ -110,7 +108,7 @@ mod tests {
 
     fn poll_ready<F: Future>(fut: F) -> F::Output {
         let waker = Waker::noop();
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(waker);
         let mut fut = std::pin::pin!(fut);
         match fut.as_mut().poll(&mut cx) {
             Poll::Ready(value) => value,

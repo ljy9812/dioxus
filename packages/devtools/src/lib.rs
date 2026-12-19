@@ -6,6 +6,20 @@ pub use dioxus_devtools_types::*;
 pub use subsecond;
 use subsecond::PatchError;
 
+pub(crate) const APPLY_PATCH_FAILED_LOG: &str = "Failed to apply hot-patch";
+
+pub(crate) fn apply_patch_result_logged(
+    result: Result<(), subsecond::PatchError>,
+) -> bool {
+    match result {
+        Ok(()) => true,
+        Err(err) => {
+            tracing::error!("{APPLY_PATCH_FAILED_LOG}: {err}");
+            false
+        }
+    }
+}
+
 /// Applies template and literal changes to the VirtualDom
 ///
 /// Assets need to be handled by the renderer.
@@ -78,7 +92,7 @@ pub fn connect_subsecond() {
         if let DevserverMsg::HotReload(hot_reload_msg) = msg {
             if let Some(jumptable) = hot_reload_msg.jump_table {
                 if hot_reload_msg.for_pid == Some(std::process::id()) {
-                    unsafe { subsecond::apply_patch(jumptable).unwrap() };
+                    let _ = apply_patch_result_logged(unsafe { subsecond::apply_patch(jumptable) });
                 }
             }
         }
@@ -183,9 +197,10 @@ where
     connect(move |msg| {
         if let DevserverMsg::HotReload(hot_reload_msg) = msg {
             if let Some(jumptable) = hot_reload_msg.jump_table {
-                if hot_reload_msg.for_pid == Some(std::process::id()) {
-                    unsafe { subsecond::apply_patch(jumptable).unwrap() };
-                    tx.unbounded_send(()).unwrap();
+                if hot_reload_msg.for_pid == Some(std::process::id())
+                    && apply_patch_result_logged(unsafe { subsecond::apply_patch(jumptable) })
+                {
+                    let _ = tx.unbounded_send(());
                 }
             }
         }
@@ -216,5 +231,37 @@ where
         }
 
         cur_future = hotfn.call((args.clone(),));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn devtools_apply_patch_result_logged_no_panic() {
+        assert!(apply_patch_result_logged(Ok(())));
+        assert_eq!(APPLY_PATCH_FAILED_LOG, "Failed to apply hot-patch");
+
+        let err = subsecond::PatchError::AnchorLookup {
+            symbol: "main".into(),
+            reason: "missing".into(),
+        };
+        assert!(!apply_patch_result_logged(Err(err)));
+
+        let source = include_str!("lib.rs");
+        for marker in [
+            "pub fn connect_subsecond()",
+            "pub async fn serve_subsecond_with_args",
+        ] {
+            let start = source.find(marker).expect("function must exist");
+            let rest = &source[start..];
+            let end = rest.find("\n}").expect("function body must end");
+            let body = &rest[..end];
+            assert!(
+                !body.contains(".unwrap()"),
+                "{marker} must not unwrap: {body}"
+            );
+        }
     }
 }
