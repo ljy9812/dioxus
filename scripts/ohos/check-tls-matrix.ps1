@@ -68,13 +68,115 @@ function Invoke-TlsTreeQuery {
         [Parameter(Mandatory = $true)][string]$Package,
         [string[]]$CargoArgs = @()
     )
-    $args = @("tree", "-p", $Package) + $CargoArgs
-    $output = & cargo @args 2>&1 | ForEach-Object { $_.ToString() }
+    $treeArgs = @("tree", "-p", $Package) + $CargoArgs
+    $output = & cargo @treeArgs 2>&1 | ForEach-Object { $_.ToString() }
     $code = $LASTEXITCODE
     if ($code -ne 0) {
-        throw "cargo tree failed for ${Name} (exit $code): cargo $($args -join ' ')`n$($output -join "`n")"
+        throw "cargo tree failed for ${Name} (exit $code): cargo $($treeArgs -join ' ')`n$($output -join "`n")"
     }
     return @($output)
+}
+
+function Get-TlsCaseTarget {
+    param([string[]]$CargoArgs = @())
+    for ($i = 0; $i -lt $CargoArgs.Count; $i++) {
+        if ($CargoArgs[$i] -eq "--target" -and ($i + 1) -lt $CargoArgs.Count) {
+            return [string]$CargoArgs[$i + 1]
+        }
+        if ($CargoArgs[$i] -like "--target=*") {
+            return $CargoArgs[$i].Substring("--target=".Length)
+        }
+    }
+    return $null
+}
+
+function Get-TlsForbiddenPackageName {
+    param([string]$ForbiddenPackage)
+    $trimmed = $ForbiddenPackage.Trim()
+    $versionSuffix = $trimmed.IndexOf(" v")
+    if ($versionSuffix -ge 0) {
+        return $trimmed.Substring(0, $versionSuffix)
+    }
+    return $trimmed
+}
+
+function Invoke-TlsDiagnosticCommand {
+    param(
+        [Parameter(Mandatory = $true)][string]$Command,
+        [string[]]$Arguments = @()
+    )
+    $oldErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = @(& $Command @Arguments 2>&1 | ForEach-Object { $_.ToString() })
+        $code = $LASTEXITCODE
+    } catch {
+        $output = @($_.Exception.Message)
+        $code = -1
+    } finally {
+        $ErrorActionPreference = $oldErrorActionPreference
+    }
+    if ($null -eq $code) {
+        $code = 0
+    }
+    return [pscustomobject]@{ ExitCode = [int]$code; Output = @($output) }
+}
+
+function Write-TlsDiagnosticResult {
+    param(
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][string]$Command,
+        [string[]]$Arguments = @()
+    )
+    $result = Invoke-TlsDiagnosticCommand -Command $Command -Arguments $Arguments
+    Write-Host "${Label} (exit $($result.ExitCode)):"
+    foreach ($line in $result.Output) {
+        Write-Host $line
+    }
+}
+
+function Write-TlsFailureDiagnostics {
+    param(
+        [Parameter(Mandatory = $true)]$Case
+    )
+    Write-Host "--- TLS matrix diagnostics: $($Case.Name) ---" -ForegroundColor Yellow
+    Write-TlsDiagnosticResult -Label "cargo --version" -Command "cargo" -Arguments @("--version")
+    Write-TlsDiagnosticResult -Label "rustc --version" -Command "rustc" -Arguments @("--version")
+
+    $target = Get-TlsCaseTarget -CargoArgs $Case.CargoArgs
+    if ($target) {
+        Write-TlsDiagnosticResult -Label "rustc --print cfg --target $target" -Command "rustc" -Arguments @("--print", "cfg", "--target", $target)
+    }
+
+    $forbiddenPackages = @()
+    if ($null -ne $Case.ForbiddenPackages) {
+        $forbiddenPackages = @($Case.ForbiddenPackages)
+    }
+    if ($forbiddenPackages.Count -eq 0) {
+        return
+    }
+
+    $packageNames = New-Object System.Collections.Generic.List[string]
+    foreach ($forbiddenPackage in $forbiddenPackages) {
+        $packageName = Get-TlsForbiddenPackageName -ForbiddenPackage ([string]$forbiddenPackage)
+        if ($packageName -and -not $packageNames.Contains($packageName)) {
+            $packageNames.Add($packageName)
+        }
+    }
+    foreach ($packageName in @("native-tls", "openssl-sys")) {
+        if (-not $packageNames.Contains($packageName)) {
+            $packageNames.Add($packageName)
+        }
+    }
+
+    foreach ($packageName in $packageNames) {
+        $treeArgs = @("tree", "-p", [string]$Case.Package)
+        if ($target) {
+            $treeArgs += @("--target", $target)
+        }
+        $treeArgs += @("-e", "features", "-i", $packageName)
+        Write-TlsDiagnosticResult -Label ("cargo " + ($treeArgs -join " ")) -Command "cargo" -Arguments $treeArgs
+    }
 }
 
 function Invoke-TlsMatrix {
@@ -131,6 +233,7 @@ function Invoke-TlsMatrix {
                     Write-Host "FAIL $err" -ForegroundColor Red
                     $failures.Add($err)
                 }
+                Write-TlsFailureDiagnostics -Case $case
             } else {
                 Write-Host "PASS $($case.Name)" -ForegroundColor Green
             }
@@ -193,6 +296,13 @@ function Invoke-SelfTest {
     $devtoolsNative = @($devtoolsGood + '├── tungstenite feature "native-tls"')
     $e = @(Test-TreeFeatureExpectations -TreeLines $devtoolsNative -RequiredFeatures @('tungstenite feature "rustls-tls-webpki-roots"') -ForbiddenFeatures @('tungstenite feature "native-tls"') -ForbiddenPackages @("openssl-sys v", "native-tls v") -Name "devtools-native")
     if ($e.Count -eq 0) { $failures.Add("devtools native-tls feature was accepted") }
+
+    $expectedTarget = Get-TlsCaseTarget -CargoArgs @("--target", "aarch64-unknown-linux-ohos", "-e", "features")
+    if ($expectedTarget -ne "aarch64-unknown-linux-ohos") { $failures.Add("case target extraction returned '$expectedTarget'") }
+    $hostTarget = Get-TlsCaseTarget -CargoArgs @("-e", "features")
+    if ($null -ne $hostTarget) { $failures.Add("host case target extraction returned '$hostTarget'") }
+    $forbiddenName = Get-TlsForbiddenPackageName -ForbiddenPackage "native-tls v"
+    if ($forbiddenName -ne "native-tls") { $failures.Add("forbidden package name extraction returned '$forbiddenName'") }
 
     if ($failures.Count -gt 0) {
         foreach ($f in $failures) { Write-Host "SELFTEST FAIL: $f" -ForegroundColor Red }
