@@ -44,11 +44,15 @@ tao OHOS 窗口创建 SHALL 应用 builder 的几何（`inner_size`/`outer_posit
 - **THEN** 返回 `NotSupported` 错误，消息含 `set_cursor_position is not supported on OHOS`
 
 ### Requirement: 子窗口可见性回滚
-子窗口 `set_visible(false)` 的平台调用失败时 SHALL 回滚镜像可见状态并记录告警；成功时 SHALL 保留新状态。
+子窗口 `set_visible(false)` 的平台调用失败时 SHALL 回滚镜像可见状态并记录告警；成功时 SHALL 保留新状态；`set_visible(true)` 的延迟 op 在 replay 丢弃时 SHALL 同样恢复调用前镜像。
 
 #### Scenario: 子窗口隐藏失败回滚镜像可见状态
 - **WHEN** 镜像状态为 `{visible: true, minimized: false}`，隐藏调用返回 `Err` 或 `Ok`
 - **THEN** 失败时恢复为 `{visible: true, minimized: false}`，成功时变为 `{visible: false, minimized: true}`
+
+#### Scenario: 子窗口显示延迟 op 丢弃回滚镜像
+- **WHEN** 镜像状态为 `{visible: false, minimized: true}`，显示 op 排队后 replay 时 bridge client 仍不可解析
+- **THEN** 镜像恢复为 `{visible: false, minimized: true}`
 
 ### Requirement: WindowResize 派发
 Surface 尺寸变化 SHALL 更新内区缓存并去重派发 `Resized`；外框-only 尺寸变化 SHALL 仅更新外框缓存；DefaultXComponent 的尺寸变化 SHALL 归属到实际窗口；`Event::WindowResize` 的 `source` 字段 SHALL 区分 `Window` 与 `Surface` 来源。
