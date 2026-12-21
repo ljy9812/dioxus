@@ -67,13 +67,13 @@
 - [x] 7.2 实现 `Resolve-OhosNativeRoot` 四变量归一化、`Set-ArchCompilerEnv` 使用 sysroot 目标、`Find-MultiarchHap` 的 `-Root`/递归/未签名优先/最新选择；验证 `pwsh -File scripts/ohos/build-multiarch.ps1 -SelfTest` 退出 0；`anchor: scripts/ohos/build-multiarch.ps1::Find-MultiarchHap`
 - [x] 7.3 新建 `scripts/ohos/gen-cargo-config.ps1`（`-NativeRoot`/`-OutFile`/`-SelfTest`），生成三段配置、归一化与无根失败、SelfTest 含 gitignore 与“仅引用传入 native root/不含工作区路径”断言；验证 `pwsh -File scripts/ohos/gen-cargo-config.ps1 -SelfTest` 退出 0；`anchor: scripts/ohos/gen-cargo-config.ps1::Invoke-SelfTest`
 - [x] 7.4 在本地运行 `pwsh -File scripts/ohos/gen-cargo-config.ps1` 重建未跟踪的 `.cargo/config.toml`（确认 armv7 `--target=arm-linux-ohos`、无 `armv7-linux-ohos`，且 `git status --short .cargo/config.toml` 无输出）；不提交该文件；`anchor: scripts/ohos/gen-cargo-config.ps1`
-- [ ] 7.5 更新 `../notes/ohos-setup.md` 与 `../notes/ohos-native-build-guide.md` 记录生成器用法、`OHOS_NDK_HOME` 语义与 `.cargo/config.toml` 不入库治理；验证文档中的命令与脚本参数一致；`anchor: ../notes/ohos-setup.md`
+- [x] 7.5 更新 `../notes/ohos-setup.md` 与 `../notes/ohos-native-build-guide.md` 记录生成器用法、`OHOS_NDK_HOME` 语义与 `.cargo/config.toml` 不入库治理；验证文档中的命令与脚本参数一致；`anchor: ../notes/ohos-setup.md`
 
 ## 8. 示例与记录项
 
-- [ ] 8.1 将 `examples/ohos/hello-ohos/Cargo.toml` 的 `default` 设为 `["mobile"]`；新增 `examples/ohos/hello-ohos/.gitignore`（`/assets/large-8mb.bin`、`/build-ohos.log`）；删除工作树中这两个未跟踪生成文件；验证 `cargo metadata --manifest-path examples/ohos/hello-ohos/Cargo.toml --no-deps` 的 default 含 mobile、两文件不存在且 `git check-ignore` 命中；`anchor: examples/ohos/hello-ohos/Cargo.toml`
-- [ ] 8.2 在 `../notes/ohos-setup.md` 记录 §8 CLI release 环境变量读取核实结论（debug 运行时 vs release `option_env!`；`is_cli_enabled`/`build_id` 运行时）且不修改 `packages/cli-config`；`anchor: ../notes/ohos-setup.md`
-- [ ] 8.3 在 `../notes/manual-tests-ohos.md` 新增 p1 真机/手动验证章节（`dioxus.args` 透传、统一权限映射与 ACL、`.cargo/config.toml` 生成后的 armv7 构建），状态标注「待真机验证」；`anchor: ../notes/manual-tests-ohos.md`
+- [x] 8.1 将 `examples/ohos/hello-ohos/Cargo.toml` 的 `default` 设为 `["mobile"]`；新增 `examples/ohos/hello-ohos/.gitignore`（`/assets/large-8mb.bin`、`/build-ohos.log`）；删除工作树中这两个未跟踪生成文件；验证 `cargo metadata --manifest-path examples/ohos/hello-ohos/Cargo.toml --no-deps` 的 default 含 mobile、两文件不存在且 `git check-ignore` 命中；`anchor: examples/ohos/hello-ohos/Cargo.toml`
+- [x] 8.2 在 `../notes/ohos-setup.md` 记录 §8 CLI release 环境变量读取核实结论（debug 运行时 vs release `option_env!`；`is_cli_enabled`/`build_id` 运行时）且不修改 `packages/cli-config`；`anchor: ../notes/ohos-setup.md`
+- [x] 8.3 在 `../notes/manual-tests-ohos.md` 新增 p1 真机/手动验证章节（`dioxus.args` 透传、统一权限映射与 ACL、`.cargo/config.toml` 生成后的 armv7 构建），状态标注「待真机验证」；`anchor: ../notes/manual-tests-ohos.md`
 
 ## 9. 集成验证
 

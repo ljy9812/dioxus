@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [features]
-default = []
+default = ["mobile"]
 mobile = ["dioxus/mobile"]
 
 [dependencies]
