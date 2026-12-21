@@ -12,9 +12,9 @@
 
 ## 1. QueryResult 反序列化失败回错
 
-- [ ] 1.1 先写测试：`query::tests::ut_parse_query_result_and_id_extraction`、`query::tests::ut_fail_delivers_error_to_pending_query`、`query::tests::ut_handle_query_result_invalid_with_and_without_id`、`query::tests::ut_handle_query_result_valid_sends_result`（非法样例 `{"id":7,"method":"bogus"}`；缺 id 样例 `{"method":"bogus"}`；合法样例 `{"id":7,"method":"return","data":1}`）。`anchor: packages/desktop/src/query.rs::tests`
-- [ ] 1.2 在 `query.rs` 新增 `parse_query_result`、`query_result_id`、`QueryEngine::fail` 与 `handle_query_result`；`app.rs::handle_query_msg` 委托 `crate::query::handle_query_result(&view.desktop_context.query, msg.params())`，无 id 记录 `tracing::warn!`，无 pending 记录 `tracing::debug!`，不 panic。`anchor: packages/desktop/src/query.rs::parse_query_result`、`anchor: packages/desktop/src/query.rs::query_result_id`、`anchor: packages/desktop/src/query.rs::fail`、`anchor: packages/desktop/src/query.rs::handle_query_result`、`anchor: packages/desktop/src/app.rs::handle_query_msg`
-- [ ] 1.3 运行 `cargo test -p dioxus-desktop --lib query::tests`；记录本组增量覆盖率目标 ≥90%。
+- [x] 1.1 先写测试：`query::tests::ut_parse_query_result_and_id_extraction`、`query::tests::ut_fail_delivers_error_to_pending_query`、`query::tests::ut_handle_query_result_invalid_with_and_without_id`、`query::tests::ut_handle_query_result_valid_sends_result`（非法样例 `{"id":7,"method":"bogus"}`；缺 id 样例 `{"method":"bogus"}`；合法样例 `{"id":7,"data":{"method":"return","data":1}}`）。`anchor: packages/desktop/src/query.rs::tests`
+- [x] 1.2 在 `query.rs` 新增 `parse_query_result`、`query_result_id`、`QueryEngine::fail` 与 `handle_query_result`；`app.rs::handle_query_msg` 委托 `crate::query::handle_query_result(&view.desktop_context.query, msg.params())`，无 id 记录 `tracing::warn!`，无 pending 记录 `tracing::debug!`，不 panic。`anchor: packages/desktop/src/query.rs::parse_query_result`、`anchor: packages/desktop/src/query.rs::query_result_id`、`anchor: packages/desktop/src/query.rs::fail`、`anchor: packages/desktop/src/query.rs::handle_query_result`、`anchor: packages/desktop/src/app.rs::handle_query_msg`
+- [x] 1.3 运行 `cargo test -p dioxus-desktop --lib query::tests`；记录本组增量覆盖率目标 ≥90%。
 
 ## 2. 快捷键注销失败回滚
 

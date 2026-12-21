@@ -393,7 +393,7 @@
 
 | # | Spec / Scenario | Test（文件::函数） | 期望值（来源） |
 |---|---|---|---|
-| 1 | `ohos-desktop-runtime-fixes` 非法 QueryResult 回错给等待方 | `packages/desktop/src/query.rs::ut_parse_query_result_and_id_extraction`、`ut_handle_query_result_invalid_with_and_without_id` | `{"id":7,"method":"bogus"}` → `parse_query_result` `Err`；`query_result_id == Some(7)`；挂起 id 7 经 `handle_query_result` 收到 `Err` 含 `Invalid query result`；`{"id":7,"method":"return","data":1}` 为合法样例不触发失败 |
+| 1 | `ohos-desktop-runtime-fixes` 非法 QueryResult 回错给等待方 | `packages/desktop/src/query.rs::ut_parse_query_result_and_id_extraction`、`ut_handle_query_result_invalid_with_and_without_id` | `{"id":7,"method":"bogus"}` → `parse_query_result` `Err`；`query_result_id == Some(7)`；挂起 id 7 经 `handle_query_result` 收到 `Err` 含 `Invalid query result`；`{"id":7,"data":{"method":"return","data":1}}` 为合法样例不触发失败 |
 | 2 | `ohos-desktop-runtime-fixes` 无法提取 id 时记录告警不 panic | `packages/desktop/src/query.rs::ut_handle_query_result_invalid_with_and_without_id` | `{"method":"bogus"}` → `query_result_id == None`，`handle_query_result` 不 panic；其他 id 的挂起查询仍可收到结果 |
 | 3 | `ohos-desktop-runtime-fixes` 注销成功移除条目 | `packages/desktop/src/shortcut.rs::ut_release_entry_with_rollback_success` | fake monitor/spec：unregister 返回 `Ok(())` → `Ok(())`，表中无该 id |
 | 4 | `ohos-desktop-runtime-fixes` 注销失败且回滚成功恢复条目 | `packages/desktop/src/shortcut.rs::ut_release_entry_rollback_restores_monitor` | unregister `Err`、restore `Ok(m)` → 返回 mapped `Err`，表中为 `PendingMonitor { monitor: Some(m), spec }` |

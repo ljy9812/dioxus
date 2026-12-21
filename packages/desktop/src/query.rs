@@ -114,6 +114,18 @@ impl QueryEngine {
         }
     }
 
+    /// Fail a pending query with an error message.
+    pub(crate) fn fail(&self, id: usize, error: String) {
+        let mut slab = self.active_requests.slab.borrow_mut();
+        if let Some(entry) = slab.get_mut(id) {
+            if let Some(sender) = entry.return_sender.take() {
+                let _ = sender.send(Err(error));
+                return;
+            }
+        }
+        tracing::debug!("no pending query {id} to fail");
+    }
+
     /// Send a query channel message to the correct query
     pub fn send(&self, data: QueryResult) {
         let QueryResult { id, data } = data;
@@ -240,4 +252,134 @@ enum QueryResultData {
     Send { data: Value },
     #[serde(rename = "drop")]
     Drop,
+}
+
+/// Parse a query result payload, converting serde errors into strings.
+pub(crate) fn parse_query_result(value: Value) -> Result<QueryResult, String> {
+    serde_json::from_value::<QueryResult>(value).map_err(|err| err.to_string())
+}
+
+/// Extract the query id from a raw payload, if present and representable.
+pub(crate) fn query_result_id(value: &Value) -> Option<usize> {
+    value
+        .get("id")?
+        .as_u64()
+        .and_then(|id| usize::try_from(id).ok())
+}
+
+/// Parse and dispatch a raw query result payload to the matching pending query.
+///
+/// Invalid payloads fail the waiting query when an id can be extracted, and are
+/// logged as warnings when no id is available.
+pub(crate) fn handle_query_result(engine: &QueryEngine, value: Value) {
+    let id = query_result_id(&value);
+    match parse_query_result(value) {
+        Ok(result) => engine.send(result),
+        Err(err) => {
+            if let Some(id) = id {
+                engine.fail(id, format!("Invalid query result: {err}"));
+            } else {
+                tracing::warn!("invalid query result without id: {err}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn insert_pending(
+        engine: &QueryEngine,
+    ) -> (
+        usize,
+        futures_channel::oneshot::Receiver<Result<Value, String>>,
+    ) {
+        let (tx, _rx) = futures_channel::mpsc::unbounded();
+        let (return_tx, return_rx) = futures_channel::oneshot::channel();
+        let id = engine
+            .active_requests
+            .slab
+            .borrow_mut()
+            .insert(QueryEntry {
+                channel_sender: tx,
+                return_sender: Some(return_tx),
+                owner: None,
+            });
+        (id, return_rx)
+    }
+
+    /// UT for `parse_query_result` and `query_result_id`.
+    /// # Brief: invalid payloads fail parsing while ids are still extracted; valid payloads parse.
+    #[test]
+    fn ut_parse_query_result_and_id_extraction() {
+        let invalid = json!({"id": 7, "method": "bogus"});
+        assert!(query_result_id(&invalid) == Some(7));
+        assert!(parse_query_result(invalid).is_err());
+
+        let missing_id = json!({"method": "bogus"});
+        assert_eq!(query_result_id(&missing_id), None);
+
+        let valid = json!({"id": 7, "data": {"method": "return", "data": 1}});
+        assert_eq!(query_result_id(&valid), Some(7));
+        let parsed = parse_query_result(valid).expect("valid query result should parse");
+        assert_eq!(parsed.id, 7);
+    }
+
+    /// UT for `QueryEngine::fail`.
+    /// # Brief: failing a pending query delivers the error to its waiter; unknown ids do not panic.
+    #[test]
+    fn ut_fail_delivers_error_to_pending_query() {
+        let engine = QueryEngine::default();
+        let (id, receiver) = insert_pending(&engine);
+        engine.fail(id, "boom".to_string());
+        let result = receiver
+            .now_or_never()
+            .expect("sender should send error")
+            .expect("sender should send error");
+        assert_eq!(result, Err("boom".to_string()));
+
+        // Unknown id and already-resolved query are handled without panic.
+        engine.fail(999, "missing".to_string());
+        engine.fail(id, "again".to_string());
+    }
+
+    /// UT for `handle_query_result` with invalid payloads.
+    /// # Brief: invalid payloads with an id fail the pending query; payloads without an id are ignored.
+    #[test]
+    fn ut_handle_query_result_invalid_with_and_without_id() {
+        let engine = QueryEngine::default();
+        let (id, receiver) = insert_pending(&engine);
+        handle_query_result(&engine, json!({"id": id, "method": "bogus"}));
+        let result = receiver
+            .now_or_never()
+            .expect("sender should send error")
+            .expect("sender should send error");
+        let err = result.expect_err("invalid query result should deliver an error");
+        assert!(err.contains("Invalid query result"), "unexpected error: {err}");
+
+        let (other_id, other_receiver) = insert_pending(&engine);
+        handle_query_result(&engine, json!({"method": "bogus"}));
+        handle_query_result(&engine, json!({"id": other_id, "data": {"method": "return", "data": 1}}));
+        let result = other_receiver
+            .now_or_never()
+            .expect("sender should send value")
+            .expect("sender should send value");
+        assert_eq!(result, Ok(json!(1)));
+    }
+
+    /// UT for `handle_query_result` with a valid payload.
+    /// # Brief: a valid query result is forwarded to the matching pending query.
+    #[test]
+    fn ut_handle_query_result_valid_sends_result() {
+        let engine = QueryEngine::default();
+        let (id, receiver) = insert_pending(&engine);
+        handle_query_result(&engine, json!({"id": id, "data": {"method": "return", "data": 1}}));
+        let result = receiver
+            .now_or_never()
+            .expect("sender should send value")
+            .expect("sender should send value");
+        assert_eq!(result, Ok(json!(1)));
+    }
 }
