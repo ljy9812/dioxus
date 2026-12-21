@@ -77,11 +77,11 @@
 
 ## 9. 集成验证
 
-- [ ] 9.1 确认构建空闲后运行 `cargo test -p dioxus-cli --bin dx` 全绿；`anchor: packages/cli/src/build/request.rs::tests::ability_version_constants_match_table`
-- [ ] 9.2 确认构建空闲后运行 `cargo clippy -p dioxus-cli --all-targets -- -D warnings` 全绿；`anchor: packages/cli/src/cli/ohos_scaffold.rs::ensure_public_app`
-- [ ] 9.3 运行 `pwsh -File scripts/ohos/build-multiarch.ps1 -SelfTest` 与 `pwsh -File scripts/ohos/gen-cargo-config.ps1 -SelfTest` 均退出 0；`anchor: scripts/ohos/gen-cargo-config.ps1::Invoke-SelfTest`
-- [ ] 9.4 运行 host llvm-cov 增量覆盖率报告，确认新增/修改可插桩生产行覆盖率 ≥80%，不可达分支与豁免项按 design.md Test Design 记录；`anchor: packages/cli/src/build/ohos_deploy.rs::ohos_hdc_output_is_error`
-- [ ] 9.5 检查 `git status` 确认未提交 `.cargo/config.toml`、未触碰 `signing/`、未修改 p2/p3 文件（`packages/cli/assets/ohos/ffi/**`、`packages/cli/src/build/ohos_ffi.rs`、`deps-tauri3/**`）；`anchor: packages/cli/src/cli/hotpatch.rs`
+- [x] 9.1 确认构建空闲后运行 `cargo test -p dioxus-cli --bin dx` 全绿；`anchor: packages/cli/src/build/request.rs::tests::ability_version_constants_match_table`
+- [x] 9.2 确认构建空闲后运行 `cargo clippy -p dioxus-cli --all-targets -- -D warnings` 全绿；`anchor: packages/cli/src/cli/ohos_scaffold.rs::ensure_public_app`
+- [x] 9.3 运行 `pwsh -File scripts/ohos/build-multiarch.ps1 -SelfTest` 与 `pwsh -File scripts/ohos/gen-cargo-config.ps1 -SelfTest` 均退出 0；`anchor: scripts/ohos/gen-cargo-config.ps1::Invoke-SelfTest`
+- [x] 9.4 运行 host llvm-cov 增量覆盖率报告，确认新增/修改可插桩生产行覆盖率 ≥80%，不可达分支与豁免项按 design.md Test Design 记录；`anchor: packages/cli/src/build/ohos_deploy.rs::ohos_hdc_output_is_error`
+- [x] 9.5 检查 `git status` 确认未提交 `.cargo/config.toml`、未触碰 `signing/`、未修改 p2/p3 文件（`packages/cli/assets/ohos/ffi/**`、`packages/cli/src/build/ohos_ffi.rs`、`deps-tauri3/**`）；`anchor: packages/cli/src/cli/hotpatch.rs`
 
 ## Workflow follow-up
 
