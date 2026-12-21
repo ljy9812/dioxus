@@ -1,4 +1,11 @@
 //! Planning and generation of OpenHarmony ArkTS FFI plugin registrations.
+//!
+//! The bundled bridge plugin (`ffi/ManganisFfiPlugin.ets`) accepts requests of
+//! type `std.string` whose value is a JSON string array of arguments and
+//! forwards them to the provider registered for the `<plugin>.<method>` action.
+//! Scalar arguments travel as plain text, `String`/`&str` arguments verbatim,
+//! `Option<String>` as JSON string literals and `None` as `null`; providers
+//! report errors by throwing.
 
 use anyhow::{anyhow, bail, Context, Result};
 use manganis::OhosPluginMetadata;

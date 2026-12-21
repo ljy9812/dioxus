@@ -142,6 +142,19 @@ fn ohos_ffi_write_plugins_copies_and_registers() {
     cleanup(&root);
 }
 
+/// UT for the OHOS FFI template contract.
+/// # Brief: the bundled ArkTS templates keep the wire protocol entry points the generated bridge relies on.
+#[test]
+fn ut_ffi_templates_contract() {
+    assert!(OHOS_FFI_BRIDGE_PLUGIN_ETS.contains("\"std.string\""));
+    assert!(OHOS_FFI_BRIDGE_PLUGIN_ETS.contains("JSON.parse"));
+    assert!(OHOS_FFI_BRIDGE_PLUGIN_ETS.contains("Array.isArray"));
+    assert!(OHOS_FFI_BRIDGE_PLUGIN_ETS.contains("invokeFfiProvider"));
+    assert!(OHOS_FFI_REGISTRY_ETS.contains("interface FfiPluginProvider"));
+    assert!(OHOS_FFI_REGISTRY_ETS.contains("invoke(method: string, args: string[]): string"));
+    assert!(OHOS_FFI_PLUGINS_ETS.contains("export {};"));
+}
+
 #[test]
 fn ohos_ffi_write_plugins_empty_default() {
     let root = temp_test_dir("empty");

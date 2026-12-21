@@ -1,3 +1,10 @@
+// Wire protocol for ohos.ffi:
+// - `args` carries one string per FFI argument: scalar text (true/false,
+//   decimal numbers, NaN/inf/-inf), verbatim String/&str text, JSON string
+//   literals for Option<String>, and "null" for None.
+// - `invoke` returns a single wire string; scalars and String are plain text,
+//   Option<String> is a JSON string literal or "null".
+// - providers report failures by throwing an Error.
 export interface FfiPluginProvider {
   invoke(method: string, args: string[]): string;
 }

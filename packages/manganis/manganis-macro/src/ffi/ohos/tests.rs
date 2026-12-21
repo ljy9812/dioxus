@@ -155,29 +155,111 @@ fn ohos_ffi_generates_metadata_link_section() {
 }
 
 #[test]
-fn ohos_ffi_rejects_invalid_types_and_names() {
-    let arg_err = error_text(quote! {
+fn ohos_ffi_supports_scalar_and_option_args() {
+    let output = generated(quote! {
         #[manganis::ffi("/src/ohos")]
         extern "ArkTS" {
             pub type Echo;
-            pub fn echo(this: &Echo, value: i32) -> String;
+            pub fn echo(
+                this: &Echo,
+                flag: bool,
+                count: i32,
+                total: u64,
+                ratio: f64,
+                text: String,
+                label: &str,
+                maybe_num: Option<i32>,
+                maybe_text: Option<String>,
+            ) -> String;
         }
     });
     assert!(
-        arg_err.contains("Unsupported ArkTS argument type"),
-        "unexpected error: {arg_err}"
+        output.contains(
+            "pub async fn echo (& self , flag : bool , count : i32 , total : u64 , ratio : f64 , text : String , label : & str , maybe_num : Option < i32 > , maybe_text : Option < String >) -> Result < String , String >"
+        ),
+        "unexpected output: {output}"
+    );
+    assert!(output.contains("manganis :: ohos :: OhosFfiEncode :: encode_ohos_ffi (& flag)"));
+    assert!(output.contains("manganis :: ohos :: OhosFfiEncode :: encode_ohos_ffi (& maybe_text)"));
+    assert!(output.contains("manganis :: ohos :: OhosFfiEncode :: encode_ohos_ffi (label)"));
+}
+
+#[test]
+fn ohos_ffi_supports_scalar_option_and_result_returns() {
+    let output = generated(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn count() -> i32;
+            pub fn ratio() -> f64;
+            pub fn flag() -> bool;
+            pub fn maybe() -> Option<String>;
+            pub fn maybe_count() -> Option<u32>;
+            pub fn fallible() -> Result<i32, String>;
+            pub fn fallible_maybe() -> Result<Option<String>, String>;
+        }
+    });
+    assert!(output.contains("pub async fn count () -> Result < i32 , String >"));
+    assert!(output.contains("pub async fn ratio () -> Result < f64 , String >"));
+    assert!(output.contains("pub async fn flag () -> Result < bool , String >"));
+    assert!(output.contains("pub async fn maybe () -> Result < Option < String > , String >"));
+    assert!(output.contains("pub async fn maybe_count () -> Result < Option < u32 > , String >"));
+    assert!(output.contains("pub async fn fallible () -> Result < i32 , String >"));
+    assert!(output.contains(
+        "pub async fn fallible_maybe () -> Result < Option < String > , String >"
+    ));
+    assert!(output.contains("let raw = invoke_plugin_method (\"echo\" , \"fallible\" , & args) . await ? ;"));
+    assert!(output.contains("manganis :: ohos :: OhosFfiDecode :: decode_ohos_ffi (& raw)"));
+}
+
+#[test]
+fn ohos_ffi_rejects_invalid_types_and_names() {
+    let vec_arg_err = error_text(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo, value: Vec<u8>) -> String;
+        }
+    });
+    assert!(
+        vec_arg_err.contains("Unsupported ArkTS argument type: Vec"),
+        "unexpected error: {vec_arg_err}"
     );
 
-    let ret_err = error_text(quote! {
+    let option_str_ref_err = error_text(quote! {
         #[manganis::ffi("/src/ohos")]
         extern "ArkTS" {
             pub type Echo;
-            pub fn echo(this: &Echo) -> bool;
+            pub fn echo(this: &Echo, value: Option<&str>) -> String;
         }
     });
     assert!(
-        ret_err.contains("Unsupported ArkTS return type"),
-        "unexpected error: {ret_err}"
+        option_str_ref_err.contains("Unsupported ArkTS argument type: Option < & str >"),
+        "unexpected error: {option_str_ref_err}"
+    );
+
+    let str_ref_ret_err = error_text(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo) -> &str;
+        }
+    });
+    assert!(
+        str_ref_ret_err.contains("Unsupported ArkTS return type: & str"),
+        "unexpected error: {str_ref_ret_err}"
+    );
+
+    let bad_result_err_err = error_text(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo) -> Result<i32, i64>;
+        }
+    });
+    assert!(
+        bad_result_err_err.contains("Unsupported ArkTS return type: Result < i32 , i64 >"),
+        "unexpected error: {bad_result_err_err}"
     );
 
     let receiver_err = error_text(quote! {
@@ -212,6 +294,45 @@ fn ohos_ffi_rejects_invalid_types_and_names() {
     assert!(
         bad_unicode.contains("Invalid ArkTS plugin name"),
         "unexpected error: {bad_unicode}"
+    );
+}
+
+#[test]
+fn ohos_ffi_rejects_nested_and_unsupported_types() {
+    let nested_option_arg_err = error_text(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo, value: Option<Option<i32>>) -> String;
+        }
+    });
+    assert!(
+        nested_option_arg_err.contains("Unsupported ArkTS argument type"),
+        "unexpected error: {nested_option_arg_err}"
+    );
+
+    let nested_option_ret_err = error_text(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo) -> Option<Option<i32>>;
+        }
+    });
+    assert!(
+        nested_option_ret_err.contains("Unsupported ArkTS return type"),
+        "unexpected error: {nested_option_ret_err}"
+    );
+
+    let nested_result_err = error_text(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo) -> Result<Result<i32, String>, String>;
+        }
+    });
+    assert!(
+        nested_result_err.contains("Unsupported ArkTS return type"),
+        "unexpected error: {nested_result_err}"
     );
 }
 

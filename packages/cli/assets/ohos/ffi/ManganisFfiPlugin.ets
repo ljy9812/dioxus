@@ -1,3 +1,9 @@
+// Wire protocol for ohos.ffi:
+// - requests carry type "std.string" whose value is a JSON array of strings;
+//   scalar arguments use plain text, String/&str arguments are verbatim,
+//   Option<String> arguments are JSON string literals, and None is "null".
+// - the provider returns a single wire string for the `<plugin>.<method>` action.
+// - providers signal failures by throwing an Error, which is forwarded to Rust.
 import {
   AsyncPluginBase,
   BridgeCallContext,

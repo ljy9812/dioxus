@@ -38,6 +38,48 @@ fn plugin_name_for(types: &[ForeignTypeDecl]) -> syn::Result<String> {
     Ok(lower)
 }
 
+fn is_scalar(ty: &ForeignType) -> bool {
+    matches!(
+        ty,
+        ForeignType::Bool
+            | ForeignType::I8
+            | ForeignType::I16
+            | ForeignType::I32
+            | ForeignType::I64
+            | ForeignType::U8
+            | ForeignType::U16
+            | ForeignType::U32
+            | ForeignType::U64
+            | ForeignType::F32
+            | ForeignType::F64
+    )
+}
+
+fn is_option_inner(ty: &ForeignType) -> bool {
+    is_scalar(ty) || matches!(ty, ForeignType::String)
+}
+
+fn is_supported_argument(ty: &ForeignType) -> bool {
+    is_scalar(ty)
+        || matches!(ty, ForeignType::String | ForeignType::StrRef)
+        || matches!(ty, ForeignType::Option(inner) if is_option_inner(inner))
+}
+
+fn is_supported_return_value(ty: &ForeignType) -> bool {
+    matches!(ty, ForeignType::Unit | ForeignType::String)
+        || is_scalar(ty)
+        || matches!(ty, ForeignType::Option(inner) if is_option_inner(inner))
+}
+
+fn is_supported_return(ty: &ForeignType) -> bool {
+    match ty {
+        ForeignType::Result(ok, err) => {
+            matches!(err.as_ref(), ForeignType::String) && is_supported_return_value(ok)
+        }
+        other => is_supported_return_value(other),
+    }
+}
+
 fn validate_function(
     func: &ForeignFunctionDecl,
     declared_types: &HashSet<String>,
@@ -52,38 +94,37 @@ fn validate_function(
         }
     }
     for arg in &func.args {
-        match &arg.ty {
-            ForeignType::String | ForeignType::StrRef => {}
-            other => {
-                return Err(syn::Error::new(
-                    arg.name.span(),
-                    format!("Unsupported ArkTS argument type: {}", other.to_rust_type()),
-                ))
-            }
+        if !is_supported_argument(&arg.ty) {
+            return Err(syn::Error::new(
+                arg.name.span(),
+                format!(
+                    "Unsupported ArkTS argument type: {}",
+                    arg.ty.to_rust_type()
+                ),
+            ));
         }
     }
-    match &func.return_type {
-        ForeignType::String | ForeignType::Unit => Ok(()),
-        other => Err(syn::Error::new(
+    if !is_supported_return(&func.return_type) {
+        return Err(syn::Error::new(
             func.name.span(),
-            format!("Unsupported ArkTS return type: {}", other.to_rust_type()),
-        )),
+            format!(
+                "Unsupported ArkTS return type: {}",
+                func.return_type.to_rust_type()
+            ),
+        ));
     }
+    Ok(())
 }
 
 fn argument_type_tokens(ty: &ForeignType) -> TokenStream2 {
-    match ty {
-        ForeignType::String => quote! { String },
-        ForeignType::StrRef => quote! { &str },
-        _ => quote! { () },
-    }
+    ty.to_rust_type()
 }
 
 fn return_type_tokens(ty: &ForeignType) -> TokenStream2 {
     match ty {
-        ForeignType::String => quote! { String },
         ForeignType::Unit => quote! { () },
-        _ => quote! { () },
+        ForeignType::Result(ok, _) => ok.to_rust_type(),
+        other => other.to_rust_type(),
     }
 }
 
@@ -108,7 +149,11 @@ fn generate_function(
 
     let arg_exprs = func.args.iter().map(|arg| {
         let arg_name = &arg.name;
-        quote! { #arg_name.to_string() }
+        if matches!(arg.ty, ForeignType::StrRef) {
+            quote! { manganis::ohos::OhosFfiEncode::encode_ohos_ffi(#arg_name) }
+        } else {
+            quote! { manganis::ohos::OhosFfiEncode::encode_ohos_ffi(&#arg_name) }
+        }
     });
     let args_init = quote! {
         let args: Vec<String> = vec![#(#arg_exprs),*];
@@ -121,7 +166,8 @@ fn generate_function(
             Ok(())
         },
         _ => quote! {
-            invoke_plugin_method(#plugin_lit, #method_lit, &args).await
+            let raw = invoke_plugin_method(#plugin_lit, #method_lit, &args).await?;
+            manganis::ohos::OhosFfiDecode::decode_ohos_ffi(&raw)
         },
     };
 
