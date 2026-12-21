@@ -207,6 +207,11 @@ fn ut_ohos_ffi_encode_scalars() {
     assert_eq!(f64::NAN.encode_ohos_ffi(), "NaN");
     assert_eq!(f64::INFINITY.encode_ohos_ffi(), "inf");
     assert_eq!(f64::NEG_INFINITY.encode_ohos_ffi(), "-inf");
+    assert_eq!(Some(1.5f64).encode_ohos_ffi(), "1.5");
+    assert_eq!(Some(f64::NAN).encode_ohos_ffi(), "NaN");
+    assert_eq!(Some(true).encode_ohos_ffi(), "true");
+    assert_eq!("raw".encode_ohos_ffi(), "raw");
+    assert_eq!("raw".to_string().encode_ohos_ffi(), "raw");
 }
 
 /// UT for scalar FFI decoding.
@@ -221,6 +226,11 @@ fn ut_ohos_ffi_decode_scalars() {
         .unwrap_or(false));
     assert_eq!(f64::decode_ohos_ffi("inf"), Ok(f64::INFINITY));
     assert_eq!(f64::decode_ohos_ffi("-inf"), Ok(f64::NEG_INFINITY));
+    assert_eq!(f64::decode_ohos_ffi("1.5"), Ok(1.5));
+    assert_eq!(String::decode_ohos_ffi("raw"), Ok("raw".to_string()));
+    assert_eq!(<()>::decode_ohos_ffi("ignored"), Ok(()));
+    assert_eq!(Option::<f64>::decode_ohos_ffi("1.5"), Ok(Some(1.5)));
+    assert!(f64::decode_ohos_ffi("abc").is_err());
 }
 
 /// UT for `Option<String>` FFI encoding and decoding.
@@ -254,6 +264,10 @@ fn ut_ohos_ffi_option_scalars() {
     assert_eq!(Option::<i32>::decode_ohos_ffi("7"), Ok(Some(7)));
     assert_eq!(Option::<bool>::decode_ohos_ffi("true"), Ok(Some(true)));
     assert_eq!(Option::<i32>::decode_ohos_ffi("null"), Ok(None));
+    assert!(matches!(
+        Option::<f64>::decode_ohos_ffi("NaN"),
+        Ok(Some(v)) if v.is_nan()
+    ));
 }
 
 /// UT for `json_unescape`.
@@ -284,4 +298,9 @@ fn ut_ohos_ffi_decode_errors() {
     assert!(json_unescape("a\"b").is_err());
     assert!(json_unescape("\\uD800").is_err());
     assert!(json_unescape("\\uZZZZ").is_err());
+    assert!(json_unescape("\\u12").is_err());
+    assert!(json_unescape("\\uD800x").is_err());
+    assert!(json_unescape("\\uD800\\x").is_err());
+    assert!(json_unescape("\\uD800\\u0041").is_err());
+    assert!(json_unescape("\\uDC00").is_err());
 }

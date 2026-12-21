@@ -1069,6 +1069,19 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_family = "wasm"))]
+    fn subsecond_aslr_reference_runs_on_host() {
+        let _ = aslr_reference();
+    }
+
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    #[should_panic(expected = "anchor address is only queried on OHOS")]
+    fn subsecond_runtime_anchor_address_is_unreachable_on_host() {
+        let _ = runtime_anchor_address();
+    }
+
+    #[test]
     fn subsecond_anchor_offset_invalid() {
         let err = anchor_offset(0x1000, 0x2000).unwrap_err();
         assert_eq!(

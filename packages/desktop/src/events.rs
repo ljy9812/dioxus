@@ -596,6 +596,36 @@ mod tests {
         );
     }
 
+    /// UT for fallback event data trait methods not reached through wrappers.
+    /// # Brief: every fallback `as_any` returns the fallback value and form defaults stay empty and invalid.
+    #[test]
+    fn ut_fallback_event_data_downcast_and_form_defaults() {
+        let fb = fallback::FallbackEventData;
+        assert!(HasPointerData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasMouseData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasDragData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasWheelData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasKeyboardData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasTouchData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasScrollData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasAnimationData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasTransitionData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasCompositionData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasImageData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasFormData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasResizeData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasVisibleData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasCancelData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasClipboardData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasFocusData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasMediaData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasSelectionData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert!(HasToggleData::as_any(&fb).is::<fallback::FallbackEventData>());
+        assert_eq!(HasFormData::value(&fb), "");
+        assert!(!HasFormData::valid(&fb));
+        assert!(HasFormData::values(&fb).is_empty());
+    }
+
     fn sample_coordinates() -> Coordinates {
         Coordinates::new(
             ScreenPoint::new(1.0, 2.0),
