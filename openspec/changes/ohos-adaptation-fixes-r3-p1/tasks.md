@@ -4,15 +4,15 @@
 
 ## 1. 脚手架（`ohos_scaffold.rs`）
 
-- [ ] 1.1 在 `ohos_scaffold/tests.rs` 编写 inner attribute 位置与幂等测试（Created、Appended、前导空行/注释、旧 managed block 升级、compile_error 模板）并确认当前失败；`anchor: packages/cli/src/cli/ohos_scaffold/tests.rs::scaffold_inner_attr_created_template_at_top`
-- [ ] 1.2 拆分 `OHOS_LIB_INNER_ATTR` 与 `OHOS_LIB_APP_TEMPLATE`，实现行级归一化 `ensure_inner_attr_at_top`（删除所有属性整行后在顶部插入一次）并在 `write_ohos_lib_rs` 各路径接入；验证 `scaffold_inner_attr_*` 测试通过；`anchor: packages/cli/src/cli/ohos_scaffold.rs::ensure_inner_attr_at_top`
-- [ ] 1.3 在 `ohos_scaffold/tests.rs` 编写 `--dioxus-path` 源键清理测试（逐值覆盖 9 个源键、保留 features/default-features/package/optional/custom-key、字符串依赖转换、其它依赖 workspace 不变）；`anchor: packages/cli/src/cli/ohos_scaffold/tests.rs::dioxus_path_removes_conflicting_source_keys`
-- [ ] 1.4 实现 `DIOXUS_DEP_SOURCE_KEYS` 过滤与字符串依赖转换；验证 `dioxus_path_*` 测试通过；`anchor: packages/cli/src/cli/ohos_scaffold.rs::rewrite_dioxus_dependency`
-- [ ] 1.5 在 `ohos_scaffold/tests.rs` 编写 `ensure_public_app` 测试（属性/async/unsafe/私有、非 ASCII 注释前缀、pub(crate)/pub(super) 不变、受限可见性替换、嵌套/缺失/非法语法返回 parse_error、幂等）；`anchor: packages/cli/src/cli/ohos_scaffold/tests.rs::app_export_rewrites_attr_async_private`
-- [ ] 1.6 复用已存在的 `syn`/`proc-macro2` 直接依赖（`packages/cli/Cargo.toml:63-69`，不改 Cargo.toml），实现 `ensure_public_app`（含空集合返回 false、`Span::byte_range()` 回退字符列换算）并替换 `update_ohos_main_rs` 的正则逻辑；验证 `app_export_*` 测试通过；`anchor: packages/cli/src/cli/ohos_scaffold.rs::ensure_public_app`
-- [ ] 1.7 在 `ohos_scaffold/tests.rs` 编写 `is_ohos_project` 测试（注释/字符串不误判、表/inline 命中、非法 TOML 不命中）；`anchor: packages/cli/src/cli/ohos_scaffold/tests.rs::is_ohos_project_ignores_comments_and_strings`
-- [ ] 1.8 实现 `toml_edit` 顶层 `ohos` 键检测并保留其它既有标记；验证 `is_ohos_project_*` 测试通过；`anchor: packages/cli/src/cli/ohos_scaffold.rs::is_ohos_project`
-- [ ] 1.9 检查并仅在必要时更新 `cli/create.rs` 既有 scaffold 测试断言（仅测试代码，范围已声明），运行 `cargo test -p dioxus-cli --bin dx ohos_scaffold`（先检查构建空闲）；`anchor: packages/cli/src/cli/create.rs::scaffold_dioxus_path_rewrites_dependency_and_preserves_features`
+- [x] 1.1 在 `ohos_scaffold/tests.rs` 编写 inner attribute 位置与幂等测试（Created、Appended、前导空行/注释、旧 managed block 升级、compile_error 模板）并确认当前失败；`anchor: packages/cli/src/cli/ohos_scaffold/tests.rs::scaffold_inner_attr_created_template_at_top`
+- [x] 1.2 拆分 `OHOS_LIB_INNER_ATTR` 与 `OHOS_LIB_APP_TEMPLATE`，实现行级归一化 `ensure_inner_attr_at_top`（删除所有属性整行后在顶部插入一次）并在 `write_ohos_lib_rs` 各路径接入；验证 `scaffold_inner_attr_*` 测试通过；`anchor: packages/cli/src/cli/ohos_scaffold.rs::ensure_inner_attr_at_top`
+- [x] 1.3 在 `ohos_scaffold/tests.rs` 编写 `--dioxus-path` 源键清理测试（逐值覆盖 9 个源键、保留 features/default-features/package/optional/custom-key、字符串依赖转换、其它依赖 workspace 不变）；`anchor: packages/cli/src/cli/ohos_scaffold/tests.rs::dioxus_path_removes_conflicting_source_keys`
+- [x] 1.4 实现 `DIOXUS_DEP_SOURCE_KEYS` 过滤与字符串依赖转换；验证 `dioxus_path_*` 测试通过；`anchor: packages/cli/src/cli/ohos_scaffold.rs::rewrite_dioxus_dependency`
+- [x] 1.5 在 `ohos_scaffold/tests.rs` 编写 `ensure_public_app` 测试（属性/async/unsafe/私有、非 ASCII 注释前缀、pub(crate)/pub(super) 不变、受限可见性替换、嵌套/缺失/非法语法返回 parse_error、幂等）；`anchor: packages/cli/src/cli/ohos_scaffold/tests.rs::app_export_rewrites_attr_async_private`
+- [x] 1.6 复用已存在的 `syn`/`proc-macro2` 直接依赖（`packages/cli/Cargo.toml:63-69`，不改 Cargo.toml），实现 `ensure_public_app`（含空集合返回 false、`Span::byte_range()` 回退字符列换算）并替换 `update_ohos_main_rs` 的正则逻辑；验证 `app_export_*` 测试通过；`anchor: packages/cli/src/cli/ohos_scaffold.rs::ensure_public_app`
+- [x] 1.7 在 `ohos_scaffold/tests.rs` 编写 `is_ohos_project` 测试（注释/字符串不误判、表/inline 命中、非法 TOML 不命中）；`anchor: packages/cli/src/cli/ohos_scaffold/tests.rs::is_ohos_project_ignores_comments_and_strings`
+- [x] 1.8 实现 `toml_edit` 顶层 `ohos` 键检测并保留其它既有标记；验证 `is_ohos_project_*` 测试通过；`anchor: packages/cli/src/cli/ohos_scaffold.rs::is_ohos_project`
+- [x] 1.9 检查并仅在必要时更新 `cli/create.rs` 既有 scaffold 测试断言（仅测试代码，范围已声明），运行 `cargo test -p dioxus-cli --bin dx ohos_scaffold`（先检查构建空闲）；`anchor: packages/cli/src/cli/create.rs::scaffold_dioxus_path_rewrites_dependency_and_preserves_features`
 
 ## 2. OHOS 部署（`ohos_deploy.rs`）
 

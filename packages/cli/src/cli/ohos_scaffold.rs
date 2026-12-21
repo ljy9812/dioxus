@@ -5,8 +5,10 @@
 
 use crate::Result;
 use anyhow::{bail, Context};
-use regex::Regex;
+use proc_macro2::{LineColumn, Span};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use syn::spanned::Spanned;
 
 pub(crate) const OHOS_ABILITY_REPO: &str =
     "https://github.com/harmony-contrib/openharmony-ability.git";
@@ -45,10 +47,21 @@ from `/data/local/tmp/dx` must be verified manually.
 "#;
 pub(crate) const OHOS_LIB_BEGIN: &str = "// >>> dioxus ohos scaffold (managed block) >>>";
 pub(crate) const OHOS_LIB_END: &str = "// <<< dioxus ohos scaffold <<<";
+pub(crate) const OHOS_LIB_INNER_ATTR: &str =
+    "#![cfg_attr(not(target_env = \"ohos\"), allow(dead_code))]";
+const DIOXUS_DEP_SOURCE_KEYS: &[&str] = &[
+    "version",
+    "workspace",
+    "git",
+    "branch",
+    "tag",
+    "rev",
+    "registry",
+    "registry-index",
+    "path",
+];
 
-const OHOS_LIB_APP_TEMPLATE: &str = r#"#![cfg_attr(not(target_env = "ohos"), allow(dead_code))]
-
-#[path = "main.rs"]
+const OHOS_LIB_APP_TEMPLATE: &str = r#"#[path = "main.rs"]
 mod main_app;
 
 #[cfg(target_env = "ohos")]
@@ -141,12 +154,15 @@ pub(crate) fn is_ohos_project(path: &Path) -> bool {
     }
 
     let dioxus_toml = path.join("Dioxus.toml");
-    if dioxus_toml.is_file()
-        && std::fs::read_to_string(&dioxus_toml)
-            .map(|contents| contents.contains("[ohos]"))
-            .unwrap_or(false)
-    {
-        return true;
+    if dioxus_toml.is_file() {
+        let has_ohos_table = std::fs::read_to_string(&dioxus_toml)
+            .ok()
+            .and_then(|contents| contents.parse::<toml_edit::DocumentMut>().ok())
+            .map(|doc| doc.as_table().contains_key("ohos"))
+            .unwrap_or(false);
+        if has_ohos_table {
+            return true;
+        }
     }
 
     let lib_marker = std::fs::read_to_string(path.join("src").join("lib.rs"))
@@ -292,32 +308,257 @@ pub(crate) fn crate_type_merged_value(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AppExportResult {
+    pub(crate) has_public_app: bool,
+    pub(crate) rewritten: Option<String>,
+    pub(crate) parse_error: Option<String>,
+}
+
+/// Export a top-level `App` component as `pub` so the OHOS entrypoint can call it.
+pub(crate) fn ensure_public_app(source: &str) -> AppExportResult {
+    let file = match syn::parse_file(source) {
+        Ok(file) => file,
+        Err(error) => {
+            return AppExportResult {
+                has_public_app: false,
+                rewritten: None,
+                parse_error: Some(error.to_string()),
+            };
+        }
+    };
+
+    let app_fns = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(item_fn) if item_fn.sig.ident == "App" => Some(item_fn),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if app_fns.is_empty() {
+        return AppExportResult {
+            has_public_app: false,
+            rewritten: None,
+            parse_error: None,
+        };
+    }
+    if app_fns.iter().all(|item_fn| is_crate_root_visible(&item_fn.vis)) {
+        return AppExportResult {
+            has_public_app: true,
+            rewritten: None,
+            parse_error: None,
+        };
+    }
+
+    let mut edits = Vec::new();
+    for item_fn in &app_fns {
+        if is_crate_root_visible(&item_fn.vis) {
+            continue;
+        }
+        let edit = match &item_fn.vis {
+            syn::Visibility::Inherited => app_fn_start_byte(&item_fn.sig, source)
+                .map(|start| (start..start, "pub ")),
+            syn::Visibility::Restricted(_) => {
+                span_byte_range(item_fn.vis.span(), source).map(|range| (range, "pub"))
+            }
+            syn::Visibility::Public(_) => None,
+        };
+        match edit {
+            Some(edit) => edits.push(edit),
+            None => {
+                return AppExportResult {
+                    has_public_app: false,
+                    rewritten: None,
+                    parse_error: Some("failed to locate `App` visibility span".to_string()),
+                };
+            }
+        }
+    }
+
+    let rewritten = apply_text_edits(source, edits);
+    match rewritten {
+        Some(rewritten) => AppExportResult {
+            has_public_app: true,
+            rewritten: Some(rewritten),
+            parse_error: None,
+        },
+        None => AppExportResult {
+            has_public_app: false,
+            rewritten: None,
+            parse_error: Some("failed to rewrite `App` visibility".to_string()),
+        },
+    }
+}
+
+fn is_crate_root_visible(vis: &syn::Visibility) -> bool {
+    match vis {
+        syn::Visibility::Public(_) => true,
+        syn::Visibility::Restricted(restricted) => {
+            let mut segments = restricted.path.segments.iter();
+            match (segments.next(), segments.next()) {
+                (Some(segment), None) => segment.ident == "crate" || segment.ident == "super",
+                _ => false,
+            }
+        }
+        syn::Visibility::Inherited => false,
+    }
+}
+
+fn app_fn_start_byte(sig: &syn::Signature, source: &str) -> Option<usize> {
+    let mut spans = vec![sig.fn_token.span()];
+    if let Some(token) = &sig.constness {
+        spans.push(token.span());
+    }
+    if let Some(token) = &sig.asyncness {
+        spans.push(token.span());
+    }
+    if let Some(token) = &sig.unsafety {
+        spans.push(token.span());
+    }
+    if let Some(abi) = &sig.abi {
+        spans.push(abi.span());
+    }
+    spans
+        .into_iter()
+        .filter_map(|span| span_byte_range(span, source).map(|range| range.start))
+        .min()
+}
+
+fn span_byte_range(span: Span, source: &str) -> Option<Range<usize>> {
+    let range = span.byte_range();
+    if range.start < range.end && range.end <= source.len() {
+        return Some(range);
+    }
+    line_column_byte_range(source, span.start(), span.end())
+}
+
+fn line_column_byte_range(source: &str, start: LineColumn, end: LineColumn) -> Option<Range<usize>> {
+    let start_offset = line_column_to_byte(source, start)?;
+    let end_offset = line_column_to_byte(source, end)?;
+    (start_offset < end_offset).then_some(start_offset..end_offset)
+}
+
+fn line_column_to_byte(source: &str, pos: LineColumn) -> Option<usize> {
+    let line_start = line_start_offset(source, pos.line)?;
+    let line = source.get(line_start..)?.split('\n').next().unwrap_or("");
+    let column_byte = line
+        .chars()
+        .take(pos.column)
+        .try_fold(0usize, |acc, ch| acc.checked_add(ch.len_utf8()))?;
+    let offset = line_start.checked_add(column_byte)?;
+    (offset <= source.len()).then_some(offset)
+}
+
+fn line_start_offset(source: &str, line: usize) -> Option<usize> {
+    match line {
+        0 => None,
+        1 => Some(0),
+        target => {
+            let mut current = 1usize;
+            for (index, ch) in source.char_indices() {
+                if ch == '\n' {
+                    current += 1;
+                    if current == target {
+                        return Some(index + 1);
+                    }
+                }
+            }
+            None
+        }
+    }
+}
+
+fn apply_text_edits(
+    source: &str,
+    mut edits: Vec<(Range<usize>, &'static str)>,
+) -> Option<String> {
+    edits.sort_by_key(|(range, _)| range.start);
+    for pair in edits.windows(2) {
+        if pair[0].0.end > pair[1].0.start {
+            return None;
+        }
+    }
+    let mut updated = source.to_string();
+    for (range, replacement) in edits.into_iter().rev() {
+        if range.start > range.end
+            || range.end > updated.len()
+            || !updated.is_char_boundary(range.start)
+            || !updated.is_char_boundary(range.end)
+        {
+            return None;
+        }
+        updated.replace_range(range, replacement);
+    }
+    Some(updated)
+}
+
 pub(crate) fn update_ohos_main_rs(path: &Path) -> Result<bool> {
     let main_rs_path = path.join("src").join("main.rs");
     let main_rs = std::fs::read_to_string(&main_rs_path)
         .with_context(|| format!("failed to read {}", main_rs_path.display()))?;
 
-    if main_rs.contains("pub fn App(")
-        || main_rs.contains("pub(crate) fn App(")
-        || main_rs.contains("pub(super) fn App(")
-    {
-        return Ok(true);
-    }
-
-    let app_fn_regex =
-        Regex::new(r"(?m)^fn\s+App\s*\(").context("App component regex should compile")?;
-    if !app_fn_regex.is_match(&main_rs) {
+    let result = ensure_public_app(&main_rs);
+    if let Some(error) = result.parse_error {
         tracing::warn!(
             dx_src = ?crate::TraceSrc::Dev,
-            "Skipping automatic OpenHarmony App export because `src/main.rs` does not define `fn App(...)`."
+            "Failed to parse `src/main.rs` for the OpenHarmony App export: {error}"
         );
         return Ok(false);
     }
-
-    let rewritten = app_fn_regex.replace(&main_rs, "pub fn App(").to_string();
-    std::fs::write(&main_rs_path, rewritten)
-        .with_context(|| format!("failed to write {}", main_rs_path.display()))?;
+    if !result.has_public_app {
+        tracing::warn!(
+            dx_src = ?crate::TraceSrc::Dev,
+            "Skipping automatic OpenHarmony App export because `src/main.rs` does not define a top-level `App`."
+        );
+        return Ok(false);
+    }
+    if let Some(rewritten) = result.rewritten {
+        std::fs::write(&main_rs_path, rewritten)
+            .with_context(|| format!("failed to write {}", main_rs_path.display()))?;
+    }
     Ok(true)
+}
+
+/// Move the scaffold inner attribute to the top of the file and keep it unique.
+pub(crate) fn ensure_inner_attr_at_top(content: &str) -> String {
+    let (bom, rest) = match content.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", content),
+    };
+    let mut kept = Vec::new();
+    let mut first_was_attr = false;
+    for (index, line) in rest.split_inclusive('\n').enumerate() {
+        let without_ending = line.trim_end_matches('\n').trim_end_matches('\r');
+        if without_ending.trim() == OHOS_LIB_INNER_ATTR {
+            if index == 0 {
+                first_was_attr = true;
+            }
+            continue;
+        }
+        kept.push(line);
+    }
+    if first_was_attr {
+        if let Some(first) = kept.first() {
+            if first.trim().is_empty() {
+                kept.remove(0);
+            }
+        }
+    }
+    let remaining = kept.concat();
+    if remaining.trim().is_empty() {
+        format!("{bom}{OHOS_LIB_INNER_ATTR}\n")
+    } else {
+        format!("{bom}{OHOS_LIB_INNER_ATTR}\n\n{remaining}")
+    }
+}
+
+fn finalize_lib_text(text: &str, has_public_app: bool) -> String {
+    if has_public_app {
+        ensure_inner_attr_at_top(text)
+    } else {
+        text.to_string()
+    }
 }
 
 fn managed_lib_template(has_public_app: bool) -> String {
@@ -336,7 +577,8 @@ pub(crate) fn write_ohos_lib_rs(path: &Path, has_public_app: bool) -> Result<Lib
     let existing = std::fs::read_to_string(&lib_rs_path).ok();
 
     let Some(content) = existing.filter(|content| !content.trim().is_empty()) else {
-        std::fs::write(&lib_rs_path, &template)
+        let created = finalize_lib_text(&template, has_public_app);
+        std::fs::write(&lib_rs_path, &created)
             .with_context(|| format!("failed to write {}", lib_rs_path.display()))?;
         return Ok(LibWriteOutcome::Created);
     };
@@ -360,6 +602,7 @@ pub(crate) fn write_ohos_lib_rs(path: &Path, has_public_app: bool) -> Result<Lib
             OHOS_LIB_COMPILE_ERROR_TEMPLATE
         });
         updated.push_str(&content[end_start..]);
+        let updated = finalize_lib_text(&updated, has_public_app);
         if updated == content {
             return Ok(LibWriteOutcome::Unchanged);
         }
@@ -371,7 +614,8 @@ pub(crate) fn write_ohos_lib_rs(path: &Path, has_public_app: bool) -> Result<Lib
     let looks_legacy =
         content.contains("with_openharmony_app") && content.contains(r#"#[path = "main.rs"]"#);
     if looks_legacy {
-        std::fs::write(&lib_rs_path, &template)
+        let rewritten = finalize_lib_text(&template, has_public_app);
+        std::fs::write(&lib_rs_path, rewritten)
             .with_context(|| format!("failed to write {}", lib_rs_path.display()))?;
         return Ok(LibWriteOutcome::RewroteLegacy);
     }
@@ -381,6 +625,7 @@ pub(crate) fn write_ohos_lib_rs(path: &Path, has_public_app: bool) -> Result<Lib
         appended.push('\n');
     }
     appended.push_str(&template);
+    let appended = finalize_lib_text(&appended, has_public_app);
     std::fs::write(&lib_rs_path, appended)
         .with_context(|| format!("failed to write {}", lib_rs_path.display()))?;
     Ok(LibWriteOutcome::Appended)
@@ -536,14 +781,14 @@ fn rewrite_dioxus_dependency(doc: &mut toml_edit::DocumentMut, dioxus_path: &Pat
         match item {
             toml_edit::Item::Value(toml_edit::Value::InlineTable(table)) => {
                 for (key, value) in table.iter() {
-                    if key != "version" {
+                    if !DIOXUS_DEP_SOURCE_KEYS.contains(&key) {
                         inline.insert(key, value.clone());
                     }
                 }
             }
             toml_edit::Item::Table(table) => {
                 for (key, item) in table.iter() {
-                    if key != "version" {
+                    if !DIOXUS_DEP_SOURCE_KEYS.contains(&key) {
                         if let Some(value) = item.as_value() {
                             inline.insert(key, value.clone());
                         }

@@ -306,7 +306,7 @@ fn scaffold_compile_error_template_has_no_inner_attr() -> Result<()> {
 }
 
 fn dioxus_path_fixture() -> PathBuf {
-    PathBuf::from("C:").join("dioxus")
+    PathBuf::from("C:/").join("dioxus")
 }
 
 fn source_key_assignment(key: &str) -> String {
