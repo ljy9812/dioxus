@@ -301,6 +301,141 @@ mod tests {
         config
     }
 
+    fn config_with_unified_permissions() -> DioxusConfig {
+        use crate::config::{
+            LocationPermission, LocationPrecision, SimplePermission, StorageAccess,
+            StoragePermission,
+        };
+
+        let mut config = DioxusConfig::default();
+        config.permissions.location = Some(LocationPermission {
+            precision: LocationPrecision::Fine,
+            description: "loc".to_string(),
+        });
+        config.permissions.camera = Some(SimplePermission {
+            description: "cam".to_string(),
+        });
+        config.permissions.photos = Some(StoragePermission {
+            access: StorageAccess::ReadWrite,
+            description: "photos".to_string(),
+        });
+        config.ohos.permissions = vec![
+            "ohos.permission.CAMERA".to_string(),
+            "ohos.permission.READ_PASTEBOARD".to_string(),
+        ];
+        config
+    }
+
+    /// UT: unified permissions map to OHOS names after INTERNET, before
+    /// explicit OHOS permissions, with duplicates removed in order.
+    #[test]
+    fn ohos_request_permissions_maps_unified_permissions() {
+        let permissions = ohos_request_permissions(&config_with_unified_permissions()).unwrap();
+        assert_eq!(
+            permissions,
+            vec![
+                "ohos.permission.INTERNET",
+                "ohos.permission.LOCATION",
+                "ohos.permission.APPROXIMATELY_LOCATION",
+                "ohos.permission.CAMERA",
+                "ohos.permission.READ_IMAGEVIDEO",
+                "ohos.permission.WRITE_IMAGEVIDEO",
+                "ohos.permission.READ_PASTEBOARD",
+            ]
+        );
+    }
+
+    /// UT: rendered module.json5 declares each mapped permission exactly once.
+    #[test]
+    fn module_template_renders_mapped_permissions_once() {
+        let permissions = ohos_request_permissions(&config_with_unified_permissions()).unwrap();
+        let rendered = render(permissions, Vec::new());
+        let value: serde_json::Value = serde_json5::from_str(&rendered).expect("valid json5");
+        let requested = value["module"]["requestPermissions"]
+            .as_array()
+            .expect("requestPermissions array");
+        let names: Vec<&str> = requested
+            .iter()
+            .filter_map(|entry| entry.get("name").and_then(|name| name.as_str()))
+            .collect();
+        for name in [
+            "ohos.permission.INTERNET",
+            "ohos.permission.LOCATION",
+            "ohos.permission.APPROXIMATELY_LOCATION",
+            "ohos.permission.CAMERA",
+            "ohos.permission.READ_IMAGEVIDEO",
+            "ohos.permission.WRITE_IMAGEVIDEO",
+            "ohos.permission.READ_PASTEBOARD",
+        ] {
+            assert_eq!(
+                names.iter().filter(|value| **value == name).count(),
+                1,
+                "{name} must be declared once: {names:?}"
+            );
+            assert_eq!(
+                rendered.matches(name).count(),
+                1,
+                "{name} must render once in {rendered}"
+            );
+        }
+    }
+
+    /// UT: valid hosts (including wildcard and localhost) are accepted and
+    /// invalid label shapes are rejected with the offending host.
+    #[test]
+    fn deep_link_host_rejects_invalid() {
+        for host in [
+            "example.com",
+            "*.example.com",
+            "a-b.example.com",
+            "localhost",
+            "127.0.0.1",
+        ] {
+            let config = config_with_ohos_and_deep_links(&[], &[], &[host], &[]);
+            assert!(
+                ohos_deep_link_skills(&config).is_ok(),
+                "host {host} must be valid"
+            );
+        }
+
+        for host in [
+            "-bad.com",
+            "bad-.com",
+            "bad..com",
+            ".example.com",
+            "example.com.",
+            "*.",
+            "*..example.com",
+            "*.*.example.com",
+            "a.-b.com",
+            "Example.com",
+            "a b.com",
+            "_x.com",
+        ] {
+            let config = config_with_ohos_and_deep_links(&[], &[], &[host], &[]);
+            let error = ohos_deep_link_skills(&config)
+                .expect_err("invalid host must fail")
+                .to_string();
+            assert!(error.contains(host), "{host}: {error}");
+            assert!(error.contains("[deep_links] hosts"), "{host}: {error}");
+        }
+    }
+
+    /// UT: a wildcard host renders as an https skill with the wildcard host.
+    #[test]
+    fn deep_link_wildcard_host_renders_skill() {
+        let config = config_with_ohos_and_deep_links(&[], &[], &["*.example.com"], &[]);
+        let skills = ohos_deep_link_skills(&config).unwrap();
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].uris[0].host.as_deref(), Some("*.example.com"));
+        let rendered = render(Vec::new(), skills);
+        assert!(
+            rendered.contains("\"host\": \"*.example.com\""),
+            "{rendered}"
+        );
+        serde_json5::from_str::<serde_json::Value>(&rendered).expect("valid json5");
+    }
+
     #[test]
     fn module_json_requests_internet_once_by_default() {
         let permissions = ohos_request_permissions(&DioxusConfig::default()).unwrap();

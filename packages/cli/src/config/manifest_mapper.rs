@@ -627,7 +627,211 @@ impl ManifestMapper {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{LocationPermission, SimplePermission};
+    use crate::config::{
+        LocationPermission, LocationPrecision, SimplePermission, StorageAccess,
+        StoragePermission,
+    };
+
+    fn ohos_mapper(permissions: &PermissionsConfig) -> ManifestMapper {
+        ManifestMapper::from_config(
+            permissions,
+            &DeepLinkConfig::default(),
+            &BackgroundConfig::default(),
+            &AndroidConfig::default(),
+            &IosConfig::default(),
+            &MacosConfig::default(),
+        )
+    }
+
+    /// UT: every unified permission field maps to its OHOS permission names
+    /// in fixed field order.
+    #[test]
+    fn mapper_ohos_permissions_covers_all_fields() {
+        let permissions = PermissionsConfig {
+            location: Some(LocationPermission {
+                precision: LocationPrecision::Fine,
+                description: "loc".to_string(),
+            }),
+            camera: Some(SimplePermission {
+                description: "cam".to_string(),
+            }),
+            microphone: Some(SimplePermission {
+                description: "mic".to_string(),
+            }),
+            notifications: Some(SimplePermission {
+                description: "notif".to_string(),
+            }),
+            photos: Some(StoragePermission {
+                access: StorageAccess::ReadWrite,
+                description: "photos".to_string(),
+            }),
+            bluetooth: Some(SimplePermission {
+                description: "bt".to_string(),
+            }),
+            background_location: Some(SimplePermission {
+                description: "bg".to_string(),
+            }),
+            contacts: Some(StoragePermission {
+                access: StorageAccess::ReadWrite,
+                description: "contacts".to_string(),
+            }),
+            calendar: Some(StoragePermission {
+                access: StorageAccess::ReadWrite,
+                description: "calendar".to_string(),
+            }),
+            biometrics: Some(SimplePermission {
+                description: "bio".to_string(),
+            }),
+            nfc: Some(SimplePermission {
+                description: "nfc".to_string(),
+            }),
+            motion: Some(SimplePermission {
+                description: "motion".to_string(),
+            }),
+            health: Some(StoragePermission {
+                access: StorageAccess::ReadWrite,
+                description: "health".to_string(),
+            }),
+            speech: Some(SimplePermission {
+                description: "speech".to_string(),
+            }),
+            media_library: Some(SimplePermission {
+                description: "media".to_string(),
+            }),
+            siri: Some(SimplePermission {
+                description: "siri".to_string(),
+            }),
+            homekit: Some(SimplePermission {
+                description: "homekit".to_string(),
+            }),
+            local_network: Some(SimplePermission {
+                description: "lan".to_string(),
+            }),
+            nearby_wifi: Some(SimplePermission {
+                description: "wifi".to_string(),
+            }),
+        };
+
+        let mapper = ohos_mapper(&permissions);
+        assert_eq!(
+            mapper.ohos_permissions,
+            vec![
+                "ohos.permission.LOCATION",
+                "ohos.permission.APPROXIMATELY_LOCATION",
+                "ohos.permission.CAMERA",
+                "ohos.permission.MICROPHONE",
+                "ohos.permission.READ_IMAGEVIDEO",
+                "ohos.permission.WRITE_IMAGEVIDEO",
+                "ohos.permission.ACCESS_BLUETOOTH",
+                "ohos.permission.LOCATION_IN_BACKGROUND",
+                "ohos.permission.READ_CONTACTS",
+                "ohos.permission.WRITE_CONTACTS",
+                "ohos.permission.READ_CALENDAR",
+                "ohos.permission.WRITE_CALENDAR",
+                "ohos.permission.ACCESS_BIOMETRIC",
+                "ohos.permission.NFC_TAG",
+                "ohos.permission.ACTIVITY_MOTION",
+                "ohos.permission.READ_HEALTH_DATA",
+                "ohos.permission.WRITE_HEALTH_DATA",
+                "ohos.permission.MICROPHONE",
+                "ohos.permission.READ_AUDIO",
+                "ohos.permission.GET_WIFI_INFO",
+            ]
+        );
+    }
+
+    /// UT: location precision and storage access variants map to the matching
+    /// OHOS permissions, and iOS-only fields produce none.
+    #[test]
+    fn mapper_ohos_permissions_precision_and_access_variants() {
+        let coarse = PermissionsConfig {
+            location: Some(LocationPermission {
+                precision: LocationPrecision::Coarse,
+                description: "loc".to_string(),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            ohos_mapper(&coarse).ohos_permissions,
+            vec!["ohos.permission.APPROXIMATELY_LOCATION"]
+        );
+
+        for (access, expected) in [
+            (StorageAccess::Read, "ohos.permission.READ_IMAGEVIDEO"),
+            (StorageAccess::Write, "ohos.permission.WRITE_IMAGEVIDEO"),
+        ] {
+            let permissions = PermissionsConfig {
+                photos: Some(StoragePermission {
+                    access,
+                    description: "photos".to_string(),
+                }),
+                ..Default::default()
+            };
+            assert_eq!(ohos_mapper(&permissions).ohos_permissions, vec![expected]);
+        }
+
+        for (access, expected) in [
+            (StorageAccess::Read, "ohos.permission.READ_CONTACTS"),
+            (StorageAccess::Write, "ohos.permission.WRITE_CONTACTS"),
+        ] {
+            let permissions = PermissionsConfig {
+                contacts: Some(StoragePermission {
+                    access,
+                    description: "contacts".to_string(),
+                }),
+                ..Default::default()
+            };
+            assert_eq!(ohos_mapper(&permissions).ohos_permissions, vec![expected]);
+        }
+
+        for (access, expected) in [
+            (StorageAccess::Read, "ohos.permission.READ_CALENDAR"),
+            (StorageAccess::Write, "ohos.permission.WRITE_CALENDAR"),
+        ] {
+            let permissions = PermissionsConfig {
+                calendar: Some(StoragePermission {
+                    access,
+                    description: "calendar".to_string(),
+                }),
+                ..Default::default()
+            };
+            assert_eq!(ohos_mapper(&permissions).ohos_permissions, vec![expected]);
+        }
+
+        for (access, expected) in [
+            (StorageAccess::Read, "ohos.permission.READ_HEALTH_DATA"),
+            (StorageAccess::Write, "ohos.permission.WRITE_HEALTH_DATA"),
+        ] {
+            let permissions = PermissionsConfig {
+                health: Some(StoragePermission {
+                    access,
+                    description: "health".to_string(),
+                }),
+                ..Default::default()
+            };
+            assert_eq!(ohos_mapper(&permissions).ohos_permissions, vec![expected]);
+        }
+
+        let ios_only = PermissionsConfig {
+            notifications: Some(SimplePermission {
+                description: "n".to_string(),
+            }),
+            siri: Some(SimplePermission {
+                description: "s".to_string(),
+            }),
+            homekit: Some(SimplePermission {
+                description: "h".to_string(),
+            }),
+            local_network: Some(SimplePermission {
+                description: "l".to_string(),
+            }),
+            ..Default::default()
+        };
+        assert!(ohos_mapper(&ios_only).ohos_permissions.is_empty());
+        assert!(ohos_mapper(&PermissionsConfig::default())
+            .ohos_permissions
+            .is_empty());
+    }
 
     #[test]
     fn test_location_permission_mapping() {

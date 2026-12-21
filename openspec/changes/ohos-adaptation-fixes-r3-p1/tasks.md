@@ -46,9 +46,9 @@
 
 ## 5. 清单与配置（权限映射、DeepLink host）
 
-- [ ] 5.1 在 `ohos_manifest.rs` 编写 host 合法/非法与 skills 渲染测试；`anchor: packages/cli/src/build/ohos_manifest.rs::tests::deep_link_host_rejects_invalid`
+- [x] 5.1 在 `ohos_manifest.rs` 编写 host 合法/非法与 skills 渲染测试；`anchor: packages/cli/src/build/ohos_manifest.rs::tests::deep_link_host_rejects_invalid`
 - [ ] 5.2 实现收紧的 `validate_deep_link_host`（label 边界/空标签/首尾点/大小写/字符集）并保留错误含原值；验证 5.1 测试通过；`anchor: packages/cli/src/build/ohos_manifest.rs::validate_deep_link_host`
-- [ ] 5.3 编写 `ManifestMapper` OHOS 映射测试（19 字段全覆盖）与 `ohos_request_permissions` 映射/去重/渲染测试；`anchor: packages/cli/src/config/manifest_mapper.rs::tests::mapper_ohos_permissions_covers_all_fields`
+- [x] 5.3 编写 `ManifestMapper` OHOS 映射测试（19 字段全覆盖）与 `ohos_request_permissions` 映射/去重/渲染测试；`anchor: packages/cli/src/config/manifest_mapper.rs::tests::mapper_ohos_permissions_covers_all_fields`
 - [ ] 5.4 在 `ManifestMapper` 增加 `ohos_permissions` 与 `map_ohos_permissions`，更新 `dioxus_config.rs` 注释提及 OHOS（不修改 `manifest.rs`）；验证映射测试通过；`anchor: packages/cli/src/config/manifest_mapper.rs::from_config`
 - [ ] 5.5 在 `ohos_request_permissions` 中按 INTERNET → 统一映射 → 显式 OHOS 权限顺序合并去重；验证 `module_template_renders_mapped_permissions_once` 与权限测试通过；`anchor: packages/cli/src/build/ohos_manifest.rs::ohos_request_permissions`
 - [ ] 5.6 运行 `cargo test -p dioxus-cli --bin dx ohos_manifest manifest_mapper` 确认通过；`anchor: packages/cli/src/build/ohos_manifest.rs::tests::ohos_permissions_default_internet_only`
