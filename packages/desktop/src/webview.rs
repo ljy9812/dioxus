@@ -20,6 +20,26 @@ use std::{cell::OnceCell, time::Duration};
 use std::{rc::Rc, task::Waker};
 use wry::{DragDropEvent, RequestAsyncResponder, WebContext, WebViewBuilder, WebViewId};
 
+fn event_response_from(
+    result: Result<Vec<u8>, serde_json::Error>,
+) -> wry::http::Response<Vec<u8>> {
+    match result {
+        Ok(body) => wry::http::Response::new(body),
+        Err(err) => {
+            tracing::error!("failed to handle webview event: {err}");
+            let mut response = wry::http::Response::new(Vec::new());
+            *response.status_mut() = wry::http::StatusCode::INTERNAL_SERVER_ERROR;
+            response
+        }
+    }
+}
+
+fn resolve_webview_context(
+    desktop_context: Option<&WeakDesktopContext>,
+) -> Option<DesktopContext> {
+    desktop_context?.upgrade()
+}
+
 #[derive(Clone)]
 pub(crate) struct WebviewEdits {
     runtime: Rc<Runtime>,
@@ -45,10 +65,8 @@ impl WebviewEdits {
         request: wry::http::Request<Vec<u8>>,
         responder: wry::RequestAsyncResponder,
     ) {
-        let body = self
-            .try_handle_event(request)
-            .expect("Writing bodies to succeed");
-        responder.respond(wry::http::Response::new(body))
+        let response = event_response_from(self.try_handle_event(request));
+        responder.respond(response);
     }
 
     pub fn try_handle_event(
@@ -105,14 +123,10 @@ impl WebviewEdits {
             bubbles,
             data,
         } = event;
-        let Some(desktop_context) = self.desktop_context.get() else {
-            tracing::error!(
-                "Tried to handle event before setting the desktop context on the event handler"
-            );
+        let Some(desktop_context) = resolve_webview_context(self.desktop_context.get()) else {
+            tracing::warn!("webview context dropped before handling HTML event");
             return Default::default();
         };
-
-        let desktop_context = desktop_context.upgrade().unwrap();
 
         let query = desktop_context.query.clone();
         let hovered_file = desktop_context.file_hover.clone();
@@ -244,6 +258,9 @@ fn normalize_ohos_child_config(cfg: &mut Config, shared: &SharedContext) -> Resu
         .with_resizable(mapped.resizable)
         .with_decorations(mapped.decorations)
         .with_transparent(mapped.transparent);
+    if let Some(rgba) = crate::window_ops::ohos_child_background_rgba(&mapped) {
+        builder = builder.with_background_color(rgba);
+    }
     // Unspecified size/position stay unset so the system chooses them (#164).
     if let (Some(width), Some(height)) = (mapped.width, mapped.height) {
         builder = builder.with_inner_size(PhysicalSize::new(width, height));
@@ -798,5 +815,50 @@ impl PendingWebview {
         _ = sender.send(cx);
 
         Ok(window)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edits::EditWebsocket;
+    use dioxus_core::ElementId;
+    use dioxus_html::EventData;
+
+    /// UT for `event_response_from`.
+    /// # Brief: successful bodies produce 200 responses and serialization errors produce 500 empty responses.
+    #[test]
+    fn ut_event_response_from_ok_and_err() {
+        let ok = event_response_from(Ok(b"ok".to_vec()));
+        assert_eq!(ok.status(), wry::http::StatusCode::OK);
+        assert_eq!(ok.body().as_slice(), b"ok");
+
+        let err = event_response_from(Err(
+            serde_json::from_str::<i32>("x").expect_err("invalid json should fail")
+        ));
+        assert_eq!(
+            err.status(),
+            wry::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert!(err.body().is_empty());
+    }
+
+    /// UT for `handle_html_event` with a dropped desktop context.
+    /// # Brief: a dropped weak context returns the default response instead of panicking.
+    #[test]
+    fn ut_handle_html_event_dropped_context_returns_default() {
+        let dom = VirtualDom::new(|| Ok(dioxus_core::VNode::placeholder()));
+        let websocket = EditWebsocket::start();
+        let edits = WebviewEdits::new(dom.runtime(), websocket.create_queue());
+        edits.set_desktop_context(std::rc::Weak::<crate::DesktopService>::new());
+
+        let response = edits.handle_html_event(HtmlEvent {
+            element: ElementId(0),
+            name: "click".into(),
+            bubbles: false,
+            data: EventData::Mounted,
+        });
+        let value = serde_json::to_value(response).expect("response should serialize");
+        assert_eq!(value["preventDefault"], serde_json::json!(false));
     }
 }

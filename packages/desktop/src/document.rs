@@ -4,8 +4,10 @@ use dioxus_document::{
     create_element_in_head, Document, Eval, EvalError, Evaluator, LinkProps, MetaProps,
     ScriptProps, StyleProps,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
-use generational_box::{AnyStorage, GenerationalBox, UnsyncStorage};
+use generational_box::{AnyStorage, GenerationalBox, Owner, UnsyncStorage};
 
 /// Code for the Dioxus channel used to communicate between the dioxus and javascript code
 pub const NATIVE_EVAL_JS: &str = include_str!("./js/native_eval.js");
@@ -14,23 +16,28 @@ pub const NATIVE_EVAL_JS: &str = include_str!("./js/native_eval.js");
 #[derive(Clone)]
 pub struct DesktopDocument {
     pub(crate) desktop_ctx: WeakDesktopContext,
+    failed_evaluators: Rc<RefCell<Vec<Owner>>>,
 }
 
 impl DesktopDocument {
     pub fn new(desktop_ctx: DesktopContext) -> Self {
         let desktop_ctx = std::rc::Rc::downgrade(&desktop_ctx);
-        Self { desktop_ctx }
+        Self {
+            desktop_ctx,
+            failed_evaluators: Rc::new(RefCell::new(Vec::new())),
+        }
     }
 }
 
 impl Document for DesktopDocument {
     fn eval(&self, js: String) -> Eval {
-        Eval::new(DesktopEvaluator::create(
-            self.desktop_ctx
-                .upgrade()
-                .expect("Window to exist when document is alive"),
-            js,
-        ))
+        let Some(desktop_context) = self.desktop_ctx.upgrade() else {
+            tracing::warn!("document context dropped before eval");
+            let (evaluator, owner) = DesktopEvaluator::failed_boxed("window closed");
+            self.failed_evaluators.borrow_mut().push(owner);
+            return Eval::new(evaluator);
+        };
+        Eval::new(DesktopEvaluator::create(desktop_context, js))
     }
 
     fn set_title(&self, title: String) {
@@ -91,7 +98,12 @@ impl Document for DesktopDocument {
 
 /// Represents a desktop-target's JavaScript evaluator.
 pub(crate) struct DesktopEvaluator {
-    query: Query<serde_json::Value>,
+    state: EvaluatorState,
+}
+
+enum EvaluatorState {
+    Live(Query<serde_json::Value>),
+    Failed(String),
 }
 
 impl DesktopEvaluator {
@@ -102,10 +114,30 @@ impl DesktopEvaluator {
         // We create a generational box that is owned by the query slot so that when we drop the query slot, the generational box is also dropped.
         let owner = UnsyncStorage::owner();
         let query_id = query.id;
-        let query = owner.insert(Box::new(DesktopEvaluator { query }) as Box<dyn Evaluator>);
+        let query = owner.insert(
+            Box::new(DesktopEvaluator {
+                state: EvaluatorState::Live(query),
+            }) as Box<dyn Evaluator>,
+        );
         desktop_ctx.query.active_requests.slab.borrow_mut()[query_id].owner = Some(owner);
 
         query
+    }
+
+    /// Creates an evaluator that always reports a communication failure.
+    pub fn failed(reason: impl Into<String>) -> Self {
+        Self {
+            state: EvaluatorState::Failed(reason.into()),
+        }
+    }
+
+    /// Creates an owned boxed evaluator that always reports a communication failure.
+    pub fn failed_boxed(
+        reason: impl Into<String>,
+    ) -> (GenerationalBox<Box<dyn Evaluator>>, Owner) {
+        let owner = UnsyncStorage::owner();
+        let boxed = owner.insert(Box::new(Self::failed(reason)) as Box<dyn Evaluator>);
+        (boxed, owner)
     }
 }
 
@@ -114,17 +146,27 @@ impl Evaluator for DesktopEvaluator {
         &mut self,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Result<serde_json::Value, EvalError>> {
-        self.query
-            .poll_result(cx)
-            .map_err(|e| EvalError::Communication(e.to_string()))
+        match &mut self.state {
+            EvaluatorState::Live(query) => query
+                .poll_result(cx)
+                .map_err(|e| EvalError::Communication(e.to_string())),
+            EvaluatorState::Failed(reason) => {
+                std::task::Poll::Ready(Err(EvalError::Communication(reason.clone())))
+            }
+        }
     }
 
     /// Sends a message to the evaluated JavaScript.
     fn send(&self, data: serde_json::Value) -> Result<(), EvalError> {
-        if let Err(e) = self.query.send(data) {
-            return Err(EvalError::Communication(e.to_string()));
+        match &self.state {
+            EvaluatorState::Live(query) => {
+                if let Err(e) = query.send(data) {
+                    return Err(EvalError::Communication(e.to_string()));
+                }
+                Ok(())
+            }
+            EvaluatorState::Failed(reason) => Err(EvalError::Communication(reason.clone())),
         }
-        Ok(())
     }
 
     /// Gets an UnboundedReceiver to receive messages from the evaluated JavaScript.
@@ -132,8 +174,63 @@ impl Evaluator for DesktopEvaluator {
         &mut self,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Result<serde_json::Value, EvalError>> {
-        self.query
-            .poll_recv(cx)
-            .map_err(|e| EvalError::Communication(e.to_string()))
+        match &mut self.state {
+            EvaluatorState::Live(query) => query
+                .poll_recv(cx)
+                .map_err(|e| EvalError::Communication(e.to_string())),
+            EvaluatorState::Failed(reason) => {
+                std::task::Poll::Ready(Err(EvalError::Communication(reason.clone())))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::FutureExt;
+
+    /// UT for the failed evaluator state and dropped document context.
+    /// # Brief: failed evaluators report communication errors and eval without a context returns a failed evaluator.
+    #[test]
+    fn ut_eval_failed_evaluator_returns_err() {
+        let mut evaluator = DesktopEvaluator::failed("window closed");
+        let waker = futures_util::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+
+        match evaluator.poll_join(&mut cx) {
+            std::task::Poll::Ready(Err(EvalError::Communication(reason))) => {
+                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
+            }
+            other => panic!("expected communication error, got {other:?}"),
+        }
+        match evaluator.poll_recv(&mut cx) {
+            std::task::Poll::Ready(Err(EvalError::Communication(reason))) => {
+                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
+            }
+            other => panic!("expected communication error, got {other:?}"),
+        }
+        match evaluator.send(serde_json::json!(1)) {
+            Err(EvalError::Communication(reason)) => {
+                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
+            }
+            other => panic!("expected communication error, got {other:?}"),
+        }
+
+        let document = DesktopDocument {
+            desktop_ctx: std::rc::Weak::new(),
+            failed_evaluators: Default::default(),
+        };
+        let result = document
+            .eval("1".into())
+            .join::<serde_json::Value>()
+            .now_or_never()
+            .expect("failed eval should resolve immediately");
+        match result {
+            Err(EvalError::Communication(reason)) => {
+                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
+            }
+            other => panic!("expected communication error, got {other:?}"),
+        }
     }
 }

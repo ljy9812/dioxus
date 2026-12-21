@@ -8,7 +8,11 @@ use dioxus_html::{SerializedFileData, SerializedFormObject};
 use dioxus_interpreter_js::unified_bindings::SLEDGEHAMMER_JS;
 use dioxus_interpreter_js::NATIVE_JS;
 use wry::{
-    http::{status::StatusCode, Request, Response},
+    http::{
+        header::{HeaderValue, CONTENT_TYPE},
+        status::StatusCode,
+        Request, Response,
+    },
     RequestAsyncResponder,
 };
 
@@ -82,12 +86,31 @@ pub(super) fn desktop_handler(
 
     match dioxus_asset_resolver::native::serve_asset(request.uri().path()) {
         Ok(res) => responder.respond(res),
-        Err(_e) => responder.respond(
-            Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .body(String::from("Failed to serve asset").into_bytes())
-                .unwrap(),
-        ),
+        Err(_e) => responder.respond(error_response(
+            500,
+            String::from("Failed to serve asset").into_bytes(),
+        )),
+    }
+}
+
+/// Builds a response with `status`, falling back to 500 for invalid codes.
+fn error_response(status: u16, body: Vec<u8>) -> Response<Vec<u8>> {
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut response = Response::new(body);
+    *response.status_mut() = status;
+    response
+}
+
+/// Inserts `insertion` before the first `tag` in `index`.
+///
+/// Returns `false` and logs a warning when `tag` is missing.
+fn inject_before_tag(index: &mut String, tag: &str, insertion: &str) -> bool {
+    if let Some(pos) = index.find(tag) {
+        index.insert_str(pos, insertion);
+        true
+    } else {
+        tracing::warn!("custom index missing {tag}; skipping injection");
+        false
     }
 }
 
@@ -119,22 +142,23 @@ fn index_request(
     // Insert a custom head if provided
     // We look just for the closing head tag. If a user provided a custom index with weird syntax, this might fail
     if let Some(head) = custom_head {
-        index.insert_str(index.find("</head>").expect("Head element to exist"), &head);
+        inject_before_tag(&mut index, "</head>", &head);
     }
 
     // Inject our module loader by looking for a body tag
     // A failure mode here, obviously, is if the user provided a custom index without a body tag
     // Might want to document this
-    index.insert_str(
-        index.find("</body>").expect("Body element to exist"),
+    inject_before_tag(
+        &mut index,
+        "</body>",
         &module_loader(root_name, headless, edit_state),
     );
 
-    Response::builder()
-        .header("Content-Type", "text/html")
-        .header("Access-Control-Allow-Origin", "*")
-        .body(index.into())
-        .ok()
+    let mut response = Response::new(index.into_bytes());
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    Some(response)
 }
 
 /// Construct the inline script that boots up the page and bridges the webview with rust code.
@@ -333,5 +357,39 @@ mod tests {
     fn request_async_responder_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<RequestAsyncResponder>();
+    }
+
+    /// UT for `inject_before_tag`.
+    /// # Brief: matching tags receive the insertion while missing tags leave the input unchanged.
+    #[test]
+    fn ut_inject_before_tag_found_and_missing() {
+        let mut index = String::from("<head></head>");
+        assert!(inject_before_tag(
+            &mut index,
+            "</head>",
+            "<script></script>"
+        ));
+        assert_eq!(index, "<head><script></script></head>");
+
+        let mut index = String::from("<body></body>");
+        assert!(!inject_before_tag(
+            &mut index,
+            "</head>",
+            "<script></script>"
+        ));
+        assert_eq!(index, "<body></body>");
+    }
+
+    /// UT for `error_response`.
+    /// # Brief: valid status codes are preserved and invalid codes fall back to 500.
+    #[test]
+    fn ut_error_response_sets_status() {
+        let response = error_response(500, b"err".to_vec());
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.body().as_slice(), b"err");
+
+        let response = error_response(99, b"x".to_vec());
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.body().as_slice(), b"x");
     }
 }
