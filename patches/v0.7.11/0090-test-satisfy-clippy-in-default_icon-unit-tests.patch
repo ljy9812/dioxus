@@ -1,0 +1,40 @@
+From e03a5f5e8bf3f34cadca86239c9198cf1a80f923 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 15:02:21 +0800
+Subject: [PATCH 90/96] test: satisfy clippy in default_icon unit tests
+
+---
+ packages/desktop/src/default_icon.rs | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/packages/desktop/src/default_icon.rs b/packages/desktop/src/default_icon.rs
+index 5e9c4097618971bd9539c81160c04655d11d3e4f..53d1d3fec1bc89759719743db9fc62bbe0c32062 100644
+--- a/packages/desktop/src/default_icon.rs
++++ b/packages/desktop/src/default_icon.rs
+@@ -217,7 +217,7 @@ mod tests {
+         let (bytes, width, height) =
+             resize_rgba_image(red_image(4, 4), Some((2, 2))).expect("resize should succeed");
+         assert_eq!((width, height), (2, 2));
+-        assert_eq!(bytes, vec![255, 0, 0, 255].repeat(4));
++        assert_eq!(bytes, [255, 0, 0, 255].repeat(4));
+     }
+ 
+     /// UT for `resize_rgba_image` without a requested size.
+@@ -227,7 +227,7 @@ mod tests {
+         let (bytes, width, height) =
+             resize_rgba_image(red_image(4, 4), None).expect("identity should succeed");
+         assert_eq!((width, height), (4, 4));
+-        assert_eq!(bytes, vec![255, 0, 0, 255].repeat(16));
++        assert_eq!(bytes, [255, 0, 0, 255].repeat(16));
+     }
+ 
+     /// UT for `resize_rgba_image` with a zero dimension.
+@@ -261,7 +261,7 @@ mod tests {
+         let _ = std::fs::remove_file(&path);
+         let (bytes, width, height) = result.expect("PNG should load and scale");
+         assert_eq!((width, height), (2, 2));
+-        assert_eq!(bytes, vec![255, 0, 0, 255].repeat(4));
++        assert_eq!(bytes, [255, 0, 0, 255].repeat(4));
+ 
+         // Cleanup must happen even if the file was already removed by another test run.
+         let missing = std::env::temp_dir().join("dioxus-default-icon-missing-file.png");

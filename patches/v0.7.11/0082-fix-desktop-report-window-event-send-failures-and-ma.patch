@@ -1,0 +1,229 @@
+From 7faa5ed9da3b4442381723f7823c7eade2dd5b60 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:40:54 +0800
+Subject: [PATCH 82/96] fix(desktop): report window event send failures and map
+ child window background colors
+
+---
+ packages/desktop/src/desktop_context.rs | 108 +++++++++++++++++++++---
+ packages/desktop/src/window_ops.rs      |  55 ++++++++++++
+ 2 files changed, 151 insertions(+), 12 deletions(-)
+
+diff --git a/packages/desktop/src/desktop_context.rs b/packages/desktop/src/desktop_context.rs
+index 41cef5acd090cc8afd1f72d5e41bdee3ef6c3327..973fc885e0b239a7a28c3b1589294b992f54b8c6 100644
+--- a/packages/desktop/src/desktop_context.rs
++++ b/packages/desktop/src/desktop_context.rs
+@@ -160,12 +160,14 @@ impl DesktopService {
+     pub fn new_window(&self, dom: VirtualDom, cfg: Config) -> PendingDesktopContext {
+         let (window, context) = PendingWebview::new(dom, cfg);
+ 
+-        self.shared
++        let send_result = self
++            .shared
+             .proxy
+             .send_event(UserWindowEvent::NewWindow)
+-            .unwrap();
+-
+-        self.shared.pending_webviews.borrow_mut().push(window);
++            .map_err(|err| format!("{err:?}"));
++        dispatch_new_window(send_result, window, |window| {
++            self.shared.pending_webviews.borrow_mut().push(window)
++        });
+ 
+         context
+     }
+@@ -205,10 +207,13 @@ impl DesktopService {
+     /// `SubWindow` calls the OS destroy-window path. Window state persistence
+     /// is disabled on OpenHarmony.
+     pub fn close(&self) {
+-        let _ = self
+-            .shared
+-            .proxy
+-            .send_event(UserWindowEvent::CloseWindow(self.id()));
++        let _ = report_send_event(
++            self.shared
++                .proxy
++                .send_event(UserWindowEvent::CloseWindow(self.id()))
++                .map_err(|err| format!("{err:?}")),
++            "close window",
++        );
+     }
+ 
+     /// Close a particular window, given its ID
+@@ -219,10 +224,13 @@ impl DesktopService {
+     /// `SubWindow` destroys that window. Window state persistence is disabled
+     /// on OpenHarmony.
+     pub fn close_window(&self, id: WindowId) {
+-        let _ = self
+-            .shared
+-            .proxy
+-            .send_event(UserWindowEvent::CloseWindow(id));
++        let _ = report_send_event(
++            self.shared
++                .proxy
++                .send_event(UserWindowEvent::CloseWindow(id))
++                .map_err(|err| format!("{err:?}")),
++            "close window",
++        );
+     }
+ 
+     /// change window to fullscreen
+@@ -415,6 +423,38 @@ fn handle_drag_result(result: Result<(), impl std::fmt::Display>) {
+     }
+ }
+ 
++/// Reports the result of sending a window event.
++///
++/// Returns `true` on success and logs `action` plus the error on failure.
++pub(crate) fn report_send_event(
++    result: Result<(), impl std::fmt::Display>,
++    action: &str,
++) -> bool {
++    match result {
++        Ok(()) => true,
++        Err(err) => {
++            tracing::error!("failed to {action}: {err}");
++            false
++        }
++    }
++}
++
++/// Queues a newly created window when its creation event was sent successfully.
++///
++/// A failed send drops `window` so the matching pending context resolves to a
++/// cancellation error.
++fn dispatch_new_window<W>(
++    send_result: Result<(), impl std::fmt::Display>,
++    window: W,
++    push: impl FnOnce(W),
++) -> bool {
++    let sent = report_send_event(send_result, "create window");
++    if sent {
++        push(window);
++    }
++    sent
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -452,4 +492,48 @@ mod tests {
+         handle_drag_result(Ok::<(), &str>(()));
+         handle_drag_result(Err::<(), &str>("drag failed"));
+     }
++
++    /// UT for `report_send_event`.
++    /// # Brief: successful sends return true and failed sends return false.
++    #[test]
++    fn ut_report_send_event_ok_and_err() {
++        assert!(report_send_event(Ok::<(), &str>(()), "test action"));
++        assert!(!report_send_event(Err::<(), &str>("boom"), "test action"));
++    }
++
++    /// UT for `dispatch_new_window`.
++    /// # Brief: windows are queued only when the creation event was sent successfully.
++    #[test]
++    fn ut_dispatch_new_window_success_and_failure() {
++        let mut pushed = Vec::new();
++        assert!(dispatch_new_window(Ok::<(), &str>(()), 1u32, |window| {
++            pushed.push(window)
++        }));
++        assert_eq!(pushed, vec![1]);
++
++        let mut pushed = Vec::new();
++        assert!(!dispatch_new_window(
++            Err::<(), &str>("boom"),
++            2u32,
++            |window| pushed.push(window)
++        ));
++        assert!(pushed.is_empty());
++    }
++
++    /// UT for the pending window cancellation path.
++    /// # Brief: dropping a pending window after a failed send resolves the pending context to Err(Canceled).
++    #[test]
++    fn ut_new_window_send_failure_cancels_pending() {
++        let (window, pending) = PendingWebview::new(
++            VirtualDom::new(|| Ok(dioxus_core::VNode::placeholder())),
++            Config::default(),
++        );
++        let mut pushed = Vec::new();
++        let sent = dispatch_new_window(Err::<(), &str>("closed"), window, |window| {
++            pushed.push(window)
++        });
++        assert!(!sent);
++        assert!(pushed.is_empty());
++        assert!(matches!(poll_once(pending.resolve()), Poll::Ready(Err(_))));
++    }
+ }
+diff --git a/packages/desktop/src/window_ops.rs b/packages/desktop/src/window_ops.rs
+index dce48adc04932845fb0e4f285f09e98c55e9c7c3..ee0b972f236fd49018576710a0f55bb10b7d16a0 100644
+--- a/packages/desktop/src/window_ops.rs
++++ b/packages/desktop/src/window_ops.rs
+@@ -215,6 +215,22 @@ pub fn background_color_argb(transparent: bool, bg: Option<(u8, u8, u8, u8)>) ->
+     }
+ }
+ 
++/// Converts an OHOS ARGB color into RGBA components.
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
++pub(crate) fn argb_to_rgba(argb: u32) -> (u8, u8, u8, u8) {
++    let a = (argb >> 24) as u8;
++    let r = ((argb >> 16) & 0xFF) as u8;
++    let g = ((argb >> 8) & 0xFF) as u8;
++    let b = (argb & 0xFF) as u8;
++    (r, g, b, a)
++}
++
++/// Returns the RGBA background color of an OHOS child window, if one is set.
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
++pub(crate) fn ohos_child_background_rgba(cfg: &SubWindowConfig) -> Option<(u8, u8, u8, u8)> {
++    cfg.background_color.map(argb_to_rgba)
++}
++
+ /// The normalized configuration used to create an OHOS sub-window.
+ #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -699,4 +715,43 @@ mod tests {
+         assert!(!mapped.maximized);
+         assert!(!mapped.fullscreen);
+     }
++
++    /// UT for `argb_to_rgba`.
++    /// # Brief: packed ARGB values split into red, green, blue and alpha components.
++    #[test]
++    fn ut_argb_to_rgba_components() {
++        assert_eq!(argb_to_rgba(0xC8FF8000), (0xFF, 0x80, 0x00, 0xC8));
++        assert_eq!(argb_to_rgba(0x00000000), (0, 0, 0, 0));
++        assert_eq!(argb_to_rgba(0x11223344), (0x22, 0x33, 0x44, 0x11));
++    }
++
++    /// UT for `ohos_child_background_rgba`.
++    /// # Brief: absent colors map to None and present ARGB colors map to RGBA components.
++    #[test]
++    fn ut_ohos_child_background_rgba_variants() {
++        let base = SubWindowConfig {
++            name: "popup".into(),
++            width: None,
++            height: None,
++            x: None,
++            y: None,
++            decorations: true,
++            transparent: false,
++            background_color: None,
++            resizable: true,
++            visible: true,
++            maximized: false,
++            fullscreen: false,
++        };
++        assert_eq!(ohos_child_background_rgba(&base), None);
++
++        let colored = SubWindowConfig {
++            background_color: Some(0xC8FF8000),
++            ..base
++        };
++        assert_eq!(
++            ohos_child_background_rgba(&colored),
++            Some((0xFF, 0x80, 0x00, 0xC8))
++        );
++    }
+ }

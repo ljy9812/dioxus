@@ -1,0 +1,77 @@
+From cc3b637ec5e55a531c741239a0a01dacbe30534c Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:35:37 +0800
+Subject: [PATCH 80/96] fix(desktop): avoid leaking App on OHOS launch and
+ scope Shutdown/signal-hook to non-OHOS
+
+---
+ packages/desktop/Cargo.toml         |  2 +-
+ packages/desktop/src/ipc.rs         | 15 +++++++++++++++
+ packages/desktop/src/launch_ohos.rs |  4 +---
+ 3 files changed, 17 insertions(+), 4 deletions(-)
+
+diff --git a/packages/desktop/Cargo.toml b/packages/desktop/Cargo.toml
+index 7dbe1c8413abd8ca254423473d07c119a8cb281b..d6c5708ee8093fddc746e5f0eadc873d5b9b4f9e 100644
+--- a/packages/desktop/Cargo.toml
++++ b/packages/desktop/Cargo.toml
+@@ -55,7 +55,7 @@ subtle = { version = "2.6", features = ["const-generics"] }
+ bytes = { workspace = true }
+ webbrowser = { workspace = true }
+ 
+-[target.'cfg(unix)'.dependencies]
++[target.'cfg(all(unix, not(target_env = "ohos")))'.dependencies]
+ signal-hook = "0.3.18"
+ 
+ [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
+diff --git a/packages/desktop/src/ipc.rs b/packages/desktop/src/ipc.rs
+index d3696ee859342c86ea2e5cadd1e9e9b08d746da8..511fd9ec5236752751060e4a412e679626e118d4 100644
+--- a/packages/desktop/src/ipc.rs
++++ b/packages/desktop/src/ipc.rs
+@@ -72,6 +72,7 @@ pub enum UserWindowEvent {
+     CloseWindow(WindowId),
+ 
+     /// Gracefully shutdown the entire app
++    #[cfg(not(target_env = "ohos"))]
+     Shutdown,
+ }
+ 
+@@ -109,3 +110,17 @@ impl IpcMessage {
+         self.params
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// UT for `UserWindowEvent::Shutdown` on host builds.
++    /// # Brief: non-OHOS targets still expose and can construct the Shutdown variant.
++    #[cfg(not(target_env = "ohos"))]
++    #[test]
++    fn ut_non_ohos_shutdown_variant_exists() {
++        let event = UserWindowEvent::Shutdown;
++        assert!(matches!(event, UserWindowEvent::Shutdown));
++    }
++}
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+index d323d62fa5d7336497c4ba79dabe087215ad7037..15abc836d27f8df9e2217dd5a8092e6f9f434028 100644
+--- a/packages/desktop/src/launch_ohos.rs
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -242,8 +242,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+     setup_ohos_runtime(&mut desktop_config);
+ 
+     let mut custom_event_handler = desktop_config.custom_event_handler.take();
+-    let (event_loop, app) = App::new(desktop_config, virtual_dom);
+-    let app = Box::leak(Box::new(app));
++    let (event_loop, mut app) = App::new(desktop_config, virtual_dom);
+ 
+     event_loop.run(move |window_event, event_loop, control_flow| {
+         // Set the control flow and check if any events need to be handled in the app itself
+@@ -268,7 +267,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+                 UserWindowEvent::Poll(id) => app.poll_vdom(id),
+                 UserWindowEvent::NewWindow => app.handle_new_window(),
+                 UserWindowEvent::CloseWindow(id) => app.handle_close_requested(id),
+-                UserWindowEvent::Shutdown => app.control_flow = tao::event_loop::ControlFlow::Exit,
+ 
+                 #[cfg(target_env = "ohos")]
+                 UserWindowEvent::OhosMenuEvent(evnt) => app.handle_ohos_menu_event(evnt),

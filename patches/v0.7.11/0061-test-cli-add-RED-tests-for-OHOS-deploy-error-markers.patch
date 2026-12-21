@@ -1,0 +1,351 @@
+From b5072b51f68af2d8ac3f370fd7744923c8217b47 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 12:05:33 +0800
+Subject: [PATCH 61/96] test(cli): add RED tests for OHOS deploy error markers
+ and want args
+
+---
+ packages/cli/src/build/ohos_deploy.rs | 281 +++++++++++++++++++++++++-
+ 1 file changed, 280 insertions(+), 1 deletion(-)
+
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index e0f15e4a50e4def648bb7322dbf91a69ff8ceb03..0b7a268ca8af03cb5fd1ec9194e8b8c9a8735107 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -569,6 +569,151 @@ mod tests {
+         assert!(!ohos_bftpd_start_confirmed(&[]));
+     }
+ 
++    /// UT: zero exit with hdc error markers is treated as a failure.
++    #[test]
++    fn hdc_success_rejects_zero_exit_error_markers() {
++        assert!(ohos_hdc_output_is_error(true, "[Fail] bad", ""));
++        assert!(ohos_hdc_output_is_error(true, "", "error: y"));
++        assert!(ohos_hdc_output_is_error(false, "", ""));
++        assert!(!ohos_hdc_output_is_error(true, "ok", ""));
++
++        let stdout_error = ensure_hdc_success("x", true, "[Fail] bad", "")
++            .expect_err("zero exit with [Fail] must fail")
++            .to_string();
++        assert!(stdout_error.contains("Failed to run x:"), "{stdout_error}");
++        assert!(stdout_error.contains("[Fail] bad"), "{stdout_error}");
++        let stderr_error = ensure_hdc_success("x", true, "", "error: y")
++            .expect_err("zero exit with error: must fail")
++            .to_string();
++        assert!(stderr_error.contains("Failed to run x:"), "{stderr_error}");
++        assert!(stderr_error.contains("error: y"), "{stderr_error}");
++        ensure_hdc_success("x", true, "", "").expect("clean success must pass");
++    }
++
++    /// UT: bftpd matching honors a parameterized port.
++    #[test]
++    fn bftpd_process_matches_parameterized_port() {
++        assert!(ohos_bftpd_process_running_for_port(
++            "x bftpd -D -p 9022 -S",
++            9022
++        ));
++        assert!(!ohos_bftpd_process_running_for_port(
++            "x bftpd -D -p 9022 -S",
++            9021
++        ));
++        assert!(ohos_bftpd_process_running("bftpd -p 9021"));
++        assert!(!ohos_bftpd_process_running("bftpd -p 9022"));
++        assert_eq!(OHOS_BFTPD_PORT, 9021);
++        let source = include_str!("ohos_deploy.rs");
++        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
++        assert!(!production.contains("\"-p 9021\""));
++    }
++
++    /// UT: command plan without args keeps six commands and no want parameters.
++    #[test]
++    fn open_plan_without_args_keeps_six_commands() {
++        let plan = ohos_open_command_plan(
++            None,
++            "com.example.app",
++            8080,
++            Path::new("/tmp/app.hap"),
++            Path::new("/tmp/.env"),
++            Path::new("/data/local/tmp/dx"),
++            &[],
++        );
++        assert_eq!(plan.len(), 6);
++        assert_eq!(
++            plan[5].join(" "),
++            "shell aa start -a EntryAbility -b com.example.app"
++        );
++        assert!(plan
++            .iter()
++            .all(|command| !command.iter().any(|arg| arg == "--ps")));
++    }
++
++    /// UT: non-empty args append want parameters to the aa start command.
++    #[test]
++    fn open_plan_appends_want_args_to_aa_start() {
++        let args = vec!["a".to_string(), "b c".to_string()];
++        let plan = ohos_open_command_plan(
++            None,
++            "com.example.app",
++            8080,
++            Path::new("/tmp/app.hap"),
++            Path::new("/tmp/.env"),
++            Path::new("/data/local/tmp/dx"),
++            &args,
++        );
++        assert_eq!(plan.len(), 6);
++        let last = &plan[5];
++        assert_eq!(
++            last[last.len() - 3..].join(" "),
++            "--ps dioxus.args 1:613:622063"
++        );
++
++        let single = ohos_open_command_plan(
++            None,
++            "com.example.app",
++            8080,
++            Path::new("/tmp/app.hap"),
++            Path::new("/tmp/.env"),
++            Path::new("/data/local/tmp/dx"),
++            &["--flag".to_string()],
++        );
++        assert_eq!(single.len(), 6);
++        let single_last = &single[5];
++        assert_eq!(
++            single_last[single_last.len() - 3..].join(" "),
++            "--ps dioxus.args 6:2d2d666c6167"
++        );
++    }
++
++    /// UT: want args encoding round-trips and rejects malformed input.
++    #[test]
++    fn want_args_encoding_roundtrip_and_rejections() {
++        assert_eq!(encode_ohos_want_args(&[]), None);
++        assert_eq!(
++            encode_ohos_want_args(&["".to_string()]),
++            Some("0:".to_string())
++        );
++        assert_eq!(
++            encode_ohos_want_args(&["a".to_string()]),
++            Some("1:61".to_string())
++        );
++        let args = vec!["--flag".to_string(), "hello world".to_string()];
++        assert_eq!(
++            encode_ohos_want_args(&args).as_deref(),
++            Some("6:2d2d666c616711:68656c6c6f20776f726c64")
++        );
++        assert_eq!(
++            decode_ohos_want_args("").expect("empty encoding"),
++            Vec::<String>::new()
++        );
++        assert_eq!(
++            decode_ohos_want_args("0:").expect("empty argument"),
++            vec!["".to_string()]
++        );
++
++        let roundtrip = vec!["--flag".to_string(), "你好".to_string()];
++        let encoded = encode_ohos_want_args(&roundtrip).expect("encoded args");
++        assert_eq!(
++            decode_ohos_want_args(&encoded).expect("decoded args"),
++            roundtrip
++        );
++
++        for invalid in [
++            "abc", "1", "1:", "1:6", "1:6g", "2:61", "1:61x", "1:ff", ":61", "-1:61",
++        ] {
++            let error = decode_ohos_want_args(invalid)
++                .expect_err("malformed encoding must fail")
++                .to_string();
++            assert!(
++                error.contains("invalid OHOS want args encoding"),
++                "{invalid}: {error}"
++            );
++        }
++    }
++
+     /// UT: rport failures include the command label and output.
+     #[test]
+     fn ensure_hdc_success_reports_rport_failure() {
+@@ -632,6 +777,7 @@ mod tests {
+             Path::new("/tmp/entry-default-signed.hap"),
+             Path::new("/tmp/.env"),
+             Path::new("/data/local/tmp/dx"),
++            &[],
+         );
+         assert_eq!(commands.len(), 6);
+         for command in &commands {
+@@ -674,6 +820,7 @@ mod tests {
+             Path::new("/tmp/app.hap"),
+             Path::new("/tmp/.env"),
+             Path::new("/data/local/tmp/dx"),
++            &[],
+         );
+         assert!(implicit
+             .iter()
+@@ -795,6 +942,11 @@ mod tests {
+ set "mode=%~2"
+ set "cmd=%~4"
+ if /I "%mode%"=="fail" exit /b 1
++if /I "%mode%"=="mkdir_fail_marker" if /I "%cmd%"=="mkdir" goto marker_fail
++if /I "%mode%"=="send_fail_marker" if /I "%cmd%"=="send" goto marker_fail
++if /I "%mode%"=="ftpget_fail_marker" goto check_s_marker
++if /I "%mode%"=="sandbox_fail_marker" goto check_m_marker
++if /I "%mode%"=="sandbox_exists_marker" goto check_m_exists_marker
+ if /I "%mode%"=="mkdir_fail" if /I "%cmd%"=="mkdir" exit /b 1
+ if /I "%mode%"=="send_fail" if /I "%cmd%"=="send" exit /b 1
+ if /I "%mode%"=="ps_fail" if /I "%cmd%"=="ps" exit /b 1
+@@ -839,6 +991,28 @@ if errorlevel 1 goto tail
+ echo copy failed 1>&2
+ exit /b 1
+ 
++:marker_fail
++echo [Fail] marker failure
++exit /b 0
++
++:check_s_marker
++echo %* | findstr /C:" -s " >nul
++if errorlevel 1 goto tail
++echo [Fail] copy marker
++exit /b 0
++
++:check_m_marker
++echo %* | findstr /C:" -M " >nul
++if errorlevel 1 goto tail
++echo [Fail] sandbox marker 1>&2
++exit /b 0
++
++:check_m_exists_marker
++echo %* | findstr /C:" -M " >nul
++if errorlevel 1 goto tail
++echo [Fail] File exists
++exit /b 1
++
+ :tail
+ if /I "%cmd%"=="ps" echo /system/bin/bftpd -D -p 9021 -S
+ exit /b 0
+@@ -850,6 +1024,11 @@ mode="$2"
+ cmd="$4"
+ case "$mode" in
+   fail) exit 1 ;;
++  mkdir_fail_marker) if [ "$cmd" = "mkdir" ]; then echo "[Fail] marker failure"; exit 0; fi ;;
++  send_fail_marker) if [ "$cmd" = "send" ]; then echo "[Fail] marker failure"; exit 0; fi ;;
++  ftpget_fail_marker) case " $* " in *" -s "*) echo "[Fail] copy marker"; exit 0 ;; esac ;;
++  sandbox_fail_marker) case " $* " in *" -M "*) echo "[Fail] sandbox marker" >&2; exit 0 ;; esac ;;
++  sandbox_exists_marker) case " $* " in *" -M "*) echo "[Fail] File exists"; exit 1 ;; esac ;;
+   mkdir_fail) [ "$cmd" = "mkdir" ] && exit 1 ;;
+   send_fail) [ "$cmd" = "send" ] && exit 1 ;;
+   ps_fail) [ "$cmd" = "ps" ] && exit 1 ;;
+@@ -891,6 +1070,106 @@ exit 0
+         path
+     }
+ 
++    /// UT: staging helpers reject error markers even when hdc exits zero.
++    #[tokio::test]
++    async fn stage_helpers_reject_error_markers_on_zero_exit() {
++        let dir = TempDir::new().expect("tempdir");
++        let hdc = fake_hdc(&dir);
++        let source = dir.path().join("asset.txt");
++        std::fs::write(&source, b"x").expect("write source");
++
++        let mkdir = stage_ohos_file_to_session_cache(
++            &hdc,
++            Some("mkdir_fail_marker"),
++            &source,
++            Path::new("asset.txt"),
++        )
++        .await
++        .expect_err("mkdir marker must fail")
++        .to_string();
++        assert!(
++            mkdir.contains("Failed to create OHOS staging directory"),
++            "{mkdir}"
++        );
++        assert!(mkdir.contains("[Fail]"), "{mkdir}");
++
++        let send = stage_ohos_file_to_session_cache(
++            &hdc,
++            Some("send_fail_marker"),
++            &source,
++            Path::new("asset.txt"),
++        )
++        .await
++        .expect_err("send marker must fail")
++        .to_string();
++        assert!(send.contains("Failed to stage OHOS file"), "{send}");
++        assert!(send.contains("[Fail]"), "{send}");
++
++        let staged = dir.path().join("staged.txt");
++        let sandbox = Path::new("/data/storage/el2/base/files/dx/asset.txt");
++        let copy = copy_ohos_staged_file_to_sandbox(
++            &hdc,
++            Some("ftpget_fail_marker"),
++            "com.example.app",
++            &staged,
++            sandbox,
++        )
++        .await
++        .expect_err("ftpget marker must fail")
++        .to_string();
++        assert!(copy.contains("Failed to copy OHOS staged asset"), "{copy}");
++        assert!(copy.contains("[Fail]"), "{copy}");
++
++        let sandbox_dir = ensure_ohos_sandbox_dir(&hdc, Some("sandbox_fail_marker"), sandbox)
++            .await
++            .expect_err("sandbox marker must fail")
++            .to_string();
++        assert!(
++            sandbox_dir.contains("Failed to create OpenHarmony sandbox directory"),
++            "{sandbox_dir}"
++        );
++        assert!(sandbox_dir.contains("[Fail]"), "{sandbox_dir}");
++    }
++
++    /// UT: sandbox mkdir accepts File exists markers even on non-zero exit.
++    #[tokio::test]
++    async fn sandbox_dir_accepts_file_exists_marker() {
++        let dir = TempDir::new().expect("tempdir");
++        let hdc = fake_hdc(&dir);
++        let sandbox = Path::new("/data/storage/el2/base/files/dx/asset.txt");
++        ensure_ohos_sandbox_dir(&hdc, Some("sandbox_exists_marker"), sandbox)
++            .await
++            .expect("[Fail] File exists must be accepted");
++        let error = ensure_ohos_sandbox_dir(&hdc, Some("sandbox_fail_marker"), sandbox)
++            .await
++            .expect_err("plain [Fail] marker must fail")
++            .to_string();
++        assert!(
++            error.contains("Failed to create OpenHarmony sandbox directory"),
++            "{error}"
++        );
++    }
++
++    /// UT: send failures use the generic staging wording.
++    #[tokio::test]
++    async fn staging_error_wording_is_generic() {
++        let dir = TempDir::new().expect("tempdir");
++        let hdc = fake_hdc(&dir);
++        let source = dir.path().join("asset.txt");
++        std::fs::write(&source, b"x").expect("write source");
++        let error = stage_ohos_file_to_session_cache(
++            &hdc,
++            Some("send_fail"),
++            &source,
++            Path::new("asset.txt"),
++        )
++        .await
++        .expect_err("send failure must surface")
++        .to_string();
++        assert!(error.contains("Failed to stage OHOS file"), "{error}");
++        assert!(!error.contains("hotreloaded"), "{error}");
++    }
++
+     #[tokio::test]
+     async fn ohos_stage_helpers_with_fake_hdc() {
+         let dir = TempDir::new().expect("tempdir");
+@@ -932,7 +1211,7 @@ exit 0
+         .expect_err("send failure should surface")
+         .to_string();
+         assert!(
+-            send_error.contains("Failed to stage OHOS hotreloaded asset"),
++            send_error.contains("Failed to stage OHOS file"),
+             "{send_error}"
+         );
+ 

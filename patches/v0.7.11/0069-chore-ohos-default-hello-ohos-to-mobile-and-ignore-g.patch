@@ -1,0 +1,33 @@
+From 3317addfaa76b982f069f9f399e7bce4caa76e32 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 12:26:29 +0800
+Subject: [PATCH 69/96] chore(ohos): default hello-ohos to mobile and ignore
+ generated artifacts
+
+---
+ examples/ohos/hello-ohos/.gitignore | 2 ++
+ examples/ohos/hello-ohos/Cargo.toml | 2 +-
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+ create mode 100644 examples/ohos/hello-ohos/.gitignore
+
+diff --git a/examples/ohos/hello-ohos/.gitignore b/examples/ohos/hello-ohos/.gitignore
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e6f6ba6a758896fd23c05e6731835b62e115a95
+--- /dev/null
++++ b/examples/ohos/hello-ohos/.gitignore
+@@ -0,0 +1,2 @@
++/assets/large-8mb.bin
++/build-ohos.log
+diff --git a/examples/ohos/hello-ohos/Cargo.toml b/examples/ohos/hello-ohos/Cargo.toml
+index 5cf8815b5b2c1ce52f3ed9b6987806c0f84707b0..818bc799a3ed59d70cbfe2865076e610ad6a9567 100644
+--- a/examples/ohos/hello-ohos/Cargo.toml
++++ b/examples/ohos/hello-ohos/Cargo.toml
+@@ -8,7 +8,7 @@ publish = false
+ crate-type = ["cdylib"]
+ 
+ [features]
+-default = []
++default = ["mobile"]
+ mobile = ["dioxus/mobile"]
+ 
+ [dependencies]

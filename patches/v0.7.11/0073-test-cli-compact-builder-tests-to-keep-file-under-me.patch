@@ -1,0 +1,152 @@
+From dafaf7cbf4f6ee1f1efbc12e09a46752b19b3f6a Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:12:43 +0800
+Subject: [PATCH 73/96] test(cli): compact builder tests to keep file under
+ metric size limit
+
+---
+ packages/cli/src/build/builder.rs | 89 +++++++++++++------------------
+ 1 file changed, 36 insertions(+), 53 deletions(-)
+
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index bc7302933ca47566db5fadeee695d33599636cf3..1831b57cacd3883c15ad35d1f590b384341e499b 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -2576,7 +2576,6 @@ mod tests {
+             .with_hash_suffix(false)
+             .into_asset_options()
+     }
+-
+     /// UT: processing a hotreloaded asset writes the output and reports success.
+     #[test]
+     fn process_hotreloaded_asset_writes_output_on_success() -> anyhow::Result<()> {
+@@ -2613,72 +2612,61 @@ mod tests {
+         }
+         let source = include_str!("builder.rs");
+         let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+-        let processed = production
+-            .find("process_hotreloaded_asset(")
+-            .expect("process_hotreloaded_asset call");
++        let processed = production.find("process_hotreloaded_asset(").expect("call");
+         let skip = production[processed..]
+             .find("Skip => continue")
+-            .expect("Skip => continue arm");
++            .expect("skip");
+         assert!(skip > 0);
+     }
+ 
+     /// UT: successfully processed assets select their platform push target.
+     #[test]
+     fn hotreload_push_target_selects_platform_on_success() {
+-        assert_eq!(
+-            hotreload_push_target(BundleFormat::Android, true),
+-            HotreloadPushTarget::Android
+-        );
+-        assert_eq!(
+-            hotreload_push_target(BundleFormat::Ohos, true),
+-            HotreloadPushTarget::Ohos
+-        );
+-        assert_eq!(
+-            hotreload_push_target(BundleFormat::Web, true),
+-            HotreloadPushTarget::Local
+-        );
+-        assert_eq!(
+-            hotreload_push_target(BundleFormat::Linux, true),
+-            HotreloadPushTarget::Local
+-        );
++        let cases = [
++            (BundleFormat::Android, HotreloadPushTarget::Android),
++            (BundleFormat::Ohos, HotreloadPushTarget::Ohos),
++            (BundleFormat::Web, HotreloadPushTarget::Local),
++            (BundleFormat::Linux, HotreloadPushTarget::Local),
++        ];
++        for (bundle, target) in cases {
++            assert_eq!(hotreload_push_target(bundle, true), target);
++        }
+     }
+ 
+     /// UT: lldb-server exit summaries cover clean, status, and signal exits.
+     #[test]
+     fn lldb_server_exit_summary_strings() {
+-        assert_eq!(
+-            lldb_server_exit_summary(true, Some(0)),
+-            "OpenHarmony lldb-server exited cleanly"
+-        );
+-        assert_eq!(
+-            lldb_server_exit_summary(false, Some(1)),
+-            "OpenHarmony lldb-server exited with status 1"
+-        );
+-        assert_eq!(
+-            lldb_server_exit_summary(false, None),
+-            "OpenHarmony lldb-server terminated by signal"
+-        );
++        let cases = [
++            ((true, Some(0)), "OpenHarmony lldb-server exited cleanly"),
++            (
++                (false, Some(1)),
++                "OpenHarmony lldb-server exited with status 1",
++            ),
++            (
++                (false, None),
++                "OpenHarmony lldb-server terminated by signal",
++            ),
++        ];
++        for ((success, code), expected) in cases {
++            assert_eq!(lldb_server_exit_summary(success, code), expected);
++        }
+     }
+ 
+     /// UT: the monitor drains stderr and reports the child exit status.
+     #[tokio::test]
+     async fn monitor_lldb_server_reports_exit_and_stderr() {
+-        #[cfg(windows)]
+-        let shell = "cmd";
+-        #[cfg(unix)]
+-        let shell = "sh";
+-        #[cfg(windows)]
+-        let fail_args = ["/C", "echo boom 1>&2 & exit /b 3"];
+-        #[cfg(unix)]
+-        let fail_args = ["-c", "echo boom >&2; exit 3"];
+-        #[cfg(windows)]
+-        let ok_args = ["/C", "exit /b 0"];
+-        #[cfg(unix)]
+-        let ok_args = ["-c", "exit 0"];
++        let (shell, fail_args, ok_args) = if cfg!(windows) {
++            (
++                "cmd",
++                ["/C", "echo boom 1>&2 & exit /b 3"],
++                ["/C", "exit /b 0"],
++            )
++        } else {
++            ("sh", ["-c", "echo boom >&2; exit 3"], ["-c", "exit 0"])
++        };
+ 
+         let child = Command::new(shell)
+             .args(fail_args)
+-            .stdin(Stdio::null())
+             .stdout(Stdio::null())
+             .stderr(Stdio::piped())
+             .spawn()
+@@ -2690,7 +2678,6 @@ mod tests {
+ 
+         let child = Command::new(shell)
+             .args(ok_args)
+-            .stdin(Stdio::null())
+             .stdout(Stdio::null())
+             .stderr(Stdio::piped())
+             .spawn()
+@@ -2706,12 +2693,8 @@ mod tests {
+             .expect("open_debugger must exist");
+         let debugger = &production[debugger_start..];
+         assert!(
+-            debugger.contains("monitor_ohos_lldb_server("),
+-            "open_debugger must spawn the monitor"
+-        );
+-        assert!(
+-            debugger.contains("Stdio::null()"),
+-            "open_debugger must null stdout"
++            debugger.contains("monitor_ohos_lldb_server(") && debugger.contains("Stdio::null()"),
++            "open_debugger must spawn the monitor with null stdio"
+         );
+     }
+ 

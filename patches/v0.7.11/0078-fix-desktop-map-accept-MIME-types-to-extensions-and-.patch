@@ -1,0 +1,300 @@
+From 8bba15d9bfaeec78fc389129a92c96d5d1f56e92 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:32:49 +0800
+Subject: [PATCH 78/96] fix(desktop): map accept MIME types to extensions and
+ allow open-folder multi-select
+
+---
+ packages/desktop/src/file_dialog.rs |  73 ++++++++++++++------
+ packages/desktop/src/file_upload.rs | 102 +++++++++++++++++++++++++++-
+ 2 files changed, 150 insertions(+), 25 deletions(-)
+
+diff --git a/packages/desktop/src/file_dialog.rs b/packages/desktop/src/file_dialog.rs
+index b52fe2a79fa2db48ff19bae2df70ae1d58ba8cac..32d67de9a908b8fa87c3a4daaec947f88080adc6 100644
+--- a/packages/desktop/src/file_dialog.rs
++++ b/packages/desktop/src/file_dialog.rs
+@@ -12,7 +12,7 @@
+ 
+ use std::{collections::HashSet, path::PathBuf, str::FromStr};
+ 
+-use crate::file_upload::Filters;
++use crate::file_upload::{mime_to_extensions, Filters};
+ 
+ /// Kind of file dialog to open.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -55,7 +55,7 @@ pub struct FileDialogFilter {
+ pub struct FileDialogOptions {
+     /// Which picker to open.
+     pub dialog_type: FileDialogType,
+-    /// Allow selecting multiple entries (not valid for folder/save dialogs).
++    /// Allow selecting multiple entries (not valid for save dialogs).
+     pub allow_many: bool,
+     /// Suggested file name (save dialogs only).
+     pub suggested_name: Option<String>,
+@@ -67,15 +67,14 @@ pub struct FileDialogOptions {
+     pub parent_window_id: i32,
+ }
+ 
+-/// Converts the owning window id into the plugin-facing `Option<i64>`.
++/// Converts the owning window id into the plugin-facing `i64`.
+ ///
+-/// Negative ids are rejected by [`FileDialogOptions::validate`] and map to
+-/// `None`; non-negative ids (including `0`) are forwarded as `Some(id)`.
++/// The id maps directly (including `0`); negative ids are rejected earlier by
++/// [`FileDialogOptions::validate`].
+ // Only the OHOS plugin bridge and host tests need the converted id.
+ #[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
+-pub(crate) fn plugin_parent_window_id(options: &FileDialogOptions) -> Option<i64> {
+-    let id = i64::from(options.parent_window_id);
+-    (id >= 0).then_some(id)
++pub(crate) fn plugin_parent_window_id(options: &FileDialogOptions) -> i64 {
++    i64::from(options.parent_window_id)
+ }
+ 
+ impl FileDialogOptions {
+@@ -87,9 +86,6 @@ impl FileDialogOptions {
+         if self.parent_window_id < 0 {
+             return Err("parent_window_id must not be negative".into());
+         }
+-        if self.dialog_type == FileDialogType::OpenFolder && self.allow_many {
+-            return Err("open-folder dialogs do not support allow_many".into());
+-        }
+         if self.dialog_type == FileDialogType::SaveFile && self.allow_many {
+             return Err("save-file dialogs do not support allow_many".into());
+         }
+@@ -163,6 +159,12 @@ pub fn accept_to_filters(accept: Option<&str>) -> Vec<FileDialogFilter> {
+         let Ok(filter) = Filters::from_str(part) else {
+             continue;
+         };
++        if let Filters::Mime(mime) = &filter {
++            if mime_to_extensions(mime).is_empty() {
++                tracing::warn!("unsupported MIME type '{mime}' in accept filter; omitting");
++                continue;
++            }
++        }
+         for extension in filter.as_extensions() {
+             if !extension.is_empty() && seen.insert(extension.to_string()) {
+                 extensions.push(extension.to_string());
+@@ -230,8 +232,7 @@ mod imp {
+     /// without opening the picker.
+     pub async fn show(options: FileDialogOptions) -> anyhow::Result<FileDialogSelection> {
+         options.validate().map_err(anyhow::Error::msg)?;
+-        let parent_window_id = super::plugin_parent_window_id(&options)
+-            .ok_or_else(|| anyhow::anyhow!("parent_window_id must not be negative"))?;
++        let parent_window_id = super::plugin_parent_window_id(&options);
+ 
+         let app = crate::launch::ohos_app()
+             .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
+@@ -285,13 +286,19 @@ mod tests {
+         }
+     }
+ 
++    /// UT for `FileDialogOptions::validate` with an open-folder multi-select request.
++    /// # Brief: open-folder dialogs accept allow_many while save-file dialogs reject it.
+     #[test]
+-    fn folder_with_allow_many_is_rejected() {
++    fn ut_open_folder_with_allow_many_validates() {
+         let mut opts = options(FileDialogType::OpenFolder);
+         opts.allow_many = true;
++        assert_eq!(opts.validate(), Ok(()));
++
++        let mut opts = options(FileDialogType::SaveFile);
++        opts.allow_many = true;
+         assert_eq!(
+             opts.validate(),
+-            Err("open-folder dialogs do not support allow_many".to_string())
++            Err("save-file dialogs do not support allow_many".to_string())
+         );
+     }
+ 
+@@ -394,15 +401,15 @@ mod tests {
+     }
+ 
+     /// UT for `plugin_parent_window_id`.
+-    /// # Brief: non-negative ids pass through unchanged and negative ids map to None.
++    /// # Brief: ids map directly to i64, including zero and negative values.
+     #[test]
+-    fn ut_plugin_parent_window_id_maps_non_negative_and_negative() {
++    fn ut_plugin_parent_window_id_maps_ids() {
+         let mut opts = options(FileDialogType::OpenFile);
+-        assert_eq!(plugin_parent_window_id(&opts), Some(0));
++        assert_eq!(plugin_parent_window_id(&opts), 0);
+         opts.parent_window_id = 42;
+-        assert_eq!(plugin_parent_window_id(&opts), Some(42));
++        assert_eq!(plugin_parent_window_id(&opts), 42);
+         opts.parent_window_id = -1;
+-        assert_eq!(plugin_parent_window_id(&opts), None);
++        assert_eq!(plugin_parent_window_id(&opts), -1);
+     }
+ 
+     #[test]
+@@ -434,13 +441,35 @@ mod tests {
+         );
+     }
+ 
++    /// UT for `accept_to_filters` with MIME-only accept values.
++    /// # Brief: known MIME types map to suffix patterns and empty input yields no filter.
+     #[test]
+-    fn mime_only_accept_yields_no_filter() {
+-        assert!(accept_to_filters(Some("image/png,text/plain")).is_empty());
++    fn mime_only_accept_maps_to_extensions() {
++        assert_eq!(
++            accept_to_filters(Some("image/png,text/plain")),
++            vec![FileDialogFilter {
++                name: Some("Files".to_string()),
++                pattern: "png;txt".to_string(),
++            }]
++        );
+         assert!(accept_to_filters(None).is_empty());
+         assert!(accept_to_filters(Some("")).is_empty());
+     }
+ 
++    /// UT for `accept_to_filters` skipping unknown MIME types.
++    /// # Brief: unknown MIME entries are omitted while known extensions are kept.
++    #[test]
++    fn ut_accept_to_filters_maps_mime_and_skips_unknown() {
++        assert_eq!(
++            accept_to_filters(Some(".txt,application/x-unknown")),
++            vec![FileDialogFilter {
++                name: Some("Files".to_string()),
++                pattern: "txt".to_string(),
++            }]
++        );
++        assert!(accept_to_filters(Some("application/x-unknown")).is_empty());
++    }
++
+     #[test]
+     fn docs_file_uri_converts_to_decoded_path() {
+         assert_eq!(
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index 6a50ea9ab5e308d8d05070462d1e85e100974dae..b6ef76ab4a08015e1b96e93c2efd8261eeeede94 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -241,8 +241,9 @@ impl FileDialogRequest {
+ impl FileDialogRequest {
+     /// Runs the OHOS system picker and returns the selected filesystem paths.
+     ///
+-    /// URIs that cannot map to a path are dropped with a warning; invalid
+-    /// folder/multi combinations are rejected before the picker opens.
++    /// URIs that cannot map to a path are dropped with a warning. Open-folder
++    /// with `allow_many` is forwarded to the picker; save-file with
++    /// `allow_many` is rejected before the picker opens.
+     pub(crate) async fn get_file_event_async(&self) -> Vec<PathBuf> {
+         use crate::file_dialog::{
+             accept_to_filters, file_uri_to_path, show, FileDialogOptions, FileDialogType,
+@@ -290,6 +291,42 @@ impl FileDialogRequest {
+     }
+ }
+ 
++/// Maps a MIME type to its file extensions.
++///
++/// Surrounding whitespace, casing and `;`-separated parameters are ignored
++/// before the lookup. Unknown MIME types yield an empty slice.
++pub(crate) fn mime_to_extensions(mime: &str) -> &'static [&'static str] {
++    let mime = mime.trim();
++    let mime = mime.split(';').next().unwrap_or(mime).trim().to_ascii_lowercase();
++    match mime.as_str() {
++        "text/plain" => &["txt"],
++        "text/html" => &["html", "htm"],
++        "text/css" => &["css"],
++        "text/csv" => &["csv"],
++        "text/xml" => &["xml"],
++        "application/xml" => &["xml"],
++        "application/json" => &["json"],
++        "application/pdf" => &["pdf"],
++        "application/zip" => &["zip"],
++        "application/gzip" => &["gz"],
++        "application/rtf" => &["rtf"],
++        "image/png" => &["png"],
++        "image/jpeg" => &["jpg", "jpeg"],
++        "image/gif" => &["gif"],
++        "image/webp" => &["webp"],
++        "image/svg+xml" => &["svg"],
++        "image/bmp" => &["bmp"],
++        "image/x-icon" => &["ico"],
++        "audio/mpeg" => &["mp3"],
++        "audio/wav" => &["wav"],
++        "audio/x-wav" => &["wav"],
++        "audio/ogg" => &["ogg"],
++        "video/mp4" => &["mp4"],
++        "video/webm" => &["webm"],
++        _ => &[],
++    }
++}
++
+ pub(crate) enum Filters {
+     Extension(String),
+     Mime(String),
+@@ -302,7 +339,7 @@ impl Filters {
+     pub(crate) fn as_extensions(&self) -> Vec<&str> {
+         match self {
+             Filters::Extension(extension) => vec![extension.as_str()],
+-            Filters::Mime(_) => vec![],
++            Filters::Mime(mime) => mime_to_extensions(mime).to_vec(),
+             Filters::Audio => vec!["mp3", "wav", "ogg"],
+             Filters::Video => vec!["mp4", "webm"],
+             Filters::Image => vec!["png", "jpg", "jpeg", "gif", "webp"],
+@@ -570,4 +607,63 @@ mod tests {
+         let root = DesktopFileData(PathBuf::from("/"));
+         assert_eq!(root.name(), "/");
+     }
++
++    /// UT for `mime_to_extensions` table entries.
++    /// # Brief: every documented MIME type maps to its extension list and an unknown type maps to an empty slice.
++    #[test]
++    fn ut_mime_to_extensions_table() {
++        let table: &[(&str, &[&str])] = &[
++            ("text/plain", &["txt"]),
++            ("text/html", &["html", "htm"]),
++            ("text/css", &["css"]),
++            ("text/csv", &["csv"]),
++            ("text/xml", &["xml"]),
++            ("application/xml", &["xml"]),
++            ("application/json", &["json"]),
++            ("application/pdf", &["pdf"]),
++            ("application/zip", &["zip"]),
++            ("application/gzip", &["gz"]),
++            ("application/rtf", &["rtf"]),
++            ("image/png", &["png"]),
++            ("image/jpeg", &["jpg", "jpeg"]),
++            ("image/gif", &["gif"]),
++            ("image/webp", &["webp"]),
++            ("image/svg+xml", &["svg"]),
++            ("image/bmp", &["bmp"]),
++            ("image/x-icon", &["ico"]),
++            ("audio/mpeg", &["mp3"]),
++            ("audio/wav", &["wav"]),
++            ("audio/x-wav", &["wav"]),
++            ("audio/ogg", &["ogg"]),
++            ("video/mp4", &["mp4"]),
++            ("video/webm", &["webm"]),
++        ];
++        assert_eq!(table.len(), 24);
++        for (mime, expected) in table {
++            assert_eq!(mime_to_extensions(mime), *expected, "mime: {mime}");
++        }
++        assert!(mime_to_extensions("application/x-unknown").is_empty());
++    }
++
++    /// UT for `mime_to_extensions` input normalization.
++    /// # Brief: surrounding whitespace, casing and parameters are ignored before the table lookup.
++    #[test]
++    fn ut_mime_to_extensions_normalizes_case_and_parameters() {
++        assert_eq!(
++            mime_to_extensions("Image/PNG; charset=utf-8"),
++            &["png"]
++        );
++        assert_eq!(
++            mime_to_extensions("  TEXT/PLAIN ; charset=utf-8 "),
++            &["txt"]
++        );
++    }
++
++    /// UT for `mime_to_extensions` with unknown MIME types.
++    /// # Brief: unknown MIME types yield an empty extension slice.
++    #[test]
++    fn ut_mime_to_extensions_unknown_is_empty() {
++        assert_eq!(mime_to_extensions("application/x-unknown"), &[] as &[&str]);
++        assert_eq!(mime_to_extensions(""), &[] as &[&str]);
++    }
+ }

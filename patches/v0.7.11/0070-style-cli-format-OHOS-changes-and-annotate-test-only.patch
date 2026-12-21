@@ -1,0 +1,462 @@
+From 270e9ac180ee83abf48e5f2189fbc5d87ab9c745 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 12:28:19 +0800
+Subject: [PATCH 70/96] style(cli): format OHOS changes and annotate test-only
+ helpers
+
+---
+ packages/cli/src/build/builder.rs           | 12 ++----
+ packages/cli/src/build/ohos_deploy.rs       | 21 ++++-----
+ packages/cli/src/build/request.rs           | 39 ++++++++++++-----
+ packages/cli/src/cli/ohos_scaffold.rs       | 21 +++++----
+ packages/cli/src/cli/ohos_scaffold/tests.rs | 48 ++++++++++++++-------
+ packages/cli/src/config/manifest_mapper.rs  | 10 +----
+ packages/cli/src/serve/runner.rs            | 30 ++++++++-----
+ 7 files changed, 109 insertions(+), 72 deletions(-)
+
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index 0d953d46c2525e70dfce7f5c0e9126c0780dee75..bc7302933ca47566db5fadeee695d33599636cf3 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -6,6 +6,7 @@ use crate::{
+ use anyhow::{bail, Context, Error};
+ use futures_util::{future::OptionFuture, pin_mut, FutureExt};
+ use itertools::Itertools;
++use manganis::AssetOptions;
+ use std::{
+     collections::HashSet,
+     env,
+@@ -18,7 +19,6 @@ use std::{
+ };
+ use subsecond_types::JumpTable;
+ use target_lexicon::Architecture;
+-use manganis::AssetOptions;
+ use tokio::{
+     io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines},
+     process::{Child, ChildStderr, ChildStdout, Command},
+@@ -2597,9 +2597,7 @@ mod tests {
+         let source = dir.path().join("missing.txt");
+         let output = dir.path().join("out").join("missing.txt");
+         let options = test_asset_options();
+-        assert!(!process_hotreloaded_asset(
+-            &options, &source, &output, None
+-        ));
++        assert!(!process_hotreloaded_asset(&options, &source, &output, None));
+         assert!(!output.exists());
+         Ok(())
+     }
+@@ -2607,11 +2605,7 @@ mod tests {
+     /// UT: failed asset processing is skipped instead of pushing stale files.
+     #[test]
+     fn hotreload_push_target_skips_failed_assets() {
+-        for bundle in [
+-            BundleFormat::Android,
+-            BundleFormat::Ohos,
+-            BundleFormat::Web,
+-        ] {
++        for bundle in [BundleFormat::Android, BundleFormat::Ohos, BundleFormat::Web] {
+             assert_eq!(
+                 hotreload_push_target(bundle, false),
+                 HotreloadPushTarget::Skip
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index ddc5466d70c99efc6696b90bfbbf3e720f834b43..f193aefafd886267725deb2670bfe9fd444e0775 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -97,6 +97,7 @@ pub(crate) fn encode_ohos_want_args(args: &[String]) -> Option<String> {
+     Some(encoded)
+ }
+ 
++#[allow(dead_code)] // round-trip helper; device-side decoding lands in p2
+ fn hex_nibble(byte: u8) -> Option<u8> {
+     match byte {
+         b'0'..=b'9' => Some(byte - b'0'),
+@@ -107,6 +108,7 @@ fn hex_nibble(byte: u8) -> Option<u8> {
+ }
+ 
+ /// Decode CLI arguments previously encoded by [`encode_ohos_want_args`].
++#[allow(dead_code)] // round-trip helper; device-side decoding lands in p2
+ pub(crate) fn decode_ohos_want_args(encoded: &str) -> anyhow::Result<Vec<String>> {
+     if encoded.is_empty() {
+         return Ok(Vec::new());
+@@ -150,18 +152,15 @@ pub(crate) fn decode_ohos_want_args(encoded: &str) -> anyhow::Result<Vec<String>
+             let low_byte = *bytes.get(cursor + 1).ok_or_else(|| {
+                 anyhow::anyhow!("invalid OHOS want args encoding: truncated argument")
+             })?;
+-            let high = hex_nibble(high_byte).ok_or_else(|| {
+-                anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit")
+-            })?;
+-            let low = hex_nibble(low_byte).ok_or_else(|| {
+-                anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit")
+-            })?;
++            let high = hex_nibble(high_byte)
++                .ok_or_else(|| anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit"))?;
++            let low = hex_nibble(low_byte)
++                .ok_or_else(|| anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit"))?;
+             decoded.push((high << 4) | low);
+             cursor += 2;
+         }
+-        let decoded = String::from_utf8(decoded).map_err(|_| {
+-            anyhow::anyhow!("invalid OHOS want args encoding: invalid UTF-8")
+-        })?;
++        let decoded = String::from_utf8(decoded)
++            .map_err(|_| anyhow::anyhow!("invalid OHOS want args encoding: invalid UTF-8"))?;
+         args.push(decoded);
+         index = hex_end;
+     }
+@@ -410,9 +409,7 @@ pub(crate) async fn stage_ohos_file_to_session_cache(
+         let mkdir_stdout = String::from_utf8_lossy(&mkdir.stdout);
+         let mkdir_stderr = String::from_utf8_lossy(&mkdir.stderr);
+         if ohos_hdc_output_is_error(mkdir.status.success(), &mkdir_stdout, &mkdir_stderr) {
+-            bail!(
+-                "Failed to create OHOS staging directory: {mkdir_stdout}{mkdir_stderr}"
+-            );
++            bail!("Failed to create OHOS staging directory: {mkdir_stdout}{mkdir_stderr}");
+         }
+     }
+ 
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 7ce7fe82d2de84688b255bcfd5554225a825409f..d33d85a0e5d7ade7db7896270f3290b84596f6cf 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -3187,7 +3187,9 @@ impl BuildRequest {
+             )? {
+                 Some((json, name)) => (
+                     json,
+-                    Some(crate::build::ohos_project::escape_json_string_content(&name)?),
++                    Some(crate::build::ohos_project::escape_json_string_content(
++                        &name,
++                    )?),
+                 ),
+                 None => ("[]".to_string(), None),
+             };
+@@ -3259,8 +3261,12 @@ impl BuildRequest {
+                 "../../assets/ohos/gen/AppScope/resources/base/media/layered_image.json"
+             ),
+         )?;
+-        crate::build::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("background.png"))?;
+-        crate::build::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("foreground.png"))?;
++        crate::build::ohos_project::write_ohos_placeholder_png(
++            &app_scope_media.join("background.png"),
++        )?;
++        crate::build::ohos_project::write_ohos_placeholder_png(
++            &app_scope_media.join("foreground.png"),
++        )?;
+ 
+         write(
+             entry.join("build-profile.json5"),
+@@ -3358,8 +3364,12 @@ impl BuildRequest {
+                 "../../assets/ohos/gen/entry/src/main/resources/base/media/layered_image.json"
+             ),
+         )?;
+-        crate::build::ohos_project::write_ohos_placeholder_png(&entry_media.join("background.png"))?;
+-        crate::build::ohos_project::write_ohos_placeholder_png(&entry_media.join("foreground.png"))?;
++        crate::build::ohos_project::write_ohos_placeholder_png(
++            &entry_media.join("background.png"),
++        )?;
++        crate::build::ohos_project::write_ohos_placeholder_png(
++            &entry_media.join("foreground.png"),
++        )?;
+         crate::build::ohos_project::write_ohos_placeholder_png(&entry_media.join("startIcon.png"))?;
+ 
+         Ok(())
+@@ -4942,13 +4952,19 @@ mod tests {
+         write("oh-package.json5", "{}");
+         write("entry/oh-package.json5", "{}");
+         write("vendor/a/oh-package.json5", "{\"version\":\"1\"}");
+-        write("vendor/a/oh_modules/x/oh-package.json5", "{\"version\":\"2\"}");
+-        write("vendor/a/node_modules/x/oh-package.json5", "{\"version\":\"3\"}");
++        write(
++            "vendor/a/oh_modules/x/oh-package.json5",
++            "{\"version\":\"2\"}",
++        );
++        write(
++            "vendor/a/node_modules/x/oh-package.json5",
++            "{\"version\":\"3\"}",
++        );
+         write("vendor/a/build/x/oh-package.json5", "{\"version\":\"4\"}");
+         write("vendor/a/.hvigor/x/oh-package.json5", "{\"version\":\"5\"}");
+ 
+-        let manifests =
+-            crate::build::ohos_project::collect_ohos_dependency_manifests(root).expect("collect manifests");
++        let manifests = crate::build::ohos_project::collect_ohos_dependency_manifests(root)
++            .expect("collect manifests");
+         let paths: Vec<String> = manifests
+             .iter()
+             .map(|(path, _)| path.to_string_lossy().replace('\\', "/"))
+@@ -4970,7 +4986,10 @@ mod tests {
+         }
+ 
+         let before = crate::build::ohos_project::ohos_dependency_fingerprint(&manifests);
+-        write("vendor/a/oh_modules/x/oh-package.json5", "{\"version\":\"99\"}");
++        write(
++            "vendor/a/oh_modules/x/oh-package.json5",
++            "{\"version\":\"99\"}",
++        );
+         write("vendor/a/build/x/oh-package.json5", "{\"version\":\"99\"}");
+         let after = crate::build::ohos_project::ohos_dependency_fingerprint(
+             &crate::build::ohos_project::collect_ohos_dependency_manifests(root)
+diff --git a/packages/cli/src/cli/ohos_scaffold.rs b/packages/cli/src/cli/ohos_scaffold.rs
+index 209f404fa39a6eefb6d7b78c49d909a95e5d820f..fc6529317050fce6207aac46616795ddcbda5e6b 100644
+--- a/packages/cli/src/cli/ohos_scaffold.rs
++++ b/packages/cli/src/cli/ohos_scaffold.rs
+@@ -343,7 +343,10 @@ pub(crate) fn ensure_public_app(source: &str) -> AppExportResult {
+             parse_error: None,
+         };
+     }
+-    if app_fns.iter().all(|item_fn| is_crate_root_visible(&item_fn.vis)) {
++    if app_fns
++        .iter()
++        .all(|item_fn| is_crate_root_visible(&item_fn.vis))
++    {
+         return AppExportResult {
+             has_public_app: true,
+             rewritten: None,
+@@ -357,8 +360,9 @@ pub(crate) fn ensure_public_app(source: &str) -> AppExportResult {
+             continue;
+         }
+         let edit = match &item_fn.vis {
+-            syn::Visibility::Inherited => app_fn_start_byte(&item_fn.sig, source)
+-                .map(|start| (start..start, "pub ")),
++            syn::Visibility::Inherited => {
++                app_fn_start_byte(&item_fn.sig, source).map(|start| (start..start, "pub "))
++            }
+             syn::Visibility::Restricted(_) => {
+                 span_byte_range(item_fn.vis.span(), source).map(|range| (range, "pub"))
+             }
+@@ -433,7 +437,11 @@ fn span_byte_range(span: Span, source: &str) -> Option<Range<usize>> {
+     line_column_byte_range(source, span.start(), span.end())
+ }
+ 
+-fn line_column_byte_range(source: &str, start: LineColumn, end: LineColumn) -> Option<Range<usize>> {
++fn line_column_byte_range(
++    source: &str,
++    start: LineColumn,
++    end: LineColumn,
++) -> Option<Range<usize>> {
+     let start_offset = line_column_to_byte(source, start)?;
+     let end_offset = line_column_to_byte(source, end)?;
+     (start_offset < end_offset).then_some(start_offset..end_offset)
+@@ -469,10 +477,7 @@ fn line_start_offset(source: &str, line: usize) -> Option<usize> {
+     }
+ }
+ 
+-fn apply_text_edits(
+-    source: &str,
+-    mut edits: Vec<(Range<usize>, &'static str)>,
+-) -> Option<String> {
++fn apply_text_edits(source: &str, mut edits: Vec<(Range<usize>, &'static str)>) -> Option<String> {
+     edits.sort_by_key(|(range, _)| range.start);
+     for pair in edits.windows(2) {
+         if pair[0].0.end > pair[1].0.start {
+diff --git a/packages/cli/src/cli/ohos_scaffold/tests.rs b/packages/cli/src/cli/ohos_scaffold/tests.rs
+index e1a875d0b4920bc0cb459004ab2cece13062567c..748902482d04ecbfb29b0d9db6fb7656d3c4d7fe 100644
+--- a/packages/cli/src/cli/ohos_scaffold/tests.rs
++++ b/packages/cli/src/cli/ohos_scaffold/tests.rs
+@@ -207,7 +207,10 @@ fn scaffold_preserves_existing_lib_rs_and_appends_entry() -> Result<()> {
+     let outcome = write_ohos_lib_rs(&app, true)?;
+     assert_eq!(outcome, LibWriteOutcome::Appended);
+     let lib = fs::read_to_string(&lib_path)?;
+-    assert!(lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")), "{lib}");
++    assert!(
++        lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")),
++        "{lib}"
++    );
+     assert!(lib.contains("pub fn helper() {}\n"));
+     assert!(lib.contains(OHOS_LIB_BEGIN));
+     assert!(lib.contains(OHOS_LIB_END));
+@@ -246,7 +249,10 @@ fn scaffold_inner_attr_appended_and_legacy_idempotent() -> Result<()> {
+     fs::write(&lib_path, "pub fn helper() {}\n")?;
+     assert_eq!(write_ohos_lib_rs(&app, true)?, LibWriteOutcome::Appended);
+     let lib = fs::read_to_string(&lib_path)?;
+-    assert!(lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")), "{lib}");
++    assert!(
++        lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")),
++        "{lib}"
++    );
+     assert!(lib.contains("pub fn helper() {}"));
+     let begin = lib.find(OHOS_LIB_BEGIN).context("begin marker")?;
+     let end = lib.find(OHOS_LIB_END).context("end marker")?;
+@@ -300,7 +306,10 @@ fn scaffold_compile_error_template_has_no_inner_attr() -> Result<()> {
+     };
+     adapt_ohos_scaffold_with_options(&app, &options)?;
+     let lib = fs::read_to_string(app.join("src").join("lib.rs"))?;
+-    assert!(!lib.contains("#![cfg_attr(not(target_env = \"ohos\")"), "{lib}");
++    assert!(
++        !lib.contains("#![cfg_attr(not(target_env = \"ohos\")"),
++        "{lib}"
++    );
+     assert!(lib.contains("compile_error!"));
+     Ok(())
+ }
+@@ -326,17 +335,27 @@ fn assert_rewritten_dioxus_dep(doc: &toml_edit::DocumentMut, expected_path: &str
+         .iter()
+         .map(|(key, _)| key.to_string())
+         .collect::<std::collections::BTreeSet<_>>();
+-    let expected = ["path", "features", "default-features", "package", "optional", "custom-key"]
+-        .into_iter()
+-        .map(str::to_string)
+-        .collect::<std::collections::BTreeSet<_>>();
++    let expected = [
++        "path",
++        "features",
++        "default-features",
++        "package",
++        "optional",
++        "custom-key",
++    ]
++    .into_iter()
++    .map(str::to_string)
++    .collect::<std::collections::BTreeSet<_>>();
+     assert_eq!(keys, expected);
+     for source_key in DIOXUS_DEP_SOURCE_KEYS {
+         if *source_key != "path" {
+             assert!(dep.get(source_key).is_none(), "source key {source_key}");
+         }
+     }
+-    assert_eq!(dep.get("path").and_then(|v| v.as_str()), Some(expected_path));
++    assert_eq!(
++        dep.get("path").and_then(|v| v.as_str()),
++        Some(expected_path)
++    );
+     let features = dep
+         .get("features")
+         .and_then(|v| v.as_array())
+@@ -350,7 +369,10 @@ fn assert_rewritten_dioxus_dep(doc: &toml_edit::DocumentMut, expected_path: &str
+         dep.get("default-features").and_then(|v| v.as_bool()),
+         Some(false)
+     );
+-    assert_eq!(dep.get("package").and_then(|v| v.as_str()), Some("dioxus-pkg"));
++    assert_eq!(
++        dep.get("package").and_then(|v| v.as_str()),
++        Some("dioxus-pkg")
++    );
+     assert_eq!(dep.get("optional").and_then(|v| v.as_bool()), Some(true));
+     assert_eq!(dep.get("custom-key").and_then(|v| v.as_str()), Some("kept"));
+     Ok(())
+@@ -384,8 +406,7 @@ fn dioxus_path_removes_conflicting_source_keys() -> Result<()> {
+ #[test]
+ fn dioxus_path_string_dependency_becomes_inline_table() -> Result<()> {
+     let dioxus_path = dioxus_path_fixture();
+-    let mut doc: toml_edit::DocumentMut =
+-        "[dependencies]\ndioxus = \"0.7.0\"\n".parse()?;
++    let mut doc: toml_edit::DocumentMut = "[dependencies]\ndioxus = \"0.7.0\"\n".parse()?;
+     rewrite_dioxus_dependency(&mut doc, &dioxus_path)?;
+     let dep = doc["dependencies"]["dioxus"]
+         .as_value()
+@@ -411,10 +432,7 @@ fn dioxus_path_preserves_other_workspace_dependencies() -> Result<()> {
+         .as_value()
+         .and_then(|value| value.as_inline_table())
+         .context("serde dependency must be an inline table")?;
+-    assert_eq!(
+-        serde.get("workspace").and_then(|v| v.as_bool()),
+-        Some(true)
+-    );
++    assert_eq!(serde.get("workspace").and_then(|v| v.as_bool()), Some(true));
+     assert!(serde.get("path").is_none());
+     Ok(())
+ }
+diff --git a/packages/cli/src/config/manifest_mapper.rs b/packages/cli/src/config/manifest_mapper.rs
+index 17e1a4440c142ff02387ad341e5dca787ce18958..9d317af018e7b69c4afa7be727b94b8a586df414 100644
+--- a/packages/cli/src/config/manifest_mapper.rs
++++ b/packages/cli/src/config/manifest_mapper.rs
+@@ -553,12 +553,7 @@ impl ManifestMapper {
+ 
+     /// Map background mode config to platform-specific background capabilities
+     fn map_ohos_permissions(&mut self, permissions: &PermissionsConfig) {
+-        fn push_storage(
+-            target: &mut Vec<String>,
+-            access: &StorageAccess,
+-            read: &str,
+-            write: &str,
+-        ) {
++        fn push_storage(target: &mut Vec<String>, access: &StorageAccess, read: &str, write: &str) {
+             if matches!(access, StorageAccess::Read | StorageAccess::ReadWrite) {
+                 target.push(read.to_string());
+             }
+@@ -737,8 +732,7 @@ impl ManifestMapper {
+ mod tests {
+     use super::*;
+     use crate::config::{
+-        LocationPermission, LocationPrecision, SimplePermission, StorageAccess,
+-        StoragePermission,
++        LocationPermission, LocationPrecision, SimplePermission, StorageAccess, StoragePermission,
+     };
+ 
+     fn ohos_mapper(permissions: &PermissionsConfig) -> ManifestMapper {
+diff --git a/packages/cli/src/serve/runner.rs b/packages/cli/src/serve/runner.rs
+index 72a4dcefe40bc1c15b373d85aeb908ee67d0302a..77bbb5d6ec074ef8eb778a9af21b613c84ed6319 100644
+--- a/packages/cli/src/serve/runner.rs
++++ b/packages/cli/src/serve/runner.rs
+@@ -44,6 +44,7 @@ pub(crate) fn hotpatch_target_supported(bundle: BundleFormat) -> bool {
+     }
+ }
+ 
++#[allow(dead_code)] // kept for compatibility; covered by bundle-level tests
+ pub(crate) fn validate_hotpatch_support(bundle: BundleFormat, enabled: bool) -> Result<()> {
+     if enabled && !hotpatch_target_supported(bundle) {
+         anyhow::bail!("Hot-patching is not supported for the {bundle:?} target");
+@@ -227,7 +228,11 @@ impl AppServer {
+ 
+         validate_hotpatch_support_for_triple(client.bundle, &client.triple, use_hotpatch_engine)?;
+         if let Some(server) = server.as_ref() {
+-            validate_hotpatch_support_for_triple(server.bundle, &server.triple, use_hotpatch_engine)?;
++            validate_hotpatch_support_for_triple(
++                server.bundle,
++                &server.triple,
++                use_hotpatch_engine,
++            )?;
+         }
+ 
+         let client = AppBuilder::new(&client)?;
+@@ -1622,7 +1627,10 @@ mod tests {
+                 hotpatch_target_supported_for_triple(BundleFormat::Ohos, &triple),
+                 "{text}"
+             );
+-            assert!(crate::build::ohos_hotpatch_triple_supported(&triple), "{text}");
++            assert!(
++                crate::build::ohos_hotpatch_triple_supported(&triple),
++                "{text}"
++            );
+         }
+         assert_eq!(
+             crate::build::anchor_instruction_bytes(object::Architecture::Aarch64),
+@@ -1649,7 +1657,10 @@ mod tests {
+                 !hotpatch_target_supported_for_triple(BundleFormat::Ohos, &triple),
+                 "{text}"
+             );
+-            assert!(!crate::build::ohos_hotpatch_triple_supported(&triple), "{text}");
++            assert!(
++                !crate::build::ohos_hotpatch_triple_supported(&triple),
++                "{text}"
++            );
+         }
+         assert_eq!(
+             crate::build::anchor_instruction_bytes(object::Architecture::Arm),
+@@ -1665,12 +1676,10 @@ mod tests {
+     /// triple gate.
+     #[test]
+     fn hotpatch_triple_gate_disabled_and_non_ohos() {
+-        let armv7: target_lexicon::Triple = "armv7-unknown-linux-ohos"
+-            .parse()
+-            .expect("valid triple");
++        let armv7: target_lexicon::Triple =
++            "armv7-unknown-linux-ohos".parse().expect("valid triple");
+         assert!(validate_hotpatch_support_for_triple(BundleFormat::Ohos, &armv7, false).is_ok());
+-        let gnu: target_lexicon::Triple =
+-            "x86_64-unknown-linux-gnu".parse().expect("valid triple");
++        let gnu: target_lexicon::Triple = "x86_64-unknown-linux-gnu".parse().expect("valid triple");
+         assert!(validate_hotpatch_support_for_triple(BundleFormat::Linux, &gnu, true).is_ok());
+         assert!(validate_hotpatch_support(BundleFormat::Ohos, true).is_ok());
+         for bundle in [
+@@ -1706,8 +1715,9 @@ mod tests {
+         );
+         let hotpatch_cli = include_str!("../cli/hotpatch.rs");
+         assert!(
+-            hotpatch_cli
+-                .contains("validate_hotpatch_support_for_triple(request.bundle, &request.triple, true)?"),
++            hotpatch_cli.contains(
++                "validate_hotpatch_support_for_triple(request.bundle, &request.triple, true)?"
++            ),
+             "hotpatch CLI must validate with the request triple"
+         );
+     }

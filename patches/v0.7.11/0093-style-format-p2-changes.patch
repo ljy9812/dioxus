@@ -1,0 +1,538 @@
+From 7430e14488c6270fb806cd92232931703be96990 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 15:17:44 +0800
+Subject: [PATCH 93/96] style: format p2 changes
+
+---
+ .../example-ohos-runner/src/tests/tray.rs     |  3 +-
+ packages/desktop/src/default_icon.rs          |  8 ++-
+ packages/desktop/src/desktop_context.rs       |  5 +-
+ packages/desktop/src/document.rs              | 32 +++++++-----
+ packages/desktop/src/events.rs                | 49 ++++++-------------
+ packages/desktop/src/file_upload.rs           | 12 +++--
+ packages/desktop/src/protocol.rs              |  7 +--
+ packages/desktop/src/query.rs                 | 29 ++++++-----
+ packages/desktop/src/shortcut.rs              | 11 +++--
+ packages/desktop/src/url.rs                   | 14 +++---
+ packages/desktop/src/webview.rs               | 13 ++---
+ .../manganis/manganis-macro/src/ffi/ohos.rs   |  5 +-
+ .../manganis-macro/src/ffi/ohos/tests.rs      |  9 ++--
+ packages/manganis/manganis/src/ohos/tests.rs  | 10 +---
+ 14 files changed, 96 insertions(+), 111 deletions(-)
+
+diff --git a/examples/ohos/example-ohos-runner/src/tests/tray.rs b/examples/ohos/example-ohos-runner/src/tests/tray.rs
+index b803f6e7c76c51ccc84be7799aa9aef97f4a5048..e8d0ac617a3183b026642aebcf8c0fb8ef45a1ec 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/tray.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/tray.rs
+@@ -118,8 +118,7 @@ pub fn add() -> TestFuture {
+ pub fn add() -> TestFuture {
+     Box::pin(async {
+         TestOutcome::Skip(
+-            tray_add_skip_reason(cfg!(target_env = "ohos"), cfg!(feature = "autotest"))
+-                .to_string(),
++            tray_add_skip_reason(cfg!(target_env = "ohos"), cfg!(feature = "autotest")).to_string(),
+         )
+     })
+ }
+diff --git a/packages/desktop/src/default_icon.rs b/packages/desktop/src/default_icon.rs
+index 53d1d3fec1bc89759719743db9fc62bbe0c32062..fb7b86442ff6171bd22c32c6d216c2a5788dc1d3 100644
+--- a/packages/desktop/src/default_icon.rs
++++ b/packages/desktop/src/default_icon.rs
+@@ -56,8 +56,12 @@ fn resize_rgba_image(
+             if width == 0 || height == 0 {
+                 anyhow::bail!("icon size must be non-zero");
+             }
+-            let resized =
+-                image::imageops::resize(&image, width, height, image::imageops::FilterType::Lanczos3);
++            let resized = image::imageops::resize(
++                &image,
++                width,
++                height,
++                image::imageops::FilterType::Lanczos3,
++            );
+             Ok((resized.into_raw(), width, height))
+         }
+     }
+diff --git a/packages/desktop/src/desktop_context.rs b/packages/desktop/src/desktop_context.rs
+index 973fc885e0b239a7a28c3b1589294b992f54b8c6..c92e28dc1c99c68bfbec36802ae322b233a1b12e 100644
+--- a/packages/desktop/src/desktop_context.rs
++++ b/packages/desktop/src/desktop_context.rs
+@@ -426,10 +426,7 @@ fn handle_drag_result(result: Result<(), impl std::fmt::Display>) {
+ /// Reports the result of sending a window event.
+ ///
+ /// Returns `true` on success and logs `action` plus the error on failure.
+-pub(crate) fn report_send_event(
+-    result: Result<(), impl std::fmt::Display>,
+-    action: &str,
+-) -> bool {
++pub(crate) fn report_send_event(result: Result<(), impl std::fmt::Display>, action: &str) -> bool {
+     match result {
+         Ok(()) => true,
+         Err(err) => {
+diff --git a/packages/desktop/src/document.rs b/packages/desktop/src/document.rs
+index 5da7240a95123a03693c0c25d5b49ad72f06b01e..640efc2d9033bcd4c57b9f40f20653afe20ff65e 100644
+--- a/packages/desktop/src/document.rs
++++ b/packages/desktop/src/document.rs
+@@ -114,11 +114,9 @@ impl DesktopEvaluator {
+         // We create a generational box that is owned by the query slot so that when we drop the query slot, the generational box is also dropped.
+         let owner = UnsyncStorage::owner();
+         let query_id = query.id;
+-        let query = owner.insert(
+-            Box::new(DesktopEvaluator {
+-                state: EvaluatorState::Live(query),
+-            }) as Box<dyn Evaluator>,
+-        );
++        let query = owner.insert(Box::new(DesktopEvaluator {
++            state: EvaluatorState::Live(query),
++        }) as Box<dyn Evaluator>);
+         desktop_ctx.query.active_requests.slab.borrow_mut()[query_id].owner = Some(owner);
+ 
+         query
+@@ -132,9 +130,7 @@ impl DesktopEvaluator {
+     }
+ 
+     /// Creates an owned boxed evaluator that always reports a communication failure.
+-    pub fn failed_boxed(
+-        reason: impl Into<String>,
+-    ) -> (GenerationalBox<Box<dyn Evaluator>>, Owner) {
++    pub fn failed_boxed(reason: impl Into<String>) -> (GenerationalBox<Box<dyn Evaluator>>, Owner) {
+         let owner = UnsyncStorage::owner();
+         let boxed = owner.insert(Box::new(Self::failed(reason)) as Box<dyn Evaluator>);
+         (boxed, owner)
+@@ -200,19 +196,28 @@ mod tests {
+ 
+         match evaluator.poll_join(&mut cx) {
+             std::task::Poll::Ready(Err(EvalError::Communication(reason))) => {
+-                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
++                assert!(
++                    reason.contains("window closed"),
++                    "unexpected reason: {reason}"
++                );
+             }
+             other => panic!("expected communication error, got {other:?}"),
+         }
+         match evaluator.poll_recv(&mut cx) {
+             std::task::Poll::Ready(Err(EvalError::Communication(reason))) => {
+-                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
++                assert!(
++                    reason.contains("window closed"),
++                    "unexpected reason: {reason}"
++                );
+             }
+             other => panic!("expected communication error, got {other:?}"),
+         }
+         match evaluator.send(serde_json::json!(1)) {
+             Err(EvalError::Communication(reason)) => {
+-                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
++                assert!(
++                    reason.contains("window closed"),
++                    "unexpected reason: {reason}"
++                );
+             }
+             other => panic!("expected communication error, got {other:?}"),
+         }
+@@ -228,7 +233,10 @@ mod tests {
+             .expect("failed eval should resolve immediately");
+         match result {
+             Err(EvalError::Communication(reason)) => {
+-                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
++                assert!(
++                    reason.contains("window closed"),
++                    "unexpected reason: {reason}"
++                );
+             }
+             other => panic!("expected communication error, got {other:?}"),
+         }
+diff --git a/packages/desktop/src/events.rs b/packages/desktop/src/events.rs
+index 0410f852317f843be5f8133e154bbb2caa8657ea..fecf5be6f88ddc7cb70aa48ffca760be7be96b66 100644
+--- a/packages/desktop/src/events.rs
++++ b/packages/desktop/src/events.rs
+@@ -34,9 +34,7 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
+     /// This impl is special because it relies on the renderer to convert from serialized data to native data
+     /// as an intermediate step.
+     fn convert_form_data(&self, event: &PlatformEventData) -> FormData {
+-        convert_or_fallback::<DesktopFormData, _>(event, || {
+-            DesktopFormData::new(Vec::new()).into()
+-        })
++        convert_or_fallback::<DesktopFormData, _>(event, || DesktopFormData::new(Vec::new()).into())
+     }
+ 
+     /// This impl is special because it leverages the `DesktopElement` ref between the virtualdom and webview
+@@ -51,9 +49,7 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
+     }
+ 
+     fn convert_cancel_data(&self, event: &PlatformEventData) -> CancelData {
+-        convert_or_fallback::<SerializedCancelData, _>(event, || {
+-            fallback::FallbackEventData.into()
+-        })
++        convert_or_fallback::<SerializedCancelData, _>(event, || fallback::FallbackEventData.into())
+     }
+ 
+     fn convert_clipboard_data(&self, event: &PlatformEventData) -> ClipboardData {
+@@ -69,15 +65,11 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
+     }
+ 
+     fn convert_focus_data(&self, event: &PlatformEventData) -> FocusData {
+-        convert_or_fallback::<SerializedFocusData, _>(event, || {
+-            fallback::FallbackEventData.into()
+-        })
++        convert_or_fallback::<SerializedFocusData, _>(event, || fallback::FallbackEventData.into())
+     }
+ 
+     fn convert_image_data(&self, event: &PlatformEventData) -> ImageData {
+-        convert_or_fallback::<SerializedImageData, _>(event, || {
+-            fallback::FallbackEventData.into()
+-        })
++        convert_or_fallback::<SerializedImageData, _>(event, || fallback::FallbackEventData.into())
+     }
+ 
+     fn convert_keyboard_data(&self, event: &PlatformEventData) -> KeyboardData {
+@@ -87,15 +79,11 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
+     }
+ 
+     fn convert_media_data(&self, event: &PlatformEventData) -> MediaData {
+-        convert_or_fallback::<SerializedMediaData, _>(event, || {
+-            fallback::FallbackEventData.into()
+-        })
++        convert_or_fallback::<SerializedMediaData, _>(event, || fallback::FallbackEventData.into())
+     }
+ 
+     fn convert_mouse_data(&self, event: &PlatformEventData) -> MouseData {
+-        convert_or_fallback::<SerializedMouseData, _>(event, || {
+-            fallback::FallbackEventData.into()
+-        })
++        convert_or_fallback::<SerializedMouseData, _>(event, || fallback::FallbackEventData.into())
+     }
+ 
+     fn convert_pointer_data(&self, event: &PlatformEventData) -> PointerData {
+@@ -105,15 +93,11 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
+     }
+ 
+     fn convert_resize_data(&self, event: &PlatformEventData) -> ResizeData {
+-        convert_or_fallback::<SerializedResizeData, _>(event, || {
+-            fallback::FallbackEventData.into()
+-        })
++        convert_or_fallback::<SerializedResizeData, _>(event, || fallback::FallbackEventData.into())
+     }
+ 
+     fn convert_scroll_data(&self, event: &PlatformEventData) -> ScrollData {
+-        convert_or_fallback::<SerializedScrollData, _>(event, || {
+-            fallback::FallbackEventData.into()
+-        })
++        convert_or_fallback::<SerializedScrollData, _>(event, || fallback::FallbackEventData.into())
+     }
+ 
+     fn convert_selection_data(&self, event: &PlatformEventData) -> SelectionData {
+@@ -123,15 +107,11 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
+     }
+ 
+     fn convert_toggle_data(&self, event: &PlatformEventData) -> ToggleData {
+-        convert_or_fallback::<SerializedToggleData, _>(event, || {
+-            fallback::FallbackEventData.into()
+-        })
++        convert_or_fallback::<SerializedToggleData, _>(event, || fallback::FallbackEventData.into())
+     }
+ 
+     fn convert_touch_data(&self, event: &PlatformEventData) -> TouchData {
+-        convert_or_fallback::<SerializedTouchData, _>(event, || {
+-            fallback::FallbackEventData.into()
+-        })
++        convert_or_fallback::<SerializedTouchData, _>(event, || fallback::FallbackEventData.into())
+     }
+ 
+     fn convert_transition_data(&self, event: &PlatformEventData) -> TransitionData {
+@@ -147,9 +127,7 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
+     }
+ 
+     fn convert_wheel_data(&self, event: &PlatformEventData) -> WheelData {
+-        convert_or_fallback::<SerializedWheelData, _>(event, || {
+-            fallback::FallbackEventData.into()
+-        })
++        convert_or_fallback::<SerializedWheelData, _>(event, || fallback::FallbackEventData.into())
+     }
+ }
+ 
+@@ -584,7 +562,10 @@ mod tests {
+         let transition = converter.convert_transition_data(&event);
+         let debug = format!("{transition:?}");
+         assert!(debug.contains("property_name: \"\""), "unexpected: {debug}");
+-        assert!(debug.contains("pseudo_element: \"\""), "unexpected: {debug}");
++        assert!(
++            debug.contains("pseudo_element: \"\""),
++            "unexpected: {debug}"
++        );
+         assert!(debug.contains("elapsed_time: 0.0"), "unexpected: {debug}");
+ 
+         let _visible = converter.convert_visible_data(&event);
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index 123e09851be735089e7c77854846173fd2a04cbb..3aaadcefee1fe133d88e9c8b9561eef6e472d53d 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -297,7 +297,12 @@ impl FileDialogRequest {
+ /// before the lookup. Unknown MIME types yield an empty slice.
+ pub(crate) fn mime_to_extensions(mime: &str) -> &'static [&'static str] {
+     let mime = mime.trim();
+-    let mime = mime.split(';').next().unwrap_or(mime).trim().to_ascii_lowercase();
++    let mime = mime
++        .split(';')
++        .next()
++        .unwrap_or(mime)
++        .trim()
++        .to_ascii_lowercase();
+     match mime.as_str() {
+         "text/plain" => &["txt"],
+         "text/html" => &["html", "htm"],
+@@ -647,10 +652,7 @@ mod tests {
+     /// # Brief: surrounding whitespace, casing and parameters are ignored before the table lookup.
+     #[test]
+     fn ut_mime_to_extensions_normalizes_case_and_parameters() {
+-        assert_eq!(
+-            mime_to_extensions("Image/PNG; charset=utf-8"),
+-            &["png"]
+-        );
++        assert_eq!(mime_to_extensions("Image/PNG; charset=utf-8"), &["png"]);
+         assert_eq!(
+             mime_to_extensions("  TEXT/PLAIN ; charset=utf-8 "),
+             &["txt"]
+diff --git a/packages/desktop/src/protocol.rs b/packages/desktop/src/protocol.rs
+index 6e6f9a07dcaa44fac5ac16925d138e541ccc5301..f453e14f09b29d4170b29d443c6f848cd240cc2d 100644
+--- a/packages/desktop/src/protocol.rs
++++ b/packages/desktop/src/protocol.rs
+@@ -155,9 +155,10 @@ fn index_request(
+     );
+ 
+     let mut response = Response::new(index.into_bytes());
+-    response
+-        .headers_mut()
+-        .insert(CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
++    response.headers_mut().insert(
++        CONTENT_TYPE,
++        HeaderValue::from_static("text/html; charset=utf-8"),
++    );
+     Some(response)
+ }
+ 
+diff --git a/packages/desktop/src/query.rs b/packages/desktop/src/query.rs
+index b640a165b860ef52232ab97808a797b9dd35082b..899937005d9cbca96204c46b8c4b2d74d04b77a3 100644
+--- a/packages/desktop/src/query.rs
++++ b/packages/desktop/src/query.rs
+@@ -298,15 +298,11 @@ mod tests {
+     ) {
+         let (tx, _rx) = futures_channel::mpsc::unbounded();
+         let (return_tx, return_rx) = futures_channel::oneshot::channel();
+-        let id = engine
+-            .active_requests
+-            .slab
+-            .borrow_mut()
+-            .insert(QueryEntry {
+-                channel_sender: tx,
+-                return_sender: Some(return_tx),
+-                owner: None,
+-            });
++        let id = engine.active_requests.slab.borrow_mut().insert(QueryEntry {
++            channel_sender: tx,
++            return_sender: Some(return_tx),
++            owner: None,
++        });
+         (id, return_rx)
+     }
+ 
+@@ -357,11 +353,17 @@ mod tests {
+             .expect("sender should send error")
+             .expect("sender should send error");
+         let err = result.expect_err("invalid query result should deliver an error");
+-        assert!(err.contains("Invalid query result"), "unexpected error: {err}");
++        assert!(
++            err.contains("Invalid query result"),
++            "unexpected error: {err}"
++        );
+ 
+         let (other_id, other_receiver) = insert_pending(&engine);
+         handle_query_result(&engine, json!({"method": "bogus"}));
+-        handle_query_result(&engine, json!({"id": other_id, "data": {"method": "return", "data": 1}}));
++        handle_query_result(
++            &engine,
++            json!({"id": other_id, "data": {"method": "return", "data": 1}}),
++        );
+         let result = other_receiver
+             .now_or_never()
+             .expect("sender should send value")
+@@ -375,7 +377,10 @@ mod tests {
+     fn ut_handle_query_result_valid_sends_result() {
+         let engine = QueryEngine::default();
+         let (id, receiver) = insert_pending(&engine);
+-        handle_query_result(&engine, json!({"id": id, "data": {"method": "return", "data": 1}}));
++        handle_query_result(
++            &engine,
++            json!({"id": id, "data": {"method": "return", "data": 1}}),
++        );
+         let result = receiver
+             .now_or_never()
+             .expect("sender should send value")
+diff --git a/packages/desktop/src/shortcut.rs b/packages/desktop/src/shortcut.rs
+index 0332f7c48337d9e43f50694e593f13d0b2610cac..325a705f6806c7ad080921c78e2f559076045e5c 100644
+--- a/packages/desktop/src/shortcut.rs
++++ b/packages/desktop/src/shortcut.rs
+@@ -1138,9 +1138,9 @@ impl IntoKeyCode for dioxus_html::KeyCode {
+ #[cfg(test)]
+ mod tests {
+     use super::ohos_model::{
+-        hotkey_error_from_failure, hotkey_parse_error, key_from_dioxus, release_entry_with_rollback,
+-        GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyBackend, HotkeyError, HotkeyTable,
+-        PendingMonitor,
++        hotkey_error_from_failure, hotkey_parse_error, key_from_dioxus,
++        release_entry_with_rollback, GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyBackend,
++        HotkeyError, HotkeyTable, PendingMonitor,
+     };
+     use super::{remove_all_shortcut_entries, remove_shortcut_entry, ShortcutRegistryError};
+     use crate::accelerator::{
+@@ -1734,7 +1734,10 @@ mod tests {
+         );
+         let err = result.expect_err("restore failure should return an error");
+         let message = err.to_string();
+-        assert!(message.contains("failed to restore"), "unexpected: {message}");
++        assert!(
++            message.contains("failed to restore"),
++            "unexpected: {message}"
++        );
+         assert!(message.contains("restore failed"), "unexpected: {message}");
+         assert!(!unregister_called);
+         let entry = entries.get(&1).expect("entry should be kept");
+diff --git a/packages/desktop/src/url.rs b/packages/desktop/src/url.rs
+index 888d5221cb62b823b233af5d2fb17a47fe2b2710..fa920e1649ff9fb470e685f538239aa59d544bec 100644
+--- a/packages/desktop/src/url.rs
++++ b/packages/desktop/src/url.rs
+@@ -145,9 +145,7 @@ impl DetachedUrlTask {
+     }
+ 
+     /// Spawns `f` on the named `dioxus-open-url` thread and returns its handle.
+-    pub(crate) fn spawn_with_handle<F>(
+-        f: F,
+-    ) -> Result<(Self, std::thread::JoinHandle<()>), String>
++    pub(crate) fn spawn_with_handle<F>(f: F) -> Result<(Self, std::thread::JoinHandle<()>), String>
+     where
+         F: FnOnce() -> Result<(), String> + Send + 'static,
+     {
+@@ -321,14 +319,16 @@ mod tests {
+         .expect("spawn_with_handle should start a thread");
+         handle.join().expect("spawned thread should join");
+         assert_eq!(
+-            name_rx.recv().expect("thread name should be sent").as_deref(),
++            name_rx
++                .recv()
++                .expect("thread name should be sent")
++                .as_deref(),
+             Some("dioxus-open-url")
+         );
+         assert_eq!(task.now_or_never(), Some(Ok(())));
+ 
+-        let (task, handle) =
+-            DetachedUrlTask::spawn_with_handle(|| Err("boom".to_string()))
+-                .expect("spawn_with_handle should start a thread");
++        let (task, handle) = DetachedUrlTask::spawn_with_handle(|| Err("boom".to_string()))
++            .expect("spawn_with_handle should start a thread");
+         handle.join().expect("spawned thread should join");
+         assert_eq!(task.now_or_never(), Some(Err("boom".to_string())));
+ 
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index f6610dfba3d1b684853befcb376d514736a19c5e..c8fe012eab44659146b86507c29d26e1f00f9eee 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -20,9 +20,7 @@ use std::{cell::OnceCell, time::Duration};
+ use std::{rc::Rc, task::Waker};
+ use wry::{DragDropEvent, RequestAsyncResponder, WebContext, WebViewBuilder, WebViewId};
+ 
+-fn event_response_from(
+-    result: Result<Vec<u8>, serde_json::Error>,
+-) -> wry::http::Response<Vec<u8>> {
++fn event_response_from(result: Result<Vec<u8>, serde_json::Error>) -> wry::http::Response<Vec<u8>> {
+     match result {
+         Ok(body) => wry::http::Response::new(body),
+         Err(err) => {
+@@ -34,9 +32,7 @@ fn event_response_from(
+     }
+ }
+ 
+-fn resolve_webview_context(
+-    desktop_context: Option<&WeakDesktopContext>,
+-) -> Option<DesktopContext> {
++fn resolve_webview_context(desktop_context: Option<&WeakDesktopContext>) -> Option<DesktopContext> {
+     desktop_context?.upgrade()
+ }
+ 
+@@ -836,10 +832,7 @@ mod tests {
+         let err = event_response_from(Err(
+             serde_json::from_str::<i32>("x").expect_err("invalid json should fail")
+         ));
+-        assert_eq!(
+-            err.status(),
+-            wry::http::StatusCode::INTERNAL_SERVER_ERROR
+-        );
++        assert_eq!(err.status(), wry::http::StatusCode::INTERNAL_SERVER_ERROR);
+         assert!(err.body().is_empty());
+     }
+ 
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos.rs b/packages/manganis/manganis-macro/src/ffi/ohos.rs
+index e13edc8171602dfad173e12e88c0e5437de83f78..ca1cc78b18a3b4e21e9ee8c3fc3a64ffa24bea62 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos.rs
+@@ -97,10 +97,7 @@ fn validate_function(
+         if !is_supported_argument(&arg.ty) {
+             return Err(syn::Error::new(
+                 arg.name.span(),
+-                format!(
+-                    "Unsupported ArkTS argument type: {}",
+-                    arg.ty.to_rust_type()
+-                ),
++                format!("Unsupported ArkTS argument type: {}", arg.ty.to_rust_type()),
+             ));
+         }
+     }
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+index 63b9f3f1b00035c94e45943fd93382c6a6a7305d..0bb53c662eb5967570dca0c40325678e56880242 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+@@ -205,10 +205,11 @@ fn ohos_ffi_supports_scalar_option_and_result_returns() {
+     assert!(output.contains("pub async fn maybe () -> Result < Option < String > , String >"));
+     assert!(output.contains("pub async fn maybe_count () -> Result < Option < u32 > , String >"));
+     assert!(output.contains("pub async fn fallible () -> Result < i32 , String >"));
+-    assert!(output.contains(
+-        "pub async fn fallible_maybe () -> Result < Option < String > , String >"
+-    ));
+-    assert!(output.contains("let raw = invoke_plugin_method (\"echo\" , \"fallible\" , & args) . await ? ;"));
++    assert!(
++        output.contains("pub async fn fallible_maybe () -> Result < Option < String > , String >")
++    );
++    assert!(output
++        .contains("let raw = invoke_plugin_method (\"echo\" , \"fallible\" , & args) . await ? ;"));
+     assert!(output.contains("manganis :: ohos :: OhosFfiDecode :: decode_ohos_ffi (& raw)"));
+ }
+ 
+diff --git a/packages/manganis/manganis/src/ohos/tests.rs b/packages/manganis/manganis/src/ohos/tests.rs
+index 2c979caca46a9cc7a0536a2a67967544c111d304..1755617cdef46b98d342386f82dc1ecf4fb4989a 100644
+--- a/packages/manganis/manganis/src/ohos/tests.rs
++++ b/packages/manganis/manganis/src/ohos/tests.rs
+@@ -238,10 +238,7 @@ fn ut_ohos_ffi_decode_scalars() {
+ #[test]
+ fn ut_ohos_ffi_option_string_json_roundtrip() {
+     let value = "a\"b\n".to_string();
+-    assert_eq!(
+-        Some(value.clone()).encode_ohos_ffi(),
+-        "\"a\\\"b\\n\""
+-    );
++    assert_eq!(Some(value.clone()).encode_ohos_ffi(), "\"a\\\"b\\n\"");
+     assert_eq!(None::<String>.encode_ohos_ffi(), "null");
+     assert_eq!(
+         Option::<String>::decode_ohos_ffi("\"hi\""),
+@@ -249,10 +246,7 @@ fn ut_ohos_ffi_option_string_json_roundtrip() {
+     );
+     assert_eq!(Option::<String>::decode_ohos_ffi("null"), Ok(None));
+     let encoded = Some(value.clone()).encode_ohos_ffi();
+-    assert_eq!(
+-        Option::<String>::decode_ohos_ffi(&encoded),
+-        Ok(Some(value))
+-    );
++    assert_eq!(Option::<String>::decode_ohos_ffi(&encoded), Ok(Some(value)));
+ }
+ 
+ /// UT for scalar `Option` FFI encoding and decoding.

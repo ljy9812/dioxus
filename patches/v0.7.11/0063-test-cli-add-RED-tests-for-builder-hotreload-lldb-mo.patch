@@ -1,0 +1,200 @@
+From bae4b324fa5107b47e490916e5721ca4c5b4c4bb Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 12:07:35 +0800
+Subject: [PATCH 63/96] test(cli): add RED tests for builder hotreload, lldb
+ monitor and args wiring
+
+---
+ packages/cli/src/build/builder.rs | 179 ++++++++++++++++++++++++++++++
+ 1 file changed, 179 insertions(+)
+
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index 72a614acb33f1426caf34470d5a80922ea67031e..79ad08f6fe546f1f670189545845b8a10e53d3e0 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -2462,6 +2462,185 @@ impl AppBuilder {
+ mod tests {
+     use super::*;
+ 
++    fn test_asset_options() -> manganis::AssetOptions {
++        manganis::AssetOptions::builder()
++            .with_hash_suffix(false)
++            .into_asset_options()
++    }
++
++    /// UT: processing a hotreloaded asset writes the output and reports success.
++    #[test]
++    fn process_hotreloaded_asset_writes_output_on_success() -> anyhow::Result<()> {
++        let dir = tempfile::tempdir()?;
++        let source = dir.path().join("hello.txt");
++        let output = dir.path().join("out").join("hello.txt");
++        std::fs::write(&source, b"abc")?;
++        let options = test_asset_options();
++        assert!(process_hotreloaded_asset(&options, &source, &output, None));
++        assert_eq!(std::fs::read(&output)?, b"abc");
++        Ok(())
++    }
++
++    /// UT: a missing hotreload source returns false and leaves no output.
++    #[test]
++    fn process_hotreloaded_asset_skips_missing_source() -> anyhow::Result<()> {
++        let dir = tempfile::tempdir()?;
++        let source = dir.path().join("missing.txt");
++        let output = dir.path().join("out").join("missing.txt");
++        let options = test_asset_options();
++        assert!(!process_hotreloaded_asset(
++            &options, &source, &output, None
++        ));
++        assert!(!output.exists());
++        Ok(())
++    }
++
++    /// UT: failed asset processing is skipped instead of pushing stale files.
++    #[test]
++    fn hotreload_push_target_skips_failed_assets() {
++        for bundle in [
++            BundleFormat::Android,
++            BundleFormat::Ohos,
++            BundleFormat::Web,
++        ] {
++            assert_eq!(
++                hotreload_push_target(bundle, false),
++                HotreloadPushTarget::Skip
++            );
++        }
++        let source = include_str!("builder.rs");
++        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
++        let processed = production
++            .find("process_hotreloaded_asset(")
++            .expect("process_hotreloaded_asset call");
++        let skip = production[processed..]
++            .find("Skip => continue")
++            .expect("Skip => continue arm");
++        assert!(skip > 0);
++    }
++
++    /// UT: successfully processed assets select their platform push target.
++    #[test]
++    fn hotreload_push_target_selects_platform_on_success() {
++        assert_eq!(
++            hotreload_push_target(BundleFormat::Android, true),
++            HotreloadPushTarget::Android
++        );
++        assert_eq!(
++            hotreload_push_target(BundleFormat::Ohos, true),
++            HotreloadPushTarget::Ohos
++        );
++        assert_eq!(
++            hotreload_push_target(BundleFormat::Web, true),
++            HotreloadPushTarget::Local
++        );
++        assert_eq!(
++            hotreload_push_target(BundleFormat::Linux, true),
++            HotreloadPushTarget::Local
++        );
++    }
++
++    /// UT: lldb-server exit summaries cover clean, status, and signal exits.
++    #[test]
++    fn lldb_server_exit_summary_strings() {
++        assert_eq!(
++            lldb_server_exit_summary(true, Some(0)),
++            "OpenHarmony lldb-server exited cleanly"
++        );
++        assert_eq!(
++            lldb_server_exit_summary(false, Some(1)),
++            "OpenHarmony lldb-server exited with status 1"
++        );
++        assert_eq!(
++            lldb_server_exit_summary(false, None),
++            "OpenHarmony lldb-server terminated by signal"
++        );
++    }
++
++    /// UT: the monitor drains stderr and reports the child exit status.
++    #[tokio::test]
++    async fn monitor_lldb_server_reports_exit_and_stderr() {
++        #[cfg(windows)]
++        let shell = "cmd";
++        #[cfg(unix)]
++        let shell = "sh";
++        #[cfg(windows)]
++        let fail_args = ["/C", "echo boom 1>&2 & exit /b 3"];
++        #[cfg(unix)]
++        let fail_args = ["-c", "echo boom >&2; exit 3"];
++        #[cfg(windows)]
++        let ok_args = ["/C", "exit /b 0"];
++        #[cfg(unix)]
++        let ok_args = ["-c", "exit 0"];
++
++        let child = Command::new(shell)
++            .args(fail_args)
++            .stdin(Stdio::null())
++            .stdout(Stdio::null())
++            .stderr(Stdio::piped())
++            .spawn()
++            .expect("spawn failing child");
++        let exit = monitor_ohos_lldb_server(child).await;
++        assert!(!exit.success);
++        assert!(exit.summary.contains("status 3"), "{}", exit.summary);
++        assert!(exit.stderr.contains("boom"), "{}", exit.stderr);
++
++        let child = Command::new(shell)
++            .args(ok_args)
++            .stdin(Stdio::null())
++            .stdout(Stdio::null())
++            .stderr(Stdio::piped())
++            .spawn()
++            .expect("spawn succeeding child");
++        let exit = monitor_ohos_lldb_server(child).await;
++        assert!(exit.success);
++        assert_eq!(exit.summary, "OpenHarmony lldb-server exited cleanly");
++
++        let source = include_str!("builder.rs");
++        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
++        let debugger_start = production
++            .find("fn open_debugger")
++            .expect("open_debugger must exist");
++        let debugger = &production[debugger_start..];
++        assert!(
++            debugger.contains("monitor_ohos_lldb_server("),
++            "open_debugger must spawn the monitor"
++        );
++        assert!(
++            debugger.contains("Stdio::null()"),
++            "open_debugger must null stdout"
++        );
++    }
++
++    /// UT: open forwards owned args into open_ohos and the command plan.
++    #[test]
++    fn builder_open_wiring_forwards_args() {
++        let source = include_str!("builder.rs");
++        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
++        assert!(
++            production.contains("self.open_ohos(devserver_ip, envs, args.to_vec())"),
++            "open must forward args.to_vec()"
++        );
++        let open_start = production
++            .find("async fn open_ohos")
++            .expect("open_ohos must exist");
++        let rest = &production[open_start..];
++        let header_end = rest.find("-> Result<()>").expect("open_ohos return type");
++        let header = &rest[..header_end];
++        assert!(header.contains("args: Vec<String>"), "{header}");
++        let spawn_start = rest.find("tokio::task::spawn").expect("open_ohos spawn");
++        let spawn_body = &rest[spawn_start..];
++        let plan_call = spawn_body
++            .find("ohos_open_command_plan(")
++            .expect("command plan call");
++        let plan_end = spawn_body[plan_call..]
++            .find(");")
++            .map(|offset| plan_call + offset)
++            .unwrap_or(spawn_body.len());
++        let plan_args = &spawn_body[plan_call..plan_end];
++        assert!(plan_args.contains("&args"), "{plan_args}");
++    }
++
+     /// UT: the pre-install force-stop command targets the bundle on the
+     /// implicit hdc device (no `-t`).
+     #[test]

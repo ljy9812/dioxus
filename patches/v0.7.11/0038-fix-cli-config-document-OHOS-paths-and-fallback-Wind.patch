@@ -1,7 +1,7 @@
 From 4fd7b3a8a427cd6be002948f343665ff3af8d4de Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 17:11:04 +0800
-Subject: [PATCH 38/58] fix(cli-config): document OHOS paths and fallback
+Subject: [PATCH 38/96] fix(cli-config): document OHOS paths and fallback
  Windows framework links (phase 2 group 9)
 
 ---

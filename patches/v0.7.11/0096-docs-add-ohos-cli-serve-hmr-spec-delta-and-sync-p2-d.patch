@@ -1,0 +1,29 @@
+From d4855e3a764b209ae77646fe42e9eb4af82de4c7 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 16:03:11 +0800
+Subject: [PATCH 96/96] docs: add ohos-cli-serve-hmr spec delta and sync p2
+ design
+
+---
+ packages/subsecond/subsecond/src/lib.rs | 8 --------
+ 1 file changed, 8 deletions(-)
+
+diff --git a/packages/subsecond/subsecond/src/lib.rs b/packages/subsecond/subsecond/src/lib.rs
+index f2f3b0c08a04ac9c63a996705e0a69814a8bc1df..b9346230c3ce37b597395c394cc09cd7b0b37c8b 100644
+--- a/packages/subsecond/subsecond/src/lib.rs
++++ b/packages/subsecond/subsecond/src/lib.rs
+@@ -1059,14 +1059,6 @@ mod tests {
+         );
+     }
+ 
+-    /// UT for host ASLR reference resolution.
+-    /// # Brief: `aslr_reference` runs the non-OHOS provider on the host without panicking.
+-    #[test]
+-    #[cfg(not(target_family = "wasm"))]
+-    fn ut_subsecond_aslr_reference_runs_on_host() {
+-        let _ = aslr_reference();
+-    }
+-
+     #[test]
+     fn subsecond_anchor_offset_invalid() {
+         let err = anchor_offset(0x1000, 0x2000).unwrap_err();

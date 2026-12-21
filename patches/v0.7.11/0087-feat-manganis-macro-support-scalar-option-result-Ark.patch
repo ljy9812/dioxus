@@ -1,0 +1,389 @@
+From 4f23680ae9bc94267924a5e906c734dce02fcf7d Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:53:37 +0800
+Subject: [PATCH 87/96] feat(manganis-macro): support scalar/option/result
+ ArkTS FFI types
+
+---
+ .../cli/assets/ohos/ffi/ManganisFfiPlugin.ets |   6 +
+ packages/cli/assets/ohos/ffi/ffi_registry.ets |   7 +
+ packages/cli/src/build/ohos_ffi.rs            |   7 +
+ packages/cli/src/build/ohos_ffi/tests.rs      |  13 ++
+ .../manganis/manganis-macro/src/ffi/ohos.rs   |  90 +++++++++---
+ .../manganis-macro/src/ffi/ohos/tests.rs      | 137 +++++++++++++++++-
+ 6 files changed, 230 insertions(+), 30 deletions(-)
+
+diff --git a/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets b/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets
+index 1ec530bf2aa5fe59556fa085b63e30b12b610ea5..5e7c2ee9f5307c8a355d3c349f3be0c22e974c85 100644
+--- a/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets
++++ b/packages/cli/assets/ohos/ffi/ManganisFfiPlugin.ets
+@@ -1,3 +1,9 @@
++// Wire protocol for ohos.ffi:
++// - requests carry type "std.string" whose value is a JSON array of strings;
++//   scalar arguments use plain text, String/&str arguments are verbatim,
++//   Option<String> arguments are JSON string literals, and None is "null".
++// - the provider returns a single wire string for the `<plugin>.<method>` action.
++// - providers signal failures by throwing an Error, which is forwarded to Rust.
+ import {
+   AsyncPluginBase,
+   BridgeCallContext,
+diff --git a/packages/cli/assets/ohos/ffi/ffi_registry.ets b/packages/cli/assets/ohos/ffi/ffi_registry.ets
+index 09d30f4d4c9a1cbd079278095b7fc6396a475b06..eecc1d16fb33e081e5b7ad483376f64f6f717f40 100644
+--- a/packages/cli/assets/ohos/ffi/ffi_registry.ets
++++ b/packages/cli/assets/ohos/ffi/ffi_registry.ets
+@@ -1,3 +1,10 @@
++// Wire protocol for ohos.ffi:
++// - `args` carries one string per FFI argument: scalar text (true/false,
++//   decimal numbers, NaN/inf/-inf), verbatim String/&str text, JSON string
++//   literals for Option<String>, and "null" for None.
++// - `invoke` returns a single wire string; scalars and String are plain text,
++//   Option<String> is a JSON string literal or "null".
++// - providers report failures by throwing an Error.
+ export interface FfiPluginProvider {
+   invoke(method: string, args: string[]): string;
+ }
+diff --git a/packages/cli/src/build/ohos_ffi.rs b/packages/cli/src/build/ohos_ffi.rs
+index f1cdb54c64ca080b0bfcb5c341d1626306b4a9c7..d6e383c5ff2adc78358b0f3631ea182218fe2c1d 100644
+--- a/packages/cli/src/build/ohos_ffi.rs
++++ b/packages/cli/src/build/ohos_ffi.rs
+@@ -1,4 +1,11 @@
+ //! Planning and generation of OpenHarmony ArkTS FFI plugin registrations.
++//!
++//! The bundled bridge plugin (`ffi/ManganisFfiPlugin.ets`) accepts requests of
++//! type `std.string` whose value is a JSON string array of arguments and
++//! forwards them to the provider registered for the `<plugin>.<method>` action.
++//! Scalar arguments travel as plain text, `String`/`&str` arguments verbatim,
++//! `Option<String>` as JSON string literals and `None` as `null`; providers
++//! report errors by throwing.
+ 
+ use anyhow::{anyhow, bail, Context, Result};
+ use manganis::OhosPluginMetadata;
+diff --git a/packages/cli/src/build/ohos_ffi/tests.rs b/packages/cli/src/build/ohos_ffi/tests.rs
+index de232ac459c859018f80c349bf6705837cd42529..f52b8cf899fb12b128be562645543b9a99238ed5 100644
+--- a/packages/cli/src/build/ohos_ffi/tests.rs
++++ b/packages/cli/src/build/ohos_ffi/tests.rs
+@@ -142,6 +142,19 @@ fn ohos_ffi_write_plugins_copies_and_registers() {
+     cleanup(&root);
+ }
+ 
++/// UT for the OHOS FFI template contract.
++/// # Brief: the bundled ArkTS templates keep the wire protocol entry points the generated bridge relies on.
++#[test]
++fn ut_ffi_templates_contract() {
++    assert!(OHOS_FFI_BRIDGE_PLUGIN_ETS.contains("\"std.string\""));
++    assert!(OHOS_FFI_BRIDGE_PLUGIN_ETS.contains("JSON.parse"));
++    assert!(OHOS_FFI_BRIDGE_PLUGIN_ETS.contains("Array.isArray"));
++    assert!(OHOS_FFI_BRIDGE_PLUGIN_ETS.contains("invokeFfiProvider"));
++    assert!(OHOS_FFI_REGISTRY_ETS.contains("interface FfiPluginProvider"));
++    assert!(OHOS_FFI_REGISTRY_ETS.contains("invoke(method: string, args: string[]): string"));
++    assert!(OHOS_FFI_PLUGINS_ETS.contains("export {};"));
++}
++
+ #[test]
+ fn ohos_ffi_write_plugins_empty_default() {
+     let root = temp_test_dir("empty");
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos.rs b/packages/manganis/manganis-macro/src/ffi/ohos.rs
+index e00152ff7933c0e39ed07fe7d0ce81d7ddae5657..e13edc8171602dfad173e12e88c0e5437de83f78 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos.rs
+@@ -38,6 +38,48 @@ fn plugin_name_for(types: &[ForeignTypeDecl]) -> syn::Result<String> {
+     Ok(lower)
+ }
+ 
++fn is_scalar(ty: &ForeignType) -> bool {
++    matches!(
++        ty,
++        ForeignType::Bool
++            | ForeignType::I8
++            | ForeignType::I16
++            | ForeignType::I32
++            | ForeignType::I64
++            | ForeignType::U8
++            | ForeignType::U16
++            | ForeignType::U32
++            | ForeignType::U64
++            | ForeignType::F32
++            | ForeignType::F64
++    )
++}
++
++fn is_option_inner(ty: &ForeignType) -> bool {
++    is_scalar(ty) || matches!(ty, ForeignType::String)
++}
++
++fn is_supported_argument(ty: &ForeignType) -> bool {
++    is_scalar(ty)
++        || matches!(ty, ForeignType::String | ForeignType::StrRef)
++        || matches!(ty, ForeignType::Option(inner) if is_option_inner(inner))
++}
++
++fn is_supported_return_value(ty: &ForeignType) -> bool {
++    matches!(ty, ForeignType::Unit | ForeignType::String)
++        || is_scalar(ty)
++        || matches!(ty, ForeignType::Option(inner) if is_option_inner(inner))
++}
++
++fn is_supported_return(ty: &ForeignType) -> bool {
++    match ty {
++        ForeignType::Result(ok, err) => {
++            matches!(err.as_ref(), ForeignType::String) && is_supported_return_value(ok)
++        }
++        other => is_supported_return_value(other),
++    }
++}
++
+ fn validate_function(
+     func: &ForeignFunctionDecl,
+     declared_types: &HashSet<String>,
+@@ -52,38 +94,37 @@ fn validate_function(
+         }
+     }
+     for arg in &func.args {
+-        match &arg.ty {
+-            ForeignType::String | ForeignType::StrRef => {}
+-            other => {
+-                return Err(syn::Error::new(
+-                    arg.name.span(),
+-                    format!("Unsupported ArkTS argument type: {}", other.to_rust_type()),
+-                ))
+-            }
++        if !is_supported_argument(&arg.ty) {
++            return Err(syn::Error::new(
++                arg.name.span(),
++                format!(
++                    "Unsupported ArkTS argument type: {}",
++                    arg.ty.to_rust_type()
++                ),
++            ));
+         }
+     }
+-    match &func.return_type {
+-        ForeignType::String | ForeignType::Unit => Ok(()),
+-        other => Err(syn::Error::new(
++    if !is_supported_return(&func.return_type) {
++        return Err(syn::Error::new(
+             func.name.span(),
+-            format!("Unsupported ArkTS return type: {}", other.to_rust_type()),
+-        )),
++            format!(
++                "Unsupported ArkTS return type: {}",
++                func.return_type.to_rust_type()
++            ),
++        ));
+     }
++    Ok(())
+ }
+ 
+ fn argument_type_tokens(ty: &ForeignType) -> TokenStream2 {
+-    match ty {
+-        ForeignType::String => quote! { String },
+-        ForeignType::StrRef => quote! { &str },
+-        _ => quote! { () },
+-    }
++    ty.to_rust_type()
+ }
+ 
+ fn return_type_tokens(ty: &ForeignType) -> TokenStream2 {
+     match ty {
+-        ForeignType::String => quote! { String },
+         ForeignType::Unit => quote! { () },
+-        _ => quote! { () },
++        ForeignType::Result(ok, _) => ok.to_rust_type(),
++        other => other.to_rust_type(),
+     }
+ }
+ 
+@@ -108,7 +149,11 @@ fn generate_function(
+ 
+     let arg_exprs = func.args.iter().map(|arg| {
+         let arg_name = &arg.name;
+-        quote! { #arg_name.to_string() }
++        if matches!(arg.ty, ForeignType::StrRef) {
++            quote! { manganis::ohos::OhosFfiEncode::encode_ohos_ffi(#arg_name) }
++        } else {
++            quote! { manganis::ohos::OhosFfiEncode::encode_ohos_ffi(&#arg_name) }
++        }
+     });
+     let args_init = quote! {
+         let args: Vec<String> = vec![#(#arg_exprs),*];
+@@ -121,7 +166,8 @@ fn generate_function(
+             Ok(())
+         },
+         _ => quote! {
+-            invoke_plugin_method(#plugin_lit, #method_lit, &args).await
++            let raw = invoke_plugin_method(#plugin_lit, #method_lit, &args).await?;
++            manganis::ohos::OhosFfiDecode::decode_ohos_ffi(&raw)
+         },
+     };
+ 
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+index eb600662b69db40dfe535c976d656a63cdc837a8..63b9f3f1b00035c94e45943fd93382c6a6a7305d 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+@@ -154,30 +154,112 @@ fn ohos_ffi_generates_metadata_link_section() {
+     );
+ }
+ 
++#[test]
++fn ohos_ffi_supports_scalar_and_option_args() {
++    let output = generated(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(
++                this: &Echo,
++                flag: bool,
++                count: i32,
++                total: u64,
++                ratio: f64,
++                text: String,
++                label: &str,
++                maybe_num: Option<i32>,
++                maybe_text: Option<String>,
++            ) -> String;
++        }
++    });
++    assert!(
++        output.contains(
++            "pub async fn echo (& self , flag : bool , count : i32 , total : u64 , ratio : f64 , text : String , label : & str , maybe_num : Option < i32 > , maybe_text : Option < String >) -> Result < String , String >"
++        ),
++        "unexpected output: {output}"
++    );
++    assert!(output.contains("manganis :: ohos :: OhosFfiEncode :: encode_ohos_ffi (& flag)"));
++    assert!(output.contains("manganis :: ohos :: OhosFfiEncode :: encode_ohos_ffi (& maybe_text)"));
++    assert!(output.contains("manganis :: ohos :: OhosFfiEncode :: encode_ohos_ffi (label)"));
++}
++
++#[test]
++fn ohos_ffi_supports_scalar_option_and_result_returns() {
++    let output = generated(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn count() -> i32;
++            pub fn ratio() -> f64;
++            pub fn flag() -> bool;
++            pub fn maybe() -> Option<String>;
++            pub fn maybe_count() -> Option<u32>;
++            pub fn fallible() -> Result<i32, String>;
++            pub fn fallible_maybe() -> Result<Option<String>, String>;
++        }
++    });
++    assert!(output.contains("pub async fn count () -> Result < i32 , String >"));
++    assert!(output.contains("pub async fn ratio () -> Result < f64 , String >"));
++    assert!(output.contains("pub async fn flag () -> Result < bool , String >"));
++    assert!(output.contains("pub async fn maybe () -> Result < Option < String > , String >"));
++    assert!(output.contains("pub async fn maybe_count () -> Result < Option < u32 > , String >"));
++    assert!(output.contains("pub async fn fallible () -> Result < i32 , String >"));
++    assert!(output.contains(
++        "pub async fn fallible_maybe () -> Result < Option < String > , String >"
++    ));
++    assert!(output.contains("let raw = invoke_plugin_method (\"echo\" , \"fallible\" , & args) . await ? ;"));
++    assert!(output.contains("manganis :: ohos :: OhosFfiDecode :: decode_ohos_ffi (& raw)"));
++}
++
+ #[test]
+ fn ohos_ffi_rejects_invalid_types_and_names() {
+-    let arg_err = error_text(quote! {
++    let vec_arg_err = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo, value: Vec<u8>) -> String;
++        }
++    });
++    assert!(
++        vec_arg_err.contains("Unsupported ArkTS argument type: Vec"),
++        "unexpected error: {vec_arg_err}"
++    );
++
++    let option_str_ref_err = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo, value: Option<&str>) -> String;
++        }
++    });
++    assert!(
++        option_str_ref_err.contains("Unsupported ArkTS argument type: Option < & str >"),
++        "unexpected error: {option_str_ref_err}"
++    );
++
++    let str_ref_ret_err = error_text(quote! {
+         #[manganis::ffi("/src/ohos")]
+         extern "ArkTS" {
+             pub type Echo;
+-            pub fn echo(this: &Echo, value: i32) -> String;
++            pub fn echo(this: &Echo) -> &str;
+         }
+     });
+     assert!(
+-        arg_err.contains("Unsupported ArkTS argument type"),
+-        "unexpected error: {arg_err}"
++        str_ref_ret_err.contains("Unsupported ArkTS return type: & str"),
++        "unexpected error: {str_ref_ret_err}"
+     );
+ 
+-    let ret_err = error_text(quote! {
++    let bad_result_err_err = error_text(quote! {
+         #[manganis::ffi("/src/ohos")]
+         extern "ArkTS" {
+             pub type Echo;
+-            pub fn echo(this: &Echo) -> bool;
++            pub fn echo(this: &Echo) -> Result<i32, i64>;
+         }
+     });
+     assert!(
+-        ret_err.contains("Unsupported ArkTS return type"),
+-        "unexpected error: {ret_err}"
++        bad_result_err_err.contains("Unsupported ArkTS return type: Result < i32 , i64 >"),
++        "unexpected error: {bad_result_err_err}"
+     );
+ 
+     let receiver_err = error_text(quote! {
+@@ -215,6 +297,45 @@ fn ohos_ffi_rejects_invalid_types_and_names() {
+     );
+ }
+ 
++#[test]
++fn ohos_ffi_rejects_nested_and_unsupported_types() {
++    let nested_option_arg_err = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo, value: Option<Option<i32>>) -> String;
++        }
++    });
++    assert!(
++        nested_option_arg_err.contains("Unsupported ArkTS argument type"),
++        "unexpected error: {nested_option_arg_err}"
++    );
++
++    let nested_option_ret_err = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo) -> Option<Option<i32>>;
++        }
++    });
++    assert!(
++        nested_option_ret_err.contains("Unsupported ArkTS return type"),
++        "unexpected error: {nested_option_ret_err}"
++    );
++
++    let nested_result_err = error_text(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo) -> Result<Result<i32, String>, String>;
++        }
++    });
++    assert!(
++        nested_result_err.contains("Unsupported ArkTS return type"),
++        "unexpected error: {nested_result_err}"
++    );
++}
++
+ #[test]
+ fn arkts_abi_dispatches_to_ohos_generator() {
+     use super::{FfiAttribute, FfiBridgeParser, ForeignAbi};

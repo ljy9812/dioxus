@@ -1,0 +1,374 @@
+From 31369cbb2a40423eaf83d13c7cb9bf9ae32fce59 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 12:19:28 +0800
+Subject: [PATCH 66/96] test(cli): add RED tests for OHOS permission mapping
+ and deep link host validation
+
+---
+ packages/cli/src/build/ohos_manifest.rs    | 135 ++++++++++++++
+ packages/cli/src/config/manifest_mapper.rs | 206 ++++++++++++++++++++-
+ 2 files changed, 340 insertions(+), 1 deletion(-)
+
+diff --git a/packages/cli/src/build/ohos_manifest.rs b/packages/cli/src/build/ohos_manifest.rs
+index 77433b099a3810d23fca0bbf2bc9ce1bfcad6326..96c6ae58f8a248972bc47aba6e25f29a0921bd57 100644
+--- a/packages/cli/src/build/ohos_manifest.rs
++++ b/packages/cli/src/build/ohos_manifest.rs
+@@ -301,6 +301,141 @@ mod tests {
+         config
+     }
+ 
++    fn config_with_unified_permissions() -> DioxusConfig {
++        use crate::config::{
++            LocationPermission, LocationPrecision, SimplePermission, StorageAccess,
++            StoragePermission,
++        };
++
++        let mut config = DioxusConfig::default();
++        config.permissions.location = Some(LocationPermission {
++            precision: LocationPrecision::Fine,
++            description: "loc".to_string(),
++        });
++        config.permissions.camera = Some(SimplePermission {
++            description: "cam".to_string(),
++        });
++        config.permissions.photos = Some(StoragePermission {
++            access: StorageAccess::ReadWrite,
++            description: "photos".to_string(),
++        });
++        config.ohos.permissions = vec![
++            "ohos.permission.CAMERA".to_string(),
++            "ohos.permission.READ_PASTEBOARD".to_string(),
++        ];
++        config
++    }
++
++    /// UT: unified permissions map to OHOS names after INTERNET, before
++    /// explicit OHOS permissions, with duplicates removed in order.
++    #[test]
++    fn ohos_request_permissions_maps_unified_permissions() {
++        let permissions = ohos_request_permissions(&config_with_unified_permissions()).unwrap();
++        assert_eq!(
++            permissions,
++            vec![
++                "ohos.permission.INTERNET",
++                "ohos.permission.LOCATION",
++                "ohos.permission.APPROXIMATELY_LOCATION",
++                "ohos.permission.CAMERA",
++                "ohos.permission.READ_IMAGEVIDEO",
++                "ohos.permission.WRITE_IMAGEVIDEO",
++                "ohos.permission.READ_PASTEBOARD",
++            ]
++        );
++    }
++
++    /// UT: rendered module.json5 declares each mapped permission exactly once.
++    #[test]
++    fn module_template_renders_mapped_permissions_once() {
++        let permissions = ohos_request_permissions(&config_with_unified_permissions()).unwrap();
++        let rendered = render(permissions, Vec::new());
++        let value: serde_json::Value = serde_json5::from_str(&rendered).expect("valid json5");
++        let requested = value["module"]["requestPermissions"]
++            .as_array()
++            .expect("requestPermissions array");
++        let names: Vec<&str> = requested
++            .iter()
++            .filter_map(|entry| entry.get("name").and_then(|name| name.as_str()))
++            .collect();
++        for name in [
++            "ohos.permission.INTERNET",
++            "ohos.permission.LOCATION",
++            "ohos.permission.APPROXIMATELY_LOCATION",
++            "ohos.permission.CAMERA",
++            "ohos.permission.READ_IMAGEVIDEO",
++            "ohos.permission.WRITE_IMAGEVIDEO",
++            "ohos.permission.READ_PASTEBOARD",
++        ] {
++            assert_eq!(
++                names.iter().filter(|value| **value == name).count(),
++                1,
++                "{name} must be declared once: {names:?}"
++            );
++            assert_eq!(
++                rendered.matches(name).count(),
++                1,
++                "{name} must render once in {rendered}"
++            );
++        }
++    }
++
++    /// UT: valid hosts (including wildcard and localhost) are accepted and
++    /// invalid label shapes are rejected with the offending host.
++    #[test]
++    fn deep_link_host_rejects_invalid() {
++        for host in [
++            "example.com",
++            "*.example.com",
++            "a-b.example.com",
++            "localhost",
++            "127.0.0.1",
++        ] {
++            let config = config_with_ohos_and_deep_links(&[], &[], &[host], &[]);
++            assert!(
++                ohos_deep_link_skills(&config).is_ok(),
++                "host {host} must be valid"
++            );
++        }
++
++        for host in [
++            "-bad.com",
++            "bad-.com",
++            "bad..com",
++            ".example.com",
++            "example.com.",
++            "*.",
++            "*..example.com",
++            "*.*.example.com",
++            "a.-b.com",
++            "Example.com",
++            "a b.com",
++            "_x.com",
++        ] {
++            let config = config_with_ohos_and_deep_links(&[], &[], &[host], &[]);
++            let error = ohos_deep_link_skills(&config)
++                .expect_err("invalid host must fail")
++                .to_string();
++            assert!(error.contains(host), "{host}: {error}");
++            assert!(error.contains("[deep_links] hosts"), "{host}: {error}");
++        }
++    }
++
++    /// UT: a wildcard host renders as an https skill with the wildcard host.
++    #[test]
++    fn deep_link_wildcard_host_renders_skill() {
++        let config = config_with_ohos_and_deep_links(&[], &[], &["*.example.com"], &[]);
++        let skills = ohos_deep_link_skills(&config).unwrap();
++        assert_eq!(skills.len(), 1);
++        assert_eq!(skills[0].uris[0].host.as_deref(), Some("*.example.com"));
++        let rendered = render(Vec::new(), skills);
++        assert!(
++            rendered.contains("\"host\": \"*.example.com\""),
++            "{rendered}"
++        );
++        serde_json5::from_str::<serde_json::Value>(&rendered).expect("valid json5");
++    }
++
+     #[test]
+     fn module_json_requests_internet_once_by_default() {
+         let permissions = ohos_request_permissions(&DioxusConfig::default()).unwrap();
+diff --git a/packages/cli/src/config/manifest_mapper.rs b/packages/cli/src/config/manifest_mapper.rs
+index 440e38c483033c81dfe47355667d8bb92a60a00e..e39fbac64c051e273f2c75f7d1327910e1bbbdf5 100644
+--- a/packages/cli/src/config/manifest_mapper.rs
++++ b/packages/cli/src/config/manifest_mapper.rs
+@@ -627,7 +627,211 @@ impl ManifestMapper {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    use crate::config::{LocationPermission, SimplePermission};
++    use crate::config::{
++        LocationPermission, LocationPrecision, SimplePermission, StorageAccess,
++        StoragePermission,
++    };
++
++    fn ohos_mapper(permissions: &PermissionsConfig) -> ManifestMapper {
++        ManifestMapper::from_config(
++            permissions,
++            &DeepLinkConfig::default(),
++            &BackgroundConfig::default(),
++            &AndroidConfig::default(),
++            &IosConfig::default(),
++            &MacosConfig::default(),
++        )
++    }
++
++    /// UT: every unified permission field maps to its OHOS permission names
++    /// in fixed field order.
++    #[test]
++    fn mapper_ohos_permissions_covers_all_fields() {
++        let permissions = PermissionsConfig {
++            location: Some(LocationPermission {
++                precision: LocationPrecision::Fine,
++                description: "loc".to_string(),
++            }),
++            camera: Some(SimplePermission {
++                description: "cam".to_string(),
++            }),
++            microphone: Some(SimplePermission {
++                description: "mic".to_string(),
++            }),
++            notifications: Some(SimplePermission {
++                description: "notif".to_string(),
++            }),
++            photos: Some(StoragePermission {
++                access: StorageAccess::ReadWrite,
++                description: "photos".to_string(),
++            }),
++            bluetooth: Some(SimplePermission {
++                description: "bt".to_string(),
++            }),
++            background_location: Some(SimplePermission {
++                description: "bg".to_string(),
++            }),
++            contacts: Some(StoragePermission {
++                access: StorageAccess::ReadWrite,
++                description: "contacts".to_string(),
++            }),
++            calendar: Some(StoragePermission {
++                access: StorageAccess::ReadWrite,
++                description: "calendar".to_string(),
++            }),
++            biometrics: Some(SimplePermission {
++                description: "bio".to_string(),
++            }),
++            nfc: Some(SimplePermission {
++                description: "nfc".to_string(),
++            }),
++            motion: Some(SimplePermission {
++                description: "motion".to_string(),
++            }),
++            health: Some(StoragePermission {
++                access: StorageAccess::ReadWrite,
++                description: "health".to_string(),
++            }),
++            speech: Some(SimplePermission {
++                description: "speech".to_string(),
++            }),
++            media_library: Some(SimplePermission {
++                description: "media".to_string(),
++            }),
++            siri: Some(SimplePermission {
++                description: "siri".to_string(),
++            }),
++            homekit: Some(SimplePermission {
++                description: "homekit".to_string(),
++            }),
++            local_network: Some(SimplePermission {
++                description: "lan".to_string(),
++            }),
++            nearby_wifi: Some(SimplePermission {
++                description: "wifi".to_string(),
++            }),
++        };
++
++        let mapper = ohos_mapper(&permissions);
++        assert_eq!(
++            mapper.ohos_permissions,
++            vec![
++                "ohos.permission.LOCATION",
++                "ohos.permission.APPROXIMATELY_LOCATION",
++                "ohos.permission.CAMERA",
++                "ohos.permission.MICROPHONE",
++                "ohos.permission.READ_IMAGEVIDEO",
++                "ohos.permission.WRITE_IMAGEVIDEO",
++                "ohos.permission.ACCESS_BLUETOOTH",
++                "ohos.permission.LOCATION_IN_BACKGROUND",
++                "ohos.permission.READ_CONTACTS",
++                "ohos.permission.WRITE_CONTACTS",
++                "ohos.permission.READ_CALENDAR",
++                "ohos.permission.WRITE_CALENDAR",
++                "ohos.permission.ACCESS_BIOMETRIC",
++                "ohos.permission.NFC_TAG",
++                "ohos.permission.ACTIVITY_MOTION",
++                "ohos.permission.READ_HEALTH_DATA",
++                "ohos.permission.WRITE_HEALTH_DATA",
++                "ohos.permission.MICROPHONE",
++                "ohos.permission.READ_AUDIO",
++                "ohos.permission.GET_WIFI_INFO",
++            ]
++        );
++    }
++
++    /// UT: location precision and storage access variants map to the matching
++    /// OHOS permissions, and iOS-only fields produce none.
++    #[test]
++    fn mapper_ohos_permissions_precision_and_access_variants() {
++        let coarse = PermissionsConfig {
++            location: Some(LocationPermission {
++                precision: LocationPrecision::Coarse,
++                description: "loc".to_string(),
++            }),
++            ..Default::default()
++        };
++        assert_eq!(
++            ohos_mapper(&coarse).ohos_permissions,
++            vec!["ohos.permission.APPROXIMATELY_LOCATION"]
++        );
++
++        for (access, expected) in [
++            (StorageAccess::Read, "ohos.permission.READ_IMAGEVIDEO"),
++            (StorageAccess::Write, "ohos.permission.WRITE_IMAGEVIDEO"),
++        ] {
++            let permissions = PermissionsConfig {
++                photos: Some(StoragePermission {
++                    access,
++                    description: "photos".to_string(),
++                }),
++                ..Default::default()
++            };
++            assert_eq!(ohos_mapper(&permissions).ohos_permissions, vec![expected]);
++        }
++
++        for (access, expected) in [
++            (StorageAccess::Read, "ohos.permission.READ_CONTACTS"),
++            (StorageAccess::Write, "ohos.permission.WRITE_CONTACTS"),
++        ] {
++            let permissions = PermissionsConfig {
++                contacts: Some(StoragePermission {
++                    access,
++                    description: "contacts".to_string(),
++                }),
++                ..Default::default()
++            };
++            assert_eq!(ohos_mapper(&permissions).ohos_permissions, vec![expected]);
++        }
++
++        for (access, expected) in [
++            (StorageAccess::Read, "ohos.permission.READ_CALENDAR"),
++            (StorageAccess::Write, "ohos.permission.WRITE_CALENDAR"),
++        ] {
++            let permissions = PermissionsConfig {
++                calendar: Some(StoragePermission {
++                    access,
++                    description: "calendar".to_string(),
++                }),
++                ..Default::default()
++            };
++            assert_eq!(ohos_mapper(&permissions).ohos_permissions, vec![expected]);
++        }
++
++        for (access, expected) in [
++            (StorageAccess::Read, "ohos.permission.READ_HEALTH_DATA"),
++            (StorageAccess::Write, "ohos.permission.WRITE_HEALTH_DATA"),
++        ] {
++            let permissions = PermissionsConfig {
++                health: Some(StoragePermission {
++                    access,
++                    description: "health".to_string(),
++                }),
++                ..Default::default()
++            };
++            assert_eq!(ohos_mapper(&permissions).ohos_permissions, vec![expected]);
++        }
++
++        let ios_only = PermissionsConfig {
++            notifications: Some(SimplePermission {
++                description: "n".to_string(),
++            }),
++            siri: Some(SimplePermission {
++                description: "s".to_string(),
++            }),
++            homekit: Some(SimplePermission {
++                description: "h".to_string(),
++            }),
++            local_network: Some(SimplePermission {
++                description: "l".to_string(),
++            }),
++            ..Default::default()
++        };
++        assert!(ohos_mapper(&ios_only).ohos_permissions.is_empty());
++        assert!(ohos_mapper(&PermissionsConfig::default())
++            .ohos_permissions
++            .is_empty());
++    }
+ 
+     #[test]
+     fn test_location_permission_mapping() {

@@ -1,0 +1,237 @@
+From 31bda84c22af41d59417275491f5727f95af9d31 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 15:44:20 +0800
+Subject: [PATCH 95/96] fix: address p2 audit findings for cfg panics, send
+ errors and test hygiene
+
+---
+ examples/08-apis/notification.rs              |  4 +++
+ .../example-ohos-runner/src/tests/menu.rs     |  2 ++
+ .../example-ohos-runner/src/tests/tray.rs     |  1 +
+ .../example-ohos-runner/src/views/manual.rs   |  4 +++
+ packages/desktop/src/query.rs                 |  4 ++-
+ packages/desktop/src/url.rs                   |  8 +++--
+ .../manganis-macro/src/ffi/ohos/tests.rs      | 16 ++++++---
+ packages/subsecond/subsecond/src/lib.rs       | 34 ++++++-------------
+ 8 files changed, 42 insertions(+), 31 deletions(-)
+
+diff --git a/examples/08-apis/notification.rs b/examples/08-apis/notification.rs
+index 360653377dead20ffe8a92031f030507e634648a..791788754b50942e0f20eb6f5d8f73068b8d6e7a 100644
+--- a/examples/08-apis/notification.rs
++++ b/examples/08-apis/notification.rs
+@@ -24,6 +24,10 @@ pub fn app() -> Element {
+ }
+ 
+ /// Returns the message shown when system notifications are unavailable.
++#[cfg_attr(
++    all(target_env = "ohos", any(feature = "mobile", feature = "desktop")),
++    allow(dead_code)
++)]
+ pub(crate) fn notification_unavailable_message(is_ohos: bool) -> &'static str {
+     if is_ohos {
+         "System notifications are unavailable in this OHOS build; enable the `mobile` or `desktop` platform feature."
+diff --git a/examples/ohos/example-ohos-runner/src/tests/menu.rs b/examples/ohos/example-ohos-runner/src/tests/menu.rs
+index 77b7b589338cea649dd9f270ce48a2dfb04f9940..13e12b0600e5804d6e39e28e3ea3510fcd84144c 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/menu.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/menu.rs
+@@ -12,6 +12,7 @@ use crate::harness::timeout;
+ use crate::harness::{TestFuture, TestOutcome};
+ 
+ /// Reason `menu.simulate_click` is skipped, or an empty string when supported.
++#[cfg_attr(all(target_env = "ohos", feature = "autotest"), allow(dead_code))]
+ pub(crate) fn menu_simulate_click_skip_reason(is_ohos: bool, autotest: bool) -> &'static str {
+     if !is_ohos {
+         "menu.simulate_click requires OHOS"
+@@ -23,6 +24,7 @@ pub(crate) fn menu_simulate_click_skip_reason(is_ohos: bool, autotest: bool) ->
+ }
+ 
+ /// Reason `menu.visible` is skipped, or an empty string when supported.
++#[cfg_attr(target_env = "ohos", allow(dead_code))]
+ pub(crate) fn menu_visible_skip_reason(is_ohos: bool) -> &'static str {
+     if !is_ohos {
+         "menu.visible requires OHOS"
+diff --git a/examples/ohos/example-ohos-runner/src/tests/tray.rs b/examples/ohos/example-ohos-runner/src/tests/tray.rs
+index e8d0ac617a3183b026642aebcf8c0fb8ef45a1ec..f3798fddf03e1c33c02a10c6e40b4c8649e8709b 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/tray.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/tray.rs
+@@ -11,6 +11,7 @@ use crate::harness::timeout;
+ use crate::harness::{TestFuture, TestOutcome};
+ 
+ /// Reason `tray.add` is skipped, or an empty string when supported.
++#[cfg_attr(all(target_env = "ohos", feature = "autotest"), allow(dead_code))]
+ pub(crate) fn tray_add_skip_reason(is_ohos: bool, autotest: bool) -> &'static str {
+     if !is_ohos {
+         "tray.add requires OHOS"
+diff --git a/examples/ohos/example-ohos-runner/src/views/manual.rs b/examples/ohos/example-ohos-runner/src/views/manual.rs
+index a8c9bb772f2457e35df636d63d08f98dd576ac9e..77815440c997d81b8efcd709943045166ec6e2c5 100644
+--- a/examples/ohos/example-ohos-runner/src/views/manual.rs
++++ b/examples/ohos/example-ohos-runner/src/views/manual.rs
+@@ -9,6 +9,10 @@
+ use dioxus::prelude::*;
+ 
+ /// Returns the message shown when the manual panel is unavailable.
++#[cfg_attr(
++    all(target_env = "ohos", any(feature = "mobile", feature = "desktop")),
++    allow(dead_code)
++)]
+ pub(crate) fn manual_panel_unavailable_message(
+     is_ohos: bool,
+     platform_feature: bool,
+diff --git a/packages/desktop/src/query.rs b/packages/desktop/src/query.rs
+index 899937005d9cbca96204c46b8c4b2d74d04b77a3..b47e501681b35a35f05249e932b7781b027c9a9c 100644
+--- a/packages/desktop/src/query.rs
++++ b/packages/desktop/src/query.rs
+@@ -119,7 +119,9 @@ impl QueryEngine {
+         let mut slab = self.active_requests.slab.borrow_mut();
+         if let Some(entry) = slab.get_mut(id) {
+             if let Some(sender) = entry.return_sender.take() {
+-                let _ = sender.send(Err(error));
++                if sender.send(Err(error)).is_err() {
++                    tracing::debug!("query {id} receiver dropped before error delivery");
++                }
+                 return;
+             }
+         }
+diff --git a/packages/desktop/src/url.rs b/packages/desktop/src/url.rs
+index fa920e1649ff9fb470e685f538239aa59d544bec..937fb06584ea05d68457680b6bf418099dc5533c 100644
+--- a/packages/desktop/src/url.rs
++++ b/packages/desktop/src/url.rs
+@@ -140,7 +140,9 @@ impl DetachedUrlTask {
+     /// Creates a task that is already resolved with `result`.
+     pub(crate) fn completed(result: Result<(), String>) -> Self {
+         let (tx, rx) = futures_channel::oneshot::channel();
+-        let _ = tx.send(result);
++        if tx.send(result).is_err() {
++            tracing::debug!("detached URL task receiver dropped before completion");
++        }
+         Self { receiver: rx }
+     }
+ 
+@@ -157,7 +159,9 @@ impl DetachedUrlTask {
+                 if let Err(err) = &result {
+                     tracing::error!("failed to open URL: {err}");
+                 }
+-                let _ = tx.send(result);
++                if tx.send(result).is_err() {
++                    tracing::debug!("URL task receiver dropped before completion");
++                }
+             })
+             .map_err(|err| format!("failed to spawn URL thread: {err}"))?;
+         Ok((Self { receiver: rx }, handle))
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+index 0bb53c662eb5967570dca0c40325678e56880242..21297d226d091ac6dbea56116de230dda7b29f52 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+@@ -154,8 +154,10 @@ fn ohos_ffi_generates_metadata_link_section() {
+     );
+ }
+ 
++/// UT for scalar and `Option` argument generation.
++/// # Brief: primitive, string and option arguments generate async FFI methods with encode calls.
+ #[test]
+-fn ohos_ffi_supports_scalar_and_option_args() {
++fn ut_ohos_ffi_supports_scalar_and_option_args() {
+     let output = generated(quote! {
+         #[manganis::ffi("/src/ohos")]
+         extern "ArkTS" {
+@@ -184,8 +186,10 @@ fn ohos_ffi_supports_scalar_and_option_args() {
+     assert!(output.contains("manganis :: ohos :: OhosFfiEncode :: encode_ohos_ffi (label)"));
+ }
+ 
++/// UT for scalar, `Option` and `Result` return generation.
++/// # Brief: supported return types map to `Result<T, String>` and decode the raw reply.
+ #[test]
+-fn ohos_ffi_supports_scalar_option_and_result_returns() {
++fn ut_ohos_ffi_supports_scalar_option_and_result_returns() {
+     let output = generated(quote! {
+         #[manganis::ffi("/src/ohos")]
+         extern "ArkTS" {
+@@ -213,8 +217,10 @@ fn ohos_ffi_supports_scalar_option_and_result_returns() {
+     assert!(output.contains("manganis :: ohos :: OhosFfiDecode :: decode_ohos_ffi (& raw)"));
+ }
+ 
++/// UT for invalid type, receiver and plugin name diagnostics.
++/// # Brief: unsupported arguments, returns, receivers and names produce descriptive errors.
+ #[test]
+-fn ohos_ffi_rejects_invalid_types_and_names() {
++fn ut_ohos_ffi_rejects_invalid_types_and_names() {
+     let vec_arg_err = error_text(quote! {
+         #[manganis::ffi("/src/ohos")]
+         extern "ArkTS" {
+@@ -298,8 +304,10 @@ fn ohos_ffi_rejects_invalid_types_and_names() {
+     );
+ }
+ 
++/// UT for nested and unsupported type diagnostics.
++/// # Brief: nested `Option`/`Result` types are rejected with descriptive errors.
+ #[test]
+-fn ohos_ffi_rejects_nested_and_unsupported_types() {
++fn ut_ohos_ffi_rejects_nested_and_unsupported_types() {
+     let nested_option_arg_err = error_text(quote! {
+         #[manganis::ffi("/src/ohos")]
+         extern "ArkTS" {
+diff --git a/packages/subsecond/subsecond/src/lib.rs b/packages/subsecond/subsecond/src/lib.rs
+index cef21b6b601e782dc4dc3587dbb35ae972cf5e6f..f2f3b0c08a04ac9c63a996705e0a69814a8bc1df 100644
+--- a/packages/subsecond/subsecond/src/lib.rs
++++ b/packages/subsecond/subsecond/src/lib.rs
+@@ -779,13 +779,14 @@ pub fn aslr_reference() -> usize {
+     #[cfg(target_family = "wasm")]
+     return 0;
+ 
+-    #[cfg(not(target_family = "wasm"))]
++    #[cfg(all(not(target_family = "wasm"), target_env = "ohos"))]
++    {
++        aslr_reference_with(true, runtime_anchor_address, || 0)
++    }
++
++    #[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
+     {
+-        aslr_reference_with(
+-            cfg!(target_env = "ohos"),
+-            runtime_anchor_address,
+-            runtime_main_address,
+-        )
++        aslr_reference_with(false, || 0, runtime_main_address)
+     }
+ }
+ 
+@@ -794,16 +795,6 @@ fn runtime_anchor_address() -> usize {
+     __dioxus_subsecond_anchor as usize
+ }
+ 
+-#[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
+-fn runtime_anchor_address() -> usize {
+-    unreachable!("anchor address is only queried on OHOS")
+-}
+-
+-#[cfg(all(not(target_family = "wasm"), target_env = "ohos"))]
+-fn runtime_main_address() -> usize {
+-    unreachable!("main address is only queried on non-OHOS")
+-}
+-
+ #[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
+ fn runtime_main_address() -> usize {
+     current_process_symbol_address(anchor_symbol_for(false))
+@@ -1068,19 +1059,14 @@ mod tests {
+         );
+     }
+ 
++    /// UT for host ASLR reference resolution.
++    /// # Brief: `aslr_reference` runs the non-OHOS provider on the host without panicking.
+     #[test]
+     #[cfg(not(target_family = "wasm"))]
+-    fn subsecond_aslr_reference_runs_on_host() {
++    fn ut_subsecond_aslr_reference_runs_on_host() {
+         let _ = aslr_reference();
+     }
+ 
+-    #[test]
+-    #[cfg(not(target_family = "wasm"))]
+-    #[should_panic(expected = "anchor address is only queried on OHOS")]
+-    fn subsecond_runtime_anchor_address_is_unreachable_on_host() {
+-        let _ = runtime_anchor_address();
+-    }
+-
+     #[test]
+     fn subsecond_anchor_offset_invalid() {
+         let err = anchor_offset(0x1000, 0x2000).unwrap_err();

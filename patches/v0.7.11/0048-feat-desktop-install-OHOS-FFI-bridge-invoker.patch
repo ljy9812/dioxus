@@ -1,7 +1,7 @@
 From 14a8d0445af9d5747daccbf4e350446bc60b22a3 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 20:30:13 +0800
-Subject: [PATCH 48/58] feat(desktop): install OHOS FFI bridge invoker
+Subject: [PATCH 48/96] feat(desktop): install OHOS FFI bridge invoker
 
 ---
  packages/desktop/Cargo.toml         |   2 +

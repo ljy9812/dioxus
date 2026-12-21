@@ -1,0 +1,639 @@
+From 60b8b4c202ac5b2ea2fabebd730b418de6c7af54 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:39:47 +0800
+Subject: [PATCH 81/96] fix(desktop): replace panic paths in webview, document,
+ element and protocol with errors
+
+---
+ packages/desktop/src/document.rs | 135 ++++++++++++++++++++++++++-----
+ packages/desktop/src/element.rs  | 118 ++++++++++++++++++++++-----
+ packages/desktop/src/protocol.rs |  88 ++++++++++++++++----
+ packages/desktop/src/webview.rs  |  82 ++++++++++++++++---
+ 4 files changed, 357 insertions(+), 66 deletions(-)
+
+diff --git a/packages/desktop/src/document.rs b/packages/desktop/src/document.rs
+index fc8b3892ac99e57fa91b97361981060f42a860d7..5da7240a95123a03693c0c25d5b49ad72f06b01e 100644
+--- a/packages/desktop/src/document.rs
++++ b/packages/desktop/src/document.rs
+@@ -4,8 +4,10 @@ use dioxus_document::{
+     create_element_in_head, Document, Eval, EvalError, Evaluator, LinkProps, MetaProps,
+     ScriptProps, StyleProps,
+ };
++use std::cell::RefCell;
++use std::rc::Rc;
+ 
+-use generational_box::{AnyStorage, GenerationalBox, UnsyncStorage};
++use generational_box::{AnyStorage, GenerationalBox, Owner, UnsyncStorage};
+ 
+ /// Code for the Dioxus channel used to communicate between the dioxus and javascript code
+ pub const NATIVE_EVAL_JS: &str = include_str!("./js/native_eval.js");
+@@ -14,23 +16,28 @@ pub const NATIVE_EVAL_JS: &str = include_str!("./js/native_eval.js");
+ #[derive(Clone)]
+ pub struct DesktopDocument {
+     pub(crate) desktop_ctx: WeakDesktopContext,
++    failed_evaluators: Rc<RefCell<Vec<Owner>>>,
+ }
+ 
+ impl DesktopDocument {
+     pub fn new(desktop_ctx: DesktopContext) -> Self {
+         let desktop_ctx = std::rc::Rc::downgrade(&desktop_ctx);
+-        Self { desktop_ctx }
++        Self {
++            desktop_ctx,
++            failed_evaluators: Rc::new(RefCell::new(Vec::new())),
++        }
+     }
+ }
+ 
+ impl Document for DesktopDocument {
+     fn eval(&self, js: String) -> Eval {
+-        Eval::new(DesktopEvaluator::create(
+-            self.desktop_ctx
+-                .upgrade()
+-                .expect("Window to exist when document is alive"),
+-            js,
+-        ))
++        let Some(desktop_context) = self.desktop_ctx.upgrade() else {
++            tracing::warn!("document context dropped before eval");
++            let (evaluator, owner) = DesktopEvaluator::failed_boxed("window closed");
++            self.failed_evaluators.borrow_mut().push(owner);
++            return Eval::new(evaluator);
++        };
++        Eval::new(DesktopEvaluator::create(desktop_context, js))
+     }
+ 
+     fn set_title(&self, title: String) {
+@@ -91,7 +98,12 @@ impl Document for DesktopDocument {
+ 
+ /// Represents a desktop-target's JavaScript evaluator.
+ pub(crate) struct DesktopEvaluator {
+-    query: Query<serde_json::Value>,
++    state: EvaluatorState,
++}
++
++enum EvaluatorState {
++    Live(Query<serde_json::Value>),
++    Failed(String),
+ }
+ 
+ impl DesktopEvaluator {
+@@ -102,11 +114,31 @@ impl DesktopEvaluator {
+         // We create a generational box that is owned by the query slot so that when we drop the query slot, the generational box is also dropped.
+         let owner = UnsyncStorage::owner();
+         let query_id = query.id;
+-        let query = owner.insert(Box::new(DesktopEvaluator { query }) as Box<dyn Evaluator>);
++        let query = owner.insert(
++            Box::new(DesktopEvaluator {
++                state: EvaluatorState::Live(query),
++            }) as Box<dyn Evaluator>,
++        );
+         desktop_ctx.query.active_requests.slab.borrow_mut()[query_id].owner = Some(owner);
+ 
+         query
+     }
++
++    /// Creates an evaluator that always reports a communication failure.
++    pub fn failed(reason: impl Into<String>) -> Self {
++        Self {
++            state: EvaluatorState::Failed(reason.into()),
++        }
++    }
++
++    /// Creates an owned boxed evaluator that always reports a communication failure.
++    pub fn failed_boxed(
++        reason: impl Into<String>,
++    ) -> (GenerationalBox<Box<dyn Evaluator>>, Owner) {
++        let owner = UnsyncStorage::owner();
++        let boxed = owner.insert(Box::new(Self::failed(reason)) as Box<dyn Evaluator>);
++        (boxed, owner)
++    }
+ }
+ 
+ impl Evaluator for DesktopEvaluator {
+@@ -114,17 +146,27 @@ impl Evaluator for DesktopEvaluator {
+         &mut self,
+         cx: &mut std::task::Context<'_>,
+     ) -> std::task::Poll<Result<serde_json::Value, EvalError>> {
+-        self.query
+-            .poll_result(cx)
+-            .map_err(|e| EvalError::Communication(e.to_string()))
++        match &mut self.state {
++            EvaluatorState::Live(query) => query
++                .poll_result(cx)
++                .map_err(|e| EvalError::Communication(e.to_string())),
++            EvaluatorState::Failed(reason) => {
++                std::task::Poll::Ready(Err(EvalError::Communication(reason.clone())))
++            }
++        }
+     }
+ 
+     /// Sends a message to the evaluated JavaScript.
+     fn send(&self, data: serde_json::Value) -> Result<(), EvalError> {
+-        if let Err(e) = self.query.send(data) {
+-            return Err(EvalError::Communication(e.to_string()));
++        match &self.state {
++            EvaluatorState::Live(query) => {
++                if let Err(e) = query.send(data) {
++                    return Err(EvalError::Communication(e.to_string()));
++                }
++                Ok(())
++            }
++            EvaluatorState::Failed(reason) => Err(EvalError::Communication(reason.clone())),
+         }
+-        Ok(())
+     }
+ 
+     /// Gets an UnboundedReceiver to receive messages from the evaluated JavaScript.
+@@ -132,8 +174,63 @@ impl Evaluator for DesktopEvaluator {
+         &mut self,
+         cx: &mut std::task::Context<'_>,
+     ) -> std::task::Poll<Result<serde_json::Value, EvalError>> {
+-        self.query
+-            .poll_recv(cx)
+-            .map_err(|e| EvalError::Communication(e.to_string()))
++        match &mut self.state {
++            EvaluatorState::Live(query) => query
++                .poll_recv(cx)
++                .map_err(|e| EvalError::Communication(e.to_string())),
++            EvaluatorState::Failed(reason) => {
++                std::task::Poll::Ready(Err(EvalError::Communication(reason.clone())))
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use futures_util::FutureExt;
++
++    /// UT for the failed evaluator state and dropped document context.
++    /// # Brief: failed evaluators report communication errors and eval without a context returns a failed evaluator.
++    #[test]
++    fn ut_eval_failed_evaluator_returns_err() {
++        let mut evaluator = DesktopEvaluator::failed("window closed");
++        let waker = futures_util::task::noop_waker();
++        let mut cx = std::task::Context::from_waker(&waker);
++
++        match evaluator.poll_join(&mut cx) {
++            std::task::Poll::Ready(Err(EvalError::Communication(reason))) => {
++                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
++            }
++            other => panic!("expected communication error, got {other:?}"),
++        }
++        match evaluator.poll_recv(&mut cx) {
++            std::task::Poll::Ready(Err(EvalError::Communication(reason))) => {
++                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
++            }
++            other => panic!("expected communication error, got {other:?}"),
++        }
++        match evaluator.send(serde_json::json!(1)) {
++            Err(EvalError::Communication(reason)) => {
++                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
++            }
++            other => panic!("expected communication error, got {other:?}"),
++        }
++
++        let document = DesktopDocument {
++            desktop_ctx: std::rc::Weak::new(),
++            failed_evaluators: Default::default(),
++        };
++        let result = document
++            .eval("1".into())
++            .join::<serde_json::Value>()
++            .now_or_never()
++            .expect("failed eval should resolve immediately");
++        match result {
++            Err(EvalError::Communication(reason)) => {
++                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
++            }
++            other => panic!("expected communication error, got {other:?}"),
++        }
+     }
+ }
+diff --git a/packages/desktop/src/element.rs b/packages/desktop/src/element.rs
+index 6a01bf9e308705d6567bd0fb25d8f320aa8e4391..a21654e5720a2454a4586b1eb944664a95437323 100644
+--- a/packages/desktop/src/element.rs
++++ b/packages/desktop/src/element.rs
+@@ -30,11 +30,10 @@ macro_rules! scripted_getter {
+         ) -> std::pin::Pin<
+             Box<dyn futures_util::Future<Output = dioxus_html::MountedResult<$output_type>>>,
+         > {
++            let Some(webview) = self.webview.upgrade() else {
++                return ready_query_error(DesktopQueryError::Closed);
++            };
+             let script = format!($script, id = self.id.0);
+-            let webview = self
+-                .webview
+-                .upgrade()
+-                .expect("Webview should be alive if the element is being queried");
+             let fut = self
+                 .query
+                 .new_query::<Option<$output_type>>(&script, webview)
+@@ -81,15 +80,17 @@ impl RenderedElementBacking for DesktopElement {
+         &self,
+         options: dioxus_html::ScrollToOptions,
+     ) -> std::pin::Pin<Box<dyn futures_util::Future<Output = dioxus_html::MountedResult<()>>>> {
++        let Some(webview) = self.webview.upgrade() else {
++            return ready_query_error(DesktopQueryError::Closed);
++        };
++        let options = match serde_json::to_string(&options) {
++            Ok(options) => options,
++            Err(err) => return ready_query_error(DesktopQueryError::Serialize(err.to_string())),
++        };
+         let script = format!(
+             "return window.interpreter.scrollTo({}, {});",
+-            self.id.0,
+-            serde_json::to_string(&options).expect("Failed to serialize ScrollToOptions")
++            self.id.0, options
+         );
+-        let webview = self
+-            .webview
+-            .upgrade()
+-            .expect("Webview should be alive if the element is being queried");
+         let fut = self.query.new_query::<bool>(&script, webview).resolve();
+         Box::pin(async move {
+             match fut.await {
+@@ -109,17 +110,17 @@ impl RenderedElementBacking for DesktopElement {
+         coordinates: PixelsVector2D,
+         behavior: dioxus_html::ScrollBehavior,
+     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = MountedResult<()>>>> {
++        let Some(webview) = self.webview.upgrade() else {
++            return ready_query_error(DesktopQueryError::Closed);
++        };
++        let behavior = match serde_json::to_string(&behavior) {
++            Ok(behavior) => behavior,
++            Err(err) => return ready_query_error(DesktopQueryError::Serialize(err.to_string())),
++        };
+         let script = format!(
+             "return window.interpreter.scroll({}, {}, {}, {});",
+-            self.id.0,
+-            coordinates.x,
+-            coordinates.y,
+-            serde_json::to_string(&behavior).expect("Failed to serialize ScrollBehavior")
++            self.id.0, coordinates.x, coordinates.y, behavior
+         );
+-        let webview = self
+-            .webview
+-            .upgrade()
+-            .expect("Webview should be alive if the element is being queried");
+         let fut = self.query.new_query::<bool>(&script, webview).resolve();
+         Box::pin(async move {
+             match fut.await {
+@@ -138,14 +139,13 @@ impl RenderedElementBacking for DesktopElement {
+         &self,
+         focus: bool,
+     ) -> std::pin::Pin<Box<dyn futures_util::Future<Output = dioxus_html::MountedResult<()>>>> {
++        let Some(webview) = self.webview.upgrade() else {
++            return ready_query_error(DesktopQueryError::Closed);
++        };
+         let script = format!(
+             "return window.interpreter.setFocus({}, {});",
+             self.id.0, focus
+         );
+-        let webview = self
+-            .webview
+-            .upgrade()
+-            .expect("Webview should be alive if the element is being queried");
+         let fut = self.query.new_query::<bool>(&script, webview).resolve();
+ 
+         Box::pin(async move {
+@@ -162,17 +162,91 @@ impl RenderedElementBacking for DesktopElement {
+     }
+ }
+ 
++/// Builds an immediately resolved query future carrying `err`.
++fn ready_query_error<T: 'static>(
++    err: DesktopQueryError,
++) -> std::pin::Pin<Box<dyn futures_util::Future<Output = MountedResult<T>>>> {
++    Box::pin(std::future::ready(Err(
++        dioxus_html::MountedError::OperationFailed(Box::new(err)),
++    )))
++}
++
+ #[derive(Debug)]
+ enum DesktopQueryError {
++    Closed,
++    Serialize(String),
+     FailedToQuery,
+ }
+ 
+ impl std::fmt::Display for DesktopQueryError {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+         match self {
++            DesktopQueryError::Closed => write!(f, "Window is no longer available"),
++            DesktopQueryError::Serialize(reason) => {
++                write!(f, "Failed to serialize query result: {reason}")
++            }
+             DesktopQueryError::FailedToQuery => write!(f, "Failed to query the element"),
+         }
+     }
+ }
+ 
+ impl std::error::Error for DesktopQueryError {}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use futures_util::FutureExt;
++
++    fn assert_closed<T>(result: Option<MountedResult<T>>) {
++        match result.expect("closed context query should resolve immediately") {
++            Err(dioxus_html::MountedError::OperationFailed(inner)) => {
++                assert!(
++                    inner.to_string().contains("no longer available"),
++                    "unexpected error: {inner}"
++                );
++            }
++            Err(other) => panic!("unexpected mounted error: {other:?}"),
++            Ok(_) => panic!("closed context query should fail"),
++        }
++    }
++
++    /// UT for `DesktopElement` queries with a dropped webview context.
++    /// # Brief: every query method resolves to an operation failure instead of panicking.
++    #[test]
++    fn ut_closed_context_queries_return_err() {
++        let element = DesktopElement {
++            id: ElementId(0),
++            webview: std::rc::Weak::new(),
++            query: QueryEngine::default(),
++        };
++
++        assert_closed(element.get_scroll_offset().now_or_never());
++        assert_closed(element.get_scroll_size().now_or_never());
++        assert_closed(element.get_client_rect().now_or_never());
++        assert_closed(
++            element
++                .scroll_to(dioxus_html::ScrollToOptions::default())
++                .now_or_never(),
++        );
++        assert_closed(
++            element
++                .scroll(
++                    PixelsVector2D::new(0.0, 0.0),
++                    dioxus_html::ScrollBehavior::Smooth,
++                )
++                .now_or_never(),
++        );
++        assert_closed(element.set_focus(true).now_or_never());
++    }
++
++    /// UT for the serialization error variant of `DesktopQueryError`.
++    /// # Brief: serialization failures render a descriptive message.
++    #[test]
++    fn ut_serialize_error_maps_to_operation_failed() {
++        let message = DesktopQueryError::Serialize("x".into()).to_string();
++        assert!(
++            message.contains("Failed to serialize"),
++            "unexpected message: {message}"
++        );
++    }
++}
+diff --git a/packages/desktop/src/protocol.rs b/packages/desktop/src/protocol.rs
+index 1b2911c1aa18c8109716fa307374b0081253c792..6e6f9a07dcaa44fac5ac16925d138e541ccc5301 100644
+--- a/packages/desktop/src/protocol.rs
++++ b/packages/desktop/src/protocol.rs
+@@ -8,7 +8,11 @@ use dioxus_html::{SerializedFileData, SerializedFormObject};
+ use dioxus_interpreter_js::unified_bindings::SLEDGEHAMMER_JS;
+ use dioxus_interpreter_js::NATIVE_JS;
+ use wry::{
+-    http::{status::StatusCode, Request, Response},
++    http::{
++        header::{HeaderValue, CONTENT_TYPE},
++        status::StatusCode,
++        Request, Response,
++    },
+     RequestAsyncResponder,
+ };
+ 
+@@ -82,12 +86,31 @@ pub(super) fn desktop_handler(
+ 
+     match dioxus_asset_resolver::native::serve_asset(request.uri().path()) {
+         Ok(res) => responder.respond(res),
+-        Err(_e) => responder.respond(
+-            Response::builder()
+-                .status(StatusCode::INTERNAL_SERVER_ERROR)
+-                .body(String::from("Failed to serve asset").into_bytes())
+-                .unwrap(),
+-        ),
++        Err(_e) => responder.respond(error_response(
++            500,
++            String::from("Failed to serve asset").into_bytes(),
++        )),
++    }
++}
++
++/// Builds a response with `status`, falling back to 500 for invalid codes.
++fn error_response(status: u16, body: Vec<u8>) -> Response<Vec<u8>> {
++    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
++    let mut response = Response::new(body);
++    *response.status_mut() = status;
++    response
++}
++
++/// Inserts `insertion` before the first `tag` in `index`.
++///
++/// Returns `false` and logs a warning when `tag` is missing.
++fn inject_before_tag(index: &mut String, tag: &str, insertion: &str) -> bool {
++    if let Some(pos) = index.find(tag) {
++        index.insert_str(pos, insertion);
++        true
++    } else {
++        tracing::warn!("custom index missing {tag}; skipping injection");
++        false
+     }
+ }
+ 
+@@ -119,22 +142,23 @@ fn index_request(
+     // Insert a custom head if provided
+     // We look just for the closing head tag. If a user provided a custom index with weird syntax, this might fail
+     if let Some(head) = custom_head {
+-        index.insert_str(index.find("</head>").expect("Head element to exist"), &head);
++        inject_before_tag(&mut index, "</head>", &head);
+     }
+ 
+     // Inject our module loader by looking for a body tag
+     // A failure mode here, obviously, is if the user provided a custom index without a body tag
+     // Might want to document this
+-    index.insert_str(
+-        index.find("</body>").expect("Body element to exist"),
++    inject_before_tag(
++        &mut index,
++        "</body>",
+         &module_loader(root_name, headless, edit_state),
+     );
+ 
+-    Response::builder()
+-        .header("Content-Type", "text/html")
+-        .header("Access-Control-Allow-Origin", "*")
+-        .body(index.into())
+-        .ok()
++    let mut response = Response::new(index.into_bytes());
++    response
++        .headers_mut()
++        .insert(CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
++    Some(response)
+ }
+ 
+ /// Construct the inline script that boots up the page and bridges the webview with rust code.
+@@ -334,4 +358,38 @@ mod tests {
+         fn assert_send<T: Send>() {}
+         assert_send::<RequestAsyncResponder>();
+     }
++
++    /// UT for `inject_before_tag`.
++    /// # Brief: matching tags receive the insertion while missing tags leave the input unchanged.
++    #[test]
++    fn ut_inject_before_tag_found_and_missing() {
++        let mut index = String::from("<head></head>");
++        assert!(inject_before_tag(
++            &mut index,
++            "</head>",
++            "<script></script>"
++        ));
++        assert_eq!(index, "<head><script></script></head>");
++
++        let mut index = String::from("<body></body>");
++        assert!(!inject_before_tag(
++            &mut index,
++            "</head>",
++            "<script></script>"
++        ));
++        assert_eq!(index, "<body></body>");
++    }
++
++    /// UT for `error_response`.
++    /// # Brief: valid status codes are preserved and invalid codes fall back to 500.
++    #[test]
++    fn ut_error_response_sets_status() {
++        let response = error_response(500, b"err".to_vec());
++        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
++        assert_eq!(response.body().as_slice(), b"err");
++
++        let response = error_response(99, b"x".to_vec());
++        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
++        assert_eq!(response.body().as_slice(), b"x");
++    }
+ }
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index 8777e3a2df5b62fa130bf2d39adf6c0da81ccc4a..f6610dfba3d1b684853befcb376d514736a19c5e 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -20,6 +20,26 @@ use std::{cell::OnceCell, time::Duration};
+ use std::{rc::Rc, task::Waker};
+ use wry::{DragDropEvent, RequestAsyncResponder, WebContext, WebViewBuilder, WebViewId};
+ 
++fn event_response_from(
++    result: Result<Vec<u8>, serde_json::Error>,
++) -> wry::http::Response<Vec<u8>> {
++    match result {
++        Ok(body) => wry::http::Response::new(body),
++        Err(err) => {
++            tracing::error!("failed to handle webview event: {err}");
++            let mut response = wry::http::Response::new(Vec::new());
++            *response.status_mut() = wry::http::StatusCode::INTERNAL_SERVER_ERROR;
++            response
++        }
++    }
++}
++
++fn resolve_webview_context(
++    desktop_context: Option<&WeakDesktopContext>,
++) -> Option<DesktopContext> {
++    desktop_context?.upgrade()
++}
++
+ #[derive(Clone)]
+ pub(crate) struct WebviewEdits {
+     runtime: Rc<Runtime>,
+@@ -45,10 +65,8 @@ impl WebviewEdits {
+         request: wry::http::Request<Vec<u8>>,
+         responder: wry::RequestAsyncResponder,
+     ) {
+-        let body = self
+-            .try_handle_event(request)
+-            .expect("Writing bodies to succeed");
+-        responder.respond(wry::http::Response::new(body))
++        let response = event_response_from(self.try_handle_event(request));
++        responder.respond(response);
+     }
+ 
+     pub fn try_handle_event(
+@@ -105,15 +123,11 @@ impl WebviewEdits {
+             bubbles,
+             data,
+         } = event;
+-        let Some(desktop_context) = self.desktop_context.get() else {
+-            tracing::error!(
+-                "Tried to handle event before setting the desktop context on the event handler"
+-            );
++        let Some(desktop_context) = resolve_webview_context(self.desktop_context.get()) else {
++            tracing::warn!("webview context dropped before handling HTML event");
+             return Default::default();
+         };
+ 
+-        let desktop_context = desktop_context.upgrade().unwrap();
+-
+         let query = desktop_context.query.clone();
+         let hovered_file = desktop_context.file_hover.clone();
+ 
+@@ -244,6 +258,9 @@ fn normalize_ohos_child_config(cfg: &mut Config, shared: &SharedContext) -> Resu
+         .with_resizable(mapped.resizable)
+         .with_decorations(mapped.decorations)
+         .with_transparent(mapped.transparent);
++    if let Some(rgba) = crate::window_ops::ohos_child_background_rgba(&mapped) {
++        builder = builder.with_background_color(rgba);
++    }
+     // Unspecified size/position stay unset so the system chooses them (#164).
+     if let (Some(width), Some(height)) = (mapped.width, mapped.height) {
+         builder = builder.with_inner_size(PhysicalSize::new(width, height));
+@@ -800,3 +817,48 @@ impl PendingWebview {
+         Ok(window)
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::edits::EditWebsocket;
++    use dioxus_core::ElementId;
++    use dioxus_html::EventData;
++
++    /// UT for `event_response_from`.
++    /// # Brief: successful bodies produce 200 responses and serialization errors produce 500 empty responses.
++    #[test]
++    fn ut_event_response_from_ok_and_err() {
++        let ok = event_response_from(Ok(b"ok".to_vec()));
++        assert_eq!(ok.status(), wry::http::StatusCode::OK);
++        assert_eq!(ok.body().as_slice(), b"ok");
++
++        let err = event_response_from(Err(
++            serde_json::from_str::<i32>("x").expect_err("invalid json should fail")
++        ));
++        assert_eq!(
++            err.status(),
++            wry::http::StatusCode::INTERNAL_SERVER_ERROR
++        );
++        assert!(err.body().is_empty());
++    }
++
++    /// UT for `handle_html_event` with a dropped desktop context.
++    /// # Brief: a dropped weak context returns the default response instead of panicking.
++    #[test]
++    fn ut_handle_html_event_dropped_context_returns_default() {
++        let dom = VirtualDom::new(|| Ok(dioxus_core::VNode::placeholder()));
++        let websocket = EditWebsocket::start();
++        let edits = WebviewEdits::new(dom.runtime(), websocket.create_queue());
++        edits.set_desktop_context(std::rc::Weak::<crate::DesktopService>::new());
++
++        let response = edits.handle_html_event(HtmlEvent {
++            element: ElementId(0),
++            name: "click".into(),
++            bubbles: false,
++            data: EventData::Mounted,
++        });
++        let value = serde_json::to_value(response).expect("response should serialize");
++        assert_eq!(value["preventDefault"], serde_json::json!(false));
++    }
++}

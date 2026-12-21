@@ -1,0 +1,57 @@
+From ff8d34debc5fd990dff124b91191ad0954948652 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:02:27 +0800
+Subject: [PATCH 72/96] fix(cli,scripts): tighten hotpatch source assertion and
+ script flag selftests
+
+---
+ packages/cli/src/config/manifest_mapper.rs | 3 ++-
+ packages/cli/src/serve/runner.rs           | 8 +++++---
+ 2 files changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/packages/cli/src/config/manifest_mapper.rs b/packages/cli/src/config/manifest_mapper.rs
+index 9d317af018e7b69c4afa7be727b94b8a586df414..34f141857f5321eb7fe906cc509e7c57e07c9102 100644
+--- a/packages/cli/src/config/manifest_mapper.rs
++++ b/packages/cli/src/config/manifest_mapper.rs
+@@ -551,7 +551,7 @@ impl ManifestMapper {
+         self.android_intent_filters = android.intent_filters.clone();
+     }
+ 
+-    /// Map background mode config to platform-specific background capabilities
++    /// Map unified permissions to OHOS `requestPermissions` names.
+     fn map_ohos_permissions(&mut self, permissions: &PermissionsConfig) {
+         fn push_storage(target: &mut Vec<String>, access: &StorageAccess, read: &str, write: &str) {
+             if matches!(access, StorageAccess::Read | StorageAccess::ReadWrite) {
+@@ -653,6 +653,7 @@ impl ManifestMapper {
+         }
+     }
+ 
++    /// Map background mode config to platform-specific background capabilities
+     fn map_background_modes(
+         &mut self,
+         background: &BackgroundConfig,
+diff --git a/packages/cli/src/serve/runner.rs b/packages/cli/src/serve/runner.rs
+index 77bbb5d6ec074ef8eb778a9af21b613c84ed6319..bde1e624cfab25cb4c8856ccc5ca7b2a3b457b09 100644
+--- a/packages/cli/src/serve/runner.rs
++++ b/packages/cli/src/serve/runner.rs
+@@ -1701,15 +1701,17 @@ mod tests {
+     #[test]
+     fn hotpatch_entry_points_use_triple_validator() {
+         let runner = include_str!("runner.rs");
++        let production = runner.split("#[cfg(test)]").next().unwrap_or(runner);
++        let normalized = production.split_whitespace().collect::<Vec<_>>().join(" ");
+         assert!(
+-            runner.contains(
++            normalized.contains(
+                 "validate_hotpatch_support_for_triple(client.bundle, &client.triple, use_hotpatch_engine)?"
+             ),
+             "client entry point must validate with the request triple"
+         );
+         assert!(
+-            runner.contains(
+-                "validate_hotpatch_support_for_triple(server.bundle, &server.triple, use_hotpatch_engine)?"
++            normalized.contains(
++                "validate_hotpatch_support_for_triple( server.bundle, &server.triple, use_hotpatch_engine, )?;"
+             ),
+             "server entry point must validate with the request triple"
+         );

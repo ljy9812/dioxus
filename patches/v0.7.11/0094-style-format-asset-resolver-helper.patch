@@ -1,0 +1,25 @@
+From 48ce1ff93b76b5fbb9b80986db2a165ba14e55bf Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 15:17:47 +0800
+Subject: [PATCH 94/96] style: format asset resolver helper
+
+---
+ packages/asset-resolver/src/native.rs | 5 +----
+ 1 file changed, 1 insertion(+), 4 deletions(-)
+
+diff --git a/packages/asset-resolver/src/native.rs b/packages/asset-resolver/src/native.rs
+index 846f52a30a45edfb16341159ec9abb3c3d980796..24c1b751868b41d45b029fefc377f690d88909eb 100644
+--- a/packages/asset-resolver/src/native.rs
++++ b/packages/asset-resolver/src/native.rs
+@@ -473,10 +473,7 @@ mod tests {
+             .as_deref(),
+             Some("img.png")
+         );
+-        assert_eq!(
+-            find_rawfile_candidate("img.png", |_| false),
+-            None
+-        );
++        assert_eq!(find_rawfile_candidate("img.png", |_| false), None);
+     }
+ }
+ 

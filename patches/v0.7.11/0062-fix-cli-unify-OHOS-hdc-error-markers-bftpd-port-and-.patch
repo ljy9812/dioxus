@@ -1,0 +1,285 @@
+From 50c3cd26700d01f444ab22a6d0cae8b27c7647ba Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 12:06:27 +0800
+Subject: [PATCH 62/96] fix(cli): unify OHOS hdc error markers, bftpd port, and
+ want args encoding
+
+---
+ packages/cli/src/build/builder.rs     |   1 +
+ packages/cli/src/build/ohos_deploy.rs | 172 +++++++++++++++++++++-----
+ 2 files changed, 143 insertions(+), 30 deletions(-)
+
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index 9ceb9f844635ecf451dbe68f0a001aede2d03286..72a614acb33f1426caf34470d5a80922ea67031e 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -1728,6 +1728,7 @@ impl AppBuilder {
+                     &hap_path,
+                     &env_file,
+                     &remote_cache,
++                    &[],
+                 );
+ 
+                 for args in commands {
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index 0b7a268ca8af03cb5fd1ec9194e8b8c9a8735107..ddc5466d70c99efc6696b90bfbbf3e720f834b43 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -14,6 +14,8 @@ use super::ohos::ohos_hdc_target_args;
+ 
+ /// Port used by the device-side `bftpd` process serving the staging directory.
+ pub(crate) const OHOS_BFTPD_PORT: u16 = 9021;
++/// Want parameter key carrying CLI arguments to the OpenHarmony ability.
++pub(crate) const OHOS_WANT_ARGS_KEY: &str = "dioxus.args";
+ 
+ /// Absolute sandbox path where a staged hot-patch artifact is stored on device.
+ pub(crate) fn ohos_staged_patch_target(name: &str) -> String {
+@@ -38,6 +40,15 @@ pub(crate) fn ohos_force_stop_command(device: Option<&str>, application_id: &str
+     args
+ }
+ 
++/// Whether an `hdc` invocation failed by exit status or output error markers.
++pub(crate) fn ohos_hdc_output_is_error(status_success: bool, stdout: &str, stderr: &str) -> bool {
++    !status_success
++        || stdout.contains("[Fail]")
++        || stdout.contains("error:")
++        || stderr.contains("[Fail]")
++        || stderr.contains("error:")
++}
++
+ /// Ensure an `hdc` invocation succeeded, including its output in the error.
+ pub(crate) fn ensure_hdc_success(
+     tool_label: &str,
+@@ -45,22 +56,116 @@ pub(crate) fn ensure_hdc_success(
+     stdout: &str,
+     stderr: &str,
+ ) -> Result<()> {
+-    if !status_success {
++    if ohos_hdc_output_is_error(status_success, stdout, stderr) {
+         bail!("Failed to run {tool_label}: {stdout}{stderr}");
+     }
+     Ok(())
+ }
+ 
+-/// Check whether `ps -ef` output contains a `bftpd` process listening on port 9021.
+-pub(crate) fn ohos_bftpd_process_running(ps_output: &str) -> bool {
++/// Check whether `ps -ef` output contains a `bftpd` process on `port`.
++pub(crate) fn ohos_bftpd_process_running_for_port(ps_output: &str, port: u16) -> bool {
++    let needle = format!("-p {port}");
+     ps_output
+         .split(['\n', '\r'])
+-        .any(|line| line.contains("bftpd") && line.contains("-p 9021"))
++        .any(|line| line.contains("bftpd") && line.contains(&needle))
++}
++
++/// Check whether `ps -ef` output contains a `bftpd` process on the default port.
++pub(crate) fn ohos_bftpd_process_running(ps_output: &str) -> bool {
++    ohos_bftpd_process_running_for_port(ps_output, OHOS_BFTPD_PORT)
+ }
+ 
+ /// `ps -ef` failed when the command failed or reported an error marker.
+ pub(crate) fn ohos_ps_output_is_error(status_success: bool, output: &str) -> bool {
+-    !status_success || output.contains("[Fail]") || output.contains("error:")
++    ohos_hdc_output_is_error(status_success, output, "")
++}
++
++/// Encode CLI arguments for the `dioxus.args` want parameter.
++pub(crate) fn encode_ohos_want_args(args: &[String]) -> Option<String> {
++    if args.is_empty() {
++        return None;
++    }
++    use std::fmt::Write as _;
++    let mut encoded = String::new();
++    for arg in args {
++        let bytes = arg.as_bytes();
++        let _ = write!(encoded, "{}:", bytes.len());
++        for byte in bytes {
++            let _ = write!(encoded, "{byte:02x}");
++        }
++    }
++    Some(encoded)
++}
++
++fn hex_nibble(byte: u8) -> Option<u8> {
++    match byte {
++        b'0'..=b'9' => Some(byte - b'0'),
++        b'a'..=b'f' => Some(byte - b'a' + 10),
++        b'A'..=b'F' => Some(byte - b'A' + 10),
++        _ => None,
++    }
++}
++
++/// Decode CLI arguments previously encoded by [`encode_ohos_want_args`].
++pub(crate) fn decode_ohos_want_args(encoded: &str) -> anyhow::Result<Vec<String>> {
++    if encoded.is_empty() {
++        return Ok(Vec::new());
++    }
++    let bytes = encoded.as_bytes();
++    let mut index = 0usize;
++    let mut args = Vec::new();
++    while index < bytes.len() {
++        let rest = encoded.get(index..).unwrap_or("");
++        let colon = rest.find(':').ok_or_else(|| {
++            anyhow::anyhow!("invalid OHOS want args encoding: missing length separator")
++        })?;
++        let length_text = rest.get(..colon).unwrap_or("");
++        if length_text.is_empty() || !length_text.bytes().all(|byte| byte.is_ascii_digit()) {
++            bail!("invalid OHOS want args encoding: bad argument length");
++        }
++        let length = length_text.parse::<usize>().map_err(|_| {
++            anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
++        })?;
++        let hex_start = index
++            .checked_add(colon)
++            .and_then(|value| value.checked_add(1))
++            .ok_or_else(|| {
++                anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
++            })?;
++        let hex_len = length.checked_mul(2).ok_or_else(|| {
++            anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
++        })?;
++        let hex_end = hex_start.checked_add(hex_len).ok_or_else(|| {
++            anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
++        })?;
++        if hex_end > bytes.len() {
++            bail!("invalid OHOS want args encoding: truncated argument");
++        }
++        let mut decoded = Vec::with_capacity(length);
++        let mut cursor = hex_start;
++        while cursor < hex_end {
++            let high_byte = *bytes.get(cursor).ok_or_else(|| {
++                anyhow::anyhow!("invalid OHOS want args encoding: truncated argument")
++            })?;
++            let low_byte = *bytes.get(cursor + 1).ok_or_else(|| {
++                anyhow::anyhow!("invalid OHOS want args encoding: truncated argument")
++            })?;
++            let high = hex_nibble(high_byte).ok_or_else(|| {
++                anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit")
++            })?;
++            let low = hex_nibble(low_byte).ok_or_else(|| {
++                anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit")
++            })?;
++            decoded.push((high << 4) | low);
++            cursor += 2;
++        }
++        let decoded = String::from_utf8(decoded).map_err(|_| {
++            anyhow::anyhow!("invalid OHOS want args encoding: invalid UTF-8")
++        })?;
++        args.push(decoded);
++        index = hex_end;
++    }
++    Ok(args)
+ }
+ 
+ /// Whether any post-start process sample confirmed `bftpd` is running.
+@@ -120,6 +225,7 @@ pub(crate) fn ohos_open_command_plan(
+     hap_path: &Path,
+     env_file: &Path,
+     remote_cache: &Path,
++    args: &[String],
+ ) -> Vec<Vec<String>> {
+     let prefix = ohos_hdc_target_args(device);
+     let command = |parts: &[String]| {
+@@ -128,6 +234,21 @@ pub(crate) fn ohos_open_command_plan(
+         args
+     };
+ 
++    let mut start_parts = vec![
++        "shell".to_string(),
++        "aa".to_string(),
++        "start".to_string(),
++        "-a".to_string(),
++        "EntryAbility".to_string(),
++        "-b".to_string(),
++        application_id.to_string(),
++    ];
++    if let Some(encoded) = encode_ohos_want_args(args) {
++        start_parts.push("--ps".to_string());
++        start_parts.push(OHOS_WANT_ARGS_KEY.to_string());
++        start_parts.push(encoded);
++    }
++
+     vec![
+         command(&[
+             "rport".to_string(),
+@@ -152,15 +273,7 @@ pub(crate) fn ohos_open_command_plan(
+             "-r".to_string(),
+             hap_path.display().to_string(),
+         ]),
+-        command(&[
+-            "shell".to_string(),
+-            "aa".to_string(),
+-            "start".to_string(),
+-            "-a".to_string(),
+-            "EntryAbility".to_string(),
+-            "-b".to_string(),
+-            application_id.to_string(),
+-        ]),
++        command(&start_parts),
+     ]
+ }
+ 
+@@ -294,11 +407,11 @@ pub(crate) async fn stage_ohos_file_to_session_cache(
+             .output()
+             .await
+             .context("Failed to create OHOS staging directory")?;
+-        if !mkdir.status.success() {
++        let mkdir_stdout = String::from_utf8_lossy(&mkdir.stdout);
++        let mkdir_stderr = String::from_utf8_lossy(&mkdir.stderr);
++        if ohos_hdc_output_is_error(mkdir.status.success(), &mkdir_stdout, &mkdir_stderr) {
+             bail!(
+-                "Failed to create OHOS staging directory: {}{}",
+-                String::from_utf8_lossy(&mkdir.stdout),
+-                String::from_utf8_lossy(&mkdir.stderr)
++                "Failed to create OHOS staging directory: {mkdir_stdout}{mkdir_stderr}"
+             );
+         }
+     }
+@@ -311,14 +424,11 @@ pub(crate) async fn stage_ohos_file_to_session_cache(
+         .arg(&staged_target)
+         .output()
+         .await
+-        .context("Failed to stage OHOS hotreloaded asset")?;
+-    if !send.status.success() {
+-        bail!(
+-            "Failed to stage OHOS hotreloaded asset {}: {}{}",
+-            staged_target.display(),
+-            String::from_utf8_lossy(&send.stdout),
+-            String::from_utf8_lossy(&send.stderr)
+-        );
++        .context("Failed to stage OHOS file")?;
++    let send_stdout = String::from_utf8_lossy(&send.stdout);
++    let send_stderr = String::from_utf8_lossy(&send.stderr);
++    if ohos_hdc_output_is_error(send.status.success(), &send_stdout, &send_stderr) {
++        bail!("Failed to stage OHOS file: {send_stdout}{send_stderr}");
+     }
+ 
+     Ok(staged_target)
+@@ -358,13 +468,15 @@ pub(crate) async fn copy_ohos_staged_file_to_sandbox(
+         .await
+         .context("Failed to copy staged OHOS asset into sandbox")?;
+ 
+-    if !copy.status.success() {
++    let copy_stdout = String::from_utf8_lossy(&copy.stdout);
++    let copy_stderr = String::from_utf8_lossy(&copy.stderr);
++    if ohos_hdc_output_is_error(copy.status.success(), &copy_stdout, &copy_stderr) {
+         bail!(
+             "Failed to copy OHOS staged asset {} -> {}: {}{}",
+             staged_source.display(),
+             sandbox_target.display(),
+-            String::from_utf8_lossy(&copy.stdout),
+-            String::from_utf8_lossy(&copy.stderr)
++            copy_stdout,
++            copy_stderr
+         );
+     }
+ 
+@@ -486,7 +598,7 @@ pub(crate) async fn ensure_ohos_sandbox_dir(
+     let stdout = String::from_utf8_lossy(&create.stdout);
+     let stderr = String::from_utf8_lossy(&create.stderr);
+     let already_exists = stdout.contains("File exists") || stderr.contains("File exists");
+-    if !create.status.success() && !already_exists {
++    if ohos_hdc_output_is_error(create.status.success(), &stdout, &stderr) && !already_exists {
+         bail!(
+             "Failed to create OpenHarmony sandbox directory {}: {}{}",
+             dir.display(),

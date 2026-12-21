@@ -1,0 +1,359 @@
+From cec4f06ab30a068da42ed37d9bae531678509176 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 12:02:16 +0800
+Subject: [PATCH 59/96] test(cli): add RED tests for OHOS scaffold fixes
+
+---
+ packages/cli/src/cli/ohos_scaffold/tests.rs | 333 +++++++++++++++++++-
+ 1 file changed, 332 insertions(+), 1 deletion(-)
+
+diff --git a/packages/cli/src/cli/ohos_scaffold/tests.rs b/packages/cli/src/cli/ohos_scaffold/tests.rs
+index 7e2878c839d9f9a84adf4418f7d0ab3e13ea0b0e..d33148a21261991e47334e4a413d83647a1033f5 100644
+--- a/packages/cli/src/cli/ohos_scaffold/tests.rs
++++ b/packages/cli/src/cli/ohos_scaffold/tests.rs
+@@ -207,13 +207,344 @@ fn scaffold_preserves_existing_lib_rs_and_appends_entry() -> Result<()> {
+     let outcome = write_ohos_lib_rs(&app, true)?;
+     assert_eq!(outcome, LibWriteOutcome::Appended);
+     let lib = fs::read_to_string(&lib_path)?;
+-    assert!(lib.starts_with("pub fn helper() {}\n"));
++    assert!(lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")), "{lib}");
++    assert!(lib.contains("pub fn helper() {}\n"));
+     assert!(lib.contains(OHOS_LIB_BEGIN));
+     assert!(lib.contains(OHOS_LIB_END));
+     assert!(lib.contains("with_openharmony_app"));
+     Ok(())
+ }
+ 
++/// UT: created template places the inner attribute at the top exactly once.
++#[test]
++fn scaffold_inner_attr_created_template_at_top() -> Result<()> {
++    let dir = TempDir::new()?;
++    let app = dir.path().join("app");
++    write_fixture(&app, SCAFFOLD_CARGO_TOML, SCAFFOLD_MAIN_RS)?;
++    let outcome = write_ohos_lib_rs(&app, true)?;
++    assert_eq!(outcome, LibWriteOutcome::Created);
++    let lib = fs::read_to_string(app.join("src").join("lib.rs"))?;
++    assert!(
++        lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")),
++        "{lib}"
++    );
++    assert_eq!(lib.matches(OHOS_LIB_INNER_ATTR).count(), 1);
++    let attr_index = lib.find(OHOS_LIB_INNER_ATTR).context("inner attr")?;
++    let path_index = lib.find("#[path = \"main.rs\"]").context("main_app")?;
++    assert!(path_index > attr_index);
++    Ok(())
++}
++
++/// UT: appended and legacy-updated lib.rs keep the inner attribute at the top.
++#[test]
++fn scaffold_inner_attr_appended_and_legacy_idempotent() -> Result<()> {
++    let dir = TempDir::new()?;
++
++    let app = dir.path().join("app");
++    write_fixture(&app, SCAFFOLD_CARGO_TOML, SCAFFOLD_MAIN_RS)?;
++    let lib_path = app.join("src").join("lib.rs");
++    fs::write(&lib_path, "pub fn helper() {}\n")?;
++    assert_eq!(write_ohos_lib_rs(&app, true)?, LibWriteOutcome::Appended);
++    let lib = fs::read_to_string(&lib_path)?;
++    assert!(lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")), "{lib}");
++    assert!(lib.contains("pub fn helper() {}"));
++    let begin = lib.find(OHOS_LIB_BEGIN).context("begin marker")?;
++    let end = lib.find(OHOS_LIB_END).context("end marker")?;
++    assert!(!lib[begin..end].contains("#!["));
++    assert_eq!(lib.matches(OHOS_LIB_INNER_ATTR).count(), 1);
++
++    let app2 = dir.path().join("app2");
++    write_fixture(&app2, SCAFFOLD_CARGO_TOML, SCAFFOLD_MAIN_RS)?;
++    let lib_path2 = app2.join("src").join("lib.rs");
++    fs::write(&lib_path2, "\n// 你好\nfn x(){}\n")?;
++    assert_eq!(write_ohos_lib_rs(&app2, true)?, LibWriteOutcome::Appended);
++    let lib2 = fs::read_to_string(&lib_path2)?;
++    assert!(
++        lib2.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")),
++        "{lib2}"
++    );
++    assert!(lib2.contains("// 你好\nfn x(){}"));
++    assert_eq!(lib2.matches(OHOS_LIB_INNER_ATTR).count(), 1);
++
++    let app3 = dir.path().join("app3");
++    write_fixture(&app3, SCAFFOLD_CARGO_TOML, SCAFFOLD_MAIN_RS)?;
++    let lib_path3 = app3.join("src").join("lib.rs");
++    let old_block = format!(
++        "pub fn helper() {{}}\n{OHOS_LIB_BEGIN}\n{OHOS_LIB_INNER_ATTR}\n\n#[path = \"main.rs\"]\nmod main_app;\n{OHOS_LIB_END}\n"
++    );
++    fs::write(&lib_path3, &old_block)?;
++    assert_eq!(
++        write_ohos_lib_rs(&app3, true)?,
++        LibWriteOutcome::UpdatedManaged
++    );
++    let first = fs::read_to_string(&lib_path3)?;
++    assert!(
++        first.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")),
++        "{first}"
++    );
++    assert_eq!(first.matches(OHOS_LIB_INNER_ATTR).count(), 1);
++    assert_eq!(write_ohos_lib_rs(&app3, true)?, LibWriteOutcome::Unchanged);
++    assert_eq!(fs::read_to_string(&lib_path3)?, first);
++    Ok(())
++}
++
++/// UT: the compile_error template does not write the inner attribute.
++#[test]
++fn scaffold_compile_error_template_has_no_inner_attr() -> Result<()> {
++    let dir = TempDir::new()?;
++    let app = dir.path().join("app");
++    write_fixture(&app, SCAFFOLD_CARGO_TOML, "fn main() {}\n")?;
++    let options = OhosScaffoldOptions {
++        explicit_ohos: true,
++        ..Default::default()
++    };
++    adapt_ohos_scaffold_with_options(&app, &options)?;
++    let lib = fs::read_to_string(app.join("src").join("lib.rs"))?;
++    assert!(!lib.contains("#![cfg_attr(not(target_env = \"ohos\")"), "{lib}");
++    assert!(lib.contains("compile_error!"));
++    Ok(())
++}
++
++fn dioxus_path_fixture() -> PathBuf {
++    PathBuf::from("C:").join("dioxus")
++}
++
++fn source_key_assignment(key: &str) -> String {
++    if key == "workspace" {
++        "true".to_string()
++    } else {
++        format!("\"old-{key}\"")
++    }
++}
++
++fn assert_rewritten_dioxus_dep(doc: &toml_edit::DocumentMut, expected_path: &str) -> Result<()> {
++    let dep = doc["dependencies"]["dioxus"]
++        .as_value()
++        .and_then(|value| value.as_inline_table())
++        .context("dioxus dependency must be an inline table")?;
++    let keys = dep
++        .iter()
++        .map(|(key, _)| key.to_string())
++        .collect::<std::collections::BTreeSet<_>>();
++    let expected = ["path", "features", "default-features", "package", "optional", "custom-key"]
++        .into_iter()
++        .map(str::to_string)
++        .collect::<std::collections::BTreeSet<_>>();
++    assert_eq!(keys, expected);
++    for source_key in DIOXUS_DEP_SOURCE_KEYS {
++        if *source_key != "path" {
++            assert!(dep.get(source_key).is_none(), "source key {source_key}");
++        }
++    }
++    assert_eq!(dep.get("path").and_then(|v| v.as_str()), Some(expected_path));
++    let features = dep
++        .get("features")
++        .and_then(|v| v.as_array())
++        .context("features array")?;
++    let features = features
++        .iter()
++        .filter_map(|v| v.as_str())
++        .collect::<Vec<_>>();
++    assert_eq!(features, vec!["router"]);
++    assert_eq!(
++        dep.get("default-features").and_then(|v| v.as_bool()),
++        Some(false)
++    );
++    assert_eq!(dep.get("package").and_then(|v| v.as_str()), Some("dioxus-pkg"));
++    assert_eq!(dep.get("optional").and_then(|v| v.as_bool()), Some(true));
++    assert_eq!(dep.get("custom-key").and_then(|v| v.as_str()), Some("kept"));
++    Ok(())
++}
++
++/// UT: rewriting the dioxus path removes all conflicting source keys.
++#[test]
++fn dioxus_path_removes_conflicting_source_keys() -> Result<()> {
++    let dioxus_path = dioxus_path_fixture();
++    let expected_path = "C:/dioxus";
++    for key in DIOXUS_DEP_SOURCE_KEYS {
++        let assignment = source_key_assignment(key);
++        let inline_toml = format!(
++            "[dependencies]\ndioxus = {{ {key} = {assignment}, features = [\"router\"], default-features = false, package = \"dioxus-pkg\", optional = true, custom-key = \"kept\" }}\n"
++        );
++        let mut inline_doc: toml_edit::DocumentMut = inline_toml.parse()?;
++        rewrite_dioxus_dependency(&mut inline_doc, &dioxus_path)?;
++        assert_rewritten_dioxus_dep(&inline_doc, expected_path)?;
++
++        let table_toml = format!(
++            "[dependencies.dioxus]\n{key} = {assignment}\nfeatures = [\"router\"]\ndefault-features = false\npackage = \"dioxus-pkg\"\noptional = true\ncustom-key = \"kept\"\n"
++        );
++        let mut table_doc: toml_edit::DocumentMut = table_toml.parse()?;
++        rewrite_dioxus_dependency(&mut table_doc, &dioxus_path)?;
++        assert_rewritten_dioxus_dep(&table_doc, expected_path)?;
++    }
++    Ok(())
++}
++
++/// UT: a string dioxus dependency becomes an inline table containing only path.
++#[test]
++fn dioxus_path_string_dependency_becomes_inline_table() -> Result<()> {
++    let dioxus_path = dioxus_path_fixture();
++    let mut doc: toml_edit::DocumentMut =
++        "[dependencies]\ndioxus = \"0.7.0\"\n".parse()?;
++    rewrite_dioxus_dependency(&mut doc, &dioxus_path)?;
++    let dep = doc["dependencies"]["dioxus"]
++        .as_value()
++        .and_then(|value| value.as_inline_table())
++        .context("dioxus dependency must be an inline table")?;
++    let keys = dep
++        .iter()
++        .map(|(key, _)| key.to_string())
++        .collect::<Vec<_>>();
++    assert_eq!(keys, vec!["path"]);
++    assert_eq!(dep.get("path").and_then(|v| v.as_str()), Some("C:/dioxus"));
++    Ok(())
++}
++
++/// UT: other workspace dependencies are preserved unchanged.
++#[test]
++fn dioxus_path_preserves_other_workspace_dependencies() -> Result<()> {
++    let dioxus_path = dioxus_path_fixture();
++    let mut doc: toml_edit::DocumentMut =
++        "[dependencies]\ndioxus = \"0.7.0\"\nserde = { workspace = true }\n".parse()?;
++    rewrite_dioxus_dependency(&mut doc, &dioxus_path)?;
++    let serde = doc["dependencies"]["serde"]
++        .as_value()
++        .and_then(|value| value.as_inline_table())
++        .context("serde dependency must be an inline table")?;
++    assert_eq!(
++        serde.get("workspace").and_then(|v| v.as_bool()),
++        Some(true)
++    );
++    assert!(serde.get("path").is_none());
++    Ok(())
++}
++
++/// UT: App with attributes, async, or unsafe is exported with pub while preserving syntax.
++#[test]
++fn app_export_rewrites_attr_async_private() -> Result<()> {
++    let source = "#[component]\nasync fn App() -> Element {\n    rsx!{}\n}\n";
++    let result = ensure_public_app(source);
++    assert!(result.has_public_app);
++    assert!(result.parse_error.is_none());
++    let rewritten = result.rewritten.context("expected rewrite")?;
++    assert!(rewritten.contains("#[component]"));
++    assert!(rewritten.contains("pub async fn App()"), "{rewritten}");
++    assert!(rewritten.contains("    rsx!{}\n"));
++
++    let unsafe_result = ensure_public_app("unsafe fn App() {}\n");
++    assert!(unsafe_result.has_public_app);
++    let unsafe_rewritten = unsafe_result.rewritten.context("expected rewrite")?;
++    assert!(
++        unsafe_rewritten.contains("pub unsafe fn App()"),
++        "{unsafe_rewritten}"
++    );
++
++    let unicode_result = ensure_public_app("// 你好\nasync fn App() {}\n");
++    assert!(unicode_result.has_public_app);
++    let unicode_rewritten = unicode_result.rewritten.context("expected rewrite")?;
++    assert_eq!(unicode_rewritten, "// 你好\npub async fn App() {}\n");
++    Ok(())
++}
++
++/// UT: crate-visible App is preserved and restricted visibility is replaced with pub.
++#[test]
++fn app_export_preserves_crate_visible_and_rewrites_restricted() -> Result<()> {
++    for source in ["pub(crate) fn App() {}\n", "pub(super) fn App() {}\n"] {
++        let result = ensure_public_app(source);
++        assert!(result.has_public_app);
++        assert!(result.parse_error.is_none());
++        assert!(result.rewritten.is_none(), "{source}");
++    }
++
++    for source in [
++        "pub(self) fn App() {}\n",
++        "pub(in crate::views) fn App() {}\n",
++    ] {
++        let result = ensure_public_app(source);
++        assert!(result.has_public_app, "{source}");
++        let rewritten = result.rewritten.context("expected rewrite")?;
++        assert!(rewritten.contains("pub fn App()"), "{rewritten}");
++        assert!(!rewritten.contains("pub(self)"), "{rewritten}");
++        assert!(!rewritten.contains("pub(in"), "{rewritten}");
++    }
++    Ok(())
++}
++
++/// UT: nested, missing, or invalid App sources are not rewritten.
++#[test]
++fn app_export_skips_nested_missing_and_invalid() -> Result<()> {
++    let nested = ensure_public_app("mod inner { fn App() {} }\n");
++    assert!(!nested.has_public_app);
++    assert!(nested.parse_error.is_none());
++    assert!(nested.rewritten.is_none());
++
++    let missing = ensure_public_app("fn main() {}\n");
++    assert!(!missing.has_public_app);
++    assert!(missing.parse_error.is_none());
++    assert!(missing.rewritten.is_none());
++
++    let invalid = ensure_public_app("fn App( {\n");
++    assert!(!invalid.has_public_app);
++    assert!(invalid.parse_error.is_some());
++    assert!(invalid.rewritten.is_none());
++
++    let dir = TempDir::new()?;
++    let app = dir.path().join("app");
++    write_fixture(&app, SCAFFOLD_CARGO_TOML, "fn App( {\n")?;
++    let main_path = app.join("src").join("main.rs");
++    let before = fs::read_to_string(&main_path)?;
++    assert!(!update_ohos_main_rs(&app)?);
++    assert_eq!(fs::read_to_string(&main_path)?, before);
++    Ok(())
++}
++
++/// UT: exporting App is idempotent on the rewritten output.
++#[test]
++fn app_export_is_idempotent() -> Result<()> {
++    let first = ensure_public_app("fn App() {}\n");
++    assert!(first.has_public_app);
++    let rewritten = first.rewritten.context("expected rewrite")?;
++    let second = ensure_public_app(&rewritten);
++    assert!(second.has_public_app);
++    assert!(second.parse_error.is_none());
++    assert!(second.rewritten.is_none());
++    Ok(())
++}
++
++/// UT: [ohos] inside comments or strings is not treated as an OHOS project marker.
++#[test]
++fn is_ohos_project_ignores_comments_and_strings() -> Result<()> {
++    let dir = TempDir::new()?;
++    for (name, contents) in [
++        ("comment", "# [ohos]\ntitle = \"demo\"\n"),
++        ("string", "[application]\ntitle = \"[ohos]\"\n"),
++    ] {
++        let project = dir.path().join(name);
++        fs::create_dir_all(&project)?;
++        fs::write(project.join("Dioxus.toml"), contents)?;
++        assert!(!is_ohos_project(&project), "case {name}");
++    }
++    Ok(())
++}
++
++/// UT: table and inline ohos keys are detected while invalid TOML is rejected.
++#[test]
++fn is_ohos_project_detects_table_and_inline_and_rejects_invalid_toml() -> Result<()> {
++    let dir = TempDir::new()?;
++    for (name, contents, expected) in [
++        ("table", "[ohos]\n", true),
++        ("inline", "ohos = { permissions = [] }\n", true),
++        ("flag", "ohos = true\n", true),
++        ("invalid", "[ohos\n", false),
++    ] {
++        let project = dir.path().join(name);
++        fs::create_dir_all(&project)?;
++        fs::write(project.join("Dioxus.toml"), contents)?;
++        assert_eq!(is_ohos_project(&project), expected, "case {name}");
++    }
++    Ok(())
++}
++
+ /// UT: existing build.rs keeps user lines and gets setup inside fn main.
+ #[test]
+ fn scaffold_preserves_existing_build_rs_and_appends_setup() -> Result<()> {

@@ -1,0 +1,293 @@
+From 829dca054a3fad51af8a4fbbe0447d1b2903f3c7 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:56:26 +0800
+Subject: [PATCH 88/96] fix(examples): clarify runner skip reasons and consume
+ pending windows
+
+---
+ examples/08-apis/multiwindow.rs               |  7 ++-
+ examples/08-apis/notification.rs              | 31 ++++++++++-
+ .../example-ohos-runner/src/tests/menu.rs     | 36 +++++++++----
+ .../ohos/example-ohos-runner/src/tests/mod.rs | 52 +++++++++++++++++++
+ .../example-ohos-runner/src/tests/tray.rs     | 23 +++++---
+ .../example-ohos-runner/src/views/manual.rs   | 24 +++++++--
+ 6 files changed, 151 insertions(+), 22 deletions(-)
+
+diff --git a/examples/08-apis/multiwindow.rs b/examples/08-apis/multiwindow.rs
+index dcc4c07a1f008f1747b57b0fdf96ccbf9dfc11f8..b8a4d0373206ef350c071507f22581678f258251 100644
+--- a/examples/08-apis/multiwindow.rs
++++ b/examples/08-apis/multiwindow.rs
+@@ -30,7 +30,12 @@ pub fn app() -> Element {
+         };
+         #[cfg(not(target_env = "ohos"))]
+         let cfg = Default::default();
+-        window.new_window(VirtualDom::new(popup), cfg);
++        let pending = window.new_window(VirtualDom::new(popup), cfg);
++        spawn(async move {
++            if let Err(err) = pending.resolve().await {
++                dioxus::logger::tracing::warn!("failed to create popup window: {err}");
++            }
++        });
+     };
+ 
+     rsx! {
+diff --git a/examples/08-apis/notification.rs b/examples/08-apis/notification.rs
+index 91483a9743f443968e30eee9f15ff4ec4dc37c78..360653377dead20ffe8a92031f030507e634648a 100644
+--- a/examples/08-apis/notification.rs
++++ b/examples/08-apis/notification.rs
+@@ -23,13 +23,23 @@ pub fn app() -> Element {
+     }
+ }
+ 
++/// Returns the message shown when system notifications are unavailable.
++pub(crate) fn notification_unavailable_message(is_ohos: bool) -> &'static str {
++    if is_ohos {
++        "System notifications are unavailable in this OHOS build; enable the `mobile` or `desktop` platform feature."
++    } else {
++        "System notifications are only available on OpenHarmony."
++    }
++}
++
+ #[cfg(all(target_env = "ohos", any(feature = "mobile", feature = "desktop")))]
+ use ohos::controls;
+ 
+ #[cfg(not(all(target_env = "ohos", any(feature = "mobile", feature = "desktop"))))]
+ fn controls(_status: Signal<String>) -> Element {
++    let message = notification_unavailable_message(cfg!(target_env = "ohos"));
+     rsx! {
+-        p { style: "color: #666;", "System notifications are only available on OpenHarmony." }
++        p { style: "color: #666;", "{message}" }
+     }
+ }
+ 
+@@ -100,3 +110,22 @@ mod ohos {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::notification_unavailable_message;
++
++    /// UT for `notification_unavailable_message`.
++    /// # Brief: non-OHOS builds get the original message while OHOS builds without a platform feature mention mobile and desktop.
++    #[test]
++    fn ut_notification_unavailable_message() {
++        assert_eq!(
++            notification_unavailable_message(false),
++            "System notifications are only available on OpenHarmony."
++        );
++        let ohos = notification_unavailable_message(true);
++        assert!(ohos.contains("unavailable"), "unexpected message: {ohos}");
++        assert!(ohos.contains("mobile"), "unexpected message: {ohos}");
++        assert!(ohos.contains("desktop"), "unexpected message: {ohos}");
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/menu.rs b/examples/ohos/example-ohos-runner/src/tests/menu.rs
+index 74e88b7eaa7ed32c190f3c1730c787e70d62ade8..77b7b589338cea649dd9f270ce48a2dfb04f9940 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/menu.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/menu.rs
+@@ -11,6 +11,26 @@ use std::time::Duration;
+ use crate::harness::timeout;
+ use crate::harness::{TestFuture, TestOutcome};
+ 
++/// Reason `menu.simulate_click` is skipped, or an empty string when supported.
++pub(crate) fn menu_simulate_click_skip_reason(is_ohos: bool, autotest: bool) -> &'static str {
++    if !is_ohos {
++        "menu.simulate_click requires OHOS"
++    } else if !autotest {
++        "menu.simulate_click requires the autotest feature"
++    } else {
++        ""
++    }
++}
++
++/// Reason `menu.visible` is skipped, or an empty string when supported.
++pub(crate) fn menu_visible_skip_reason(is_ohos: bool) -> &'static str {
++    if !is_ohos {
++        "menu.visible requires OHOS"
++    } else {
++        ""
++    }
++}
++
+ #[cfg(all(target_env = "ohos", feature = "autotest"))]
+ pub fn simulate_click() -> TestFuture {
+     Box::pin(async {
+@@ -113,14 +133,10 @@ pub fn simulate_click() -> TestFuture {
+ #[cfg(not(all(target_env = "ohos", feature = "autotest")))]
+ pub fn simulate_click() -> TestFuture {
+     Box::pin(async {
+-        #[cfg(target_env = "ohos")]
+-        {
+-            TestOutcome::Skip("menu.simulate_click requires the autotest feature".to_string())
+-        }
+-        #[cfg(not(target_env = "ohos"))]
+-        {
+-            TestOutcome::Skip("menu simulate click requires OHOS".to_string())
+-        }
++        TestOutcome::Skip(
++            menu_simulate_click_skip_reason(cfg!(target_env = "ohos"), cfg!(feature = "autotest"))
++                .to_string(),
++        )
+     })
+ }
+ 
+@@ -235,5 +251,7 @@ async fn wait_visible(
+ 
+ #[cfg(not(target_env = "ohos"))]
+ pub fn visible() -> TestFuture {
+-    Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
++    Box::pin(async {
++        TestOutcome::Skip(menu_visible_skip_reason(cfg!(target_env = "ohos")).to_string())
++    })
+ }
+diff --git a/examples/ohos/example-ohos-runner/src/tests/mod.rs b/examples/ohos/example-ohos-runner/src/tests/mod.rs
+index 914c3cc224f896e6aedbf347d8f9a51796e2e482..ab7b591ee2e00487988f73fe097107949635c80b 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/mod.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/mod.rs
+@@ -514,3 +514,55 @@ mod registration_checks {
+         ));
+     }
+ }
++
++#[cfg(test)]
++mod skip_reason_checks {
++    use super::menu::{menu_simulate_click_skip_reason, menu_visible_skip_reason};
++    use super::tray::tray_add_skip_reason;
++    use crate::views::manual::manual_panel_unavailable_message;
++
++    /// UT for menu and tray skip reasons.
++    /// # Brief: skip helpers report the OHOS and autotest requirements in a fixed order.
++    #[test]
++    fn ut_menu_tray_skip_reasons() {
++        assert_eq!(
++            menu_simulate_click_skip_reason(false, false),
++            "menu.simulate_click requires OHOS"
++        );
++        assert_eq!(
++            menu_simulate_click_skip_reason(true, false),
++            "menu.simulate_click requires the autotest feature"
++        );
++        assert_eq!(menu_simulate_click_skip_reason(true, true), "");
++        assert_eq!(
++            menu_visible_skip_reason(false),
++            "menu.visible requires OHOS"
++        );
++        assert_eq!(menu_visible_skip_reason(true), "");
++        assert_eq!(tray_add_skip_reason(false, false), "tray.add requires OHOS");
++        assert_eq!(
++            tray_add_skip_reason(true, false),
++            "tray.add requires the autotest feature"
++        );
++        assert_eq!(tray_add_skip_reason(true, true), "");
++    }
++
++    /// UT for the manual panel unavailable message.
++    /// # Brief: non-OHOS and OHOS without a platform feature get distinct guidance.
++    #[test]
++    fn ut_manual_panel_unavailable_message() {
++        assert_eq!(
++            manual_panel_unavailable_message(false, false),
++            "Manual panel is only available on OHOS device builds."
++        );
++        assert_eq!(
++            manual_panel_unavailable_message(false, true),
++            "Manual panel is only available on OHOS device builds."
++        );
++        let ohos = manual_panel_unavailable_message(true, false);
++        assert!(ohos.contains("mobile"), "unexpected message: {ohos}");
++        assert!(ohos.contains("desktop"), "unexpected message: {ohos}");
++        assert!(!ohos.contains("非 OHOS"), "unexpected message: {ohos}");
++        assert_eq!(manual_panel_unavailable_message(true, true), "");
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/tests/tray.rs b/examples/ohos/example-ohos-runner/src/tests/tray.rs
+index a5b228bcb26e4a1636158baa598865e83dad0bcc..b803f6e7c76c51ccc84be7799aa9aef97f4a5048 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/tray.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/tray.rs
+@@ -10,6 +10,17 @@ use std::time::Duration;
+ use crate::harness::timeout;
+ use crate::harness::{TestFuture, TestOutcome};
+ 
++/// Reason `tray.add` is skipped, or an empty string when supported.
++pub(crate) fn tray_add_skip_reason(is_ohos: bool, autotest: bool) -> &'static str {
++    if !is_ohos {
++        "tray.add requires OHOS"
++    } else if !autotest {
++        "tray.add requires the autotest feature"
++    } else {
++        ""
++    }
++}
++
+ #[cfg(all(target_env = "ohos", feature = "autotest"))]
+ pub fn add() -> TestFuture {
+     Box::pin(async {
+@@ -106,13 +117,9 @@ pub fn add() -> TestFuture {
+ #[cfg(not(all(target_env = "ohos", feature = "autotest")))]
+ pub fn add() -> TestFuture {
+     Box::pin(async {
+-        #[cfg(target_env = "ohos")]
+-        {
+-            TestOutcome::Skip("tray.add requires the autotest feature".to_string())
+-        }
+-        #[cfg(not(target_env = "ohos"))]
+-        {
+-            TestOutcome::Skip("ohos only".to_string())
+-        }
++        TestOutcome::Skip(
++            tray_add_skip_reason(cfg!(target_env = "ohos"), cfg!(feature = "autotest"))
++                .to_string(),
++        )
+     })
+ }
+diff --git a/examples/ohos/example-ohos-runner/src/views/manual.rs b/examples/ohos/example-ohos-runner/src/views/manual.rs
+index 61d645af2920f8552f951bc474eecaeeb1b93e64..a8c9bb772f2457e35df636d63d08f98dd576ac9e 100644
+--- a/examples/ohos/example-ohos-runner/src/views/manual.rs
++++ b/examples/ohos/example-ohos-runner/src/views/manual.rs
+@@ -8,6 +8,20 @@
+ 
+ use dioxus::prelude::*;
+ 
++/// Returns the message shown when the manual panel is unavailable.
++pub(crate) fn manual_panel_unavailable_message(
++    is_ohos: bool,
++    platform_feature: bool,
++) -> &'static str {
++    if !is_ohos {
++        "Manual panel is only available on OHOS device builds."
++    } else if !platform_feature {
++        "Manual panel is unavailable in this OHOS build; enable the `mobile` or `desktop` platform feature."
++    } else {
++        ""
++    }
++}
++
+ #[component]
+ pub fn Manual() -> Element {
+     let log = use_signal(String::new);
+@@ -16,8 +30,8 @@ pub fn Manual() -> Element {
+         div { style: "padding: 16px; font-family: sans-serif;",
+             h1 { "手动用例 (Manual)" }
+             p {
+-                "以下操作需要真机确认，自动套件只记录 Skip。步骤见 \
+-                 notes/manual-tests-ohos.md。"
++                "以下操作需要真机确认，自动套件只记录 Skip。步骤见工作区外的 \
++                 notes/manual-tests-ohos.md（不随仓库分发）。"
+             }
+             {controls}
+             pre {
+@@ -640,7 +654,11 @@ use ohos_panel::controls;
+ 
+ #[cfg(not(all(target_env = "ohos", any(feature = "mobile", feature = "desktop"))))]
+ fn controls(_log: Signal<String>) -> Element {
++    let message = manual_panel_unavailable_message(
++        cfg!(target_env = "ohos"),
++        cfg!(any(feature = "mobile", feature = "desktop")),
++    );
+     rsx! {
+-        p { "非 OHOS 构建：手动面板在设备上可用。" }
++        p { "{message}" }
+     }
+ }

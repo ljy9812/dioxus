@@ -1,0 +1,397 @@
+From 4ccb90af47b978319a0327ca96bcc02bb4a70bae Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:26:36 +0800
+Subject: [PATCH 75/96] fix(desktop): restore OHOS hotkey monitor entries on
+ release failure
+
+---
+ packages/desktop/src/shortcut.rs | 331 +++++++++++++++++++++++++++----
+ 1 file changed, 294 insertions(+), 37 deletions(-)
+
+diff --git a/packages/desktop/src/shortcut.rs b/packages/desktop/src/shortcut.rs
+index aa2b26748afe571bcb4b68c3546971107105b916..0332f7c48337d9e43f50694e593f13d0b2610cac 100644
+--- a/packages/desktop/src/shortcut.rs
++++ b/packages/desktop/src/shortcut.rs
+@@ -430,6 +430,86 @@ pub mod ohos_model {
+             }
+         }
+     }
++
++    /// One pending monitor entry: the live monitor (if any) plus the spec used
++    /// to restore it when native unregistration fails.
++    pub(crate) struct PendingMonitor<M, S> {
++        pub monitor: Option<M>,
++        pub spec: S,
++    }
++
++    /// Release a monitor entry, restoring the monitor on failure so the map
++    /// stays consistent with the native backend.
++    ///
++    /// A `None` monitor marks a previous rollback failure; it is restored from
++    /// its spec before unregistering is attempted again.
++    pub(crate) fn release_entry_with_rollback<M, S, E, RE, F, G, H>(
++        entries: &mut HashMap<u32, PendingMonitor<M, S>>,
++        id: u32,
++        unregister: F,
++        mut restore: G,
++        map_error: H,
++    ) -> Result<(), HotkeyError>
++    where
++        F: FnOnce(M) -> Result<(), E>,
++        G: FnMut(u32, &S) -> Result<M, RE>,
++        H: FnOnce(E) -> HotkeyError,
++        RE: fmt::Display,
++    {
++        let Some(entry) = entries.remove(&id) else {
++            return Err(HotkeyError::NotRegistered(id));
++        };
++        let PendingMonitor { monitor, spec } = entry;
++        let monitor = match monitor {
++            Some(monitor) => monitor,
++            None => match restore(id, &spec) {
++                Ok(monitor) => monitor,
++                Err(err) => {
++                    entries.insert(
++                        id,
++                        PendingMonitor {
++                            monitor: None,
++                            spec,
++                        },
++                    );
++                    return Err(HotkeyError::Backend {
++                        code: None,
++                        message: format!("failed to restore OHOS hotkey monitor {id}: {err}"),
++                    });
++                }
++            },
++        };
++        match unregister(monitor) {
++            Ok(()) => Ok(()),
++            Err(err) => {
++                let mapped = map_error(err);
++                match restore(id, &spec) {
++                    Ok(monitor) => {
++                        entries.insert(
++                            id,
++                            PendingMonitor {
++                                monitor: Some(monitor),
++                                spec,
++                            },
++                        );
++                    }
++                    Err(restore_err) => {
++                        tracing::error!(
++                            "failed to restore OHOS hotkey monitor {id} after release failure: {restore_err}"
++                        );
++                        entries.insert(
++                            id,
++                            PendingMonitor {
++                                monitor: None,
++                                spec,
++                            },
++                        );
++                    }
++                }
++                Err(mapped)
++            }
++        }
++    }
+ }
+ 
+ #[cfg(target_env = "ohos")]
+@@ -508,21 +588,14 @@ mod ohos_impls {
+ #[cfg(target_env = "ohos")]
+ mod ohos_runtime {
+     use super::ohos_model::{
+-        hotkey_error_from_failure, GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyBackend,
+-        HotkeyError, HotkeyTable,
++        hotkey_error_from_failure, release_entry_with_rollback, GlobalHotKeyEvent, HotKey,
++        HotKeyState, HotkeyBackend, HotkeyError, HotkeyTable, PendingMonitor,
+     };
+     use crate::accelerator::{failure_from_input_error, HotkeySpecData};
+     use ohos_multi_modal_input_binding::{HotkeyMonitor, HotkeySpec};
+     use std::collections::HashMap;
+     use std::sync::Mutex;
+ 
+-    /// One active monitor together with the spec needed to restore it when
+-    /// native unregistration fails.
+-    struct MonitorEntry {
+-        monitor: HotkeyMonitor,
+-        spec: HotkeySpec,
+-    }
+-
+     fn register_monitor(id: u32, spec: &HotkeySpec) -> Result<HotkeyMonitor, HotkeyError> {
+         let spec = spec.clone();
+         HotkeyMonitor::register(&spec, move |_spec| {
+@@ -536,7 +609,7 @@ mod ohos_runtime {
+ 
+     /// InputKit-backed hotkey backend owning one monitor per active id.
+     struct MonitorBackend {
+-        monitors: HashMap<u32, MonitorEntry>,
++        monitors: HashMap<u32, PendingMonitor<HotkeyMonitor, HotkeySpec>>,
+     }
+ 
+     impl HotkeyBackend for MonitorBackend {
+@@ -547,35 +620,24 @@ mod ohos_runtime {
+             let data = HotkeySpecData::from_accelerator(&accelerator);
+             let spec = HotkeySpec::new(data.pre_keys, data.final_key).with_repeat(data.repeat);
+             let monitor = register_monitor(id, &spec)?;
+-            self.monitors.insert(id, MonitorEntry { monitor, spec });
++            self.monitors.insert(
++                id,
++                PendingMonitor {
++                    monitor: Some(monitor),
++                    spec,
++                },
++            );
+             Ok(())
+         }
+ 
+         fn release(&mut self, id: u32) -> Result<(), HotkeyError> {
+-            let Some(entry) = self.monitors.remove(&id) else {
+-                return Err(HotkeyError::NotRegistered(id));
+-            };
+-            let MonitorEntry { monitor, spec } = entry;
+-            match monitor.unregister() {
+-                Ok(()) => Ok(()),
+-                Err(err) => {
+-                    let mapped = hotkey_error_from_failure(failure_from_input_error(err));
+-                    // The hotkey hub keeps its slot when native uninstall fails,
+-                    // so re-registering the same spec restores the backend map
+-                    // entry and keeps retries observable by the table.
+-                    match register_monitor(id, &spec) {
+-                        Ok(monitor) => {
+-                            self.monitors.insert(id, MonitorEntry { monitor, spec });
+-                        }
+-                        Err(restore_err) => {
+-                            tracing::error!(
+-                                "failed to restore OHOS hotkey monitor {id} after release failure: {restore_err}"
+-                            );
+-                        }
+-                    }
+-                    Err(mapped)
+-                }
+-            }
++            release_entry_with_rollback(
++                &mut self.monitors,
++                id,
++                HotkeyMonitor::unregister,
++                register_monitor,
++                |err| hotkey_error_from_failure(failure_from_input_error(err)),
++            )
+         }
+     }
+ 
+@@ -1076,8 +1138,9 @@ impl IntoKeyCode for dioxus_html::KeyCode {
+ #[cfg(test)]
+ mod tests {
+     use super::ohos_model::{
+-        hotkey_error_from_failure, hotkey_parse_error, key_from_dioxus, GlobalHotKeyEvent, HotKey,
+-        HotKeyState, HotkeyBackend, HotkeyError, HotkeyTable,
++        hotkey_error_from_failure, hotkey_parse_error, key_from_dioxus, release_entry_with_rollback,
++        GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyBackend, HotkeyError, HotkeyTable,
++        PendingMonitor,
+     };
+     use super::{remove_all_shortcut_entries, remove_shortcut_entry, ShortcutRegistryError};
+     use crate::accelerator::{
+@@ -1507,6 +1570,200 @@ mod tests {
+         );
+     }
+ 
++    /// UT for `release_entry_with_rollback` success path.
++    /// # Brief: a successful unregister removes the entry and does not restore.
++    #[test]
++    fn ut_release_entry_with_rollback_success() {
++        let mut entries = HashMap::from([(
++            1u32,
++            PendingMonitor {
++                monitor: Some(10u32),
++                spec: "spec",
++            },
++        )]);
++        let mut restored = 0;
++        let result = release_entry_with_rollback(
++            &mut entries,
++            1,
++            |monitor| {
++                assert_eq!(monitor, 10);
++                Ok::<(), &'static str>(())
++            },
++            |_, _| {
++                restored += 1;
++                Ok::<u32, &'static str>(99)
++            },
++            |err| HotkeyError::Backend {
++                code: None,
++                message: err.to_string(),
++            },
++        );
++        assert_eq!(result, Ok(()));
++        assert!(entries.is_empty());
++        assert_eq!(restored, 0);
++    }
++
++    /// UT for `release_entry_with_rollback` when unregister fails and restore succeeds.
++    /// # Brief: the entry is restored with the fresh monitor and the mapped error is returned.
++    #[test]
++    fn ut_release_entry_rollback_restores_monitor() {
++        let mut entries = HashMap::from([(
++            1u32,
++            PendingMonitor {
++                monitor: Some(10u32),
++                spec: "spec",
++            },
++        )]);
++        let result = release_entry_with_rollback(
++            &mut entries,
++            1,
++            |_| Err::<(), &'static str>("unregister failed"),
++            |id, spec| {
++                assert_eq!(id, 1);
++                assert_eq!(*spec, "spec");
++                Ok::<u32, &'static str>(20)
++            },
++            |err| HotkeyError::Backend {
++                code: Some(7),
++                message: err.to_string(),
++            },
++        );
++        assert_eq!(
++            result,
++            Err(HotkeyError::Backend {
++                code: Some(7),
++                message: "unregister failed".to_string(),
++            })
++        );
++        let entry = entries.get(&1).expect("entry should be restored");
++        assert_eq!(entry.monitor, Some(20));
++        assert_eq!(entry.spec, "spec");
++    }
++
++    /// UT for `release_entry_with_rollback` when both unregister and restore fail.
++    /// # Brief: a retryable `None` entry with the original spec is kept and the mapped error returned.
++    #[test]
++    fn ut_release_entry_rollback_failure_keeps_retryable_none() {
++        let mut entries = HashMap::from([(
++            1u32,
++            PendingMonitor {
++                monitor: Some(10u32),
++                spec: "spec",
++            },
++        )]);
++        let result = release_entry_with_rollback(
++            &mut entries,
++            1,
++            |_| Err::<(), &'static str>("unregister failed"),
++            |_, _| Err::<u32, &'static str>("restore failed"),
++            |err| HotkeyError::Backend {
++                code: None,
++                message: err.to_string(),
++            },
++        );
++        assert_eq!(
++            result,
++            Err(HotkeyError::Backend {
++                code: None,
++                message: "unregister failed".to_string(),
++            })
++        );
++        let entry = entries.get(&1).expect("entry should be kept");
++        assert_eq!(entry.monitor, None);
++        assert_eq!(entry.spec, "spec");
++    }
++
++    /// UT for `release_entry_with_rollback` with a retryable `None` entry.
++    /// # Brief: a `None` monitor is restored first, then unregistered successfully.
++    #[test]
++    fn ut_release_entry_none_monitor_restores_and_releases() {
++        let mut entries = HashMap::from([(
++            1u32,
++            PendingMonitor {
++                monitor: None::<u32>,
++                spec: "spec",
++            },
++        )]);
++        let mut unregistered = None;
++        let result = release_entry_with_rollback(
++            &mut entries,
++            1,
++            |monitor| {
++                unregistered = Some(monitor);
++                Ok::<(), &'static str>(())
++            },
++            |id, spec| {
++                assert_eq!(id, 1);
++                assert_eq!(*spec, "spec");
++                Ok::<u32, &'static str>(30)
++            },
++            |err| HotkeyError::Backend {
++                code: None,
++                message: err.to_string(),
++            },
++        );
++        assert_eq!(result, Ok(()));
++        assert_eq!(unregistered, Some(30));
++        assert!(entries.is_empty());
++    }
++
++    /// UT for `release_entry_with_rollback` when restoring a `None` entry fails.
++    /// # Brief: restore failure returns a Backend error and keeps the `None` entry and spec.
++    #[test]
++    fn ut_release_entry_none_monitor_restore_failure() {
++        let mut entries = HashMap::from([(
++            1u32,
++            PendingMonitor {
++                monitor: None::<u32>,
++                spec: "spec",
++            },
++        )]);
++        let mut unregister_called = false;
++        let result = release_entry_with_rollback(
++            &mut entries,
++            1,
++            |_| {
++                unregister_called = true;
++                Ok::<(), &'static str>(())
++            },
++            |_, _| Err::<u32, &'static str>("restore failed"),
++            |err| HotkeyError::Backend {
++                code: None,
++                message: err.to_string(),
++            },
++        );
++        let err = result.expect_err("restore failure should return an error");
++        let message = err.to_string();
++        assert!(message.contains("failed to restore"), "unexpected: {message}");
++        assert!(message.contains("restore failed"), "unexpected: {message}");
++        assert!(!unregister_called);
++        let entry = entries.get(&1).expect("entry should be kept");
++        assert_eq!(entry.monitor, None);
++        assert_eq!(entry.spec, "spec");
++    }
++
++    /// UT for `release_entry_with_rollback` with an unknown id.
++    /// # Brief: an unknown id returns `NotRegistered` without calling restore or unregister.
++    #[test]
++    fn ut_release_entry_unknown_id_not_registered() {
++        let mut entries: HashMap<u32, PendingMonitor<u32, &str>> = HashMap::new();
++        let result = release_entry_with_rollback(
++            &mut entries,
++            9,
++            |_monitor: u32| -> Result<(), &'static str> {
++                panic!("unregister must not be called for unknown ids");
++            },
++            |_id, _spec| -> Result<u32, &'static str> {
++                panic!("restore must not be called for unknown ids");
++            },
++            |err: &'static str| HotkeyError::Backend {
++                code: None,
++                message: err.to_string(),
++            },
++        );
++        assert_eq!(result, Err(HotkeyError::NotRegistered(9)));
++    }
++
+     /// UT for OHOS `IntoAccelerator` invalid string behaviour when compiled for OHOS.
+     /// # Brief: invalid string produces invalid HotKey; valid string produces parsed HotKey.
+     #[cfg(target_env = "ohos")]

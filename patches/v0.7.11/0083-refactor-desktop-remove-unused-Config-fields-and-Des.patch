@@ -1,0 +1,74 @@
+From 7ed9ebfffbdf850dc4dc497cc98dd2809fc10f91 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:49:13 +0800
+Subject: [PATCH 83/96] refactor(desktop): remove unused Config fields and
+ DesktopDataTransfer
+
+---
+ packages/desktop/src/config.rs      | 16 ----------------
+ packages/desktop/src/file_upload.rs |  2 --
+ 2 files changed, 18 deletions(-)
+
+diff --git a/packages/desktop/src/config.rs b/packages/desktop/src/config.rs
+index 7c0e2a1ffa290f2a64e36357ddb18b6f6debe212..eca72207f308e71ec2e96a6b5804c0b11a83b5ab 100644
+--- a/packages/desktop/src/config.rs
++++ b/packages/desktop/src/config.rs
+@@ -67,9 +67,7 @@ pub struct Config {
+     pub(crate) menu: MenuBuilderState,
+     pub(crate) protocols: Vec<WryProtocol>,
+     pub(crate) asynchronous_protocols: Vec<AsyncWryProtocol>,
+-    pub(crate) pre_rendered: Option<String>,
+     pub(crate) disable_context_menu: bool,
+-    pub(crate) resource_dir: Option<PathBuf>,
+     pub(crate) data_dir: Option<PathBuf>,
+     pub(crate) custom_head: Option<String>,
+     pub(crate) custom_index: Option<String>,
+@@ -134,9 +132,7 @@ impl Config {
+             menu: MenuBuilderState::Unset,
+             protocols: Vec::new(),
+             asynchronous_protocols: Vec::new(),
+-            pre_rendered: None,
+             disable_context_menu: !cfg!(debug_assertions),
+-            resource_dir: None,
+             data_dir: None,
+             custom_head: None,
+             custom_index: None,
+@@ -201,12 +197,6 @@ impl Config {
+         self.ohos_window_kind
+     }
+ 
+-    /// set the directory from which assets will be searched in release mode
+-    pub fn with_resource_directory(mut self, path: impl Into<PathBuf>) -> Self {
+-        self.resource_dir = Some(path.into());
+-        self
+-    }
+-
+     /// Set the directory where WebView2 stores its user data (cookies, cache, IndexedDB, etc.).
+     ///
+     /// If not set, Dioxus automatically chooses a sensible default:
+@@ -235,12 +225,6 @@ impl Config {
+         self
+     }
+ 
+-    /// Set the pre-rendered HTML content
+-    pub fn with_prerendered(mut self, content: String) -> Self {
+-        self.pre_rendered = Some(content);
+-        self
+-    }
+-
+     /// Set the event loop to be used
+     pub fn with_event_loop(mut self, event_loop: EventLoop<UserWindowEvent>) -> Self {
+         self.event_loop = Some(event_loop);
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index b6ef76ab4a08015e1b96e93c2efd8261eeeede94..123e09851be735089e7c77854846173fd2a04cbb 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -591,8 +591,6 @@ impl NativeFileData for DesktopFileData {
+     }
+ }
+ 
+-pub struct DesktopDataTransfer {}
+-
+ #[cfg(test)]
+ mod tests {
+     use super::*;

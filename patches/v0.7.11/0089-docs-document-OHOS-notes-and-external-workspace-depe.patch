@@ -1,0 +1,26 @@
+From 83ae6da39f1baf8ee6837fc1c0284fd31a11ef8a Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 14:56:47 +0800
+Subject: [PATCH 89/96] docs: document OHOS notes and external workspace
+ dependencies
+
+---
+ packages/cli-config/src/lib.rs | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/packages/cli-config/src/lib.rs b/packages/cli-config/src/lib.rs
+index 799b1a0276feaba4192ecdcf07727360b354cc35..ff012719fb62d32eea133167a8a1146c1f6a3071 100644
+--- a/packages/cli-config/src/lib.rs
++++ b/packages/cli-config/src/lib.rs
+@@ -326,8 +326,9 @@ pub fn android_session_cache_dir() -> PathBuf {
+ ///
+ /// This is a device-side temporary path (`/data/local/tmp/dx/`) where the CLI
+ /// stages debug artifacts before the app sandbox copies them. Write permissions
+-/// depend on the device image and must be verified on real hardware; see
+-/// `notes/manual-tests-ohos.md`.
++/// depend on the device image and must be verified on real hardware; the manual
++/// verification notes live outside this workspace (`notes/manual-tests-ohos.md`,
++/// relative to the workspace root; not distributed with the repository).
+ pub fn ohos_session_cache_dir() -> PathBuf {
+     PathBuf::from(OHOS_SESSION_CACHE_DIR)
+ }

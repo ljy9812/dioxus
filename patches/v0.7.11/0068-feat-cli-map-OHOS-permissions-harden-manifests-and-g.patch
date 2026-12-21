@@ -1,0 +1,585 @@
+From fe628931cf600f843676394cbd9896ccb4f44adb Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Mon, 21 Dec 2026 12:26:21 +0800
+Subject: [PATCH 68/96] feat(cli): map OHOS permissions, harden manifests and
+ gate hotpatch by triple
+
+---
+ packages/cli/src/build/ohos_manifest.rs    |  45 ++++++--
+ packages/cli/src/build/ohos_project.rs     |   8 ++
+ packages/cli/src/build/patch.rs            |  13 +++
+ packages/cli/src/build/request.rs          | 121 ++++++++++++++++-----
+ packages/cli/src/cli/hotpatch.rs           |   2 +-
+ packages/cli/src/config/dioxus_config.rs   |   2 +-
+ packages/cli/src/config/manifest_mapper.rs | 109 +++++++++++++++++++
+ packages/cli/src/serve/runner.rs           |  31 +++++-
+ 8 files changed, 287 insertions(+), 44 deletions(-)
+
+diff --git a/packages/cli/src/build/ohos_manifest.rs b/packages/cli/src/build/ohos_manifest.rs
+index 96c6ae58f8a248972bc47aba6e25f29a0921bd57..de499d74d90dc7b35b10378d1c7fbefca18ce60f 100644
+--- a/packages/cli/src/build/ohos_manifest.rs
++++ b/packages/cli/src/build/ohos_manifest.rs
+@@ -81,19 +81,37 @@ fn resolve_ohos_setting(field: &str, configured: Option<&str>, default: &str) ->
+ 
+ /// Resolves the ordered, deduplicated list of `requestPermissions` names.
+ ///
+-/// The result always starts with `ohos.permission.INTERNET`. Each configured
+-/// permission is trimmed, validated, and appended when not already present.
++/// The result always starts with `ohos.permission.INTERNET`, followed by the
++/// unified permissions mapped through [`crate::config::ManifestMapper`], then
++/// the explicit `[ohos] permissions`. Each configured permission is trimmed,
++/// validated, and appended when not already present.
+ pub(crate) fn ohos_request_permissions(config: &DioxusConfig) -> Result<Vec<String>> {
+-    let mut permissions = vec![INTERNET_PERMISSION.to_string()];
++    fn push_unique(permissions: &mut Vec<String>, seen: &mut HashSet<String>, name: &str) {
++        if seen.insert(name.to_string()) {
++            permissions.push(name.to_string());
++        }
++    }
++
++    let mut permissions = Vec::new();
+     let mut seen: HashSet<String> = HashSet::new();
+-    seen.insert(INTERNET_PERMISSION.to_string());
++    push_unique(&mut permissions, &mut seen, INTERNET_PERMISSION);
++
++    let mapped = crate::config::ManifestMapper::from_config(
++        &config.permissions,
++        &config.deep_links,
++        &config.background,
++        &config.android,
++        &config.ios,
++        &config.macos,
++    );
++    for name in &mapped.ohos_permissions {
++        push_unique(&mut permissions, &mut seen, name);
++    }
+ 
+     for raw in &config.ohos.permissions {
+         let name = raw.trim();
+         validate_permission_name(name)?;
+-        if seen.insert(name.to_string()) {
+-            permissions.push(name.to_string());
+-        }
++        push_unique(&mut permissions, &mut seen, name);
+     }
+ 
+     Ok(permissions)
+@@ -204,9 +222,16 @@ pub(crate) fn ohos_deep_link_skills(config: &DioxusConfig) -> Result<Vec<OhosSki
+ fn validate_deep_link_host(host: &str) -> Result<()> {
+     let rest = host.strip_prefix("*.").unwrap_or(host);
+     let valid = !rest.is_empty()
+-        && rest
+-            .chars()
+-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'));
++        && !rest.starts_with('.')
++        && !rest.ends_with('.')
++        && rest.split('.').all(|label| {
++            !label.is_empty()
++                && !label.starts_with('-')
++                && !label.ends_with('-')
++                && label
++                    .chars()
++                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
++        });
+     if !valid {
+         bail!("invalid OHOS deep link host '{host}' in [deep_links] hosts");
+     }
+diff --git a/packages/cli/src/build/ohos_project.rs b/packages/cli/src/build/ohos_project.rs
+index 1e3eed7853278cb066af1eba5af993c413a44323..33b8e886e09e1f0731063aeb01650670914e186a 100644
+--- a/packages/cli/src/build/ohos_project.rs
++++ b/packages/cli/src/build/ohos_project.rs
+@@ -78,6 +78,10 @@ fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+     hash
+ }
+ 
++/// Directory names skipped when vendoring packages and collecting manifests.
++pub(crate) const OHOS_VENDOR_SKIP_DIRS: &[&str] =
++    &["oh_modules", "node_modules", "build", ".hvigor"];
++
+ /// Collects the root, entry and vendored `oh-package.json5` manifests.
+ pub(crate) fn collect_ohos_dependency_manifests(root: &Path) -> Result<Vec<(PathBuf, String)>> {
+     let mut manifests = Vec::new();
+@@ -124,6 +128,10 @@ fn collect_vendor_manifests(
+             .file_type()
+             .with_context(|| format!("failed to inspect {}", path.display()))?;
+         if file_type.is_dir() {
++            let name = entry.file_name();
++            if OHOS_VENDOR_SKIP_DIRS.contains(&name.to_string_lossy().as_ref()) {
++                continue;
++            }
+             collect_vendor_manifests(root, &path, out)?;
+         } else if file_type.is_file() && entry.file_name() == "oh-package.json5" {
+             let relative = match path.strip_prefix(root) {
+diff --git a/packages/cli/src/build/patch.rs b/packages/cli/src/build/patch.rs
+index f03ba4818b59cc8b8f8cbbcf1ff7cb53bb959007..e5f45c6f48b604ea41b43008b0b03f79c824ec4d 100644
+--- a/packages/cli/src/build/patch.rs
++++ b/packages/cli/src/build/patch.rs
+@@ -73,6 +73,19 @@ pub(crate) fn anchor_instruction_bytes(arch: object::Architecture) -> Option<&'s
+     }
+ }
+ 
++/// Whether the triple's architecture has an OHOS hot-patch anchor instruction.
++pub(crate) fn ohos_hotpatch_triple_supported(triple: &Triple) -> bool {
++    use target_lexicon::Architecture;
++    let arch = match triple.architecture {
++        Architecture::Aarch64(_) => object::Architecture::Aarch64,
++        Architecture::X86_64 => object::Architecture::X86_64,
++        Architecture::Arm(_) => object::Architecture::Arm,
++        Architecture::X86_32(_) => object::Architecture::I386,
++        _ => return false,
++    };
++    anchor_instruction_bytes(arch).is_some()
++}
++
+ /// Resolve the ASLR offset from the patch's sentinel address and the runtime reference.
+ pub(crate) fn resolve_aslr_offset(
+     sentinel_addr: Option<u64>,
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 01cb5b35cefae203e8eafdcce0ab86299fd61f9d..7ce7fe82d2de84688b255bcfd5554225a825409f 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -376,7 +376,7 @@ fn ohos_env_vars_with_lookup(
+         ),
+         (
+             "OHOS_NDK_HOME".into(),
+-            paths.sdk_root.clone().into_os_string(),
++            paths.sdk_native.clone().into_os_string(),
+         ),
+         (
+             "OHOS_SDK_NATIVE".into(),
+@@ -3988,6 +3988,12 @@ pub(crate) struct OhosAbilityModule {
+     pub(crate) src_path: &'static str,
+ }
+ 
++/// Published `@ohos-rs/ability*` release pinned by the CLI unless
++/// `DIOXUS_OHOS_ABILITY_SRC` vendors a local checkout.
++pub(crate) const OHOS_ABILITY_PACKAGE_RELEASE: &str = "1.0.0-beta.11";
++/// Webview ships one release ahead of the other ability packages.
++pub(crate) const OHOS_ABILITY_PACKAGE_WEBVIEW_RELEASE: &str = "1.0.0-beta.12";
++
+ /// The ArkTS packages the generated ability needs: (path relative to the
+ /// ability repository root, package name, hvigor module name, published
+ /// version). Versions mirror the matching `oh-package.json5` manifests in
+@@ -3997,85 +4003,85 @@ pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str, &str)] = &[
+         "native_ability",
+         "@ohos-rs/ability",
+         "native_ability",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/app-control",
+         "@ohos-rs/ability-plugin-app-control",
+         "plugin_app_control",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/autostart",
+         "@ohos-rs/ability-plugin-autostart",
+         "plugin_autostart",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/clipboard",
+         "@ohos-rs/ability-plugin-clipboard",
+         "plugin_clipboard",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/deep-link",
+         "@ohos-rs/ability-plugin-deep-link",
+         "plugin_deep_link",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/files",
+         "@ohos-rs/ability-plugin-files",
+         "plugin_files",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/menu",
+         "@ohos-rs/ability-plugin-menu",
+         "plugin_menu",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/notification",
+         "@ohos-rs/ability-plugin-notification",
+         "plugin_notification",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/permission",
+         "@ohos-rs/ability-plugin-permission",
+         "plugin_permission",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/resource",
+         "@ohos-rs/ability-plugin-resource",
+         "plugin_resource",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/statusbar",
+         "@ohos-rs/ability-plugin-statusbar",
+         "plugin_statusbar",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/url",
+         "@ohos-rs/ability-plugin-url",
+         "plugin_url",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+     (
+         "plugins/webview",
+         "@ohos-rs/ability-plugin-webview",
+         "plugin_webview",
+-        "1.0.0-beta.12",
++        OHOS_ABILITY_PACKAGE_WEBVIEW_RELEASE,
+     ),
+     (
+         "plugins/window",
+         "@ohos-rs/ability-plugin-window",
+         "plugin_window",
+-        "1.0.0-beta.11",
++        OHOS_ABILITY_PACKAGE_RELEASE,
+     ),
+ ];
+ 
+@@ -4181,19 +4187,50 @@ fn rewrite_ohos_workspace_spec(module_dir: &Path) -> Result<()> {
+     let Ok(source) = std::fs::read_to_string(&manifest) else {
+         return Ok(());
+     };
+-    if !source.contains("workspace:") {
++    let mut value: serde_json::Value = serde_json5::from_str(&source)
++        .with_context(|| format!("failed to parse {}", manifest.display()))?;
++    let mut changed = false;
++    for section in ["dependencies", "devDependencies"] {
++        let Some(dependencies) = value
++            .get_mut(section)
++            .and_then(serde_json::Value::as_object_mut)
++        else {
++            continue;
++        };
++        for (dependency, spec) in dependencies.iter_mut() {
++            let Some(spec_text) = spec.as_str() else {
++                continue;
++            };
++            if !spec_text.starts_with("workspace:") {
++                continue;
++            }
++            let rewritten = if dependency == "@ohos-rs/ability" {
++                "file:../../native_ability".to_string()
++            } else if let Some(name) = dependency.strip_prefix("@ohos-rs/ability-plugin-") {
++                if name.is_empty() {
++                    bail!(
++                        "{}: unsupported workspace dependency `{dependency}`",
++                        manifest.display()
++                    );
++                }
++                format!("file:../{name}")
++            } else {
++                bail!(
++                    "{}: unsupported workspace dependency `{dependency}`",
++                    manifest.display()
++                );
++            };
++            *spec = serde_json::Value::String(rewritten);
++            changed = true;
++        }
++    }
++    if !changed {
+         return Ok(());
+     }
+-    let rewritten = source
+-        .replace(
+-            "\"@ohos-rs/ability-plugin-menu\": \"workspace:*\"",
+-            "\"@ohos-rs/ability-plugin-menu\": \"file:../menu\"",
+-        )
+-        .replace(
+-            "\"@ohos-rs/ability\": \"workspace:*\"",
+-            "\"@ohos-rs/ability\": \"file:../../native_ability\"",
+-        );
+-    std::fs::write(&manifest, rewritten)
++    let mut output = serde_json::to_string_pretty(&value)
++        .with_context(|| format!("failed to serialize {}", manifest.display()))?;
++    output.push('\n');
++    std::fs::write(&manifest, output)
+         .with_context(|| format!("failed to rewrite {}", manifest.display()))
+ }
+ 
+@@ -4403,15 +4440,33 @@ fn link_or_copy_dir(from: &Path, to: &Path) -> Result<()> {
+ }
+ 
+ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
++    fn clean_dst(dst: &Path) -> std::io::Result<()> {
++        if !dst.exists() {
++            return Ok(());
++        }
++        for entry in std::fs::read_dir(dst)? {
++            let entry = entry?;
++            if entry.file_name() == "oh_modules" {
++                continue;
++            }
++            let path = entry.path();
++            if entry.file_type()?.is_dir() {
++                std::fs::remove_dir_all(path)?;
++            } else {
++                std::fs::remove_file(path)?;
++            }
++        }
++        Ok(())
++    }
++
+     fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+         std::fs::create_dir_all(dst)?;
+         for entry in std::fs::read_dir(src)? {
+             let entry = entry?;
+             let name = entry.file_name();
+-            if matches!(
+-                name.to_string_lossy().as_ref(),
+-                "oh_modules" | "node_modules" | "build" | ".hvigor"
+-            ) {
++            if crate::build::ohos_project::OHOS_VENDOR_SKIP_DIRS
++                .contains(&name.to_string_lossy().as_ref())
++            {
+                 continue;
+             }
+             let ty = entry.file_type()?;
+@@ -4424,6 +4479,12 @@ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
+         Ok(())
+     }
+ 
++    clean_dst(dst).with_context(|| {
++        format!(
++            "failed to clean OpenHarmony ability package destination {}",
++            dst.display()
++        )
++    })?;
+     copy_dir(src, dst).with_context(|| {
+         format!(
+             "failed to vendor OpenHarmony ability package {} to {}",
+diff --git a/packages/cli/src/cli/hotpatch.rs b/packages/cli/src/cli/hotpatch.rs
+index 3ec08e58aa96137cc72119011826622bdad5a773..310c6a990ff548ad6c6e27843a8e9bf704e2d07b 100644
+--- a/packages/cli/src/cli/hotpatch.rs
++++ b/packages/cli/src/cli/hotpatch.rs
+@@ -50,7 +50,7 @@ impl HotpatchTip {
+             &targets.client
+         };
+ 
+-        crate::serve::validate_hotpatch_support(request.bundle, true)?;
++        crate::serve::validate_hotpatch_support_for_triple(request.bundle, &request.triple, true)?;
+ 
+         let mut serialized_artifacts = String::new();
+         std::io::stdin()
+diff --git a/packages/cli/src/config/dioxus_config.rs b/packages/cli/src/config/dioxus_config.rs
+index 44c79950ac4b1043423366e2f6ddac3f88fb3db7..865c4ab091a2b5288d471419d0c3c1bf4c7051a8 100644
+--- a/packages/cli/src/config/dioxus_config.rs
++++ b/packages/cli/src/config/dioxus_config.rs
+@@ -20,7 +20,7 @@ pub(crate) struct DioxusConfig {
+ 
+     /// Unified permissions configuration.
+     /// Permissions declared here are automatically mapped to platform-specific
+-    /// identifiers (AndroidManifest.xml, Info.plist, etc.)
++    /// identifiers (AndroidManifest.xml, Info.plist, OHOS requestPermissions, etc.)
+     #[serde(default)]
+     pub(crate) permissions: PermissionsConfig,
+ 
+diff --git a/packages/cli/src/config/manifest_mapper.rs b/packages/cli/src/config/manifest_mapper.rs
+index e39fbac64c051e273f2c75f7d1327910e1bbbdf5..17e1a4440c142ff02387ad341e5dca787ce18958 100644
+--- a/packages/cli/src/config/manifest_mapper.rs
++++ b/packages/cli/src/config/manifest_mapper.rs
+@@ -55,6 +55,8 @@ pub struct ManifestMapper {
+     pub ios_background_modes: Vec<String>,
+     /// Android foreground service types (from BackgroundConfig + android.foreground_service_types)
+     pub android_foreground_service_types: Vec<String>,
++    /// OHOS `requestPermissions` names mapped from the unified permissions.
++    pub ohos_permissions: Vec<String>,
+ }
+ 
+ impl ManifestMapper {
+@@ -89,6 +91,7 @@ impl ManifestMapper {
+         mapper.map_homekit(permissions);
+         mapper.map_local_network(permissions);
+         mapper.map_nearby_wifi(permissions);
++        mapper.map_ohos_permissions(permissions);
+ 
+         // Add raw Android permissions
+         for (perm, config) in &android.permissions {
+@@ -549,6 +552,112 @@ impl ManifestMapper {
+     }
+ 
+     /// Map background mode config to platform-specific background capabilities
++    fn map_ohos_permissions(&mut self, permissions: &PermissionsConfig) {
++        fn push_storage(
++            target: &mut Vec<String>,
++            access: &StorageAccess,
++            read: &str,
++            write: &str,
++        ) {
++            if matches!(access, StorageAccess::Read | StorageAccess::ReadWrite) {
++                target.push(read.to_string());
++            }
++            if matches!(access, StorageAccess::Write | StorageAccess::ReadWrite) {
++                target.push(write.to_string());
++            }
++        }
++
++        if let Some(location) = &permissions.location {
++            match location.precision {
++                LocationPrecision::Fine => {
++                    self.ohos_permissions
++                        .push("ohos.permission.LOCATION".to_string());
++                    self.ohos_permissions
++                        .push("ohos.permission.APPROXIMATELY_LOCATION".to_string());
++                }
++                LocationPrecision::Coarse => {
++                    self.ohos_permissions
++                        .push("ohos.permission.APPROXIMATELY_LOCATION".to_string());
++                }
++            }
++        }
++        if permissions.camera.is_some() {
++            self.ohos_permissions
++                .push("ohos.permission.CAMERA".to_string());
++        }
++        if permissions.microphone.is_some() {
++            self.ohos_permissions
++                .push("ohos.permission.MICROPHONE".to_string());
++        }
++        // OHOS notifications require no requestPermission entry.
++        if let Some(photos) = &permissions.photos {
++            push_storage(
++                &mut self.ohos_permissions,
++                &photos.access,
++                "ohos.permission.READ_IMAGEVIDEO",
++                "ohos.permission.WRITE_IMAGEVIDEO",
++            );
++        }
++        if permissions.bluetooth.is_some() {
++            self.ohos_permissions
++                .push("ohos.permission.ACCESS_BLUETOOTH".to_string());
++        }
++        if permissions.background_location.is_some() {
++            self.ohos_permissions
++                .push("ohos.permission.LOCATION_IN_BACKGROUND".to_string());
++        }
++        if let Some(contacts) = &permissions.contacts {
++            push_storage(
++                &mut self.ohos_permissions,
++                &contacts.access,
++                "ohos.permission.READ_CONTACTS",
++                "ohos.permission.WRITE_CONTACTS",
++            );
++        }
++        if let Some(calendar) = &permissions.calendar {
++            push_storage(
++                &mut self.ohos_permissions,
++                &calendar.access,
++                "ohos.permission.READ_CALENDAR",
++                "ohos.permission.WRITE_CALENDAR",
++            );
++        }
++        if permissions.biometrics.is_some() {
++            self.ohos_permissions
++                .push("ohos.permission.ACCESS_BIOMETRIC".to_string());
++        }
++        if permissions.nfc.is_some() {
++            self.ohos_permissions
++                .push("ohos.permission.NFC_TAG".to_string());
++        }
++        if permissions.motion.is_some() {
++            self.ohos_permissions
++                .push("ohos.permission.ACTIVITY_MOTION".to_string());
++        }
++        if let Some(health) = &permissions.health {
++            push_storage(
++                &mut self.ohos_permissions,
++                &health.access,
++                "ohos.permission.READ_HEALTH_DATA",
++                "ohos.permission.WRITE_HEALTH_DATA",
++            );
++        }
++        if permissions.speech.is_some() {
++            self.ohos_permissions
++                .push("ohos.permission.MICROPHONE".to_string());
++        }
++        if permissions.media_library.is_some() {
++            self.ohos_permissions
++                .push("ohos.permission.READ_AUDIO".to_string());
++        }
++        // siri, homekit and local-network are iOS-only; local-network is
++        // covered by the always-requested INTERNET permission.
++        if permissions.nearby_wifi.is_some() {
++            self.ohos_permissions
++                .push("ohos.permission.GET_WIFI_INFO".to_string());
++        }
++    }
++
+     fn map_background_modes(
+         &mut self,
+         background: &BackgroundConfig,
+diff --git a/packages/cli/src/serve/runner.rs b/packages/cli/src/serve/runner.rs
+index f81cab210a482ee84636290d1bd899801a81cdef..72a4dcefe40bc1c15b373d85aeb908ee67d0302a 100644
+--- a/packages/cli/src/serve/runner.rs
++++ b/packages/cli/src/serve/runner.rs
+@@ -51,6 +51,33 @@ pub(crate) fn validate_hotpatch_support(bundle: BundleFormat, enabled: bool) ->
+     Ok(())
+ }
+ 
++pub(crate) fn hotpatch_target_supported_for_triple(
++    bundle: BundleFormat,
++    triple: &target_lexicon::Triple,
++) -> bool {
++    match bundle {
++        BundleFormat::Ohos => crate::build::ohos_hotpatch_triple_supported(triple),
++        _ => hotpatch_target_supported(bundle),
++    }
++}
++
++pub(crate) fn validate_hotpatch_support_for_triple(
++    bundle: BundleFormat,
++    triple: &target_lexicon::Triple,
++    enabled: bool,
++) -> Result<()> {
++    if !enabled || hotpatch_target_supported_for_triple(bundle, triple) {
++        return Ok(());
++    }
++    if bundle == BundleFormat::Ohos {
++        anyhow::bail!(
++            "Hot-patching is not supported for the Ohos target on {triple}: \
++             OHOS hot-patch anchors are only available for aarch64 and x86_64"
++        );
++    }
++    anyhow::bail!("Hot-patching is not supported for the {bundle:?} target");
++}
++
+ pub(crate) fn hot_reload_lib_path(path: &Path) -> PathBuf {
+     if path.is_absolute() {
+         path.to_path_buf()
+@@ -198,9 +225,9 @@ impl AppServer {
+         let watch_fs = args.watch.unwrap_or(true);
+         let use_hotpatch_engine = args.hot_patch;
+ 
+-        validate_hotpatch_support(client.bundle, use_hotpatch_engine)?;
++        validate_hotpatch_support_for_triple(client.bundle, &client.triple, use_hotpatch_engine)?;
+         if let Some(server) = server.as_ref() {
+-            validate_hotpatch_support(server.bundle, use_hotpatch_engine)?;
++            validate_hotpatch_support_for_triple(server.bundle, &server.triple, use_hotpatch_engine)?;
+         }
+ 
+         let client = AppBuilder::new(&client)?;
