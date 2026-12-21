@@ -18,8 +18,9 @@ use std::{
 };
 use subsecond_types::JumpTable;
 use target_lexicon::Architecture;
+use manganis::AssetOptions;
 use tokio::{
-    io::{AsyncBufReadExt, BufReader, Lines},
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines},
     process::{Child, ChildStderr, ChildStdout, Command},
     task::JoinHandle,
 };
@@ -38,6 +39,92 @@ fn ohos_launched_log(application_id: &str) -> String {
 
 fn ohos_launch_failed_log(application_id: &str, error: &str) -> String {
     format!("Failed to launch OpenHarmony app ({application_id}): {error}")
+}
+
+/// Where a processed hotreloaded asset should be pushed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HotreloadPushTarget {
+    Skip,
+    Android,
+    Ohos,
+    Local,
+}
+
+/// Select the hotreload push target for a bundle and processing result.
+pub(crate) fn hotreload_push_target(
+    bundle: BundleFormat,
+    processed_ok: bool,
+) -> HotreloadPushTarget {
+    if !processed_ok {
+        return HotreloadPushTarget::Skip;
+    }
+    match bundle {
+        BundleFormat::Android => HotreloadPushTarget::Android,
+        BundleFormat::Ohos => HotreloadPushTarget::Ohos,
+        _ => HotreloadPushTarget::Local,
+    }
+}
+
+/// Process a hotreloaded asset, logging and reporting failures.
+pub(crate) fn process_hotreloaded_asset(
+    options: &AssetOptions,
+    changed_file: &Path,
+    output_path: &Path,
+    esbuild: Option<&Path>,
+) -> bool {
+    match process_file_to(options, changed_file, output_path, esbuild) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(
+                "Failed to process hotreloaded asset {}: {error}",
+                changed_file.display()
+            );
+            false
+        }
+    }
+}
+
+/// Result of a monitored OpenHarmony `lldb-server` child process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LldbServerExit {
+    pub(crate) success: bool,
+    pub(crate) summary: String,
+    pub(crate) stderr: String,
+}
+
+/// Human-readable summary for an `lldb-server` exit status.
+pub(crate) fn lldb_server_exit_summary(success: bool, code: Option<i32>) -> String {
+    if success {
+        "OpenHarmony lldb-server exited cleanly".to_string()
+    } else {
+        match code {
+            Some(code) => format!("OpenHarmony lldb-server exited with status {code}"),
+            None => "OpenHarmony lldb-server terminated by signal".to_string(),
+        }
+    }
+}
+
+/// Drain stderr and wait for the `lldb-server` child to exit.
+pub(crate) async fn monitor_ohos_lldb_server(mut child: Child) -> LldbServerExit {
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut stderr).await;
+    }
+    match child.wait().await {
+        Ok(status) => {
+            let success = status.success();
+            LldbServerExit {
+                success,
+                summary: lldb_server_exit_summary(success, status.code()),
+                stderr,
+            }
+        }
+        Err(error) => LldbServerExit {
+            success: false,
+            summary: format!("OpenHarmony lldb-server wait failed: {error}"),
+            stderr,
+        },
+    }
 }
 
 /// The component of the serve engine that watches ongoing builds and manages their state, open handle,
@@ -707,7 +794,7 @@ impl AppBuilder {
                     .await?;
             }
             BundleFormat::Ohos => {
-                self.open_ohos(devserver_ip, envs).await?;
+                self.open_ohos(devserver_ip, envs, args.to_vec()).await?;
             }
 
             // These are all just basically running the main exe, but with slightly different resource dir paths
@@ -1035,27 +1122,32 @@ impl AppBuilder {
             // hotreloading, we need to use the old asset location it was originally written to.
             let options = *resource.options();
             let esbuild = crate::esbuild::Esbuild::path_if_installed();
-            let res = process_file_to(&options, &changed_file, &output_path, esbuild.as_deref());
+            let processed_ok = process_hotreloaded_asset(
+                &options,
+                &changed_file,
+                &output_path,
+                esbuild.as_deref(),
+            );
             let bundled_name = PathBuf::from(resource.bundled_path());
-            if let Err(e) = res {
-                tracing::debug!("Failed to hotreload asset {e}");
-            }
 
-            // If the emulator is android, we need to copy the asset to the device with `adb push asset /data/local/tmp/dx/assets/filename.ext`
-            if self.build.bundle == BundleFormat::Android {
-                _ = self
-                    .copy_file_to_android_tmp(&changed_file, &bundled_name)
-                    .await;
-                bundled_names.push(bundled_name);
-            } else if self.build.bundle == BundleFormat::Ohos {
-                let result = self
-                    .copy_file_to_ohos_tmp(&output_path, &bundled_name)
-                    .await;
-                if let Some(asset) = ohos_asset_push_outcome(&bundled_name, result) {
-                    bundled_names.push(asset);
+            match hotreload_push_target(self.build.bundle, processed_ok) {
+                HotreloadPushTarget::Skip => continue,
+                HotreloadPushTarget::Android => {
+                    // If the emulator is android, we need to copy the asset to the device with `adb push asset /data/local/tmp/dx/assets/filename.ext`
+                    _ = self
+                        .copy_file_to_android_tmp(&changed_file, &bundled_name)
+                        .await;
+                    bundled_names.push(bundled_name);
                 }
-            } else {
-                bundled_names.push(bundled_name);
+                HotreloadPushTarget::Ohos => {
+                    let result = self
+                        .copy_file_to_ohos_tmp(&output_path, &bundled_name)
+                        .await;
+                    if let Some(asset) = ohos_asset_push_outcome(&bundled_name, result) {
+                        bundled_names.push(asset);
+                    }
+                }
+                HotreloadPushTarget::Local => bundled_names.push(bundled_name),
             }
         }
 
@@ -1709,6 +1801,7 @@ impl AppBuilder {
         &mut self,
         devserver_socket: SocketAddr,
         envs: Vec<(String, String)>,
+        args: Vec<String>,
     ) -> Result<()> {
         let hap_path = self.build.ohos_hap_path();
         let session_cache = self.build.session_cache_dir();
@@ -1728,13 +1821,13 @@ impl AppBuilder {
                     &hap_path,
                     &env_file,
                     &remote_cache,
-                    &[],
+                    &args,
                 );
 
-                for args in commands {
-                    let label = format!("hdc {}", args.join(" "));
+                for command_args in commands {
+                    let label = format!("hdc {}", command_args.join(" "));
                     let output = Command::new(&hdc)
-                        .args(&args)
+                        .args(&command_args)
                         .output()
                         .await
                         .with_context(|| format!("Failed to run {label}"))?;
@@ -2079,14 +2172,30 @@ impl AppBuilder {
                     )?;
                 }
 
-                Command::new(&hdc)
+                let child = Command::new(&hdc)
                     .args(&plan.server_command)
                     .kill_on_drop(false)
                     .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
+                    .stdout(Stdio::null())
                     .stderr(Stdio::piped())
                     .spawn()
                     .context("Failed to start OpenHarmony lldb-server")?;
+                tokio::spawn(async move {
+                    let exit = monitor_ohos_lldb_server(child).await;
+                    if exit.success {
+                        tracing::debug!(
+                            summary = %exit.summary,
+                            stderr = %exit.stderr,
+                            "OpenHarmony lldb-server exited"
+                        );
+                    } else {
+                        tracing::warn!(
+                            summary = %exit.summary,
+                            stderr = %exit.stderr,
+                            "OpenHarmony lldb-server exited"
+                        );
+                    }
+                });
 
                 plan.attach_url
             }

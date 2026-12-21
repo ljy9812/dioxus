@@ -26,13 +26,13 @@
 
 ## 3. Builder（热重载、lldb-server、args 透传）
 
-- [ ] 3.1 在 `builder.rs` 测试模块编写 `process_hotreloaded_asset` 与 `hotreload_push_target` 测试（成功/缺失/失败跳过/平台目标）；`anchor: packages/cli/src/build/builder.rs::tests::hotreload_push_target_skips_failed_assets`
-- [ ] 3.2 实现 `process_hotreloaded_asset` 与 `HotreloadPushTarget`/`hotreload_push_target`，在 `hotreload_bundled_assets` 循环中失败 `continue`；验证 3.1 测试通过；`anchor: packages/cli/src/build/builder.rs::process_hotreloaded_asset`
-- [ ] 3.3 编写 lldb-server 摘要与监视任务测试（退出 0、退出 3 + stderr、源码断言 `Stdio::null()`/`monitor_ohos_lldb_server(`）；`anchor: packages/cli/src/build/builder.rs::tests::monitor_lldb_server_reports_exit_and_stderr`
-- [ ] 3.4 实现 `LldbServerExit`、`lldb_server_exit_summary`、`monitor_ohos_lldb_server`，改造 `open_debugger` OHOS 分支保留 Child 并后台等待；验证 3.3 测试通过；`anchor: packages/cli/src/build/builder.rs::monitor_ohos_lldb_server`
-- [ ] 3.5 编写 `open` → `open_ohos` 透传 args 的 source 断言测试 `builder_open_wiring_forwards_args`（期望 `args.to_vec()` 与 `open_ohos(... args: Vec<String>)`）；`anchor: packages/cli/src/build/builder.rs::tests::builder_open_wiring_forwards_args`
-- [ ] 3.6 更新 `open` Ohos 分支与 `open_ohos` 签名透传 `args: Vec<String>`（owned move 进 `tokio::spawn`），验证 3.5 测试通过；`anchor: packages/cli/src/build/builder.rs::open_ohos`
-- [ ] 3.7 运行 `cargo test -p dioxus-cli --bin dx builder` 确认新增测试与既有测试通过；`anchor: packages/cli/src/build/builder.rs::tests::lldb_server_exit_summary_strings`
+- [x] 3.1 在 `builder.rs` 测试模块编写 `process_hotreloaded_asset` 与 `hotreload_push_target` 测试（成功/缺失/失败跳过/平台目标）；`anchor: packages/cli/src/build/builder.rs::tests::hotreload_push_target_skips_failed_assets`
+- [x] 3.2 实现 `process_hotreloaded_asset` 与 `HotreloadPushTarget`/`hotreload_push_target`，在 `hotreload_bundled_assets` 循环中失败 `continue`；验证 3.1 测试通过；`anchor: packages/cli/src/build/builder.rs::process_hotreloaded_asset`
+- [x] 3.3 编写 lldb-server 摘要与监视任务测试（退出 0、退出 3 + stderr、源码断言 `Stdio::null()`/`monitor_ohos_lldb_server(`）；`anchor: packages/cli/src/build/builder.rs::tests::monitor_lldb_server_reports_exit_and_stderr`
+- [x] 3.4 实现 `LldbServerExit`、`lldb_server_exit_summary`、`monitor_ohos_lldb_server`，改造 `open_debugger` OHOS 分支保留 Child 并后台等待；验证 3.3 测试通过；`anchor: packages/cli/src/build/builder.rs::monitor_ohos_lldb_server`
+- [x] 3.5 编写 `open` → `open_ohos` 透传 args 的 source 断言测试 `builder_open_wiring_forwards_args`（期望 `args.to_vec()` 与 `open_ohos(... args: Vec<String>)`）；`anchor: packages/cli/src/build/builder.rs::tests::builder_open_wiring_forwards_args`
+- [x] 3.6 更新 `open` Ohos 分支与 `open_ohos` 签名透传 `args: Vec<String>`（owned move 进 `tokio::spawn`），验证 3.5 测试通过；`anchor: packages/cli/src/build/builder.rs::open_ohos`
+- [x] 3.7 运行 `cargo test -p dioxus-cli --bin dx builder` 确认新增测试与既有测试通过；`anchor: packages/cli/src/build/builder.rs::tests::lldb_server_exit_summary_strings`
 
 ## 4. 构建配置与依赖（`request.rs`、`ohos_project.rs`）
 
