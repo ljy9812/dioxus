@@ -48,3 +48,19 @@ OHOS 事件循环 SHALL 在 `setup_ohos_runtime` 中幂等注册 `MenuBridgePlug
 
 - **WHEN** 检查 OHOS 菜单初始化、事件转发与全局快捷键路径的依赖与线程使用
 - **THEN** 不引入 tokio 运行时；菜单初始化在工作线程通过 futures executor 执行；菜单/状态栏事件使用标准线程与 channel；主线程不执行 `block_on`
+
+### Requirement: Shutdown 事件仅在非 OHOS 编译
+
+`UserWindowEvent::Shutdown` 变体 SHALL 仅在 `not(target_env = "ohos")` 编译；OHOS 事件循环
+MUST NOT 包含 `Shutdown` 处理分支；非 OHOS 桌面平台 SHALL 保留 `Shutdown` 变体、信号处理
+注册与事件循环分支；OHOS 不得编译 `signal-hook` 依赖。
+
+#### Scenario: 非 OHOS 保留 Shutdown 与信号处理
+
+- **WHEN** 在 host 目标构造 `UserWindowEvent::Shutdown` 并编译事件循环
+- **THEN** 变体存在且可构造；非 OHOS 信号处理分支保留
+
+#### Scenario: OHOS 不含 Shutdown 分支与 signal-hook
+
+- **WHEN** 检查 `ipc.rs`、`launch_ohos.rs` 与 `packages/desktop/Cargo.toml`
+- **THEN** `Shutdown` 变体带 `#[cfg(not(target_env = "ohos"))]`，`launch_ohos.rs` 无 `Shutdown` arm，`signal-hook` 目标 cfg 为 `all(unix, not(target_env = "ohos"))`

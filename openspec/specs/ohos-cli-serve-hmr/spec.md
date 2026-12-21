@@ -94,15 +94,18 @@ SHALL 输出包含 `Devtools client connected` 的信息级日志。上述日志
 - **THEN** 均返回 `Ok(())`
 
 ### Requirement: subsecond OHOS anchor 符号与引用
-`subsecond` SHALL 定义并导出 `OHOS_ANCHOR_SYMBOL = "__dioxus_subsecond_anchor"`，在 `target_env = "ohos"` 下提供 `#[no_mangle] pub extern "C"` 的 anchor 函数；`anchor_symbol_for(is_ohos)` SHALL 在 OHOS 返回 anchor 符号字节串、其他平台返回 `b"main"`；`aslr_reference()` SHALL 经 `aslr_reference_for(is_ohos, anchor_addr, main_addr)` 选择（OHOS 返回 anchor 地址、其他返回 main 地址、wasm 保持 0），不调用 `dlsym`。
+
+`subsecond` SHALL 定义并导出 `OHOS_ANCHOR_SYMBOL = "__dioxus_subsecond_anchor"`，在 `target_env = "ohos"` 下提供 `#[no_mangle] pub extern "C"` 的 anchor 函数；`anchor_symbol_for(is_ohos)` SHALL 在 OHOS 返回 anchor 符号字节串、其他平台返回 `b"main"`；`aslr_reference()` SHALL 通过惰性选择 helper `aslr_reference_with(is_ohos, anchor, main)` 选择地址（OHOS 返回 anchor 地址、其他返回 main 地址、wasm 保持 0），非选中提供方 MUST NOT 被调用；生产路径 SHALL 按 `target_env` 分派且 MUST NOT 包含 panic stub，不调用 `dlsym`。
 
 #### Scenario: anchor 符号与偏移成功
+
 - **WHEN** 检查 `anchor_symbol_for(true)`、`anchor_symbol_for(false)`，并调用 `anchor_offset(0x2000, 0x1000)` 与 `anchor_offset(0x1000, 0x1000)`
 - **THEN** 分别得到 `b"__dioxus_subsecond_anchor"`、`b"main"` 与 `Ok(0x1000)`、`Ok(0)`
 
 #### Scenario: ASLR 参考地址选择
-- **WHEN** 调用 `aslr_reference_for(true, 0x2000, 0x1000)`、`aslr_reference_for(false, 0x2000, 0x1000)`
-- **THEN** 分别为 `0x2000`（OHOS 取 anchor 地址）与 `0x1000`（其他平台取 main 地址）
+
+- **WHEN** 以 `is_ohos = true` 调用 `aslr_reference_with(true, || 0x2000, || panic!("main must not be queried on OHOS"))`，并以 `is_ohos = false` 调用 `aslr_reference_with(false, || panic!("anchor must not be queried on non-OHOS"), || 0x1000)`
+- **THEN** 分别为 `0x2000`（OHOS 取 anchor 地址）与 `0x1000`（其他平台取 main 地址），且未选中的提供方未被调用
 
 ### Requirement: subsecond 应用补丁按平台选择 anchor 并校验偏移
 `apply_patch` SHALL 按平台选择 anchor 符号（OHOS 为 `__dioxus_subsecond_anchor`，其他平台保持 `main`）；符号查找失败 SHALL 返回 `PatchError::AnchorLookup { symbol, reason }`，偏移计算 `anchor_offset(runtime, link_time)` 在链接时地址为 0 或运行时地址小于链接时地址时 SHALL 返回 `PatchError::InvalidAnchor { runtime, link_time }`，不 panic、不回绕。
@@ -197,3 +200,41 @@ OHOS 热补丁真机 smoke SHALL 使用 `dx serve --platform ohos --hot-patch` �
 #### Scenario: 真机不可行时的降级结论
 - **WHEN** 真机上 `apply_patch` 或 bridge 调用失败
 - **THEN** 日志含显式错误且桌面显示失败 toast（无成功 toast），manual-tests 如实记录失败日志与建议的降级全量重建流程，不标记为通过
+
+### Requirement: OHOS hot-patch 按架构门控与锚点能力一致
+OHOS 目标的热补丁前置检查 SHALL 按构建 triple 的架构是否具备锚点指令能力进行判定：aarch64 与 x86_64 OHOS triple SHALL 通过，armv7 与 i686 OHOS triple SHALL 在启动 serve 或 `dx hotpatch` 的前置检查阶段被拒绝并给出包含 `Hot-patching`、triple 与 `aarch64` 的明确错误；bundle 级支持矩阵（所有格式均为支持）与既有 bundle 级校验 SHALL 保持兼容不变；禁用热补丁或非 OHOS 目标 SHALL 不受架构门控影响；补丁生成阶段对不支持的 OHOS 架构 SHALL 继续返回 `unsupported architecture for OHOS hot-patch anchor: <triple>` 而不 panic。
+
+#### Scenario: aarch64 与 x86_64 OHOS 通过门控
+- **WHEN** 对 `BundleFormat::Ohos` 与 `aarch64-unknown-linux-ohos` 或 `x86_64-unknown-linux-ohos` 启用热补丁执行 triple 门控，并查询锚点指令字节
+- **THEN** 两者门控返回成功，triple 支持判定为 true，锚点字节分别为 `[0xC0, 0x03, 0x5F, 0xD6]` 与 `[0xC3]`
+
+#### Scenario: armv7 与 i686 OHOS 被明确拒绝
+- **WHEN** 对 `BundleFormat::Ohos` 与 `armv7-unknown-linux-ohos` 或 `i686-unknown-linux-ohos` 启用热补丁执行 triple 门控
+- **THEN** 返回错误，错误消息包含 `Hot-patching`、对应 triple 与 `aarch64`；triple 支持判定为 false，锚点字节查询返回无值
+
+#### Scenario: 禁用与非 OHOS 不受架构门控影响
+- **WHEN** 对 Ohos armv7 以 `enabled=false` 执行门控、对非 OHOS 目标启用热补丁执行门控、或调用 bundle 级 `validate_hotpatch_support(Ohos, true)`
+- **THEN** 均返回成功，bundle 级支持矩阵对所有格式仍为 true
+
+#### Scenario: serve 与 hotpatch 入口使用 triple 校验
+- **WHEN** 检查 serve 客户端/服务端初始化与 `dx hotpatch` 命令入口
+- **THEN** 两处均调用 triple 版热补丁支持校验并传入当前 bundle 与 triple，而不是仅调用 bundle 级校验
+
+### Requirement: 热重载资源处理失败不推送旧产物
+热重载资产处理 SHALL 在源缺失或处理失败时记录日志并跳过该资产：不得调用 Android/OHOS 推送且不得将资源加入 bundled names 返回列表；处理成功时 SHALL 写出输出并按平台选择推送目标（Android 推送、OHOS 拷贝到设备临时目录、其它平台仅记入本地 bundled names）。
+
+#### Scenario: 资源处理成功写出输出并返回 true
+- **WHEN** 以存在的源文件内容 `abc` 调用热重载资源处理
+- **THEN** 返回成功（true），输出文件存在且内容为 `abc`
+
+#### Scenario: 资源源缺失返回 false 且无输出
+- **WHEN** 源文件不存在时调用热重载资源处理
+- **THEN** 返回失败（false）且输出文件不存在
+
+#### Scenario: 失败资源被跳过不推送也不记入 bundled names
+- **WHEN** 资源处理失败并进入推送目标决策
+- **THEN** 对所有 bundle 格式决策均为跳过，循环中不调用推送函数且不加入返回列表
+
+#### Scenario: 成功资源按平台选择推送目标
+- **WHEN** 资源处理成功并进入推送目标决策
+- **THEN** Android 选择 Android 推送、Ohos 选择 OHOS 推送、Web/Linux 等其它平台选择本地记录

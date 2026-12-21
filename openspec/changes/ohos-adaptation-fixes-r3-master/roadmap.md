@@ -31,9 +31,9 @@
 
 | Phase | 名称 | change | 状态 | 依赖 | 验证方式 | Wave |
 |-------|------|--------|------|------|---------|------|
-| p1 | 主仓 CLI 构建/部署/脚手架/脚本修复 | ohos-adaptation-fixes-r3-p1 | ○ 待设计 | — | cargo test -p dioxus-cli + clippy -D warnings + 脚本 SelfTest + llvm-cov 增量覆盖率 | W1 |
-| p2 | 主仓桌面/资源/FFI/示例修复 | ohos-adaptation-fixes-r3-p2 | ○ 待设计 | — | cargo test（desktop/asset-resolver/manganis 宏/subsecond/runner）+ clippy + llvm-cov | W1 |
-| p3 | deps-tauri3（tao/wry/ability）修复与 companion 同步 | ohos-adaptation-fixes-r3-p3 | ○ 待设计 | — | deps 各 crate cargo test/clippy + 主仓 host-check + companion 同步 + llvm-cov | W1 |
+| p1 | 主仓 CLI 构建/部署/脚手架/脚本修复 | ohos-adaptation-fixes-r3-p1 | 📦 已归档 | — | cargo test -p dioxus-cli + clippy -D warnings + 脚本 SelfTest + llvm-cov 增量覆盖率 | W1 |
+| p2 | 主仓桌面/资源/FFI/示例修复 | ohos-adaptation-fixes-r3-p2 | 📦 已归档 | — | cargo test（desktop/asset-resolver/manganis 宏/subsecond/runner）+ clippy + llvm-cov | W1 |
+| p3 | deps-tauri3（tao/wry/ability）修复与 companion 同步 | ohos-adaptation-fixes-r3-p3 | 📦 已归档 | — | deps 各 crate cargo test/clippy + 主仓 host-check + companion 同步 + llvm-cov | W1 |
 
 ### Phase 1: 主仓 CLI 构建/部署/脚手架/脚本修复
 - **目标**: 修复报告 §1（除纯 deps 项）与 §2 中 CLI/示例构建相关全部 bug/优化/卫生/功能未实现项：`.cargo/config.toml` armv7 三元组与个人路径治理、脚手架 `app.rs` inner attribute 注入位置与 `rewrite_dioxus_dependency` workspace 合并、`update_ohos_main_rs` App 入口识别、`is_ohos_project` 判定、OHOS dev 启动 `args` 透传、热重载资源失败不推送旧文件、server 子进程结果处理、`ohos_deploy` 复用 `[Fail]` 错误判定与文案修正、端口常量、`OHOS_NDK_HOME` 语义与脚本统一、能力包版本漂移、`rewrite_ohos_workspace_spec` 范围、`copy_ohos_package_dir` 清理、vendor 清单范围、统一权限映射到 OHOS、host 校验收紧、hot-patch 架构门控与锚点能力一致、`build-multiarch.ps1` armv7 sysroot/target 与 `Find-MultiarchHap` 探测、hello-ohos 默认 feature 包含平台层、hello-ohos 8MB 产物与日志清理。
