@@ -473,10 +473,7 @@ mod tests {
             .as_deref(),
             Some("img.png")
         );
-        assert_eq!(
-            find_rawfile_candidate("img.png", |_| false),
-            None
-        );
+        assert_eq!(find_rawfile_candidate("img.png", |_| false), None);
     }
 }
 
