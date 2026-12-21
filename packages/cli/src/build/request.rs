@@ -2577,7 +2577,7 @@ impl BuildRequest {
 
             let root = self.root_dir();
             let abi = super::ohos_lib_dir(&self.triple)?;
-            crate::build::ohos_project::ohos_clean_stale_artifacts(&root, abi)?;
+            super::ohos_project::ohos_clean_stale_artifacts(&root, abi)?;
 
             let tools = self.workspace.ohos_tools()?;
             let ohpm = tools.ohpm()?;
@@ -2586,18 +2586,18 @@ impl BuildRequest {
             // `ohpm install` only has to re-run when the generated dependency
             // set changed. The last installed fingerprint is kept inside
             // `oh_modules` and compared against the current manifests.
-            let manifests = crate::build::ohos_project::collect_ohos_dependency_manifests(&root)?;
-            let fingerprint = crate::build::ohos_project::ohos_dependency_fingerprint(&manifests);
+            let manifests = super::ohos_project::collect_ohos_dependency_manifests(&root)?;
+            let fingerprint = super::ohos_project::ohos_dependency_fingerprint(&manifests);
             let oh_modules = root.join("oh_modules");
             let fingerprint_path = oh_modules.join(".dioxus-deps-fingerprint");
             let installed_fingerprint = std::fs::read_to_string(&fingerprint_path).ok();
-            let install_needed = crate::build::ohos_project::ohos_install_needed(
+            let install_needed = super::ohos_project::ohos_install_needed(
                 oh_modules.exists(),
                 installed_fingerprint.as_deref(),
                 &fingerprint,
             );
             if install_needed {
-                crate::build::ohos_project::clean_ohos_ohpm_state(&root)?;
+                super::ohos_project::clean_ohos_ohpm_state(&root)?;
 
                 let output = Command::new(&ohpm)
                     .arg("install")
@@ -2683,7 +2683,7 @@ impl BuildRequest {
         let success = initializer.get_or_init(|| {
             if ctx.is_primary_build() {
                 if self.bundle == BundleFormat::Ohos {
-                    crate::build::ohos_project::ohos_reset_ohos_build_outputs(&self.root_dir())?;
+                    super::ohos_project::ohos_reset_ohos_build_outputs(&self.root_dir())?;
                 } else {
                     _ = remove_dir_all(self.exe_dir()?);
                 }
@@ -3182,18 +3182,16 @@ impl BuildRequest {
         let deep_link_skills = super::ohos_deep_link_skills(&self.config)?;
         let settings = super::ohos_manifest::ohos_template_settings(&self.config)?;
         let (signing_configs_json, signing_config) =
-            match crate::build::ohos_project::previous_ohos_signing_profile(
+            match super::ohos_project::previous_ohos_signing_profile(
                 &root.join("build-profile.json5"),
             )? {
                 Some((json, name)) => (
                     json,
-                    Some(crate::build::ohos_project::escape_json_string_content(
-                        &name,
-                    )?),
+                    Some(super::ohos_project::escape_json_string_content(&name)?),
                 ),
                 None => ("[]".to_string(), None),
             };
-        let hbs_data = crate::build::ohos_project::OhosHandlebarsObjects {
+        let hbs_data = super::ohos_project::OhosHandlebarsObjects {
             app_name: self.bundled_app_name(),
             bundle_name: self.bundle_identifier(),
             description,
@@ -3214,7 +3212,7 @@ impl BuildRequest {
 
         write(
             root.join("build-profile.json5"),
-            crate::build::ohos_project::render_ohos_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/build-profile.json5.hbs"),
                 &hbs_data,
             )?,
@@ -3233,7 +3231,7 @@ impl BuildRequest {
         )?;
         write(
             root.join("oh-package.json5"),
-            crate::build::ohos_project::render_ohos_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/oh-package.json5.hbs"),
                 &hbs_data,
             )?,
@@ -3241,14 +3239,14 @@ impl BuildRequest {
 
         write(
             app_scope.join("app.json5"),
-            crate::build::ohos_project::render_ohos_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/AppScope/app.json5.hbs"),
                 &hbs_data,
             )?,
         )?;
         write(
             app_scope_element.join("string.json"),
-            crate::build::ohos_project::render_ohos_template(
+            super::ohos_project::render_ohos_template(
                 include_str!(
                     "../../assets/ohos/gen/AppScope/resources/base/element/string.json.hbs"
                 ),
@@ -3261,12 +3259,8 @@ impl BuildRequest {
                 "../../assets/ohos/gen/AppScope/resources/base/media/layered_image.json"
             ),
         )?;
-        crate::build::ohos_project::write_ohos_placeholder_png(
-            &app_scope_media.join("background.png"),
-        )?;
-        crate::build::ohos_project::write_ohos_placeholder_png(
-            &app_scope_media.join("foreground.png"),
-        )?;
+        super::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("background.png"))?;
+        super::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("foreground.png"))?;
 
         write(
             entry.join("build-profile.json5"),
@@ -3282,21 +3276,21 @@ impl BuildRequest {
         )?;
         write(
             entry.join("oh-package.json5"),
-            crate::build::ohos_project::render_ohos_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/entry/oh-package.json5.hbs"),
                 &hbs_data,
             )?,
         )?;
         write(
             entry.join("src").join("main").join("module.json5"),
-            crate::build::ohos_project::render_ohos_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/entry/src/main/module.json5.hbs"),
                 &hbs_data,
             )?,
         )?;
         write(
             entry_ets.join("entryability").join("EntryAbility.ets"),
-            crate::build::ohos_project::render_ohos_template(
+            super::ohos_project::render_ohos_template(
                 include_str!(
                     "../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs"
                 ),
@@ -3313,7 +3307,7 @@ impl BuildRequest {
         )?;
         write(
             entry_ets.join("pages").join("Index.ets"),
-            crate::build::ohos_project::render_ohos_template(
+            super::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs"),
                 &hbs_data,
             )?,
@@ -3339,7 +3333,7 @@ impl BuildRequest {
         )?;
         write(
             entry_element.join("string.json"),
-            crate::build::ohos_project::render_ohos_template(
+            super::ohos_project::render_ohos_template(
                 include_str!(
                     "../../assets/ohos/gen/entry/src/main/resources/base/element/string.json.hbs"
                 ),
@@ -3364,13 +3358,9 @@ impl BuildRequest {
                 "../../assets/ohos/gen/entry/src/main/resources/base/media/layered_image.json"
             ),
         )?;
-        crate::build::ohos_project::write_ohos_placeholder_png(
-            &entry_media.join("background.png"),
-        )?;
-        crate::build::ohos_project::write_ohos_placeholder_png(
-            &entry_media.join("foreground.png"),
-        )?;
-        crate::build::ohos_project::write_ohos_placeholder_png(&entry_media.join("startIcon.png"))?;
+        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("background.png"))?;
+        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("foreground.png"))?;
+        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("startIcon.png"))?;
 
         Ok(())
     }
@@ -4173,7 +4163,7 @@ impl BuildRequest {
             let dst = root.join("vendor").join(relative);
             copy_ohos_package_dir(&src, &dst)?;
             ensure_ohos_har_hvigorfile(&dst)?;
-            crate::build::ohos_project::skip_arkts_api11_check(&dst)?;
+            super::ohos_project::skip_arkts_api11_check(&dst)?;
             rewrite_ohos_workspace_spec(&dst)?;
             deps.push(OhosAbilityDep {
                 name,
@@ -4474,8 +4464,7 @@ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
         for entry in std::fs::read_dir(src)? {
             let entry = entry?;
             let name = entry.file_name();
-            if crate::build::ohos_project::OHOS_VENDOR_SKIP_DIRS
-                .contains(&name.to_string_lossy().as_ref())
+            if super::ohos_project::OHOS_VENDOR_SKIP_DIRS.contains(&name.to_string_lossy().as_ref())
             {
                 continue;
             }
