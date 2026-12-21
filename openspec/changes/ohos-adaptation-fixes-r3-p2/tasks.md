@@ -42,9 +42,9 @@
 
 ## 6. URL 单次校验与 DetachedUrlTask
 
-- [ ] 6.1 在 `url.rs` 先写/更新：`ut_open_url_detached_rejects_invalid_url_before_dispatch`（非法列表含 `" https://x"`，返回 `Result<DetachedUrlTask, String>`）、`ut_detached_url_task_completed_ok_and_err`、`ut_detached_url_task_spawn_reports_result`（`spawn_with_handle` + join）、`ut_detached_url_task_canceled_is_err`。`anchor: packages/desktop/src/url.rs::tests`
-- [ ] 6.2 实现 `DetachedUrlTask`（`Future` / `wait` / `completed` / `spawn_with_handle` / `spawn`）与 `open_url_detached -> Result<DetachedUrlTask, String>`；OHOS 分支走 `spawn` + `futures::executor::block_on(imp::open_validated_url(url))`；`imp::open_validated_url` 删除内部 `validate_url` 与 import；`app.rs` / `webview.rs` 调用方保持 `if let Err(err)` 兼容。`anchor: packages/desktop/src/url.rs::open_url_detached`、`anchor: packages/desktop/src/url.rs::DetachedUrlTask`、`anchor: packages/desktop/src/url.rs::spawn_with_handle`、`anchor: packages/desktop/src/url.rs::open_validated_url`
-- [ ] 6.3 运行 `cargo test -p dioxus-desktop --lib url`；记录本组增量覆盖率目标 ≥85%（`spawn_with_handle` 线程创建失败防御分支列明不计）。
+- [x] 6.1 在 `url.rs` 先写/更新：`ut_open_url_detached_rejects_invalid_url_before_dispatch`（非法列表含 `" https://x"`，返回 `Result<DetachedUrlTask, String>`）、`ut_detached_url_task_completed_ok_and_err`、`ut_detached_url_task_spawn_reports_result`（`spawn_with_handle` + join）、`ut_detached_url_task_canceled_is_err`。`anchor: packages/desktop/src/url.rs::tests`
+- [x] 6.2 实现 `DetachedUrlTask`（`Future` / `wait` / `completed` / `spawn_with_handle` / `spawn`）与 `open_url_detached -> Result<DetachedUrlTask, String>`；OHOS 分支走 `spawn` + `futures::executor::block_on(imp::open_validated_url(url))`；`imp::open_validated_url` 删除内部 `validate_url` 与 import；`app.rs` / `webview.rs` 调用方保持 `if let Err(err)` 兼容。`anchor: packages/desktop/src/url.rs::open_url_detached`、`anchor: packages/desktop/src/url.rs::DetachedUrlTask`、`anchor: packages/desktop/src/url.rs::spawn_with_handle`、`anchor: packages/desktop/src/url.rs::open_validated_url`
+- [x] 6.3 运行 `cargo test -p dioxus-desktop --lib url`；记录本组增量覆盖率目标 ≥85%（`spawn_with_handle` 线程创建失败防御分支列明不计）。
 
 ## 7. 启动入口不泄漏 App、Shutdown 门控与 signal-hook 收窄
 
