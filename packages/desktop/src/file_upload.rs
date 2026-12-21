@@ -591,8 +591,6 @@ impl NativeFileData for DesktopFileData {
     }
 }
 
-pub struct DesktopDataTransfer {}
-
 #[cfg(test)]
 mod tests {
     use super::*;

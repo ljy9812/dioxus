@@ -66,8 +66,8 @@
 
 ## 10. 零消费方清理（BREAKING）
 
-- [ ] 10.1 删除 `config.rs` 的 `pre_rendered`/`resource_dir` 字段与 `with_resource_directory`/`with_prerendered` 方法；删除 `file_upload.rs` 的 `DesktopDataTransfer`（`lib.rs` 无导出，不改 `lib.rs`）；运行 `rg "pre_rendered|resource_dir|with_resource_directory|with_prerendered|DesktopDataTransfer" packages examples` 确认无残留引用。`anchor: packages/desktop/src/config.rs::Config`、`anchor: packages/desktop/src/file_upload.rs::DesktopDataTransfer`
-- [ ] 10.2 依次运行 `cargo test -p dioxus-desktop --lib config` 与 `cargo clippy -p dioxus-desktop --lib -- -D warnings`（host）；记录本组增量覆盖率目标 ≥80%。
+- [x] 10.1 删除 `config.rs` 的 `pre_rendered`/`resource_dir` 字段与 `with_resource_directory`/`with_prerendered` 方法；删除 `file_upload.rs` 的 `DesktopDataTransfer`（`lib.rs` 无导出，不改 `lib.rs`）；运行 `rg "pre_rendered|resource_dir|with_resource_directory|with_prerendered|DesktopDataTransfer" packages examples` 确认无残留引用。`anchor: packages/desktop/src/config.rs::Config`、`anchor: packages/desktop/src/file_upload.rs::DesktopDataTransfer`
+- [x] 10.2 依次运行 `cargo test -p dioxus-desktop --lib config` 与 `cargo clippy -p dioxus-desktop --lib -- -D warnings`（host）；记录本组增量覆盖率目标 ≥80%。
 
 ## 11. asset-resolver 存在性检查不读整文件
 
