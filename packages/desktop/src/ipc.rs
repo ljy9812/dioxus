@@ -72,6 +72,7 @@ pub enum UserWindowEvent {
     CloseWindow(WindowId),
 
     /// Gracefully shutdown the entire app
+    #[cfg(not(target_env = "ohos"))]
     Shutdown,
 }
 
@@ -107,5 +108,19 @@ impl IpcMessage {
 
     pub(crate) fn params(self) -> serde_json::Value {
         self.params
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT for `UserWindowEvent::Shutdown` on host builds.
+    /// # Brief: non-OHOS targets still expose and can construct the Shutdown variant.
+    #[cfg(not(target_env = "ohos"))]
+    #[test]
+    fn ut_non_ohos_shutdown_variant_exists() {
+        let event = UserWindowEvent::Shutdown;
+        assert!(matches!(event, UserWindowEvent::Shutdown));
     }
 }

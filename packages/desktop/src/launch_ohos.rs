@@ -242,8 +242,7 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
     setup_ohos_runtime(&mut desktop_config);
 
     let mut custom_event_handler = desktop_config.custom_event_handler.take();
-    let (event_loop, app) = App::new(desktop_config, virtual_dom);
-    let app = Box::leak(Box::new(app));
+    let (event_loop, mut app) = App::new(desktop_config, virtual_dom);
 
     event_loop.run(move |window_event, event_loop, control_flow| {
         // Set the control flow and check if any events need to be handled in the app itself
@@ -268,7 +267,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                 UserWindowEvent::Poll(id) => app.poll_vdom(id),
                 UserWindowEvent::NewWindow => app.handle_new_window(),
                 UserWindowEvent::CloseWindow(id) => app.handle_close_requested(id),
-                UserWindowEvent::Shutdown => app.control_flow = tao::event_loop::ControlFlow::Exit,
 
                 #[cfg(target_env = "ohos")]
                 UserWindowEvent::OhosMenuEvent(evnt) => app.handle_ohos_menu_event(evnt),

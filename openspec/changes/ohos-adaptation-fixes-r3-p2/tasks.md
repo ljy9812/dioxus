@@ -48,9 +48,9 @@
 
 ## 7. 启动入口不泄漏 App、Shutdown 门控与 signal-hook 收窄
 
-- [ ] 7.1 先加 host 可编译断言测试 `ipc::tests::ut_non_ohos_shutdown_variant_exists`（host cfg 构造 `UserWindowEvent::Shutdown`）。`anchor: packages/desktop/src/ipc.rs::tests`
-- [ ] 7.2 `ipc.rs` 的 `UserWindowEvent::Shutdown` 加 `#[cfg(not(target_env = "ohos"))]` 并同步各 match arm；`launch_ohos.rs` 改为 `let (event_loop, mut app) = App::new(...)`，move `app` 进 `EventLoop::run` 闭包并删除 `Box::leak` 与 `Shutdown` arm；`launch.rs` 保留 `Shutdown` arm；`Cargo.toml` 将 `signal-hook` 目标 cfg 改为 `all(unix, not(target_env = "ohos"))`。`anchor: packages/desktop/src/ipc.rs::UserWindowEvent`、`anchor: packages/desktop/src/launch_ohos.rs::launch_virtual_dom_blocking`、`anchor: packages/desktop/src/launch.rs::launch_virtual_dom_blocking`
-- [ ] 7.3 依次运行 `cargo test -p dioxus-desktop --lib ipc` 与 `cargo check -p dioxus-desktop`（host）；记录本组增量覆盖率目标 ≥80%（OHOS-only `launch_ohos` 不可插桩，以静态检查+编译验证）。
+- [x] 7.1 先加 host 可编译断言测试 `ipc::tests::ut_non_ohos_shutdown_variant_exists`（host cfg 构造 `UserWindowEvent::Shutdown`）。`anchor: packages/desktop/src/ipc.rs::tests`
+- [x] 7.2 `ipc.rs` 的 `UserWindowEvent::Shutdown` 加 `#[cfg(not(target_env = "ohos"))]` 并同步各 match arm；`launch_ohos.rs` 改为 `let (event_loop, mut app) = App::new(...)`，move `app` 进 `EventLoop::run` 闭包并删除 `Box::leak` 与 `Shutdown` arm；`launch.rs` 保留 `Shutdown` arm；`Cargo.toml` 将 `signal-hook` 目标 cfg 改为 `all(unix, not(target_env = "ohos"))`。`anchor: packages/desktop/src/ipc.rs::UserWindowEvent`、`anchor: packages/desktop/src/launch_ohos.rs::launch_virtual_dom_blocking`、`anchor: packages/desktop/src/launch.rs::launch_virtual_dom_blocking`
+- [x] 7.3 依次运行 `cargo test -p dioxus-desktop --lib ipc` 与 `cargo check -p dioxus-desktop`（host）；记录本组增量覆盖率目标 ≥80%（OHOS-only `launch_ohos` 不可插桩，以静态检查+编译验证）。
 
 ## 8. 桌面 panic 面卫生：webview / document / element / protocol
 
