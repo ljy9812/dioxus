@@ -1138,9 +1138,9 @@ impl IntoKeyCode for dioxus_html::KeyCode {
 #[cfg(test)]
 mod tests {
     use super::ohos_model::{
-        hotkey_error_from_failure, hotkey_parse_error, key_from_dioxus, release_entry_with_rollback,
-        GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyBackend, HotkeyError, HotkeyTable,
-        PendingMonitor,
+        hotkey_error_from_failure, hotkey_parse_error, key_from_dioxus,
+        release_entry_with_rollback, GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyBackend,
+        HotkeyError, HotkeyTable, PendingMonitor,
     };
     use super::{remove_all_shortcut_entries, remove_shortcut_entry, ShortcutRegistryError};
     use crate::accelerator::{
@@ -1734,7 +1734,10 @@ mod tests {
         );
         let err = result.expect_err("restore failure should return an error");
         let message = err.to_string();
-        assert!(message.contains("failed to restore"), "unexpected: {message}");
+        assert!(
+            message.contains("failed to restore"),
+            "unexpected: {message}"
+        );
         assert!(message.contains("restore failed"), "unexpected: {message}");
         assert!(!unregister_called);
         let entry = entries.get(&1).expect("entry should be kept");

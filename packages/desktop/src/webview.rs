@@ -20,9 +20,7 @@ use std::{cell::OnceCell, time::Duration};
 use std::{rc::Rc, task::Waker};
 use wry::{DragDropEvent, RequestAsyncResponder, WebContext, WebViewBuilder, WebViewId};
 
-fn event_response_from(
-    result: Result<Vec<u8>, serde_json::Error>,
-) -> wry::http::Response<Vec<u8>> {
+fn event_response_from(result: Result<Vec<u8>, serde_json::Error>) -> wry::http::Response<Vec<u8>> {
     match result {
         Ok(body) => wry::http::Response::new(body),
         Err(err) => {
@@ -34,9 +32,7 @@ fn event_response_from(
     }
 }
 
-fn resolve_webview_context(
-    desktop_context: Option<&WeakDesktopContext>,
-) -> Option<DesktopContext> {
+fn resolve_webview_context(desktop_context: Option<&WeakDesktopContext>) -> Option<DesktopContext> {
     desktop_context?.upgrade()
 }
 
@@ -836,10 +832,7 @@ mod tests {
         let err = event_response_from(Err(
             serde_json::from_str::<i32>("x").expect_err("invalid json should fail")
         ));
-        assert_eq!(
-            err.status(),
-            wry::http::StatusCode::INTERNAL_SERVER_ERROR
-        );
+        assert_eq!(err.status(), wry::http::StatusCode::INTERNAL_SERVER_ERROR);
         assert!(err.body().is_empty());
     }
 

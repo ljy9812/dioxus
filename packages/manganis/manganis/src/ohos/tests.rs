@@ -238,10 +238,7 @@ fn ut_ohos_ffi_decode_scalars() {
 #[test]
 fn ut_ohos_ffi_option_string_json_roundtrip() {
     let value = "a\"b\n".to_string();
-    assert_eq!(
-        Some(value.clone()).encode_ohos_ffi(),
-        "\"a\\\"b\\n\""
-    );
+    assert_eq!(Some(value.clone()).encode_ohos_ffi(), "\"a\\\"b\\n\"");
     assert_eq!(None::<String>.encode_ohos_ffi(), "null");
     assert_eq!(
         Option::<String>::decode_ohos_ffi("\"hi\""),
@@ -249,10 +246,7 @@ fn ut_ohos_ffi_option_string_json_roundtrip() {
     );
     assert_eq!(Option::<String>::decode_ohos_ffi("null"), Ok(None));
     let encoded = Some(value.clone()).encode_ohos_ffi();
-    assert_eq!(
-        Option::<String>::decode_ohos_ffi(&encoded),
-        Ok(Some(value))
-    );
+    assert_eq!(Option::<String>::decode_ohos_ffi(&encoded), Ok(Some(value)));
 }
 
 /// UT for scalar `Option` FFI encoding and decoding.

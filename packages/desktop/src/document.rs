@@ -114,11 +114,9 @@ impl DesktopEvaluator {
         // We create a generational box that is owned by the query slot so that when we drop the query slot, the generational box is also dropped.
         let owner = UnsyncStorage::owner();
         let query_id = query.id;
-        let query = owner.insert(
-            Box::new(DesktopEvaluator {
-                state: EvaluatorState::Live(query),
-            }) as Box<dyn Evaluator>,
-        );
+        let query = owner.insert(Box::new(DesktopEvaluator {
+            state: EvaluatorState::Live(query),
+        }) as Box<dyn Evaluator>);
         desktop_ctx.query.active_requests.slab.borrow_mut()[query_id].owner = Some(owner);
 
         query
@@ -132,9 +130,7 @@ impl DesktopEvaluator {
     }
 
     /// Creates an owned boxed evaluator that always reports a communication failure.
-    pub fn failed_boxed(
-        reason: impl Into<String>,
-    ) -> (GenerationalBox<Box<dyn Evaluator>>, Owner) {
+    pub fn failed_boxed(reason: impl Into<String>) -> (GenerationalBox<Box<dyn Evaluator>>, Owner) {
         let owner = UnsyncStorage::owner();
         let boxed = owner.insert(Box::new(Self::failed(reason)) as Box<dyn Evaluator>);
         (boxed, owner)
@@ -200,19 +196,28 @@ mod tests {
 
         match evaluator.poll_join(&mut cx) {
             std::task::Poll::Ready(Err(EvalError::Communication(reason))) => {
-                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
+                assert!(
+                    reason.contains("window closed"),
+                    "unexpected reason: {reason}"
+                );
             }
             other => panic!("expected communication error, got {other:?}"),
         }
         match evaluator.poll_recv(&mut cx) {
             std::task::Poll::Ready(Err(EvalError::Communication(reason))) => {
-                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
+                assert!(
+                    reason.contains("window closed"),
+                    "unexpected reason: {reason}"
+                );
             }
             other => panic!("expected communication error, got {other:?}"),
         }
         match evaluator.send(serde_json::json!(1)) {
             Err(EvalError::Communication(reason)) => {
-                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
+                assert!(
+                    reason.contains("window closed"),
+                    "unexpected reason: {reason}"
+                );
             }
             other => panic!("expected communication error, got {other:?}"),
         }
@@ -228,7 +233,10 @@ mod tests {
             .expect("failed eval should resolve immediately");
         match result {
             Err(EvalError::Communication(reason)) => {
-                assert!(reason.contains("window closed"), "unexpected reason: {reason}");
+                assert!(
+                    reason.contains("window closed"),
+                    "unexpected reason: {reason}"
+                );
             }
             other => panic!("expected communication error, got {other:?}"),
         }

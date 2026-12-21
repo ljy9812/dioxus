@@ -205,10 +205,11 @@ fn ohos_ffi_supports_scalar_option_and_result_returns() {
     assert!(output.contains("pub async fn maybe () -> Result < Option < String > , String >"));
     assert!(output.contains("pub async fn maybe_count () -> Result < Option < u32 > , String >"));
     assert!(output.contains("pub async fn fallible () -> Result < i32 , String >"));
-    assert!(output.contains(
-        "pub async fn fallible_maybe () -> Result < Option < String > , String >"
-    ));
-    assert!(output.contains("let raw = invoke_plugin_method (\"echo\" , \"fallible\" , & args) . await ? ;"));
+    assert!(
+        output.contains("pub async fn fallible_maybe () -> Result < Option < String > , String >")
+    );
+    assert!(output
+        .contains("let raw = invoke_plugin_method (\"echo\" , \"fallible\" , & args) . await ? ;"));
     assert!(output.contains("manganis :: ohos :: OhosFfiDecode :: decode_ohos_ffi (& raw)"));
 }
 

@@ -145,9 +145,7 @@ impl DetachedUrlTask {
     }
 
     /// Spawns `f` on the named `dioxus-open-url` thread and returns its handle.
-    pub(crate) fn spawn_with_handle<F>(
-        f: F,
-    ) -> Result<(Self, std::thread::JoinHandle<()>), String>
+    pub(crate) fn spawn_with_handle<F>(f: F) -> Result<(Self, std::thread::JoinHandle<()>), String>
     where
         F: FnOnce() -> Result<(), String> + Send + 'static,
     {
@@ -321,14 +319,16 @@ mod tests {
         .expect("spawn_with_handle should start a thread");
         handle.join().expect("spawned thread should join");
         assert_eq!(
-            name_rx.recv().expect("thread name should be sent").as_deref(),
+            name_rx
+                .recv()
+                .expect("thread name should be sent")
+                .as_deref(),
             Some("dioxus-open-url")
         );
         assert_eq!(task.now_or_never(), Some(Ok(())));
 
-        let (task, handle) =
-            DetachedUrlTask::spawn_with_handle(|| Err("boom".to_string()))
-                .expect("spawn_with_handle should start a thread");
+        let (task, handle) = DetachedUrlTask::spawn_with_handle(|| Err("boom".to_string()))
+            .expect("spawn_with_handle should start a thread");
         handle.join().expect("spawned thread should join");
         assert_eq!(task.now_or_never(), Some(Err("boom".to_string())));
 

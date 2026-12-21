@@ -297,7 +297,12 @@ impl FileDialogRequest {
 /// before the lookup. Unknown MIME types yield an empty slice.
 pub(crate) fn mime_to_extensions(mime: &str) -> &'static [&'static str] {
     let mime = mime.trim();
-    let mime = mime.split(';').next().unwrap_or(mime).trim().to_ascii_lowercase();
+    let mime = mime
+        .split(';')
+        .next()
+        .unwrap_or(mime)
+        .trim()
+        .to_ascii_lowercase();
     match mime.as_str() {
         "text/plain" => &["txt"],
         "text/html" => &["html", "htm"],
@@ -647,10 +652,7 @@ mod tests {
     /// # Brief: surrounding whitespace, casing and parameters are ignored before the table lookup.
     #[test]
     fn ut_mime_to_extensions_normalizes_case_and_parameters() {
-        assert_eq!(
-            mime_to_extensions("Image/PNG; charset=utf-8"),
-            &["png"]
-        );
+        assert_eq!(mime_to_extensions("Image/PNG; charset=utf-8"), &["png"]);
         assert_eq!(
             mime_to_extensions("  TEXT/PLAIN ; charset=utf-8 "),
             &["txt"]

@@ -298,15 +298,11 @@ mod tests {
     ) {
         let (tx, _rx) = futures_channel::mpsc::unbounded();
         let (return_tx, return_rx) = futures_channel::oneshot::channel();
-        let id = engine
-            .active_requests
-            .slab
-            .borrow_mut()
-            .insert(QueryEntry {
-                channel_sender: tx,
-                return_sender: Some(return_tx),
-                owner: None,
-            });
+        let id = engine.active_requests.slab.borrow_mut().insert(QueryEntry {
+            channel_sender: tx,
+            return_sender: Some(return_tx),
+            owner: None,
+        });
         (id, return_rx)
     }
 
@@ -357,11 +353,17 @@ mod tests {
             .expect("sender should send error")
             .expect("sender should send error");
         let err = result.expect_err("invalid query result should deliver an error");
-        assert!(err.contains("Invalid query result"), "unexpected error: {err}");
+        assert!(
+            err.contains("Invalid query result"),
+            "unexpected error: {err}"
+        );
 
         let (other_id, other_receiver) = insert_pending(&engine);
         handle_query_result(&engine, json!({"method": "bogus"}));
-        handle_query_result(&engine, json!({"id": other_id, "data": {"method": "return", "data": 1}}));
+        handle_query_result(
+            &engine,
+            json!({"id": other_id, "data": {"method": "return", "data": 1}}),
+        );
         let result = other_receiver
             .now_or_never()
             .expect("sender should send value")
@@ -375,7 +377,10 @@ mod tests {
     fn ut_handle_query_result_valid_sends_result() {
         let engine = QueryEngine::default();
         let (id, receiver) = insert_pending(&engine);
-        handle_query_result(&engine, json!({"id": id, "data": {"method": "return", "data": 1}}));
+        handle_query_result(
+            &engine,
+            json!({"id": id, "data": {"method": "return", "data": 1}}),
+        );
         let result = receiver
             .now_or_never()
             .expect("sender should send value")

@@ -56,8 +56,12 @@ fn resize_rgba_image(
             if width == 0 || height == 0 {
                 anyhow::bail!("icon size must be non-zero");
             }
-            let resized =
-                image::imageops::resize(&image, width, height, image::imageops::FilterType::Lanczos3);
+            let resized = image::imageops::resize(
+                &image,
+                width,
+                height,
+                image::imageops::FilterType::Lanczos3,
+            );
             Ok((resized.into_raw(), width, height))
         }
     }

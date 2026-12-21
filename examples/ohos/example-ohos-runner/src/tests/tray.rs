@@ -118,8 +118,7 @@ pub fn add() -> TestFuture {
 pub fn add() -> TestFuture {
     Box::pin(async {
         TestOutcome::Skip(
-            tray_add_skip_reason(cfg!(target_env = "ohos"), cfg!(feature = "autotest"))
-                .to_string(),
+            tray_add_skip_reason(cfg!(target_env = "ohos"), cfg!(feature = "autotest")).to_string(),
         )
     })
 }

@@ -34,9 +34,7 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
     /// This impl is special because it relies on the renderer to convert from serialized data to native data
     /// as an intermediate step.
     fn convert_form_data(&self, event: &PlatformEventData) -> FormData {
-        convert_or_fallback::<DesktopFormData, _>(event, || {
-            DesktopFormData::new(Vec::new()).into()
-        })
+        convert_or_fallback::<DesktopFormData, _>(event, || DesktopFormData::new(Vec::new()).into())
     }
 
     /// This impl is special because it leverages the `DesktopElement` ref between the virtualdom and webview
@@ -51,9 +49,7 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
     }
 
     fn convert_cancel_data(&self, event: &PlatformEventData) -> CancelData {
-        convert_or_fallback::<SerializedCancelData, _>(event, || {
-            fallback::FallbackEventData.into()
-        })
+        convert_or_fallback::<SerializedCancelData, _>(event, || fallback::FallbackEventData.into())
     }
 
     fn convert_clipboard_data(&self, event: &PlatformEventData) -> ClipboardData {
@@ -69,15 +65,11 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
     }
 
     fn convert_focus_data(&self, event: &PlatformEventData) -> FocusData {
-        convert_or_fallback::<SerializedFocusData, _>(event, || {
-            fallback::FallbackEventData.into()
-        })
+        convert_or_fallback::<SerializedFocusData, _>(event, || fallback::FallbackEventData.into())
     }
 
     fn convert_image_data(&self, event: &PlatformEventData) -> ImageData {
-        convert_or_fallback::<SerializedImageData, _>(event, || {
-            fallback::FallbackEventData.into()
-        })
+        convert_or_fallback::<SerializedImageData, _>(event, || fallback::FallbackEventData.into())
     }
 
     fn convert_keyboard_data(&self, event: &PlatformEventData) -> KeyboardData {
@@ -87,15 +79,11 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
     }
 
     fn convert_media_data(&self, event: &PlatformEventData) -> MediaData {
-        convert_or_fallback::<SerializedMediaData, _>(event, || {
-            fallback::FallbackEventData.into()
-        })
+        convert_or_fallback::<SerializedMediaData, _>(event, || fallback::FallbackEventData.into())
     }
 
     fn convert_mouse_data(&self, event: &PlatformEventData) -> MouseData {
-        convert_or_fallback::<SerializedMouseData, _>(event, || {
-            fallback::FallbackEventData.into()
-        })
+        convert_or_fallback::<SerializedMouseData, _>(event, || fallback::FallbackEventData.into())
     }
 
     fn convert_pointer_data(&self, event: &PlatformEventData) -> PointerData {
@@ -105,15 +93,11 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
     }
 
     fn convert_resize_data(&self, event: &PlatformEventData) -> ResizeData {
-        convert_or_fallback::<SerializedResizeData, _>(event, || {
-            fallback::FallbackEventData.into()
-        })
+        convert_or_fallback::<SerializedResizeData, _>(event, || fallback::FallbackEventData.into())
     }
 
     fn convert_scroll_data(&self, event: &PlatformEventData) -> ScrollData {
-        convert_or_fallback::<SerializedScrollData, _>(event, || {
-            fallback::FallbackEventData.into()
-        })
+        convert_or_fallback::<SerializedScrollData, _>(event, || fallback::FallbackEventData.into())
     }
 
     fn convert_selection_data(&self, event: &PlatformEventData) -> SelectionData {
@@ -123,15 +107,11 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
     }
 
     fn convert_toggle_data(&self, event: &PlatformEventData) -> ToggleData {
-        convert_or_fallback::<SerializedToggleData, _>(event, || {
-            fallback::FallbackEventData.into()
-        })
+        convert_or_fallback::<SerializedToggleData, _>(event, || fallback::FallbackEventData.into())
     }
 
     fn convert_touch_data(&self, event: &PlatformEventData) -> TouchData {
-        convert_or_fallback::<SerializedTouchData, _>(event, || {
-            fallback::FallbackEventData.into()
-        })
+        convert_or_fallback::<SerializedTouchData, _>(event, || fallback::FallbackEventData.into())
     }
 
     fn convert_transition_data(&self, event: &PlatformEventData) -> TransitionData {
@@ -147,9 +127,7 @@ impl HtmlEventConverter for SerializedHtmlEventConverter {
     }
 
     fn convert_wheel_data(&self, event: &PlatformEventData) -> WheelData {
-        convert_or_fallback::<SerializedWheelData, _>(event, || {
-            fallback::FallbackEventData.into()
-        })
+        convert_or_fallback::<SerializedWheelData, _>(event, || fallback::FallbackEventData.into())
     }
 }
 
@@ -584,7 +562,10 @@ mod tests {
         let transition = converter.convert_transition_data(&event);
         let debug = format!("{transition:?}");
         assert!(debug.contains("property_name: \"\""), "unexpected: {debug}");
-        assert!(debug.contains("pseudo_element: \"\""), "unexpected: {debug}");
+        assert!(
+            debug.contains("pseudo_element: \"\""),
+            "unexpected: {debug}"
+        );
         assert!(debug.contains("elapsed_time: 0.0"), "unexpected: {debug}");
 
         let _visible = converter.convert_visible_data(&event);

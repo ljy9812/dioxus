@@ -97,10 +97,7 @@ fn validate_function(
         if !is_supported_argument(&arg.ty) {
             return Err(syn::Error::new(
                 arg.name.span(),
-                format!(
-                    "Unsupported ArkTS argument type: {}",
-                    arg.ty.to_rust_type()
-                ),
+                format!("Unsupported ArkTS argument type: {}", arg.ty.to_rust_type()),
             ));
         }
     }

@@ -426,10 +426,7 @@ fn handle_drag_result(result: Result<(), impl std::fmt::Display>) {
 /// Reports the result of sending a window event.
 ///
 /// Returns `true` on success and logs `action` plus the error on failure.
-pub(crate) fn report_send_event(
-    result: Result<(), impl std::fmt::Display>,
-    action: &str,
-) -> bool {
+pub(crate) fn report_send_event(result: Result<(), impl std::fmt::Display>, action: &str) -> bool {
     match result {
         Ok(()) => true,
         Err(err) => {

@@ -155,9 +155,10 @@ fn index_request(
     );
 
     let mut response = Response::new(index.into_bytes());
-    response
-        .headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    response.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
     Some(response)
 }
 
