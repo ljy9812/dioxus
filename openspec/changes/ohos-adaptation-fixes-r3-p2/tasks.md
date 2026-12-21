@@ -77,9 +77,9 @@
 
 ## 12. subsecond OHOS 锚点惰性选择
 
-- [ ] 12.1 更新 `subsecond_aslr_reference_selection` 为惰性 panic 闭包断言（OHOS 不调用 main、非 OHOS 不调用 anchor），保留符号名与 `anchor_offset` 测试并补充 `anchor_offset(0x1000, 0x2000)` 与 `anchor_offset(0x1000, 0)` 均 `InvalidAnchor`。`anchor: packages/subsecond/subsecond/src/lib.rs::tests`
-- [ ] 12.2 新增 `aslr_reference_with`、`runtime_anchor_address`、`runtime_main_address`；`aslr_reference` 改用惰性选择；删除 `aslr_reference_for` 与 `runtime_anchor_and_main_addresses`；`current_process_symbol_address` cfg 改为 `all(not(target_env = "ohos"), not(target_family = "wasm"))`。`anchor: packages/subsecond/subsecond/src/lib.rs::aslr_reference_with`、`anchor: packages/subsecond/subsecond/src/lib.rs::runtime_anchor_address`、`anchor: packages/subsecond/subsecond/src/lib.rs::runtime_main_address`、`anchor: packages/subsecond/subsecond/src/lib.rs::aslr_reference`
-- [ ] 12.3 运行 `cargo test -p subsecond --lib`；记录本组增量覆盖率目标 ≥90%。
+- [x] 12.1 更新 `subsecond_aslr_reference_selection` 为惰性 panic 闭包断言（OHOS 不调用 main、非 OHOS 不调用 anchor），保留符号名与 `anchor_offset` 测试并补充 `anchor_offset(0x1000, 0x2000)` 与 `anchor_offset(0x1000, 0)` 均 `InvalidAnchor`。`anchor: packages/subsecond/subsecond/src/lib.rs::tests`
+- [x] 12.2 新增 `aslr_reference_with`、`runtime_anchor_address`、`runtime_main_address`；`aslr_reference` 改用惰性选择；删除 `aslr_reference_for` 与 `runtime_anchor_and_main_addresses`；`current_process_symbol_address` cfg 改为 `all(not(target_env = "ohos"), not(target_family = "wasm"))`。`anchor: packages/subsecond/subsecond/src/lib.rs::aslr_reference_with`、`anchor: packages/subsecond/subsecond/src/lib.rs::runtime_anchor_address`、`anchor: packages/subsecond/subsecond/src/lib.rs::runtime_main_address`、`anchor: packages/subsecond/subsecond/src/lib.rs::aslr_reference`
+- [x] 12.3 运行 `cargo test -p subsecond --lib`；记录本组增量覆盖率目标 ≥90%。
 
 ## 13. manganis OHOS FFI 运行时编码/解码
 

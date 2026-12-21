@@ -499,12 +499,19 @@ pub(crate) fn anchor_symbol_for(is_ohos: bool) -> &'static [u8] {
     }
 }
 
-/// Select the runtime ASLR reference address for the current platform.
-pub(crate) fn aslr_reference_for(is_ohos: bool, anchor_addr: usize, main_addr: usize) -> usize {
+/// Lazily select the runtime ASLR reference address for the current platform.
+///
+/// Only the selected provider is invoked.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+pub(crate) fn aslr_reference_with<A, M>(is_ohos: bool, anchor: A, main: M) -> usize
+where
+    A: FnOnce() -> usize,
+    M: FnOnce() -> usize,
+{
     if is_ohos {
-        anchor_addr
+        anchor()
     } else {
-        main_addr
+        main()
     }
 }
 
@@ -774,29 +781,35 @@ pub fn aslr_reference() -> usize {
 
     #[cfg(not(target_family = "wasm"))]
     {
-        let is_ohos = cfg!(target_env = "ohos");
-        let (anchor_addr, main_addr) = runtime_anchor_and_main_addresses();
-        aslr_reference_for(is_ohos, anchor_addr, main_addr)
+        aslr_reference_with(
+            cfg!(target_env = "ohos"),
+            runtime_anchor_address,
+            runtime_main_address,
+        )
     }
 }
 
+#[cfg(all(not(target_family = "wasm"), target_env = "ohos"))]
+fn runtime_anchor_address() -> usize {
+    __dioxus_subsecond_anchor as usize
+}
+
+#[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
+fn runtime_anchor_address() -> usize {
+    unreachable!("anchor address is only queried on OHOS")
+}
+
+#[cfg(all(not(target_family = "wasm"), target_env = "ohos"))]
+fn runtime_main_address() -> usize {
+    unreachable!("main address is only queried on non-OHOS")
+}
+
+#[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
+fn runtime_main_address() -> usize {
+    current_process_symbol_address(anchor_symbol_for(false))
+}
+
 #[cfg(all(not(target_env = "ohos"), not(target_family = "wasm")))]
-fn runtime_anchor_and_main_addresses() -> (usize, usize) {
-    (
-        current_process_symbol_address(anchor_symbol_for(true)),
-        current_process_symbol_address(anchor_symbol_for(false)),
-    )
-}
-
-#[cfg(target_env = "ohos")]
-fn runtime_anchor_and_main_addresses() -> (usize, usize) {
-    (
-        __dioxus_subsecond_anchor as usize,
-        current_process_symbol_address(anchor_symbol_for(false)),
-    )
-}
-
-#[cfg(not(target_family = "wasm"))]
 fn current_process_symbol_address(symbol: &[u8]) -> usize {
     #[cfg(unix)]
     let library: libloading::Library = libloading::os::unix::Library::this().into();
@@ -1037,8 +1050,22 @@ mod tests {
 
     #[test]
     fn subsecond_aslr_reference_selection() {
-        assert_eq!(aslr_reference_for(true, 0x2000, 0x1000), 0x2000);
-        assert_eq!(aslr_reference_for(false, 0x2000, 0x1000), 0x1000);
+        assert_eq!(
+            aslr_reference_with(
+                true,
+                || 0x2000,
+                || panic!("main must not be queried on OHOS"),
+            ),
+            0x2000
+        );
+        assert_eq!(
+            aslr_reference_with(
+                false,
+                || panic!("anchor must not be queried on non-OHOS"),
+                || 0x1000,
+            ),
+            0x1000
+        );
     }
 
     #[test]
