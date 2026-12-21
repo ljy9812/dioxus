@@ -105,19 +105,23 @@ function Invoke-OhosWorkspaceEnv {
     }
 }
 
+function Resolve-NativeRootFromEnvValue {
+    param([string]$Value)
+    if (-not $Value) { return $null }
+    $llvmBin = Join-Path (Join-Path $Value "llvm") "bin"
+    if (Test-Path -LiteralPath $llvmBin -PathType Container -ErrorAction SilentlyContinue) { return $Value }
+    $native = Join-Path $Value "native"
+    if (Test-Path -LiteralPath (Join-Path (Join-Path $native "llvm") "bin") -PathType Container -ErrorAction SilentlyContinue) { return $native }
+    $defaultNative = Join-Path (Join-Path (Join-Path $Value "default") "openharmony") "native"
+    if (Test-Path -LiteralPath (Join-Path (Join-Path $defaultNative "llvm") "bin") -PathType Container -ErrorAction SilentlyContinue) { return $defaultNative }
+    return $null
+}
+
 function Resolve-OhosNativeRoot {
-    foreach ($name in @("OHOS_SDK_NATIVE", "OHOS_NDK_HOME")) {
+    foreach ($name in @("OHOS_SDK_NATIVE", "OHOS_NDK_HOME", "OHOS_SDK_HOME", "DEVECO_SDK_HOME")) {
         $value = [System.Environment]::GetEnvironmentVariable($name)
-        if ($value) { return $value }
-    }
-    foreach ($name in @("OHOS_SDK_HOME", "DEVECO_SDK_HOME")) {
-        $value = [System.Environment]::GetEnvironmentVariable($name)
-        if (-not $value) { continue }
-        if (Test-Path -LiteralPath (Join-Path $value "llvm\bin")) { return $value }
-        if (Test-Path -LiteralPath (Join-Path $value "native\llvm\bin")) { return (Join-Path $value "native") }
-        $defaultRoot = Join-Path $value "default\openharmony"
-        if (Test-Path -LiteralPath (Join-Path $defaultRoot "native\llvm\bin")) { return (Join-Path $defaultRoot "native") }
-        return $value
+        $resolved = Resolve-NativeRootFromEnvValue -Value $value
+        if ($resolved) { return $resolved }
     }
     $localAppData = [System.Environment]::GetEnvironmentVariable("LOCALAPPDATA")
     if ($localAppData) {
@@ -152,11 +156,7 @@ function Set-ArchCompilerEnv {
             if (-not (Test-Path -LiteralPath $clangxx -PathType Leaf)) { $clangxx = Join-Path $llvmBin "clang++" }
             if (-not (Test-Path -LiteralPath $ar -PathType Leaf)) { $ar = Join-Path $llvmBin "llvm-ar" }
         }
-        $clangTarget = switch ($triple) {
-            "aarch64-unknown-linux-ohos" { "aarch64-linux-ohos" }
-            "armv7-unknown-linux-ohos" { "armv7-linux-ohos" }
-            "x86_64-unknown-linux-ohos" { "x86_64-linux-ohos" }
-        }
+        $clangTarget = Get-SysrootTargetForTriple -Triple $triple
         $flags = "--target=$clangTarget --sysroot=$sysrootFlag -D__MUSL__"
         if (Test-Path -LiteralPath $clang -PathType Leaf) {
             Set-Item -Path "Env:CC_$key" -Value $clang
@@ -328,20 +328,25 @@ function Test-HapAbiEntries {
 function Find-MultiarchHap {
     param(
         [Parameter(Mandatory = $true)][string]$Package,
-        [Parameter(Mandatory = $true)][bool]$Release
+        [Parameter(Mandatory = $true)][bool]$Release,
+        [string]$Root
     )
+    if (-not $Root) { $Root = $RepoRoot }
     $sanitized = $Package.Replace("-", "_")
     $profileDir = if ($Release) { "release" } else { "debug" }
-    $outputDir = Join-Path $RepoRoot "target\dx\$sanitized\$profileDir\ohos\entry\build\default\outputs\default"
-    $unsigned = Join-Path $outputDir "entry-default-unsigned.hap"
-    if (Test-Path -LiteralPath $unsigned) { return $unsigned }
-    $signed = Join-Path $outputDir "entry-default-signed.hap"
-    if (Test-Path -LiteralPath $signed) { return $signed }
-    $root = Join-Path $RepoRoot "target\dx\$sanitized"
-    if (Test-Path -LiteralPath $root) {
-        $candidate = Get-ChildItem -LiteralPath $root -Recurse -File -Filter "entry-default-*.hap" -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-        if ($candidate) { return $candidate.FullName }
+    $dxRoot = Join-Path (Join-Path $Root "target") "dx"
+    $searchRoots = @(
+        (Join-Path (Join-Path $dxRoot $sanitized) $profileDir),
+        (Join-Path $dxRoot $sanitized)
+    )
+    foreach ($searchRoot in $searchRoots) {
+        if (-not (Test-Path -LiteralPath $searchRoot -PathType Container)) { continue }
+        $candidates = @(Get-ChildItem -LiteralPath $searchRoot -Recurse -File -Filter "entry-default-*.hap" -ErrorAction SilentlyContinue)
+        if ($candidates.Count -eq 0) { continue }
+        $unsigned = @($candidates | Where-Object { $_.Name -match "unsigned" -or $_.Name -notmatch "signed" })
+        $pool = if ($unsigned.Count -gt 0) { $unsigned } else { $candidates }
+        $best = $pool | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if ($best) { return $best.FullName }
     }
     return $null
 }
@@ -636,6 +641,159 @@ function Invoke-SelfTest {
         } finally {
             [System.Environment]::SetEnvironmentVariable("DIOXUS_OHOS_ABILITY_SRC", $oldAbilitySrc, "Process")
             [System.Environment]::SetEnvironmentVariable("DIOXUS_OHOS_TEST_ENV_MARKER", $oldMarker, "Process")
+        }
+
+        $envNames = @("OHOS_SDK_NATIVE", "OHOS_NDK_HOME", "OHOS_SDK_HOME", "DEVECO_SDK_HOME")
+        $oldEnv = @{}
+        foreach ($name in $envNames) {
+            $oldEnv[$name] = [System.Environment]::GetEnvironmentVariable($name)
+        }
+        function Set-OhosEnvForSelfTest {
+            param([hashtable]$Values)
+            foreach ($name in @("OHOS_SDK_NATIVE", "OHOS_NDK_HOME", "OHOS_SDK_HOME", "DEVECO_SDK_HOME")) {
+                $value = $null
+                if ($Values.ContainsKey($name)) { $value = $Values[$name] }
+                [System.Environment]::SetEnvironmentVariable($name, $value, "Process")
+            }
+        }
+        function Assert-ResolvedNativeRoot {
+            param([string]$CaseName, [string]$Expected)
+            $actual = Resolve-OhosNativeRoot
+            $actualFull = if ($actual) { [System.IO.Path]::GetFullPath($actual) } else { $null }
+            $expectedFull = [System.IO.Path]::GetFullPath($Expected)
+            if ($actualFull -ne $expectedFull) {
+                $failures.Add("Resolve-OhosNativeRoot ${CaseName}: expected '$expectedFull' got '$actualFull'")
+            }
+        }
+        try {
+            $normSdk = Join-Path $temp "norm-sdk"
+            $normNative = Join-Path $normSdk "native"
+            $null = New-Item -ItemType Directory -Force -Path (Join-Path (Join-Path $normNative "llvm") "bin")
+            $prioA = Join-Path (Join-Path $temp "prio-a") "native"
+            $prioB = Join-Path (Join-Path $temp "prio-b") "native"
+            $null = New-Item -ItemType Directory -Force -Path (Join-Path (Join-Path $prioA "llvm") "bin")
+            $null = New-Item -ItemType Directory -Force -Path (Join-Path (Join-Path $prioB "llvm") "bin")
+            $sdkHome = Join-Path $temp "sdk-home"
+            $sdkHomeNative = Join-Path $sdkHome "native"
+            $null = New-Item -ItemType Directory -Force -Path (Join-Path (Join-Path $sdkHomeNative "llvm") "bin")
+            $devecoHome = Join-Path $temp "deveco-home"
+            $devecoNative = Join-Path (Join-Path (Join-Path $devecoHome "default") "openharmony") "native"
+            $null = New-Item -ItemType Directory -Force -Path (Join-Path (Join-Path $devecoNative "llvm") "bin")
+            $missingPath = Join-Path $temp "definitely-missing"
+
+            Set-OhosEnvForSelfTest @{ OHOS_NDK_HOME = $normNative }
+            Assert-ResolvedNativeRoot "native form" $normNative
+
+            Set-OhosEnvForSelfTest @{ OHOS_NDK_HOME = $normSdk }
+            Assert-ResolvedNativeRoot "sdk-root form" $normNative
+
+            Set-OhosEnvForSelfTest @{ OHOS_SDK_NATIVE = $prioA; OHOS_NDK_HOME = $prioB }
+            Assert-ResolvedNativeRoot "OHOS_SDK_NATIVE priority" $prioA
+
+            Set-OhosEnvForSelfTest @{ OHOS_NDK_HOME = $missingPath; OHOS_SDK_HOME = $sdkHome }
+            Assert-ResolvedNativeRoot "OHOS_SDK_HOME fallback" $sdkHomeNative
+
+            Set-OhosEnvForSelfTest @{ OHOS_SDK_HOME = $missingPath; DEVECO_SDK_HOME = $devecoHome }
+            Assert-ResolvedNativeRoot "DEVECO_SDK_HOME fallback" $devecoNative
+        } finally {
+            foreach ($name in $envNames) {
+                [System.Environment]::SetEnvironmentVariable($name, $oldEnv[$name], "Process")
+            }
+        }
+
+        $compilerEnvNames = @()
+        foreach ($triple in @("aarch64-unknown-linux-ohos", "armv7-unknown-linux-ohos", "x86_64-unknown-linux-ohos")) {
+            $key = $triple.Replace("-", "_")
+            foreach ($prefix in @("CC_", "CXX_", "CFLAGS_", "CXXFLAGS_", "AR_")) {
+                $compilerEnvNames += "$prefix$key"
+            }
+        }
+        $oldCompilerEnv = @{}
+        foreach ($name in $compilerEnvNames) {
+            $oldCompilerEnv[$name] = [System.Environment]::GetEnvironmentVariable($name)
+        }
+        try {
+            $flagNative = Join-Path $temp "flag-native"
+            $flagBin = Join-Path (Join-Path $flagNative "llvm") "bin"
+            $null = New-Item -ItemType Directory -Force -Path $flagBin
+            foreach ($tool in @("clang.exe", "clang++.exe", "llvm-ar.exe", "clang", "clang++", "llvm-ar")) {
+                [System.IO.File]::WriteAllBytes((Join-Path $flagBin $tool), @())
+            }
+            Set-ArchCompilerEnv -NativeRoot $flagNative
+            $expectedTargets = @{
+                "aarch64-unknown-linux-ohos" = "aarch64-linux-ohos"
+                "armv7-unknown-linux-ohos" = "arm-linux-ohos"
+                "x86_64-unknown-linux-ohos" = "x86_64-linux-ohos"
+            }
+            foreach ($triple in $expectedTargets.Keys) {
+                $key = $triple.Replace("-", "_")
+                $flags = [System.Environment]::GetEnvironmentVariable("CFLAGS_$key")
+                $expectedTarget = $expectedTargets[$triple]
+                if (-not $flags -or -not $flags.Contains("--target=$expectedTarget")) {
+                    $failures.Add("Set-ArchCompilerEnv $triple flags expected --target=$expectedTarget got '$flags'")
+                }
+                if ($flags -and $flags.Contains("armv7-linux-ohos")) {
+                    $failures.Add("Set-ArchCompilerEnv $triple flags contain armv7-linux-ohos: '$flags'")
+                }
+                if (-not $flags -or -not $flags.Contains("--sysroot=")) {
+                    $failures.Add("Set-ArchCompilerEnv $triple flags lack --sysroot: '$flags'")
+                }
+            }
+        } finally {
+            foreach ($name in $compilerEnvNames) {
+                [System.Environment]::SetEnvironmentVariable($name, $oldCompilerEnv[$name], "Process")
+            }
+        }
+
+        $hapRoot = Join-Path $temp "hap-root"
+        $writeHap = {
+            param([string]$Path, [int]$MinutesAgo)
+            $parent = Split-Path $Path -Parent
+            if ($parent) { $null = New-Item -ItemType Directory -Force -Path $parent }
+            [System.IO.File]::WriteAllText($Path, "hap")
+            [System.IO.File]::SetLastWriteTimeUtc($Path, [datetime]::UtcNow.AddMinutes(-$MinutesAgo))
+        }
+        function Assert-FoundHap {
+            param([string]$CaseName, [string]$Expected, [string]$Actual)
+            if (-not $Actual -or ([System.IO.Path]::GetFullPath($Actual) -ne [System.IO.Path]::GetFullPath($Expected))) {
+                $failures.Add("Find-MultiarchHap ${CaseName}: expected '$Expected' got '$Actual'")
+            }
+        }
+        $stdDir = Join-Path $hapRoot "target\dx\example_ohos_runner\debug\ohos\entry\build\default\outputs\default"
+        $unsignedOld = Join-Path $stdDir "entry-default-unsigned.hap"
+        $signedNew = Join-Path $stdDir "entry-default-signed.hap"
+        & $writeHap $unsignedOld 10
+        & $writeHap $signedNew 1
+        Assert-FoundHap "unsigned priority" $unsignedOld (Find-MultiarchHap -Package "example-ohos-runner" -Release $false -Root $hapRoot)
+
+        $unsignedNew = Join-Path $stdDir "entry-default-unsigned-2.hap"
+        & $writeHap $unsignedNew 2
+        Assert-FoundHap "latest unsigned" $unsignedNew (Find-MultiarchHap -Package "example-ohos-runner" -Release $false -Root $hapRoot)
+
+        $releaseDir = Join-Path $hapRoot "target\dx\example_ohos_runner\release\ohos\entry\build\default\outputs\default"
+        $releaseUnsigned = Join-Path $releaseDir "entry-default-unsigned.hap"
+        & $writeHap $releaseUnsigned 5
+        Assert-FoundHap "debug profile" $unsignedNew (Find-MultiarchHap -Package "example-ohos-runner" -Release $false -Root $hapRoot)
+        Assert-FoundHap "release profile" $releaseUnsigned (Find-MultiarchHap -Package "example-ohos-runner" -Release $true -Root $hapRoot)
+
+        $signedRoot = Join-Path $temp "signed-root"
+        $signedDir = Join-Path $signedRoot "target\dx\example_ohos_runner\release\ohos\entry\build\default\outputs\default"
+        $signedOld = Join-Path $signedDir "entry-default-signed-old.hap"
+        $signedLatest = Join-Path $signedDir "entry-default-signed-new.hap"
+        & $writeHap $signedOld 20
+        & $writeHap $signedLatest 3
+        Assert-FoundHap "latest signed" $signedLatest (Find-MultiarchHap -Package "example-ohos-runner" -Release $true -Root $signedRoot)
+
+        $altRoot = Join-Path $temp "alt-root"
+        $altHap = Join-Path $altRoot "target\dx\example_ohos_runner\other-layout\entry-default-unsigned.hap"
+        & $writeHap $altHap 4
+        Assert-FoundHap "alternative layout" $altHap (Find-MultiarchHap -Package "example-ohos-runner" -Release $false -Root $altRoot)
+
+        $emptyRoot = Join-Path $temp "empty-hap-root"
+        $null = New-Item -ItemType Directory -Force -Path $emptyRoot
+        $missing = Find-MultiarchHap -Package "example-ohos-runner" -Release $false -Root $emptyRoot
+        if ($null -ne $missing) {
+            $failures.Add("Find-MultiarchHap empty root expected null got '$missing'")
         }
     } finally {
         Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue

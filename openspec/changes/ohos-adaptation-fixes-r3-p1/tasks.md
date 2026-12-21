@@ -63,10 +63,10 @@
 
 ## 7. 脚本与本地配置生成
 
-- [ ] 7.1 在 `scripts/ohos/build-multiarch.ps1::Invoke-SelfTest` 增加四变量归一化与优先级、三架构 flags（armv7 `--target=arm-linux-ohos` 且无 `armv7-linux-ohos`）与 `Find-MultiarchHap` 探测断言（标准/替代布局、profile、未签名优先、最新、null）；`anchor: scripts/ohos/build-multiarch.ps1::Invoke-SelfTest`
-- [ ] 7.2 实现 `Resolve-OhosNativeRoot` 四变量归一化、`Set-ArchCompilerEnv` 使用 sysroot 目标、`Find-MultiarchHap` 的 `-Root`/递归/未签名优先/最新选择；验证 `pwsh -File scripts/ohos/build-multiarch.ps1 -SelfTest` 退出 0；`anchor: scripts/ohos/build-multiarch.ps1::Find-MultiarchHap`
-- [ ] 7.3 新建 `scripts/ohos/gen-cargo-config.ps1`（`-NativeRoot`/`-OutFile`/`-SelfTest`），生成三段配置、归一化与无根失败、SelfTest 含 gitignore 与“仅引用传入 native root/不含工作区路径”断言；验证 `pwsh -File scripts/ohos/gen-cargo-config.ps1 -SelfTest` 退出 0；`anchor: scripts/ohos/gen-cargo-config.ps1::Invoke-SelfTest`
-- [ ] 7.4 在本地运行 `pwsh -File scripts/ohos/gen-cargo-config.ps1` 重建未跟踪的 `.cargo/config.toml`（确认 armv7 `--target=arm-linux-ohos`、无 `armv7-linux-ohos`，且 `git status --short .cargo/config.toml` 无输出）；不提交该文件；`anchor: scripts/ohos/gen-cargo-config.ps1`
+- [x] 7.1 在 `scripts/ohos/build-multiarch.ps1::Invoke-SelfTest` 增加四变量归一化与优先级、三架构 flags（armv7 `--target=arm-linux-ohos` 且无 `armv7-linux-ohos`）与 `Find-MultiarchHap` 探测断言（标准/替代布局、profile、未签名优先、最新、null）；`anchor: scripts/ohos/build-multiarch.ps1::Invoke-SelfTest`
+- [x] 7.2 实现 `Resolve-OhosNativeRoot` 四变量归一化、`Set-ArchCompilerEnv` 使用 sysroot 目标、`Find-MultiarchHap` 的 `-Root`/递归/未签名优先/最新选择；验证 `pwsh -File scripts/ohos/build-multiarch.ps1 -SelfTest` 退出 0；`anchor: scripts/ohos/build-multiarch.ps1::Find-MultiarchHap`
+- [x] 7.3 新建 `scripts/ohos/gen-cargo-config.ps1`（`-NativeRoot`/`-OutFile`/`-SelfTest`），生成三段配置、归一化与无根失败、SelfTest 含 gitignore 与“仅引用传入 native root/不含工作区路径”断言；验证 `pwsh -File scripts/ohos/gen-cargo-config.ps1 -SelfTest` 退出 0；`anchor: scripts/ohos/gen-cargo-config.ps1::Invoke-SelfTest`
+- [x] 7.4 在本地运行 `pwsh -File scripts/ohos/gen-cargo-config.ps1` 重建未跟踪的 `.cargo/config.toml`（确认 armv7 `--target=arm-linux-ohos`、无 `armv7-linux-ohos`，且 `git status --short .cargo/config.toml` 无输出）；不提交该文件；`anchor: scripts/ohos/gen-cargo-config.ps1`
 - [ ] 7.5 更新 `../notes/ohos-setup.md` 与 `../notes/ohos-native-build-guide.md` 记录生成器用法、`OHOS_NDK_HOME` 语义与 `.cargo/config.toml` 不入库治理；验证文档中的命令与脚本参数一致；`anchor: ../notes/ohos-setup.md`
 
 ## 8. 示例与记录项
