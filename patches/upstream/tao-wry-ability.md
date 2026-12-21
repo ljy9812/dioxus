@@ -154,10 +154,12 @@ that must be carried upstream or tracked:
 本次修复仍以路径依赖方式使用 `D:\xuqiu\dioxus-ohos\deps-tauri3`
 （tao / wry / openharmony-ability 三个快照目录，非 git 仓）；相对 pin 基线
 （tao `ff4bd4ea` / wry `22b3af7` / ability `d723ff89`）的改动已由 companion 仓
-`ljy9812/dioxus-ohos-deps` 同步，新 commit `7d8426ae8913854e4f403c0918852ffd592b6fec`
-（父 `22534b5bc83cb32af015daca8a2bc51ad7bd456a`，43 文件：41 修改 + 2 新增，排除
-`Cargo.lock` 与本地 `.botgate-gate/`；首个 p3 同步 commit 为
-`22534b5bc83cb32af015daca8a2bc51ad7bd456a`，其后审查修复更新 9 个文件），清单与记录见
+`ljy9812/dioxus-ohos-deps` 同步，最新 commit `b09e796a04cf04b8f584f0abbaf38e89596eb108`
+（父 `7d8426ae8913854e4f403c0918852ffd592b6fec`，第二轮审查修复 3 文件增量），此前
+`7d8426ae8913854e4f403c0918852ffd592b6fec`（父 `22534b5bc83cb32af015daca8a2bc51ad7bd456a`，
+审查修复 9 文件增量），首个 p3 同步 commit 为
+`22534b5bc83cb32af015daca8a2bc51ad7bd456a`（父 `b010335210c275331be60c32387bb0064154a875`）；
+总 delta 43 文件（41 修改 + 2 新增，排除 `Cargo.lock` 与本地 `.botgate-gate/`），清单与记录见
 `../notes/ohos-setup.md`「P3 companion deps-tauri3 同步」。
 
 关键修复摘要：
@@ -227,7 +229,8 @@ D:\xuqiu\dioxus-ohos\scripts\host-check.ps1
 本轮实测（2026-12-21，含审查修复后复跑）：宿主单测 wry 39 / tao 27 / openharmony-ability 144 /
 plugin-webview 67 / plugin-window 26 / plugin-clipboard 19 /
 plugin-accessibility 15 / plugin-resource 4 / plugin-autostart 6 全绿（共 347）；
-各 crate clippy `-D warnings` 清洁；OHOS-target `cargo check` 通过；`host-check.ps1`
+各 crate clippy `-D warnings` 清洁；OHOS-target `cargo check --lib --tests`（tao）与
+`cargo check --lib`（其余）通过；`host-check.ps1`
 `PASS: host check matrix`；`bot-gate` clippy/test 全通过，metric 仅报既有基线债务
-（无本 phase 新增规则，按既有基线豁免记录）；增量覆盖率宿主可插桩 433/605
-（71.6%），扣除 169 行平台/桥接不可达后 433/436（99.3%）。
+（无本 phase 新增规则，按既有基线豁免记录）；增量覆盖率宿主可插桩 429/601
+（71.4%），扣除 169 行平台/桥接不可达后 429/432（99.3%）。
