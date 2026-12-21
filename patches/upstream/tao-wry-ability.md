@@ -148,3 +148,86 @@ that must be carried upstream or tracked:
   `.git`; action is to upstream the changes above into the respective repos
   (tao, wry, openharmony-ability) and re-pin `ff4bd4ea`/`22b3af7`/`d723ff89`
   (or newer) in `../notes/ohos-setup.md`.
+
+## round3 修复 pin 记录（2026-12-21，`ohos-adaptation-fixes-r3-p3`）
+
+本次修复仍以路径依赖方式使用 `D:\xuqiu\dioxus-ohos\deps-tauri3`
+（tao / wry / openharmony-ability 三个快照目录，非 git 仓）；相对 pin 基线
+（tao `ff4bd4ea` / wry `22b3af7` / ability `d723ff89`）的改动已由 companion 仓
+`ljy9812/dioxus-ohos-deps` 同步，新 commit `7d8426ae8913854e4f403c0918852ffd592b6fec`
+（父 `22534b5bc83cb32af015daca8a2bc51ad7bd456a`，43 文件：41 修改 + 2 新增，排除
+`Cargo.lock` 与本地 `.botgate-gate/`；首个 p3 同步 commit 为
+`22534b5bc83cb32af015daca8a2bc51ad7bd456a`，其后审查修复更新 9 个文件），清单与记录见
+`../notes/ohos-setup.md`「P3 companion deps-tauri3 同步」。
+
+关键修复摘要：
+
+- **wry**：新增 `wry/src/ohos_pure.rs` 宿主可测纯 helper（创建属性计划、不支持的
+  `WebViewAttributes` 6 字段清单、NewWindowFeatures 几何、拖拽 enter 空路径、
+  初始化脚本合并、打印临时文件名、devtools 关闭状态、cookie 目标 URL、lossy
+  响应头、HTTPS 拦截 body/长度头、JS 求值错误载荷、bridge 初始化错误）；`ohos`
+  模块接入 `WebViewBuilderExtOhos` 加法扩展（`with_parent_handle` /
+  `with_dom_storage_access` / `with_underlay` / `with_native_keyboard`）、显式
+  消费 `focused`、`close_devtools` 仅成功后清状态、cookie 读取包含 HttpOnly、
+  `BridgeExecutor::new* -> Result` + `inert()`、`dispose_child` 告警、HTTPS
+  拦截请求体转发；设备 UT 覆盖 devtools/bridge/dispose 路径。
+- **tao**：新增 `tao/src/ohos_pure.rs` 纯 helper（创建计划、标题缓存恢复、延迟
+  setter 决策、子窗口可见性回滚、`Resized` 去重派发、按键 Action、IME 合成键
+  映射、反向 scancode 表、attention 类型、EventLoop 初始化错误、NewWant URI、
+  monitor 回退）；窗口创建 seed 几何/背景/焦点/主题，标题缓存与锁中毒恢复，
+  子窗口隐藏失败回滚镜像，`WindowResize` 按 `Source` 分支派发 `Resized` 并去重，
+  IME 删除/光标移动合成按键与预览日志，`EventLoop::new` 缺失 app/bridge 失败
+  记录 `init_error` 不 panic、`run` 去 `Box::leak` 转调 `run_return`、`run_return`
+  遇 `init_error` 返回 0，`NewWant` 解析失败不派发空 `Opened`，`Pause` 派发
+  `Suspended`，`SaveState` 仅 debug，`request_user_attention` 传类型字符串，
+  monitor 名称/缩放/尺寸回退；OHOS 实现以 `compile_error!` 编译期拒绝
+  `rwh_04`/`rwh_05`（见 `rwh-04-05.md`）。
+- **openharmony-ability**：`Event::WindowResize` 增加 `ResizeSource`（`Window` /
+  `Surface`）与 `resolve_resize_window_id`、`set_inner_rect_size` 保留 drawable
+  偏移；`WebviewHttpsInterceptRequest.body` 与异步 `http_body_stream` 读取；
+  `WebviewNewWindowRequest` 可选几何字段；`WebviewDebuggingAccessRequest` 契约与
+  ArkTS `req.enabled`；`WindowUserAttentionRequest` 契约与 `normalize_attention_kind`
+  （`information`/`critical`/`cancel`）、API<14 置顶不支持、API<21 autostart
+  不支持；协议注册覆盖/回滚与 `https_protocol_for_url` 解析加固、响应头非 UTF-8
+  跳过、`js_proxy`/`client` 失败回滚；剪贴板 HTML 条目与图片解码错误分类；
+  accessibility 退订失败恢复；resource 锁中毒返回错误；软键盘失败记录最近错误；
+  ArkTS `WindowManager.notifyWindowRectLayout` 与 `WebviewBuilder.handleWebviewAreaChange`
+  触发合成 rect 刷新；`WindowPlugin`/`WindowPlatformActions` 接入 attention 类型
+  与通知取消；各 crate 新增宿主 UT，wry/tao 新增 OHOS-target 设备 UT。
+
+验证命令（串行执行，运行前确认无并发 cargo 进程；OHOS target 命令前
+`. D:\xuqiu\dioxus-ohos\scripts\env.ps1`）：
+
+```powershell
+# 宿主测试（deps-tauri3 各 crate）
+cargo test -p wry --lib
+cargo test -p tao --lib
+cargo test -p openharmony-ability --lib
+cargo test -p openharmony-ability-plugin-webview --lib
+cargo test -p openharmony-ability-plugin-window --lib
+cargo test -p openharmony-ability-plugin-clipboard --lib
+cargo test -p openharmony-ability-plugin-accessibility --lib
+cargo test -p openharmony-ability-plugin-resource --lib
+cargo test -p openharmony-ability-plugin-autostart --lib
+# clippy 与 OHOS-target 编译检查
+cargo clippy --all-targets -- -D warnings
+cargo check --lib --target aarch64-unknown-linux-ohos
+cargo check --lib --tests --target aarch64-unknown-linux-ohos
+# rwh_04/05 预期编译失败并含 compile_error 消息
+cargo check -p tao --features rwh_04 --target aarch64-unknown-linux-ohos
+# 主仓 host 检查（含 OHOS target）
+D:\xuqiu\dioxus-ohos\scripts\host-check.ps1
+```
+
+预期：宿主测试全部通过；clippy `-D warnings` 无告警；OHOS-target `cargo check`
+通过；`rwh_04` 构建失败且 stderr 含
+`rwh_04/rwh_05 are not supported on OpenHarmony; enable rwh_06 (default) instead`。
+真机/ArkTS 行为项见 `../notes/manual-tests-ohos.md` 第十八章（均标注「待真机验证」）。
+
+本轮实测（2026-12-21，含审查修复后复跑）：宿主单测 wry 39 / tao 27 / openharmony-ability 144 /
+plugin-webview 67 / plugin-window 26 / plugin-clipboard 19 /
+plugin-accessibility 15 / plugin-resource 4 / plugin-autostart 6 全绿（共 347）；
+各 crate clippy `-D warnings` 清洁；OHOS-target `cargo check` 通过；`host-check.ps1`
+`PASS: host check matrix`；`bot-gate` clippy/test 全通过，metric 仅报既有基线债务
+（无本 phase 新增规则，按既有基线豁免记录）；增量覆盖率宿主可插桩 433/605
+（71.6%），扣除 169 行平台/桥接不可达后 433/436（99.3%）。

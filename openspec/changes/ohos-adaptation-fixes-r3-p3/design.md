@@ -38,7 +38,7 @@
 - §5.1 / §5.2 / §5.3 全部可判定条目落地，且每项行为在宿主可测部分有确定性 UT（新增/修改生产行 llvm-cov 增量覆盖率 ≥80%）。
 - wry/tao/ability 公开接口只做向后兼容的加法或已确认无主仓消费方的字段/参数扩展；panic 面（`expect`/`unreachable!`/`unwrap`）按报告逐项消除或降级为可观测错误/告警。
 - 新增/变更的 ArkTS 契约字段（`WebviewDebuggingAccessRequest`、`WindowUserAttentionRequest`、`WebviewHttpsInterceptRequest.body`、`WebviewNewWindowRequest` 可选几何、`requestUserAttention(kind)`）在 `deps-tauri3` 的 ArkTS 源码内同步。
-- 文档与同步闭环：pin 记录、rwh 文档、manual-tests 第十六章、companion 同步步骤与 commit 记录、§8 结论。
+- 文档与同步闭环：pin 记录、rwh 文档、manual-tests 第十八章、companion 同步步骤与 commit 记录、§8 结论。
 
 **Non-Goals:**
 
@@ -83,7 +83,7 @@
   - `body = Some(bytes)`：删除 `transfer-encoding`（`read_to_end` 已去分块）；`content-length` 存在则保留，缺失则写入 `bytes.len()`；body 原样转发。
   - `body = None`：删除 `content-length` 与 `transfer-encoding`（现有行为，避免与空 body 不一致）。
 - 备选：把 body 塞进 header——否决；在 wry 侧保留 `transfer-encoding`——否决（已解块，保留会令对端挂起）。
-- 真机验证：ArkTS `onRequestStart` 的 `http_body_stream` 行为记录到 manual-tests 第十六章「待真机验证」。
+- 真机验证：ArkTS `onRequestStart` 的 `http_body_stream` 行为记录到 manual-tests 第十八章「待真机验证」。
 
 ### D5 wry：JS 求值错误、BridgeExecutor 错误传播、dispose_child
 
@@ -113,14 +113,14 @@
 
 ### D8 tao：窗口创建属性、标题缓存
 
-- `Window::new` 首个 UIAbility 窗口（无 cached client）走 `seed_creation_attrs`：几何（inner_size/outer_position）与背景色通过 `spawn_or_queue` / `spawn_or_queue_deferred` 排队，创建完成后 replay。新增纯 helper `ohos_pure::creation_plan`（tao 版）汇总 `focused/focusable/visible/preferred_theme/window_icon` 的决策：`focused` → 创建后 `set_focus`；`focusable` → `set_focusable`；`visible == false` → `set_visible(false)`；`preferred_theme` → `set_theme`；`window_icon` → 记录告警（OHOS 不支持设置窗口图标）并忽略。
+- `Window::new` 首个 UIAbility 窗口（无 cached client）走 `seed_creation_attrs`：几何（inner_size/outer_position）与背景色通过 `spawn_or_queue` / `spawn_or_queue_deferred` 排队，创建完成后 replay；id 0 的就绪判定为「创建握手就绪且 `app.window()` 可解析」（`ohos_pure::window_ops_ready`），桥未就绪时排队而非丢弃，`bridge_client` 成功解析或事件循环 drain 时回放；`set_focus` 在 client 缺失时同样走延迟队列，`set_theme` 创建期先记录 override 意图再排队 ArkTS `setColorMode`。新增纯 helper `ohos_pure::creation_plan`（tao 版）汇总 `focused/focusable/visible/preferred_theme/window_icon` 的决策：`focused` → 创建后 `set_focus`；`focusable` → `set_focusable`；`visible == false` → `set_visible(false)`（UIAbility 窗口按既有契约记录错误并保持不动）；`preferred_theme` → `set_theme`；`window_icon` → 记录告警（OHOS 不支持设置窗口图标）并忽略。
 - `set_window_icon`：`log::warn!("[tao ohos] set_window_icon is not supported on OHOS; icon ignored")`，不 panic、不静默。
 - 标题缓存：`Window` 构造时以 builder `title` 初始化 `title: Mutex<Option<String>>`（`Some(title)`，未设置时 `None`），并更新 `window.rs` 中「NOT seeded from the builder title」注释为「seeded from builder title」；`set_title` 与 `title()` 用 `ohos_pure::lock_or_recover(&self.title)`（`unwrap_or_else(|p| p.into_inner())`）替代 `expect`/`unwrap`。备选：删缓存改为查询 ArkTS——否决（异步桥无同步 getter）。
 
 ### D9 tao：异步 setter 队列一致性、子窗口可见性回滚
 
 - `set_cursor_grab`、`set_ignore_cursor_events`、`set_cursor_visible`、`set_content_protection`：当 `window_id` 为 `None` 时返回 `NotSupported`；当 client 尚未就绪时统一走 `spawn_or_queue_deferred`（替换 `set_cursor_visible` 的直接 `runtime.spawn` 与其余三处的「仅 warn」），就绪后 replay。纯 helper `ohos_pure::deferred_setter_outcome(has_client: bool, window_id: Option<i64>) -> DeferredOutcome::{Dispatch, Queue, NotSupported}`。
-- 子窗口 `set_visible(false)`：调用前快照镜像位 `VisibilityMirror { visible, minimized }`；异步结果 `Err` 时通过 `ohos_pure::rollback_visibility(before, result)` 恢复镜像并 `warn!`；成功保留新状态。UIAbility 窗口仍按既有日志降级（无子窗口可见性语义）。
+- 子窗口 `set_visible(false)`：调用前快照镜像位 `VisibilityMirror { visible, minimized }`；异步结果 `Err` 时通过 `ohos_pure::rollback_visibility(before, result)` 恢复镜像并 `warn!`；成功保留新状态；延迟队列在 replay 时仍无法解析 bridge client 而丢弃该 op 时也执行同一回滚（`spawn_or_queue_deferred_with_fallback`），避免镜像卡在隐藏态。UIAbility 窗口仍按既有日志降级（无子窗口可见性语义）。
 
 ### D10 tao + ability：`WindowResize` 派发（四段协同）
 
@@ -187,16 +187,16 @@
 
 ### D17 文档、§8、pin 与 companion 同步
 
-- `notes/manual-tests-ohos.md` 新增 `## 十六、P3 deps-tauri3（wry/tao/ability）修复（ohos-adaptation-fixes-r3-p3）手动用例`，覆盖：HTTPS 拦截请求体转发、cookie HttpOnly、devtools 开关状态、JS 求值错误载荷、首个 UIAbility 窗口属性、标题设置、子窗口可见性回滚、WindowResize/Resized 与装饰-only 变化、IME 删除/光标移动/预览限制、NewWant 热启动、attention 类型与取消、rwh_04/05 编译拒绝、§8 各条核实项；状态统一标注「待真机验证」。ArkTS 侧改动无编译门控（仅 grep/静态检查），全部 ArkTS 行为项列入真机验证清单。
+- `notes/manual-tests-ohos.md` 新增 `## 十八、P3 deps-tauri3（wry/tao/ability）修复（ohos-adaptation-fixes-r3-p3）手动用例`，覆盖：HTTPS 拦截请求体转发、cookie HttpOnly、devtools 开关状态、JS 求值错误载荷、首个 UIAbility 窗口属性、标题设置、子窗口可见性回滚、WindowResize/Resized 与装饰-only 变化、IME 删除/光标移动/预览限制、NewWant 热启动、attention 类型与取消、rwh_04/05 编译拒绝、§8 各条核实项；状态统一标注「待真机验证」。ArkTS 侧改动无编译门控（仅 grep/静态检查），全部 ArkTS 行为项列入真机验证清单。
 - `patches/upstream/tao-wry-ability.md`：追加「round3 修复 pin 记录」段落（日期、deps-tauri3 相对路径依赖、tao/wry/ability 关键修复摘要、验证命令）。
 - `patches/upstream/rwh-04-05.md`：补充 OHOS 编译期拒绝说明与验证命令（`cargo check -p tao --features rwh_04 --target aarch64-unknown-linux-ohos` 预期失败信息）。
 - companion 同步步骤（实现阶段执行）：`deps-tauri3` 非 git 仓，无本地 commit；实现完成后列出相对 pin 基线的改动文件清单（tao `ff4bd4ea` / wry `22b3af7` / ability `d723ff89`），由 PM 通过 GitHub API 推送到 `ljy9812/dioxus-ohos-deps` main，得到新 commit hash 写入 `D:\xuqiu\dioxus-ohos\notes\ohos-setup.md`（沿用 p1 记录格式）。patch series 重生成与 `validate-patches.ps1` 由 PM 在全部 phase 后执行。
-- §8 结论写入本 design Context 表 + manual-tests 第十六章「§8 核实记录」小节，不产生代码改动。
+- §8 结论写入本 design Context 表 + manual-tests 第十八章「§8 核实记录」小节，不产生代码改动。
 
 ## Risks / Trade-offs
 
 - [ability `Event::WindowResize` 新增 `source` 字段、`ClipboardContent` 新增 `html`、`WindowClient::request_user_attention` 新增 `kind` 参数对 Rust 消费方是变更] → 主仓已 grep 无消费方；proposal Impact 与 notes 明确列出；`WebviewNewWindowRequest` 新增字段同步更新 `callbacks.rs:999` 字面量；companion 仓内 ArkTS 同步更新。
-- [ArkTS `WindowManager.notifyWindowRectLayout` 与 `requestUserAttention` 取消/`critical` 分支依赖现有内部接口与通知槽类型，真机行为未验证] → 仅调用已存在的内部函数/公开 `notificationManager` API；manual-tests 第十六章覆盖主窗口/WebView/装饰变化、attention 三态场景，标注待真机验证。
+- [ArkTS `WindowManager.notifyWindowRectLayout` 与 `requestUserAttention` 取消/`critical` 分支依赖现有内部接口与通知槽类型，真机行为未验证] → 仅调用已存在的内部函数/公开 `notificationManager` API；manual-tests 第十八章覆盖主窗口/WebView/装饰变化、attention 三态场景，标注待真机验证。
 - [HTTPS 拦截请求体异步读取依赖 ArkTS `http_body_stream` 回调时机] → 失败/无流时回退 `body: None` 且仍响应；manual-tests 覆盖 POST 表单/JSON 与无 body 请求。
 - [rwh_04/05 编译期 `compile_error!` 可能被误判为编译环境问题] → 错误信息含明确指引（启用 rwh_06）与文档 `patches/upstream/rwh-04-05.md`。
 - [新增/变更契约需 ArkTS 同步，漏改会导致字段反序列化为默认/缺失] → 同一 phase 内同时修改 `deps-tauri3` 的 Rust 契约与 ArkTS `WebviewPlugin.ets`/`WindowPlugin.ets`/`WindowPlatformActions.ets`/`WindowManager.ets`/`WebviewBuilder.ets`，并在 `lib.rs` `check!` 类型名测试中固定契约名；`WebviewNewWindowRequest` 的 Option 缺省反序列化在宿主契约测试验证。
@@ -213,7 +213,7 @@
 - **设备 UT（OHOS target，宿主不编译）**：wry/tao `ohos` 模块内 `#[cfg(all(test, target_env = "ohos"))]` 测试，由真机/模拟器或 OHOS-target 测试流程执行；覆盖率报告中列为平台不可达。
 - **静态/编译门控**：`cargo clippy` 各 crate `-D warnings`；OHOS target `cargo check`/`clippy`；`rwh_04/05` 预期编译失败检查；`rg "Box::leak"` 检查；`scripts/host-check.ps1`。
 - **文档检查**：对 `patches/upstream/*.md`、`notes/manual-tests-ohos.md`、`notes/ohos-setup.md` 的章节/关键字 grep。
-- **真机手动测试**：`notes/manual-tests-ohos.md` 第十六章，全部标注「待真机验证」。
+- **真机手动测试**：`notes/manual-tests-ohos.md` 第十八章，全部标注「待真机验证」。
 
 ### Spec→Test 映射表
 
@@ -297,10 +297,10 @@
 | A15 | set_inner_rect_size 保留 drawable 偏移并更新尺寸 | 宿主 UT | `app::geometry::tests::inner_rect_size_update_preserves_drawable_offset` | outer Rect{left:100,top:200,width:400,height:300}、drawable Rect{left:10,top:20,width:300,height:250}；set_inner_rect_size(id,320,260) → drawable=={left:10,top:20,width:320,height:260}、inner_rect_for=={left:110,top:220,width:320,height:260}、outer 不变；无 drawable 快照时 drawable=={left:0,top:0,width:320,height:260} |
 | A16 | 软键盘显示失败记录错误并可查询最近错误 | 宿主 UT | `app::surfaces::tests::keyboard_failure_records_last_error` | 注入 show 闭包 Err("no ime") → Err 且 `last_keyboard_error()`==Some("no ime")；成功 → 清空为 None |
 | A17 | WindowResize 事件携带来源标识 | 宿主 UT | `app::geometry::tests::window_resize_event_carries_source`（或 `lifecycle` 纯 helper） | 构造 `Event::WindowResize { window_id: 7, size, source: ResizeSource::Window }` 与 `ResizeSource::Surface` 两者 source 字段可区分且相等比较成立 |
-| A18 | 主窗口装饰或 WebView 区域变化触发合成 rect 刷新 | 静态检查 + 真机 | `rg "notifyWindowRectLayout" WindowManager.ets WebviewBuilder.ets`；manual-tests 第十六章 | `WindowManager.ets` 定义 `notifyWindowRectLayout` 且 `setDecorationsForWindow` 调用；`WebviewBuilder.ets` 的 `handleWebviewAreaChange` 调用 `notifyWindowRectLayout(data.windowId ?? 0)`；真机项标注待真机验证 |
-| S1 | §8 条目结论记录且不修改代码 | 文档检查 | `rg "§8" notes/manual-tests-ohos.md` + design Context 表 | 第十六章含 8 个 §8 条目标题；`git status` 无 §8 相关代码改动 |
+| A18 | 主窗口装饰或 WebView 区域变化触发合成 rect 刷新 | 静态检查 + 真机 | `rg "notifyWindowRectLayout" WindowManager.ets WebviewBuilder.ets`；manual-tests 第十八章 | `WindowManager.ets` 定义 `notifyWindowRectLayout` 且 `setDecorationsForWindow` 调用；`WebviewBuilder.ets` 的 `handleWebviewAreaChange` 调用 `notifyWindowRectLayout(data.windowId ?? 0)`；真机项标注待真机验证 |
+| S1 | §8 条目结论记录且不修改代码 | 文档检查 | `rg "§8" notes/manual-tests-ohos.md` + design Context 表 | 第十八章含 8 个 §8 条目标题；`git status` 无 §8 相关代码改动 |
 | S2 | pin 与 rwh 文档更新 | 文档检查 | `rg "round3\|pin" patches/upstream/tao-wry-ability.md`；`rg "编译期\|compile_error" patches/upstream/rwh-04-05.md` | 两文件含对应段落与验证命令 |
-| S3 | 手动测试章节新增并标注待真机验证 | 文档检查 | `rg "^## 十六、" notes/manual-tests-ohos.md`；统计「待真机验证」 | 标题匹配且「待真机验证」出现 ≥10 次 |
+| S3 | 手动测试章节新增并标注待真机验证 | 文档检查 | `rg "^## 十八、" notes/manual-tests-ohos.md`；统计「待真机验证」 | 标题匹配且「待真机验证」出现 ≥10 次 |
 | S4 | companion 同步与 commit 记录 | 文档检查 | `rg "dioxus-ohos-deps" notes/ohos-setup.md` | 新增段落含 40 位 commit hash 与改动文件清单 |
 | S5 | 覆盖率报告达标并列出不可达分支 | 覆盖率门控 | `cargo llvm-cov` 增量报告 | 宿主可插桩增量行 ≥80%；报告列明 wry/tao `ohos` 模块与设备 UT 为平台不可达 |
 
