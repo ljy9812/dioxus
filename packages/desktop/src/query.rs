@@ -119,7 +119,9 @@ impl QueryEngine {
         let mut slab = self.active_requests.slab.borrow_mut();
         if let Some(entry) = slab.get_mut(id) {
             if let Some(sender) = entry.return_sender.take() {
-                let _ = sender.send(Err(error));
+                if sender.send(Err(error)).is_err() {
+                    tracing::debug!("query {id} receiver dropped before error delivery");
+                }
                 return;
             }
         }

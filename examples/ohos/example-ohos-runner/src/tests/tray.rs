@@ -11,6 +11,7 @@ use crate::harness::timeout;
 use crate::harness::{TestFuture, TestOutcome};
 
 /// Reason `tray.add` is skipped, or an empty string when supported.
+#[cfg_attr(all(target_env = "ohos", feature = "autotest"), allow(dead_code))]
 pub(crate) fn tray_add_skip_reason(is_ohos: bool, autotest: bool) -> &'static str {
     if !is_ohos {
         "tray.add requires OHOS"

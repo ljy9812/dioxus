@@ -24,6 +24,10 @@ pub fn app() -> Element {
 }
 
 /// Returns the message shown when system notifications are unavailable.
+#[cfg_attr(
+    all(target_env = "ohos", any(feature = "mobile", feature = "desktop")),
+    allow(dead_code)
+)]
 pub(crate) fn notification_unavailable_message(is_ohos: bool) -> &'static str {
     if is_ohos {
         "System notifications are unavailable in this OHOS build; enable the `mobile` or `desktop` platform feature."

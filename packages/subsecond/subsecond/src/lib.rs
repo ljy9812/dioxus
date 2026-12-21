@@ -779,29 +779,20 @@ pub fn aslr_reference() -> usize {
     #[cfg(target_family = "wasm")]
     return 0;
 
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(not(target_family = "wasm"), target_env = "ohos"))]
     {
-        aslr_reference_with(
-            cfg!(target_env = "ohos"),
-            runtime_anchor_address,
-            runtime_main_address,
-        )
+        aslr_reference_with(true, runtime_anchor_address, || 0)
+    }
+
+    #[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
+    {
+        aslr_reference_with(false, || 0, runtime_main_address)
     }
 }
 
 #[cfg(all(not(target_family = "wasm"), target_env = "ohos"))]
 fn runtime_anchor_address() -> usize {
     __dioxus_subsecond_anchor as usize
-}
-
-#[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
-fn runtime_anchor_address() -> usize {
-    unreachable!("anchor address is only queried on OHOS")
-}
-
-#[cfg(all(not(target_family = "wasm"), target_env = "ohos"))]
-fn runtime_main_address() -> usize {
-    unreachable!("main address is only queried on non-OHOS")
 }
 
 #[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
@@ -1068,17 +1059,12 @@ mod tests {
         );
     }
 
+    /// UT for host ASLR reference resolution.
+    /// # Brief: `aslr_reference` runs the non-OHOS provider on the host without panicking.
     #[test]
     #[cfg(not(target_family = "wasm"))]
-    fn subsecond_aslr_reference_runs_on_host() {
+    fn ut_subsecond_aslr_reference_runs_on_host() {
         let _ = aslr_reference();
-    }
-
-    #[test]
-    #[cfg(not(target_family = "wasm"))]
-    #[should_panic(expected = "anchor address is only queried on OHOS")]
-    fn subsecond_runtime_anchor_address_is_unreachable_on_host() {
-        let _ = runtime_anchor_address();
     }
 
     #[test]

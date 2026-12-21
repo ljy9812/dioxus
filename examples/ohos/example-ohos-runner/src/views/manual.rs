@@ -9,6 +9,10 @@
 use dioxus::prelude::*;
 
 /// Returns the message shown when the manual panel is unavailable.
+#[cfg_attr(
+    all(target_env = "ohos", any(feature = "mobile", feature = "desktop")),
+    allow(dead_code)
+)]
 pub(crate) fn manual_panel_unavailable_message(
     is_ohos: bool,
     platform_feature: bool,

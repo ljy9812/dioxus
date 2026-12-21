@@ -154,8 +154,10 @@ fn ohos_ffi_generates_metadata_link_section() {
     );
 }
 
+/// UT for scalar and `Option` argument generation.
+/// # Brief: primitive, string and option arguments generate async FFI methods with encode calls.
 #[test]
-fn ohos_ffi_supports_scalar_and_option_args() {
+fn ut_ohos_ffi_supports_scalar_and_option_args() {
     let output = generated(quote! {
         #[manganis::ffi("/src/ohos")]
         extern "ArkTS" {
@@ -184,8 +186,10 @@ fn ohos_ffi_supports_scalar_and_option_args() {
     assert!(output.contains("manganis :: ohos :: OhosFfiEncode :: encode_ohos_ffi (label)"));
 }
 
+/// UT for scalar, `Option` and `Result` return generation.
+/// # Brief: supported return types map to `Result<T, String>` and decode the raw reply.
 #[test]
-fn ohos_ffi_supports_scalar_option_and_result_returns() {
+fn ut_ohos_ffi_supports_scalar_option_and_result_returns() {
     let output = generated(quote! {
         #[manganis::ffi("/src/ohos")]
         extern "ArkTS" {
@@ -213,8 +217,10 @@ fn ohos_ffi_supports_scalar_option_and_result_returns() {
     assert!(output.contains("manganis :: ohos :: OhosFfiDecode :: decode_ohos_ffi (& raw)"));
 }
 
+/// UT for invalid type, receiver and plugin name diagnostics.
+/// # Brief: unsupported arguments, returns, receivers and names produce descriptive errors.
 #[test]
-fn ohos_ffi_rejects_invalid_types_and_names() {
+fn ut_ohos_ffi_rejects_invalid_types_and_names() {
     let vec_arg_err = error_text(quote! {
         #[manganis::ffi("/src/ohos")]
         extern "ArkTS" {
@@ -298,8 +304,10 @@ fn ohos_ffi_rejects_invalid_types_and_names() {
     );
 }
 
+/// UT for nested and unsupported type diagnostics.
+/// # Brief: nested `Option`/`Result` types are rejected with descriptive errors.
 #[test]
-fn ohos_ffi_rejects_nested_and_unsupported_types() {
+fn ut_ohos_ffi_rejects_nested_and_unsupported_types() {
     let nested_option_arg_err = error_text(quote! {
         #[manganis::ffi("/src/ohos")]
         extern "ArkTS" {

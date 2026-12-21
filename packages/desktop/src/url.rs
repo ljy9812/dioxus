@@ -140,7 +140,9 @@ impl DetachedUrlTask {
     /// Creates a task that is already resolved with `result`.
     pub(crate) fn completed(result: Result<(), String>) -> Self {
         let (tx, rx) = futures_channel::oneshot::channel();
-        let _ = tx.send(result);
+        if tx.send(result).is_err() {
+            tracing::debug!("detached URL task receiver dropped before completion");
+        }
         Self { receiver: rx }
     }
 
@@ -157,7 +159,9 @@ impl DetachedUrlTask {
                 if let Err(err) = &result {
                     tracing::error!("failed to open URL: {err}");
                 }
-                let _ = tx.send(result);
+                if tx.send(result).is_err() {
+                    tracing::debug!("URL task receiver dropped before completion");
+                }
             })
             .map_err(|err| format!("failed to spawn URL thread: {err}"))?;
         Ok((Self { receiver: rx }, handle))
