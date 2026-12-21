@@ -55,9 +55,9 @@
 
 ## 6. Hot-patch 架构门控（`patch.rs`、`runner.rs`、`cli/hotpatch.rs`）
 
-- [ ] 6.1 在 `patch.rs` 测试模块编写锚点字节与 `ohos_hotpatch_triple_supported` 测试（aarch64/x86_64 支持，armv7/i686 不支持）；`anchor: packages/cli/src/build/patch.rs::tests::ohos_hotpatch_triple_supported_matches_anchors`
+- [x] 6.1 在 `patch.rs` 测试模块编写锚点字节与 `ohos_hotpatch_triple_supported` 测试（aarch64/x86_64 支持，armv7/i686 不支持）；`anchor: packages/cli/src/build/patch.rs::tests::ohos_hotpatch_triple_supported_matches_anchors`
 - [ ] 6.2 实现 `ohos_hotpatch_triple_supported` 并复用 `anchor_instruction_bytes`；验证 6.1 测试通过；`anchor: packages/cli/src/build/patch.rs::ohos_hotpatch_triple_supported`
-- [ ] 6.3 在 `runner.rs` 测试模块编写 triple 门控测试（aarch64/x86_64 通过、armv7/i686 拒绝含 triple 与 `aarch64`、禁用/非 OHOS 不受影响、入口接线 source 断言）；`anchor: packages/cli/src/serve/runner.rs::tests::ohos_hotpatch_triple_gate_rejects_armv7_and_i686`
+- [x] 6.3 在 `runner.rs` 测试模块编写 triple 门控测试（aarch64/x86_64 通过、armv7/i686 拒绝含 triple 与 `aarch64`、禁用/非 OHOS 不受影响、入口接线 source 断言）；`anchor: packages/cli/src/serve/runner.rs::tests::ohos_hotpatch_triple_gate_rejects_armv7_and_i686`
 - [ ] 6.4 实现 `hotpatch_target_supported_for_triple` 与 `validate_hotpatch_support_for_triple`，替换 runner.rs 两处调用点与 `cli/hotpatch.rs:53` 调用点；保持既有 bundle 级函数与测试；验证 6.3 测试通过；`anchor: packages/cli/src/serve/runner.rs::validate_hotpatch_support_for_triple`
 - [ ] 6.5 运行 `cargo test -p dioxus-cli --bin dx runner patch` 确认通过；`anchor: packages/cli/src/serve/runner.rs::tests::hotpatch_entry_points_use_triple_validator`
 

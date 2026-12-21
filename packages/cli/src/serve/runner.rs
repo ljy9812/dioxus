@@ -1582,6 +1582,109 @@ mod tests {
         }
     }
 
+    /// UT: aarch64 and x86_64 OHOS triples pass the hot-patch triple gate.
+    #[test]
+    fn ohos_hotpatch_triple_gate_accepts_aarch64_and_x86_64() {
+        for text in ["aarch64-unknown-linux-ohos", "x86_64-unknown-linux-ohos"] {
+            let triple: target_lexicon::Triple = text.parse().expect("valid triple");
+            assert!(
+                validate_hotpatch_support_for_triple(BundleFormat::Ohos, &triple, true).is_ok(),
+                "{text}"
+            );
+            assert!(
+                hotpatch_target_supported_for_triple(BundleFormat::Ohos, &triple),
+                "{text}"
+            );
+            assert!(crate::build::ohos_hotpatch_triple_supported(&triple), "{text}");
+        }
+        assert_eq!(
+            crate::build::anchor_instruction_bytes(object::Architecture::Aarch64),
+            Some(&[0xC0, 0x03, 0x5F, 0xD6][..])
+        );
+        assert_eq!(
+            crate::build::anchor_instruction_bytes(object::Architecture::X86_64),
+            Some(&[0xC3][..])
+        );
+    }
+
+    /// UT: armv7 and i686 OHOS triples are rejected with the offending triple.
+    #[test]
+    fn ohos_hotpatch_triple_gate_rejects_armv7_and_i686() {
+        for text in ["armv7-unknown-linux-ohos", "i686-unknown-linux-ohos"] {
+            let triple: target_lexicon::Triple = text.parse().expect("valid triple");
+            let error = validate_hotpatch_support_for_triple(BundleFormat::Ohos, &triple, true)
+                .expect_err("unsupported OHOS triple must fail")
+                .to_string();
+            assert!(error.contains("Hot-patching"), "{text}: {error}");
+            assert!(error.contains(text), "{text}: {error}");
+            assert!(error.contains("aarch64"), "{text}: {error}");
+            assert!(
+                !hotpatch_target_supported_for_triple(BundleFormat::Ohos, &triple),
+                "{text}"
+            );
+            assert!(!crate::build::ohos_hotpatch_triple_supported(&triple), "{text}");
+        }
+        assert_eq!(
+            crate::build::anchor_instruction_bytes(object::Architecture::Arm),
+            None
+        );
+        assert_eq!(
+            crate::build::anchor_instruction_bytes(object::Architecture::I386),
+            None
+        );
+    }
+
+    /// UT: disabling hot-patch or using a non-OHOS bundle bypasses the OHOS
+    /// triple gate.
+    #[test]
+    fn hotpatch_triple_gate_disabled_and_non_ohos() {
+        let armv7: target_lexicon::Triple = "armv7-unknown-linux-ohos"
+            .parse()
+            .expect("valid triple");
+        assert!(validate_hotpatch_support_for_triple(BundleFormat::Ohos, &armv7, false).is_ok());
+        let gnu: target_lexicon::Triple =
+            "x86_64-unknown-linux-gnu".parse().expect("valid triple");
+        assert!(validate_hotpatch_support_for_triple(BundleFormat::Linux, &gnu, true).is_ok());
+        assert!(validate_hotpatch_support(BundleFormat::Ohos, true).is_ok());
+        for bundle in [
+            BundleFormat::Web,
+            BundleFormat::MacOS,
+            BundleFormat::Windows,
+            BundleFormat::Linux,
+            BundleFormat::Server,
+            BundleFormat::Ios,
+            BundleFormat::Android,
+            BundleFormat::Ohos,
+        ] {
+            assert!(hotpatch_target_supported(bundle), "{bundle:?}");
+        }
+    }
+
+    /// UT: both serve entry points and the hotpatch CLI use the triple-aware
+    /// validator.
+    #[test]
+    fn hotpatch_entry_points_use_triple_validator() {
+        let runner = include_str!("runner.rs");
+        assert!(
+            runner.contains(
+                "validate_hotpatch_support_for_triple(client.bundle, &client.triple, use_hotpatch_engine)?"
+            ),
+            "client entry point must validate with the request triple"
+        );
+        assert!(
+            runner.contains(
+                "validate_hotpatch_support_for_triple(server.bundle, &server.triple, use_hotpatch_engine)?"
+            ),
+            "server entry point must validate with the request triple"
+        );
+        let hotpatch_cli = include_str!("../cli/hotpatch.rs");
+        assert!(
+            hotpatch_cli
+                .contains("validate_hotpatch_support_for_triple(request.bundle, &request.triple, true)?"),
+            "hotpatch CLI must validate with the request triple"
+        );
+    }
+
     #[test]
     fn hot_reload_lib_path_normalizes() {
         assert_eq!(

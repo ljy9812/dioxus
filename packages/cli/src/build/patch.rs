@@ -1849,6 +1849,29 @@ mod tests {
         assert_eq!(anchor_instruction_bytes(object::Architecture::Wasm32), None);
     }
 
+    /// UT: OHOS hot-patch support follows the anchor instruction availability.
+    #[test]
+    fn ohos_hotpatch_triple_supported_matches_anchors() {
+        for text in ["aarch64-unknown-linux-ohos", "x86_64-unknown-linux-ohos"] {
+            let triple: Triple = text.parse().expect("valid triple");
+            assert!(ohos_hotpatch_triple_supported(&triple), "{text}");
+        }
+        for text in ["armv7-unknown-linux-ohos", "i686-unknown-linux-ohos"] {
+            let triple: Triple = text.parse().expect("valid triple");
+            assert!(!ohos_hotpatch_triple_supported(&triple), "{text}");
+        }
+        assert_eq!(
+            anchor_instruction_bytes(object::Architecture::Aarch64),
+            Some(&[0xC0, 0x03, 0x5F, 0xD6][..])
+        );
+        assert_eq!(
+            anchor_instruction_bytes(object::Architecture::X86_64),
+            Some(&[0xC3][..])
+        );
+        assert_eq!(anchor_instruction_bytes(object::Architecture::Arm), None);
+        assert_eq!(anchor_instruction_bytes(object::Architecture::I386), None);
+    }
+
     #[test]
     fn ohos_staged_patch_target_and_error_display() {
         assert_eq!(
