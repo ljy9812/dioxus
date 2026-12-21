@@ -103,9 +103,9 @@
 
 ## 16. 文档引用与仓外路径依赖说明
 
-- [ ] 16.1 修改 `packages/cli-config/src/lib.rs` `ohos_session_cache_dir` 文档注释（含字面量 `outside this workspace` 与 `notes/manual-tests-ohos.md`，无个人绝对路径）；在 `README.md` 增加 `deps-tauri3` 仓外 sibling 路径依赖与 `[patch]`/path override 说明（无个人绝对路径、不引用 `signing/`）。`anchor: packages/cli-config/src/lib.rs::ohos_session_cache_dir`、`anchor: README.md`
-- [ ] 16.2 静态检查：`rg "notes/manual-tests-ohos.md" packages/cli-config/src/lib.rs` 命中且上下文含 `outside this workspace`；`rg "deps-tauri3" README.md` 命中；`rg "D:\\\\|C:\\\\Users|/home/" README.md packages/cli-config/src/lib.rs` 无命中；`rg "signing/" README.md` 无命中。`anchor: packages/cli-config/src/lib.rs::ohos_session_cache_dir`
-- [ ] 16.3 运行 `cargo test -p dioxus-cli-config --lib`；记录本组增量覆盖率目标 ≥80%（注释无生产行，由静态检查验证）。
+- [x] 16.1 修改 `packages/cli-config/src/lib.rs` `ohos_session_cache_dir` 文档注释（含字面量 `outside this workspace` 与 `notes/manual-tests-ohos.md`，无个人绝对路径）；在 `README.md` 增加 `deps-tauri3` 仓外 sibling 路径依赖与 `[patch]`/path override 说明（无个人绝对路径、不引用 `signing/`）。`anchor: packages/cli-config/src/lib.rs::ohos_session_cache_dir`、`anchor: README.md`
+- [x] 16.2 静态检查：`rg "notes/manual-tests-ohos.md" packages/cli-config/src/lib.rs` 命中且上下文含 `outside this workspace`；`rg "deps-tauri3" README.md` 命中；`rg "D:\\\\|C:\\\\Users|/home/" README.md packages/cli-config/src/lib.rs` 无命中；`rg "signing/" README.md` 无命中。`anchor: packages/cli-config/src/lib.rs::ohos_session_cache_dir`
+- [x] 16.3 运行 `cargo test -p dioxus-cli-config --lib`；记录本组增量覆盖率目标 ≥80%（注释无生产行，由静态检查验证）。
 
 ## 17. 集成验证与记录
 

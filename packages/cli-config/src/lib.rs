@@ -326,8 +326,9 @@ pub fn android_session_cache_dir() -> PathBuf {
 ///
 /// This is a device-side temporary path (`/data/local/tmp/dx/`) where the CLI
 /// stages debug artifacts before the app sandbox copies them. Write permissions
-/// depend on the device image and must be verified on real hardware; see
-/// `notes/manual-tests-ohos.md`.
+/// depend on the device image and must be verified on real hardware; the manual
+/// verification notes live outside this workspace (`notes/manual-tests-ohos.md`,
+/// relative to the workspace root; not distributed with the repository).
 pub fn ohos_session_cache_dir() -> PathBuf {
     PathBuf::from(OHOS_SESSION_CACHE_DIR)
 }

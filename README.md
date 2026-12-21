@@ -235,6 +235,10 @@ Dioxus has grown from a side project to a small team of fulltime engineers. Than
   </table>
 </div>
 
+## OpenHarmony workspace dependencies
+
+The OpenHarmony targets depend on crates that live in a sibling checkout outside this repository. `dioxus-desktop`, `dioxus-asset-resolver`, and the OpenHarmony examples reference them through relative path dependencies such as `../deps-tauri3/tao`, `../deps-tauri3/wry`, and `../deps-tauri3/openharmony-ability`. Clone `deps-tauri3` as a sibling directory next to this workspace (or provide a Cargo `[patch]` / path override pointing at your own checkout) before building for OpenHarmony.
+
 ## Running the examples
 
 > The examples in the main branch of this repository target the git version of dioxus and the CLI. If you are looking for examples that work with the latest stable release of dioxus, check out the [0.6 branch](https://github.com/DioxusLabs/dioxus/tree/v0.6/examples).
