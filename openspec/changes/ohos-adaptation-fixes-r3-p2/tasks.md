@@ -18,9 +18,9 @@
 
 ## 2. 快捷键注销失败回滚
 
-- [ ] 2.1 在 `shortcut.rs` 的 `ohos_model` 测试模块先写：`ut_release_entry_with_rollback_success`、`ut_release_entry_rollback_restores_monitor`、`ut_release_entry_rollback_failure_keeps_retryable_none`、`ut_release_entry_none_monitor_restores_and_releases`、`ut_release_entry_none_monitor_restore_failure`、`ut_release_entry_unknown_id_not_registered`（fake monitor/spec/闭包）。`anchor: packages/desktop/src/shortcut.rs::tests`
-- [ ] 2.2 在 `ohos_model` 新增 `PendingMonitor<M, S>` 与 `release_entry_with_rollback`（按 D2 算法，含 `None` 条目恢复与回滚失败保留 `None`+原 spec、`tracing::error!`）；`ohos_runtime::MonitorBackend` 改用 `PendingMonitor<HotkeyMonitor, HotkeySpec>` 并委托 helper。`anchor: packages/desktop/src/shortcut.rs::release_entry_with_rollback`、`anchor: packages/desktop/src/shortcut.rs::MonitorBackend`
-- [ ] 2.3 运行 `cargo test -p dioxus-desktop --lib shortcut`；记录本组增量覆盖率目标 ≥90%。
+- [x] 2.1 在 `shortcut.rs` 的 `ohos_model` 测试模块先写：`ut_release_entry_with_rollback_success`、`ut_release_entry_rollback_restores_monitor`、`ut_release_entry_rollback_failure_keeps_retryable_none`、`ut_release_entry_none_monitor_restores_and_releases`、`ut_release_entry_none_monitor_restore_failure`、`ut_release_entry_unknown_id_not_registered`（fake monitor/spec/闭包）。`anchor: packages/desktop/src/shortcut.rs::tests`
+- [x] 2.2 在 `ohos_model` 新增 `PendingMonitor<M, S>` 与 `release_entry_with_rollback`（按 D2 算法，含 `None` 条目恢复与回滚失败保留 `None`+原 spec、`tracing::error!`）；`ohos_runtime::MonitorBackend` 改用 `PendingMonitor<HotkeyMonitor, HotkeySpec>` 并委托 helper。`anchor: packages/desktop/src/shortcut.rs::release_entry_with_rollback`、`anchor: packages/desktop/src/shortcut.rs::MonitorBackend`
+- [x] 2.3 运行 `cargo test -p dioxus-desktop --lib shortcut`；记录本组增量覆盖率目标 ≥90%。
 
 ## 3. 图标按请求尺寸缩放
 
