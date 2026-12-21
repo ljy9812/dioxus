@@ -217,7 +217,7 @@ mod tests {
         let (bytes, width, height) =
             resize_rgba_image(red_image(4, 4), Some((2, 2))).expect("resize should succeed");
         assert_eq!((width, height), (2, 2));
-        assert_eq!(bytes, vec![255, 0, 0, 255].repeat(4));
+        assert_eq!(bytes, [255, 0, 0, 255].repeat(4));
     }
 
     /// UT for `resize_rgba_image` without a requested size.
@@ -227,7 +227,7 @@ mod tests {
         let (bytes, width, height) =
             resize_rgba_image(red_image(4, 4), None).expect("identity should succeed");
         assert_eq!((width, height), (4, 4));
-        assert_eq!(bytes, vec![255, 0, 0, 255].repeat(16));
+        assert_eq!(bytes, [255, 0, 0, 255].repeat(16));
     }
 
     /// UT for `resize_rgba_image` with a zero dimension.
@@ -261,7 +261,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let (bytes, width, height) = result.expect("PNG should load and scale");
         assert_eq!((width, height), (2, 2));
-        assert_eq!(bytes, vec![255, 0, 0, 255].repeat(4));
+        assert_eq!(bytes, [255, 0, 0, 255].repeat(4));
 
         // Cleanup must happen even if the file was already removed by another test run.
         let missing = std::env::temp_dir().join("dioxus-default-icon-missing-file.png");
