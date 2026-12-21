@@ -3187,7 +3187,9 @@ impl BuildRequest {
             )? {
                 Some((json, name)) => (
                     json,
-                    Some(crate::build::ohos_project::escape_json_string_content(&name)?),
+                    Some(crate::build::ohos_project::escape_json_string_content(
+                        &name,
+                    )?),
                 ),
                 None => ("[]".to_string(), None),
             };
@@ -3259,8 +3261,12 @@ impl BuildRequest {
                 "../../assets/ohos/gen/AppScope/resources/base/media/layered_image.json"
             ),
         )?;
-        crate::build::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("background.png"))?;
-        crate::build::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("foreground.png"))?;
+        crate::build::ohos_project::write_ohos_placeholder_png(
+            &app_scope_media.join("background.png"),
+        )?;
+        crate::build::ohos_project::write_ohos_placeholder_png(
+            &app_scope_media.join("foreground.png"),
+        )?;
 
         write(
             entry.join("build-profile.json5"),
@@ -3358,8 +3364,12 @@ impl BuildRequest {
                 "../../assets/ohos/gen/entry/src/main/resources/base/media/layered_image.json"
             ),
         )?;
-        crate::build::ohos_project::write_ohos_placeholder_png(&entry_media.join("background.png"))?;
-        crate::build::ohos_project::write_ohos_placeholder_png(&entry_media.join("foreground.png"))?;
+        crate::build::ohos_project::write_ohos_placeholder_png(
+            &entry_media.join("background.png"),
+        )?;
+        crate::build::ohos_project::write_ohos_placeholder_png(
+            &entry_media.join("foreground.png"),
+        )?;
         crate::build::ohos_project::write_ohos_placeholder_png(&entry_media.join("startIcon.png"))?;
 
         Ok(())
@@ -4942,13 +4952,19 @@ mod tests {
         write("oh-package.json5", "{}");
         write("entry/oh-package.json5", "{}");
         write("vendor/a/oh-package.json5", "{\"version\":\"1\"}");
-        write("vendor/a/oh_modules/x/oh-package.json5", "{\"version\":\"2\"}");
-        write("vendor/a/node_modules/x/oh-package.json5", "{\"version\":\"3\"}");
+        write(
+            "vendor/a/oh_modules/x/oh-package.json5",
+            "{\"version\":\"2\"}",
+        );
+        write(
+            "vendor/a/node_modules/x/oh-package.json5",
+            "{\"version\":\"3\"}",
+        );
         write("vendor/a/build/x/oh-package.json5", "{\"version\":\"4\"}");
         write("vendor/a/.hvigor/x/oh-package.json5", "{\"version\":\"5\"}");
 
-        let manifests =
-            crate::build::ohos_project::collect_ohos_dependency_manifests(root).expect("collect manifests");
+        let manifests = crate::build::ohos_project::collect_ohos_dependency_manifests(root)
+            .expect("collect manifests");
         let paths: Vec<String> = manifests
             .iter()
             .map(|(path, _)| path.to_string_lossy().replace('\\', "/"))
@@ -4970,7 +4986,10 @@ mod tests {
         }
 
         let before = crate::build::ohos_project::ohos_dependency_fingerprint(&manifests);
-        write("vendor/a/oh_modules/x/oh-package.json5", "{\"version\":\"99\"}");
+        write(
+            "vendor/a/oh_modules/x/oh-package.json5",
+            "{\"version\":\"99\"}",
+        );
         write("vendor/a/build/x/oh-package.json5", "{\"version\":\"99\"}");
         let after = crate::build::ohos_project::ohos_dependency_fingerprint(
             &crate::build::ohos_project::collect_ohos_dependency_manifests(root)

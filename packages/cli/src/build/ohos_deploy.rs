@@ -97,6 +97,7 @@ pub(crate) fn encode_ohos_want_args(args: &[String]) -> Option<String> {
     Some(encoded)
 }
 
+#[allow(dead_code)] // round-trip helper; device-side decoding lands in p2
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -107,6 +108,7 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 }
 
 /// Decode CLI arguments previously encoded by [`encode_ohos_want_args`].
+#[allow(dead_code)] // round-trip helper; device-side decoding lands in p2
 pub(crate) fn decode_ohos_want_args(encoded: &str) -> anyhow::Result<Vec<String>> {
     if encoded.is_empty() {
         return Ok(Vec::new());
@@ -150,18 +152,15 @@ pub(crate) fn decode_ohos_want_args(encoded: &str) -> anyhow::Result<Vec<String>
             let low_byte = *bytes.get(cursor + 1).ok_or_else(|| {
                 anyhow::anyhow!("invalid OHOS want args encoding: truncated argument")
             })?;
-            let high = hex_nibble(high_byte).ok_or_else(|| {
-                anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit")
-            })?;
-            let low = hex_nibble(low_byte).ok_or_else(|| {
-                anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit")
-            })?;
+            let high = hex_nibble(high_byte)
+                .ok_or_else(|| anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit"))?;
+            let low = hex_nibble(low_byte)
+                .ok_or_else(|| anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit"))?;
             decoded.push((high << 4) | low);
             cursor += 2;
         }
-        let decoded = String::from_utf8(decoded).map_err(|_| {
-            anyhow::anyhow!("invalid OHOS want args encoding: invalid UTF-8")
-        })?;
+        let decoded = String::from_utf8(decoded)
+            .map_err(|_| anyhow::anyhow!("invalid OHOS want args encoding: invalid UTF-8"))?;
         args.push(decoded);
         index = hex_end;
     }
@@ -410,9 +409,7 @@ pub(crate) async fn stage_ohos_file_to_session_cache(
         let mkdir_stdout = String::from_utf8_lossy(&mkdir.stdout);
         let mkdir_stderr = String::from_utf8_lossy(&mkdir.stderr);
         if ohos_hdc_output_is_error(mkdir.status.success(), &mkdir_stdout, &mkdir_stderr) {
-            bail!(
-                "Failed to create OHOS staging directory: {mkdir_stdout}{mkdir_stderr}"
-            );
+            bail!("Failed to create OHOS staging directory: {mkdir_stdout}{mkdir_stderr}");
         }
     }
 

@@ -44,6 +44,7 @@ pub(crate) fn hotpatch_target_supported(bundle: BundleFormat) -> bool {
     }
 }
 
+#[allow(dead_code)] // kept for compatibility; covered by bundle-level tests
 pub(crate) fn validate_hotpatch_support(bundle: BundleFormat, enabled: bool) -> Result<()> {
     if enabled && !hotpatch_target_supported(bundle) {
         anyhow::bail!("Hot-patching is not supported for the {bundle:?} target");
@@ -227,7 +228,11 @@ impl AppServer {
 
         validate_hotpatch_support_for_triple(client.bundle, &client.triple, use_hotpatch_engine)?;
         if let Some(server) = server.as_ref() {
-            validate_hotpatch_support_for_triple(server.bundle, &server.triple, use_hotpatch_engine)?;
+            validate_hotpatch_support_for_triple(
+                server.bundle,
+                &server.triple,
+                use_hotpatch_engine,
+            )?;
         }
 
         let client = AppBuilder::new(&client)?;
@@ -1622,7 +1627,10 @@ mod tests {
                 hotpatch_target_supported_for_triple(BundleFormat::Ohos, &triple),
                 "{text}"
             );
-            assert!(crate::build::ohos_hotpatch_triple_supported(&triple), "{text}");
+            assert!(
+                crate::build::ohos_hotpatch_triple_supported(&triple),
+                "{text}"
+            );
         }
         assert_eq!(
             crate::build::anchor_instruction_bytes(object::Architecture::Aarch64),
@@ -1649,7 +1657,10 @@ mod tests {
                 !hotpatch_target_supported_for_triple(BundleFormat::Ohos, &triple),
                 "{text}"
             );
-            assert!(!crate::build::ohos_hotpatch_triple_supported(&triple), "{text}");
+            assert!(
+                !crate::build::ohos_hotpatch_triple_supported(&triple),
+                "{text}"
+            );
         }
         assert_eq!(
             crate::build::anchor_instruction_bytes(object::Architecture::Arm),
@@ -1665,12 +1676,10 @@ mod tests {
     /// triple gate.
     #[test]
     fn hotpatch_triple_gate_disabled_and_non_ohos() {
-        let armv7: target_lexicon::Triple = "armv7-unknown-linux-ohos"
-            .parse()
-            .expect("valid triple");
+        let armv7: target_lexicon::Triple =
+            "armv7-unknown-linux-ohos".parse().expect("valid triple");
         assert!(validate_hotpatch_support_for_triple(BundleFormat::Ohos, &armv7, false).is_ok());
-        let gnu: target_lexicon::Triple =
-            "x86_64-unknown-linux-gnu".parse().expect("valid triple");
+        let gnu: target_lexicon::Triple = "x86_64-unknown-linux-gnu".parse().expect("valid triple");
         assert!(validate_hotpatch_support_for_triple(BundleFormat::Linux, &gnu, true).is_ok());
         assert!(validate_hotpatch_support(BundleFormat::Ohos, true).is_ok());
         for bundle in [
@@ -1706,8 +1715,9 @@ mod tests {
         );
         let hotpatch_cli = include_str!("../cli/hotpatch.rs");
         assert!(
-            hotpatch_cli
-                .contains("validate_hotpatch_support_for_triple(request.bundle, &request.triple, true)?"),
+            hotpatch_cli.contains(
+                "validate_hotpatch_support_for_triple(request.bundle, &request.triple, true)?"
+            ),
             "hotpatch CLI must validate with the request triple"
         );
     }

@@ -6,6 +6,7 @@ use crate::{
 use anyhow::{bail, Context, Error};
 use futures_util::{future::OptionFuture, pin_mut, FutureExt};
 use itertools::Itertools;
+use manganis::AssetOptions;
 use std::{
     collections::HashSet,
     env,
@@ -18,7 +19,6 @@ use std::{
 };
 use subsecond_types::JumpTable;
 use target_lexicon::Architecture;
-use manganis::AssetOptions;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines},
     process::{Child, ChildStderr, ChildStdout, Command},
@@ -2597,9 +2597,7 @@ mod tests {
         let source = dir.path().join("missing.txt");
         let output = dir.path().join("out").join("missing.txt");
         let options = test_asset_options();
-        assert!(!process_hotreloaded_asset(
-            &options, &source, &output, None
-        ));
+        assert!(!process_hotreloaded_asset(&options, &source, &output, None));
         assert!(!output.exists());
         Ok(())
     }
@@ -2607,11 +2605,7 @@ mod tests {
     /// UT: failed asset processing is skipped instead of pushing stale files.
     #[test]
     fn hotreload_push_target_skips_failed_assets() {
-        for bundle in [
-            BundleFormat::Android,
-            BundleFormat::Ohos,
-            BundleFormat::Web,
-        ] {
+        for bundle in [BundleFormat::Android, BundleFormat::Ohos, BundleFormat::Web] {
             assert_eq!(
                 hotreload_push_target(bundle, false),
                 HotreloadPushTarget::Skip

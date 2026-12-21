@@ -207,7 +207,10 @@ fn scaffold_preserves_existing_lib_rs_and_appends_entry() -> Result<()> {
     let outcome = write_ohos_lib_rs(&app, true)?;
     assert_eq!(outcome, LibWriteOutcome::Appended);
     let lib = fs::read_to_string(&lib_path)?;
-    assert!(lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")), "{lib}");
+    assert!(
+        lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")),
+        "{lib}"
+    );
     assert!(lib.contains("pub fn helper() {}\n"));
     assert!(lib.contains(OHOS_LIB_BEGIN));
     assert!(lib.contains(OHOS_LIB_END));
@@ -246,7 +249,10 @@ fn scaffold_inner_attr_appended_and_legacy_idempotent() -> Result<()> {
     fs::write(&lib_path, "pub fn helper() {}\n")?;
     assert_eq!(write_ohos_lib_rs(&app, true)?, LibWriteOutcome::Appended);
     let lib = fs::read_to_string(&lib_path)?;
-    assert!(lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")), "{lib}");
+    assert!(
+        lib.starts_with(&format!("{OHOS_LIB_INNER_ATTR}\n")),
+        "{lib}"
+    );
     assert!(lib.contains("pub fn helper() {}"));
     let begin = lib.find(OHOS_LIB_BEGIN).context("begin marker")?;
     let end = lib.find(OHOS_LIB_END).context("end marker")?;
@@ -300,7 +306,10 @@ fn scaffold_compile_error_template_has_no_inner_attr() -> Result<()> {
     };
     adapt_ohos_scaffold_with_options(&app, &options)?;
     let lib = fs::read_to_string(app.join("src").join("lib.rs"))?;
-    assert!(!lib.contains("#![cfg_attr(not(target_env = \"ohos\")"), "{lib}");
+    assert!(
+        !lib.contains("#![cfg_attr(not(target_env = \"ohos\")"),
+        "{lib}"
+    );
     assert!(lib.contains("compile_error!"));
     Ok(())
 }
@@ -326,17 +335,27 @@ fn assert_rewritten_dioxus_dep(doc: &toml_edit::DocumentMut, expected_path: &str
         .iter()
         .map(|(key, _)| key.to_string())
         .collect::<std::collections::BTreeSet<_>>();
-    let expected = ["path", "features", "default-features", "package", "optional", "custom-key"]
-        .into_iter()
-        .map(str::to_string)
-        .collect::<std::collections::BTreeSet<_>>();
+    let expected = [
+        "path",
+        "features",
+        "default-features",
+        "package",
+        "optional",
+        "custom-key",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(keys, expected);
     for source_key in DIOXUS_DEP_SOURCE_KEYS {
         if *source_key != "path" {
             assert!(dep.get(source_key).is_none(), "source key {source_key}");
         }
     }
-    assert_eq!(dep.get("path").and_then(|v| v.as_str()), Some(expected_path));
+    assert_eq!(
+        dep.get("path").and_then(|v| v.as_str()),
+        Some(expected_path)
+    );
     let features = dep
         .get("features")
         .and_then(|v| v.as_array())
@@ -350,7 +369,10 @@ fn assert_rewritten_dioxus_dep(doc: &toml_edit::DocumentMut, expected_path: &str
         dep.get("default-features").and_then(|v| v.as_bool()),
         Some(false)
     );
-    assert_eq!(dep.get("package").and_then(|v| v.as_str()), Some("dioxus-pkg"));
+    assert_eq!(
+        dep.get("package").and_then(|v| v.as_str()),
+        Some("dioxus-pkg")
+    );
     assert_eq!(dep.get("optional").and_then(|v| v.as_bool()), Some(true));
     assert_eq!(dep.get("custom-key").and_then(|v| v.as_str()), Some("kept"));
     Ok(())
@@ -384,8 +406,7 @@ fn dioxus_path_removes_conflicting_source_keys() -> Result<()> {
 #[test]
 fn dioxus_path_string_dependency_becomes_inline_table() -> Result<()> {
     let dioxus_path = dioxus_path_fixture();
-    let mut doc: toml_edit::DocumentMut =
-        "[dependencies]\ndioxus = \"0.7.0\"\n".parse()?;
+    let mut doc: toml_edit::DocumentMut = "[dependencies]\ndioxus = \"0.7.0\"\n".parse()?;
     rewrite_dioxus_dependency(&mut doc, &dioxus_path)?;
     let dep = doc["dependencies"]["dioxus"]
         .as_value()
@@ -411,10 +432,7 @@ fn dioxus_path_preserves_other_workspace_dependencies() -> Result<()> {
         .as_value()
         .and_then(|value| value.as_inline_table())
         .context("serde dependency must be an inline table")?;
-    assert_eq!(
-        serde.get("workspace").and_then(|v| v.as_bool()),
-        Some(true)
-    );
+    assert_eq!(serde.get("workspace").and_then(|v| v.as_bool()), Some(true));
     assert!(serde.get("path").is_none());
     Ok(())
 }

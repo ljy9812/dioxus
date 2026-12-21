@@ -553,12 +553,7 @@ impl ManifestMapper {
 
     /// Map background mode config to platform-specific background capabilities
     fn map_ohos_permissions(&mut self, permissions: &PermissionsConfig) {
-        fn push_storage(
-            target: &mut Vec<String>,
-            access: &StorageAccess,
-            read: &str,
-            write: &str,
-        ) {
+        fn push_storage(target: &mut Vec<String>, access: &StorageAccess, read: &str, write: &str) {
             if matches!(access, StorageAccess::Read | StorageAccess::ReadWrite) {
                 target.push(read.to_string());
             }
@@ -737,8 +732,7 @@ impl ManifestMapper {
 mod tests {
     use super::*;
     use crate::config::{
-        LocationPermission, LocationPrecision, SimplePermission, StorageAccess,
-        StoragePermission,
+        LocationPermission, LocationPrecision, SimplePermission, StorageAccess, StoragePermission,
     };
 
     fn ohos_mapper(permissions: &PermissionsConfig) -> ManifestMapper {

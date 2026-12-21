@@ -343,7 +343,10 @@ pub(crate) fn ensure_public_app(source: &str) -> AppExportResult {
             parse_error: None,
         };
     }
-    if app_fns.iter().all(|item_fn| is_crate_root_visible(&item_fn.vis)) {
+    if app_fns
+        .iter()
+        .all(|item_fn| is_crate_root_visible(&item_fn.vis))
+    {
         return AppExportResult {
             has_public_app: true,
             rewritten: None,
@@ -357,8 +360,9 @@ pub(crate) fn ensure_public_app(source: &str) -> AppExportResult {
             continue;
         }
         let edit = match &item_fn.vis {
-            syn::Visibility::Inherited => app_fn_start_byte(&item_fn.sig, source)
-                .map(|start| (start..start, "pub ")),
+            syn::Visibility::Inherited => {
+                app_fn_start_byte(&item_fn.sig, source).map(|start| (start..start, "pub "))
+            }
             syn::Visibility::Restricted(_) => {
                 span_byte_range(item_fn.vis.span(), source).map(|range| (range, "pub"))
             }
@@ -433,7 +437,11 @@ fn span_byte_range(span: Span, source: &str) -> Option<Range<usize>> {
     line_column_byte_range(source, span.start(), span.end())
 }
 
-fn line_column_byte_range(source: &str, start: LineColumn, end: LineColumn) -> Option<Range<usize>> {
+fn line_column_byte_range(
+    source: &str,
+    start: LineColumn,
+    end: LineColumn,
+) -> Option<Range<usize>> {
     let start_offset = line_column_to_byte(source, start)?;
     let end_offset = line_column_to_byte(source, end)?;
     (start_offset < end_offset).then_some(start_offset..end_offset)
@@ -469,10 +477,7 @@ fn line_start_offset(source: &str, line: usize) -> Option<usize> {
     }
 }
 
-fn apply_text_edits(
-    source: &str,
-    mut edits: Vec<(Range<usize>, &'static str)>,
-) -> Option<String> {
+fn apply_text_edits(source: &str, mut edits: Vec<(Range<usize>, &'static str)>) -> Option<String> {
     edits.sort_by_key(|(range, _)| range.start);
     for pair in edits.windows(2) {
         if pair[0].0.end > pair[1].0.start {
