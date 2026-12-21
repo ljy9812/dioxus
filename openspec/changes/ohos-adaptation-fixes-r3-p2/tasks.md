@@ -30,9 +30,9 @@
 
 ## 4. 事件转换器 downcast 去 unwrap
 
-- [ ] 4.1 在 `events.rs` 先写：`ut_all_converters_fallback_on_mismatched_event`（21 个方法逐一以不匹配 `PlatformEventData` 调用，断言 D4 默认值与无 panic）、`ut_converters_preserve_matching_serialized_data`（匹配的 `SerializedMouseData::new` / `SerializedKeyboardData::new` / `DesktopFileDragEvent` / `DesktopFormData::new` 等保留）。`anchor: packages/desktop/src/events.rs::tests`
-- [ ] 4.2 新增私有 `mod fallback` 的 `FallbackEventData` 及 D4 列明的全部 `Has*Data`/交互 trait 实现；21 个 `convert_*` 改为 `match downcast { Some(d) => d.into(), None => { tracing::warn!(...); <fallback> } }`（Mounted 用 `MountedData::new(())`，Form 用 `DesktopFormData::new(Vec::new())`，Drag 与其余 18 个用 `FallbackEventData`）。`anchor: packages/desktop/src/events.rs::SerializedHtmlEventConverter`
-- [ ] 4.3 运行 `cargo test -p dioxus-desktop --lib events`；记录本组增量覆盖率目标 ≥90%（21 个 fallback 分支均命中）。
+- [x] 4.1 在 `events.rs` 先写：`ut_all_converters_fallback_on_mismatched_event`（21 个方法逐一以不匹配 `PlatformEventData` 调用，断言 D4 默认值与无 panic）、`ut_converters_preserve_matching_serialized_data`（匹配的 `SerializedMouseData::new` / `SerializedKeyboardData::new` / `DesktopFileDragEvent` / `DesktopFormData::new` 等保留）。`anchor: packages/desktop/src/events.rs::tests`
+- [x] 4.2 新增私有 `mod fallback` 的 `FallbackEventData` 及 D4 列明的全部 `Has*Data`/交互 trait 实现；21 个 `convert_*` 改为 `match downcast { Some(d) => d.into(), None => { tracing::warn!(...); <fallback> } }`（Mounted 用 `MountedData::new(())`，Form 用 `DesktopFormData::new(Vec::new())`，Drag 与其余 18 个用 `FallbackEventData`）。`anchor: packages/desktop/src/events.rs::SerializedHtmlEventConverter`
+- [x] 4.3 运行 `cargo test -p dioxus-desktop --lib events`；记录本组增量覆盖率目标 ≥90%（21 个 fallback 分支均命中）。
 
 ## 5. 文件对话框：目录多选、MIME 映射、父窗口单次映射
 
