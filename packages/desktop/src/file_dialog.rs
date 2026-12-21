@@ -12,7 +12,7 @@
 
 use std::{collections::HashSet, path::PathBuf, str::FromStr};
 
-use crate::file_upload::Filters;
+use crate::file_upload::{mime_to_extensions, Filters};
 
 /// Kind of file dialog to open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +55,7 @@ pub struct FileDialogFilter {
 pub struct FileDialogOptions {
     /// Which picker to open.
     pub dialog_type: FileDialogType,
-    /// Allow selecting multiple entries (not valid for folder/save dialogs).
+    /// Allow selecting multiple entries (not valid for save dialogs).
     pub allow_many: bool,
     /// Suggested file name (save dialogs only).
     pub suggested_name: Option<String>,
@@ -67,15 +67,14 @@ pub struct FileDialogOptions {
     pub parent_window_id: i32,
 }
 
-/// Converts the owning window id into the plugin-facing `Option<i64>`.
+/// Converts the owning window id into the plugin-facing `i64`.
 ///
-/// Negative ids are rejected by [`FileDialogOptions::validate`] and map to
-/// `None`; non-negative ids (including `0`) are forwarded as `Some(id)`.
+/// The id maps directly (including `0`); negative ids are rejected earlier by
+/// [`FileDialogOptions::validate`].
 // Only the OHOS plugin bridge and host tests need the converted id.
 #[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
-pub(crate) fn plugin_parent_window_id(options: &FileDialogOptions) -> Option<i64> {
-    let id = i64::from(options.parent_window_id);
-    (id >= 0).then_some(id)
+pub(crate) fn plugin_parent_window_id(options: &FileDialogOptions) -> i64 {
+    i64::from(options.parent_window_id)
 }
 
 impl FileDialogOptions {
@@ -86,9 +85,6 @@ impl FileDialogOptions {
     pub fn validate(&self) -> Result<(), String> {
         if self.parent_window_id < 0 {
             return Err("parent_window_id must not be negative".into());
-        }
-        if self.dialog_type == FileDialogType::OpenFolder && self.allow_many {
-            return Err("open-folder dialogs do not support allow_many".into());
         }
         if self.dialog_type == FileDialogType::SaveFile && self.allow_many {
             return Err("save-file dialogs do not support allow_many".into());
@@ -163,6 +159,12 @@ pub fn accept_to_filters(accept: Option<&str>) -> Vec<FileDialogFilter> {
         let Ok(filter) = Filters::from_str(part) else {
             continue;
         };
+        if let Filters::Mime(mime) = &filter {
+            if mime_to_extensions(mime).is_empty() {
+                tracing::warn!("unsupported MIME type '{mime}' in accept filter; omitting");
+                continue;
+            }
+        }
         for extension in filter.as_extensions() {
             if !extension.is_empty() && seen.insert(extension.to_string()) {
                 extensions.push(extension.to_string());
@@ -230,8 +232,7 @@ mod imp {
     /// without opening the picker.
     pub async fn show(options: FileDialogOptions) -> anyhow::Result<FileDialogSelection> {
         options.validate().map_err(anyhow::Error::msg)?;
-        let parent_window_id = super::plugin_parent_window_id(&options)
-            .ok_or_else(|| anyhow::anyhow!("parent_window_id must not be negative"))?;
+        let parent_window_id = super::plugin_parent_window_id(&options);
 
         let app = crate::launch::ohos_app()
             .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
@@ -285,13 +286,19 @@ mod tests {
         }
     }
 
+    /// UT for `FileDialogOptions::validate` with an open-folder multi-select request.
+    /// # Brief: open-folder dialogs accept allow_many while save-file dialogs reject it.
     #[test]
-    fn folder_with_allow_many_is_rejected() {
+    fn ut_open_folder_with_allow_many_validates() {
         let mut opts = options(FileDialogType::OpenFolder);
+        opts.allow_many = true;
+        assert_eq!(opts.validate(), Ok(()));
+
+        let mut opts = options(FileDialogType::SaveFile);
         opts.allow_many = true;
         assert_eq!(
             opts.validate(),
-            Err("open-folder dialogs do not support allow_many".to_string())
+            Err("save-file dialogs do not support allow_many".to_string())
         );
     }
 
@@ -394,15 +401,15 @@ mod tests {
     }
 
     /// UT for `plugin_parent_window_id`.
-    /// # Brief: non-negative ids pass through unchanged and negative ids map to None.
+    /// # Brief: ids map directly to i64, including zero and negative values.
     #[test]
-    fn ut_plugin_parent_window_id_maps_non_negative_and_negative() {
+    fn ut_plugin_parent_window_id_maps_ids() {
         let mut opts = options(FileDialogType::OpenFile);
-        assert_eq!(plugin_parent_window_id(&opts), Some(0));
+        assert_eq!(plugin_parent_window_id(&opts), 0);
         opts.parent_window_id = 42;
-        assert_eq!(plugin_parent_window_id(&opts), Some(42));
+        assert_eq!(plugin_parent_window_id(&opts), 42);
         opts.parent_window_id = -1;
-        assert_eq!(plugin_parent_window_id(&opts), None);
+        assert_eq!(plugin_parent_window_id(&opts), -1);
     }
 
     #[test]
@@ -434,11 +441,33 @@ mod tests {
         );
     }
 
+    /// UT for `accept_to_filters` with MIME-only accept values.
+    /// # Brief: known MIME types map to suffix patterns and empty input yields no filter.
     #[test]
-    fn mime_only_accept_yields_no_filter() {
-        assert!(accept_to_filters(Some("image/png,text/plain")).is_empty());
+    fn mime_only_accept_maps_to_extensions() {
+        assert_eq!(
+            accept_to_filters(Some("image/png,text/plain")),
+            vec![FileDialogFilter {
+                name: Some("Files".to_string()),
+                pattern: "png;txt".to_string(),
+            }]
+        );
         assert!(accept_to_filters(None).is_empty());
         assert!(accept_to_filters(Some("")).is_empty());
+    }
+
+    /// UT for `accept_to_filters` skipping unknown MIME types.
+    /// # Brief: unknown MIME entries are omitted while known extensions are kept.
+    #[test]
+    fn ut_accept_to_filters_maps_mime_and_skips_unknown() {
+        assert_eq!(
+            accept_to_filters(Some(".txt,application/x-unknown")),
+            vec![FileDialogFilter {
+                name: Some("Files".to_string()),
+                pattern: "txt".to_string(),
+            }]
+        );
+        assert!(accept_to_filters(Some("application/x-unknown")).is_empty());
     }
 
     #[test]

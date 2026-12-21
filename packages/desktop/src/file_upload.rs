@@ -241,8 +241,9 @@ impl FileDialogRequest {
 impl FileDialogRequest {
     /// Runs the OHOS system picker and returns the selected filesystem paths.
     ///
-    /// URIs that cannot map to a path are dropped with a warning; invalid
-    /// folder/multi combinations are rejected before the picker opens.
+    /// URIs that cannot map to a path are dropped with a warning. Open-folder
+    /// with `allow_many` is forwarded to the picker; save-file with
+    /// `allow_many` is rejected before the picker opens.
     pub(crate) async fn get_file_event_async(&self) -> Vec<PathBuf> {
         use crate::file_dialog::{
             accept_to_filters, file_uri_to_path, show, FileDialogOptions, FileDialogType,
@@ -290,6 +291,42 @@ impl FileDialogRequest {
     }
 }
 
+/// Maps a MIME type to its file extensions.
+///
+/// Surrounding whitespace, casing and `;`-separated parameters are ignored
+/// before the lookup. Unknown MIME types yield an empty slice.
+pub(crate) fn mime_to_extensions(mime: &str) -> &'static [&'static str] {
+    let mime = mime.trim();
+    let mime = mime.split(';').next().unwrap_or(mime).trim().to_ascii_lowercase();
+    match mime.as_str() {
+        "text/plain" => &["txt"],
+        "text/html" => &["html", "htm"],
+        "text/css" => &["css"],
+        "text/csv" => &["csv"],
+        "text/xml" => &["xml"],
+        "application/xml" => &["xml"],
+        "application/json" => &["json"],
+        "application/pdf" => &["pdf"],
+        "application/zip" => &["zip"],
+        "application/gzip" => &["gz"],
+        "application/rtf" => &["rtf"],
+        "image/png" => &["png"],
+        "image/jpeg" => &["jpg", "jpeg"],
+        "image/gif" => &["gif"],
+        "image/webp" => &["webp"],
+        "image/svg+xml" => &["svg"],
+        "image/bmp" => &["bmp"],
+        "image/x-icon" => &["ico"],
+        "audio/mpeg" => &["mp3"],
+        "audio/wav" => &["wav"],
+        "audio/x-wav" => &["wav"],
+        "audio/ogg" => &["ogg"],
+        "video/mp4" => &["mp4"],
+        "video/webm" => &["webm"],
+        _ => &[],
+    }
+}
+
 pub(crate) enum Filters {
     Extension(String),
     Mime(String),
@@ -302,7 +339,7 @@ impl Filters {
     pub(crate) fn as_extensions(&self) -> Vec<&str> {
         match self {
             Filters::Extension(extension) => vec![extension.as_str()],
-            Filters::Mime(_) => vec![],
+            Filters::Mime(mime) => mime_to_extensions(mime).to_vec(),
             Filters::Audio => vec!["mp3", "wav", "ogg"],
             Filters::Video => vec!["mp4", "webm"],
             Filters::Image => vec!["png", "jpg", "jpeg", "gif", "webp"],
@@ -569,5 +606,64 @@ mod tests {
 
         let root = DesktopFileData(PathBuf::from("/"));
         assert_eq!(root.name(), "/");
+    }
+
+    /// UT for `mime_to_extensions` table entries.
+    /// # Brief: every documented MIME type maps to its extension list and an unknown type maps to an empty slice.
+    #[test]
+    fn ut_mime_to_extensions_table() {
+        let table: &[(&str, &[&str])] = &[
+            ("text/plain", &["txt"]),
+            ("text/html", &["html", "htm"]),
+            ("text/css", &["css"]),
+            ("text/csv", &["csv"]),
+            ("text/xml", &["xml"]),
+            ("application/xml", &["xml"]),
+            ("application/json", &["json"]),
+            ("application/pdf", &["pdf"]),
+            ("application/zip", &["zip"]),
+            ("application/gzip", &["gz"]),
+            ("application/rtf", &["rtf"]),
+            ("image/png", &["png"]),
+            ("image/jpeg", &["jpg", "jpeg"]),
+            ("image/gif", &["gif"]),
+            ("image/webp", &["webp"]),
+            ("image/svg+xml", &["svg"]),
+            ("image/bmp", &["bmp"]),
+            ("image/x-icon", &["ico"]),
+            ("audio/mpeg", &["mp3"]),
+            ("audio/wav", &["wav"]),
+            ("audio/x-wav", &["wav"]),
+            ("audio/ogg", &["ogg"]),
+            ("video/mp4", &["mp4"]),
+            ("video/webm", &["webm"]),
+        ];
+        assert_eq!(table.len(), 24);
+        for (mime, expected) in table {
+            assert_eq!(mime_to_extensions(mime), *expected, "mime: {mime}");
+        }
+        assert!(mime_to_extensions("application/x-unknown").is_empty());
+    }
+
+    /// UT for `mime_to_extensions` input normalization.
+    /// # Brief: surrounding whitespace, casing and parameters are ignored before the table lookup.
+    #[test]
+    fn ut_mime_to_extensions_normalizes_case_and_parameters() {
+        assert_eq!(
+            mime_to_extensions("Image/PNG; charset=utf-8"),
+            &["png"]
+        );
+        assert_eq!(
+            mime_to_extensions("  TEXT/PLAIN ; charset=utf-8 "),
+            &["txt"]
+        );
+    }
+
+    /// UT for `mime_to_extensions` with unknown MIME types.
+    /// # Brief: unknown MIME types yield an empty extension slice.
+    #[test]
+    fn ut_mime_to_extensions_unknown_is_empty() {
+        assert_eq!(mime_to_extensions("application/x-unknown"), &[] as &[&str]);
+        assert_eq!(mime_to_extensions(""), &[] as &[&str]);
     }
 }
