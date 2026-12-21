@@ -118,6 +118,277 @@ pub fn json_string_array(args: &[String]) -> String {
     out
 }
 
+/// Encode a value as a single string for the OpenHarmony FFI wire protocol.
+pub trait OhosFfiEncode {
+    /// Encode `self` as the wire string passed to an ArkTS plugin method.
+    fn encode_ohos_ffi(&self) -> String;
+}
+
+/// Encode the inner value of an `Option` for the OpenHarmony FFI wire protocol.
+pub trait OhosFfiOptionEncode {
+    /// Encode the inner value of `Some(..)` as a wire string.
+    fn encode_ohos_ffi_option(&self) -> String;
+}
+
+/// Decode a value from a single string returned by an ArkTS plugin method.
+pub trait OhosFfiDecode: Sized {
+    /// Decode a value from `raw`.
+    fn decode_ohos_ffi(raw: &str) -> Result<Self, String>;
+}
+
+/// Decode the inner value of an `Option` from an OpenHarmony FFI wire string.
+pub trait OhosFfiOptionDecode: Sized {
+    /// Decode the inner value of `Some(..)` from `raw`.
+    fn decode_ohos_ffi_option(raw: &str) -> Result<Self, String>;
+}
+
+macro_rules! impl_ohos_ffi_integer {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl OhosFfiEncode for $ty {
+                fn encode_ohos_ffi(&self) -> String {
+                    self.to_string()
+                }
+            }
+
+            impl OhosFfiOptionEncode for $ty {
+                fn encode_ohos_ffi_option(&self) -> String {
+                    self.to_string()
+                }
+            }
+
+            impl OhosFfiDecode for $ty {
+                fn decode_ohos_ffi(raw: &str) -> Result<Self, String> {
+                    raw.parse::<$ty>()
+                        .map_err(|err| format!("invalid {}: {err}", stringify!($ty)))
+                }
+            }
+
+            impl OhosFfiOptionDecode for $ty {
+                fn decode_ohos_ffi_option(raw: &str) -> Result<Self, String> {
+                    Self::decode_ohos_ffi(raw)
+                }
+            }
+        )*
+    };
+}
+
+impl_ohos_ffi_integer!(i8, i16, i32, i64, u8, u16, u32, u64);
+
+macro_rules! impl_ohos_ffi_float {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl OhosFfiEncode for $ty {
+                fn encode_ohos_ffi(&self) -> String {
+                    if self.is_nan() {
+                        "NaN".to_string()
+                    } else if self.is_infinite() {
+                        if self.is_sign_positive() {
+                            "inf".to_string()
+                        } else {
+                            "-inf".to_string()
+                        }
+                    } else {
+                        self.to_string()
+                    }
+                }
+            }
+
+            impl OhosFfiOptionEncode for $ty {
+                fn encode_ohos_ffi_option(&self) -> String {
+                    self.encode_ohos_ffi()
+                }
+            }
+
+            impl OhosFfiDecode for $ty {
+                fn decode_ohos_ffi(raw: &str) -> Result<Self, String> {
+                    match raw {
+                        "NaN" => Ok(<$ty>::NAN),
+                        "inf" => Ok(<$ty>::INFINITY),
+                        "-inf" => Ok(<$ty>::NEG_INFINITY),
+                        _ => raw
+                            .parse::<$ty>()
+                            .map_err(|err| format!("invalid {}: {err}", stringify!($ty))),
+                    }
+                }
+            }
+
+            impl OhosFfiOptionDecode for $ty {
+                fn decode_ohos_ffi_option(raw: &str) -> Result<Self, String> {
+                    Self::decode_ohos_ffi(raw)
+                }
+            }
+        )*
+    };
+}
+
+impl_ohos_ffi_float!(f32, f64);
+
+impl OhosFfiEncode for bool {
+    fn encode_ohos_ffi(&self) -> String {
+        if *self { "true" } else { "false" }.to_string()
+    }
+}
+
+impl OhosFfiOptionEncode for bool {
+    fn encode_ohos_ffi_option(&self) -> String {
+        self.encode_ohos_ffi()
+    }
+}
+
+impl OhosFfiDecode for bool {
+    fn decode_ohos_ffi(raw: &str) -> Result<Self, String> {
+        match raw {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => Err(format!("invalid bool: {raw}")),
+        }
+    }
+}
+
+impl OhosFfiOptionDecode for bool {
+    fn decode_ohos_ffi_option(raw: &str) -> Result<Self, String> {
+        Self::decode_ohos_ffi(raw)
+    }
+}
+
+impl OhosFfiEncode for String {
+    fn encode_ohos_ffi(&self) -> String {
+        self.clone()
+    }
+}
+
+impl OhosFfiOptionEncode for String {
+    fn encode_ohos_ffi_option(&self) -> String {
+        format!("\"{}\"", json_escape(self))
+    }
+}
+
+impl OhosFfiDecode for String {
+    fn decode_ohos_ffi(raw: &str) -> Result<Self, String> {
+        Ok(raw.to_string())
+    }
+}
+
+impl OhosFfiOptionDecode for String {
+    fn decode_ohos_ffi_option(raw: &str) -> Result<Self, String> {
+        let Some(inner) = raw
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+        else {
+            return Err(format!(
+                "invalid JSON string: missing surrounding quotes: {raw}"
+            ));
+        };
+        json_unescape(inner).map_err(|err| format!("invalid JSON string: {err}"))
+    }
+}
+
+impl OhosFfiEncode for str {
+    fn encode_ohos_ffi(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl<T: OhosFfiOptionEncode> OhosFfiEncode for Option<T> {
+    fn encode_ohos_ffi(&self) -> String {
+        match self {
+            None => "null".to_string(),
+            Some(value) => value.encode_ohos_ffi_option(),
+        }
+    }
+}
+
+impl<T: OhosFfiOptionDecode> OhosFfiDecode for Option<T> {
+    fn decode_ohos_ffi(raw: &str) -> Result<Self, String> {
+        if raw == "null" {
+            Ok(None)
+        } else {
+            T::decode_ohos_ffi_option(raw).map(Some)
+        }
+    }
+}
+
+impl OhosFfiDecode for () {
+    fn decode_ohos_ffi(_raw: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn parse_hex4<I: Iterator<Item = char>>(chars: &mut I) -> Result<u32, String> {
+    let mut value = 0u32;
+    for _ in 0..4 {
+        let Some(c) = chars.next() else {
+            return Err("incomplete unicode escape".to_string());
+        };
+        let Some(digit) = c.to_digit(16) else {
+            return Err(format!("invalid unicode escape digit: {c}"));
+        };
+        value = value * 16 + digit;
+    }
+    Ok(value)
+}
+
+/// Unescape the body of a JSON string (without the surrounding quotes).
+///
+/// Handles `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t` and `\uXXXX`,
+/// including surrogate pairs. Invalid escapes, lone surrogates, unescaped
+/// quotes and trailing backslashes return `Err`.
+pub fn json_unescape(input: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => return Err("unescaped quote in JSON string".to_string()),
+            '\\' => {
+                let Some(escape) = chars.next() else {
+                    return Err("trailing backslash in JSON string".to_string());
+                };
+                match escape {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'b' => out.push('\u{08}'),
+                    'f' => out.push('\u{0c}'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'u' => {
+                        let code = parse_hex4(&mut chars)?;
+                        if (0xD800..=0xDBFF).contains(&code) {
+                            let Some('\\') = chars.next() else {
+                                return Err("lone high surrogate in JSON string".to_string());
+                            };
+                            let Some('u') = chars.next() else {
+                                return Err("lone high surrogate in JSON string".to_string());
+                            };
+                            let low = parse_hex4(&mut chars)?;
+                            if !(0xDC00..=0xDFFF).contains(&low) {
+                                return Err("invalid low surrogate in JSON string".to_string());
+                            }
+                            let scalar = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                            let Some(ch) = char::from_u32(scalar) else {
+                                return Err("invalid unicode scalar".to_string());
+                            };
+                            out.push(ch);
+                        } else if (0xDC00..=0xDFFF).contains(&code) {
+                            return Err("lone low surrogate in JSON string".to_string());
+                        } else {
+                            let Some(ch) = char::from_u32(code) else {
+                                return Err("invalid unicode scalar".to_string());
+                            };
+                            out.push(ch);
+                        }
+                    }
+                    other => return Err(format!("unknown escape sequence: \\{other}")),
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    Ok(out)
+}
+
 /// Link-section metadata serialization for generated OHOS FFI plugins.
 pub mod metadata {
     use manganis_core::OhosPluginMetadata;

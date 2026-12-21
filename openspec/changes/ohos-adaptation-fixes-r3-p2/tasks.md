@@ -83,9 +83,9 @@
 
 ## 13. manganis OHOS FFI 运行时编码/解码
 
-- [ ] 13.1 在 `manganis/src/ohos/tests.rs` 先写：`ut_ohos_ffi_encode_scalars`、`ut_ohos_ffi_decode_scalars`、`ut_ohos_ffi_option_string_json_roundtrip`、`ut_ohos_ffi_option_scalars`、`ut_ohos_ffi_json_unescape`、`ut_ohos_ffi_decode_errors`；保留 `invoke_plugin_method` 既有测试。`anchor: packages/manganis/manganis/src/ohos/tests.rs::tests`
-- [ ] 13.2 在 `manganis/src/ohos.rs` 实现 `OhosFfiEncode`、`OhosFfiOptionEncode`、`OhosFfiDecode`、`OhosFfiOptionDecode`（bool/整数/浮点/String/&str/Option/()）与 `json_unescape`（`\" \\ \/ \b \f \n \r \t \uXXXX`，含代理对组合，非法转义/孤立代理返回 Err）。`anchor: packages/manganis/manganis/src/ohos.rs::OhosFfiEncode`、`anchor: packages/manganis/manganis/src/ohos.rs::OhosFfiOptionEncode`、`anchor: packages/manganis/manganis/src/ohos.rs::OhosFfiDecode`、`anchor: packages/manganis/manganis/src/ohos.rs::OhosFfiOptionDecode`、`anchor: packages/manganis/manganis/src/ohos.rs::json_unescape`
-- [ ] 13.3 运行 `cargo test -p manganis --lib --tests ohos`；记录本组增量覆盖率目标 ≥90%（不运行 README doctest）。
+- [x] 13.1 在 `manganis/src/ohos/tests.rs` 先写：`ut_ohos_ffi_encode_scalars`、`ut_ohos_ffi_decode_scalars`、`ut_ohos_ffi_option_string_json_roundtrip`、`ut_ohos_ffi_option_scalars`、`ut_ohos_ffi_json_unescape`、`ut_ohos_ffi_decode_errors`；保留 `invoke_plugin_method` 既有测试。`anchor: packages/manganis/manganis/src/ohos/tests.rs::tests`
+- [x] 13.2 在 `manganis/src/ohos.rs` 实现 `OhosFfiEncode`、`OhosFfiOptionEncode`、`OhosFfiDecode`、`OhosFfiOptionDecode`（bool/整数/浮点/String/&str/Option/()）与 `json_unescape`（`\" \\ \/ \b \f \n \r \t \uXXXX`，含代理对组合，非法转义/孤立代理返回 Err）。`anchor: packages/manganis/manganis/src/ohos.rs::OhosFfiEncode`、`anchor: packages/manganis/manganis/src/ohos.rs::OhosFfiOptionEncode`、`anchor: packages/manganis/manganis/src/ohos.rs::OhosFfiDecode`、`anchor: packages/manganis/manganis/src/ohos.rs::OhosFfiOptionDecode`、`anchor: packages/manganis/manganis/src/ohos.rs::json_unescape`
+- [x] 13.3 运行 `cargo test -p manganis --lib --tests ohos`；记录本组增量覆盖率目标 ≥90%（不运行 README doctest）。
 
 ## 14. manganis-macro ArkTS 类型扩展与 FFI 模板契约
 

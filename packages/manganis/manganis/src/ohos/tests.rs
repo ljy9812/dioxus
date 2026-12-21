@@ -194,3 +194,94 @@ fn ohos_plugin_metadata_buffer_matches_symbol_data() {
     let runtime_buffer = metadata::serialize_ohos_plugin_metadata(&runtime_meta);
     assert_eq!(runtime_buffer.as_ref(), BUFFER.as_ref());
 }
+
+/// UT for scalar FFI encoding.
+/// # Brief: bools, integers, floats and non-finite floats encode to their wire text.
+#[test]
+fn ut_ohos_ffi_encode_scalars() {
+    assert_eq!(true.encode_ohos_ffi(), "true");
+    assert_eq!(false.encode_ohos_ffi(), "false");
+    assert_eq!((-42i32).encode_ohos_ffi(), "-42");
+    assert_eq!(255u8.encode_ohos_ffi(), "255");
+    assert_eq!(1.5f64.encode_ohos_ffi(), "1.5");
+    assert_eq!(f64::NAN.encode_ohos_ffi(), "NaN");
+    assert_eq!(f64::INFINITY.encode_ohos_ffi(), "inf");
+    assert_eq!(f64::NEG_INFINITY.encode_ohos_ffi(), "-inf");
+}
+
+/// UT for scalar FFI decoding.
+/// # Brief: scalar wire text decodes back to the expected values including non-finite floats.
+#[test]
+fn ut_ohos_ffi_decode_scalars() {
+    assert_eq!(i32::decode_ohos_ffi("42"), Ok(42));
+    assert_eq!(bool::decode_ohos_ffi("true"), Ok(true));
+    assert_eq!(i32::decode_ohos_ffi("-42"), Ok(-42));
+    assert!(f64::decode_ohos_ffi("NaN")
+        .map(|value| value.is_nan())
+        .unwrap_or(false));
+    assert_eq!(f64::decode_ohos_ffi("inf"), Ok(f64::INFINITY));
+    assert_eq!(f64::decode_ohos_ffi("-inf"), Ok(f64::NEG_INFINITY));
+}
+
+/// UT for `Option<String>` FFI encoding and decoding.
+/// # Brief: string options round-trip through JSON string literals and null.
+#[test]
+fn ut_ohos_ffi_option_string_json_roundtrip() {
+    let value = "a\"b\n".to_string();
+    assert_eq!(
+        Some(value.clone()).encode_ohos_ffi(),
+        "\"a\\\"b\\n\""
+    );
+    assert_eq!(None::<String>.encode_ohos_ffi(), "null");
+    assert_eq!(
+        Option::<String>::decode_ohos_ffi("\"hi\""),
+        Ok(Some("hi".to_string()))
+    );
+    assert_eq!(Option::<String>::decode_ohos_ffi("null"), Ok(None));
+    let encoded = Some(value.clone()).encode_ohos_ffi();
+    assert_eq!(
+        Option::<String>::decode_ohos_ffi(&encoded),
+        Ok(Some(value))
+    );
+}
+
+/// UT for scalar `Option` FFI encoding and decoding.
+/// # Brief: scalar options use plain scalar text and null.
+#[test]
+fn ut_ohos_ffi_option_scalars() {
+    assert_eq!(Some(7i32).encode_ohos_ffi(), "7");
+    assert_eq!(None::<i32>.encode_ohos_ffi(), "null");
+    assert_eq!(Option::<i32>::decode_ohos_ffi("7"), Ok(Some(7)));
+    assert_eq!(Option::<bool>::decode_ohos_ffi("true"), Ok(Some(true)));
+    assert_eq!(Option::<i32>::decode_ohos_ffi("null"), Ok(None));
+}
+
+/// UT for `json_unescape`.
+/// # Brief: escape sequences, unicode escapes and surrogate pairs decode to the original text.
+#[test]
+fn ut_ohos_ffi_json_unescape() {
+    assert_eq!(json_unescape("a\\\"b\\n"), Ok("a\"b\n".to_string()));
+    assert_eq!(json_unescape("\\u4f60\\u597d"), Ok("你好".to_string()));
+    assert_eq!(json_unescape("\\uD83D\\uDE00"), Ok("😀".to_string()));
+    assert_eq!(
+        json_unescape("\\\\\\/\\b\\f\\r\\t"),
+        Ok("\\/\u{08}\u{0c}\r\t".to_string())
+    );
+}
+
+/// UT for FFI decode error handling.
+/// # Brief: invalid text, malformed JSON strings and bad escapes return Err without panicking.
+#[test]
+fn ut_ohos_ffi_decode_errors() {
+    assert!(i32::decode_ohos_ffi("abc").is_err());
+    assert!(bool::decode_ohos_ffi("true ").is_err());
+    assert!(Option::<String>::decode_ohos_ffi("\"hi").is_err());
+    assert!(Option::<String>::decode_ohos_ffi("\"\\uD800\"").is_err());
+    assert!(Option::<String>::decode_ohos_ffi("\"\\x\"").is_err());
+    assert!(Option::<String>::decode_ohos_ffi("\"abc\\").is_err());
+    assert!(json_unescape("\\x").is_err());
+    assert!(json_unescape("abc\\").is_err());
+    assert!(json_unescape("a\"b").is_err());
+    assert!(json_unescape("\\uD800").is_err());
+    assert!(json_unescape("\\uZZZZ").is_err());
+}
