@@ -35,11 +35,32 @@ fn load_image_from_memory(value: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
     Ok((rgba.to_vec(), width, height))
 }
 
-fn load_image_from_path<P: AsRef<Path>>(path: P) -> Result<(Vec<u8>, u32, u32)> {
-    let img = ImageReader::open(path)?.decode()?;
-    let rgba = img.to_rgba8();
-    let (width, height) = img.dimensions();
-    Ok((rgba.to_vec(), width, height))
+fn load_image_from_path<P: AsRef<Path>>(
+    path: P,
+    size: Option<(u32, u32)>,
+) -> Result<(Vec<u8>, u32, u32)> {
+    let img = ImageReader::open(path)?.decode()?.to_rgba8();
+    resize_rgba_image(img, size)
+}
+
+fn resize_rgba_image(
+    image: image::RgbaImage,
+    size: Option<(u32, u32)>,
+) -> Result<(Vec<u8>, u32, u32)> {
+    match size {
+        None => {
+            let (width, height) = (image.width(), image.height());
+            Ok((image.into_raw(), width, height))
+        }
+        Some((width, height)) => {
+            if width == 0 || height == 0 {
+                anyhow::bail!("icon size must be non-zero");
+            }
+            let resized =
+                image::imageops::resize(&image, width, height, image::imageops::FilterType::Lanczos3);
+            Ok((resized.into_raw(), width, height))
+        }
+    }
 }
 
 #[cfg(all(
@@ -75,12 +96,8 @@ impl DioxusIconTrait for DioxusTrayIcon {
     where
         Self: Sized,
     {
-        let (img, width, height) = load_image_from_path(path)?;
-        if let Some((width, height)) = size {
-            Ok(DioxusTrayIcon::from_rgba(img, width, height)?)
-        } else {
-            Ok(DioxusTrayIcon::from_rgba(img, width, height)?)
-        }
+        let (img, width, height) = load_image_from_path(path, size)?;
+        Ok(DioxusTrayIcon::from_rgba(img, width, height)?)
     }
 }
 
@@ -117,12 +134,8 @@ impl DioxusIconTrait for DioxusMenuIcon {
     where
         Self: Sized,
     {
-        let (img, width, height) = load_image_from_path(path)?;
-        if let Some((width, height)) = size {
-            Ok(DioxusMenuIcon::from_rgba(img, width, height)?)
-        } else {
-            Ok(DioxusMenuIcon::from_rgba(img, width, height)?)
-        }
+        let (img, width, height) = load_image_from_path(path, size)?;
+        Ok(DioxusMenuIcon::from_rgba(img, width, height)?)
     }
 }
 
@@ -160,12 +173,8 @@ impl DioxusIconTrait for Icon {
     where
         Self: Sized,
     {
-        let (img, width, height) = load_image_from_path(path)?;
-        if let Some((width, height)) = size {
-            Ok(Icon::from_rgba(img, width, height)?)
-        } else {
-            Ok(Icon::from_rgba(img, width, height)?)
-        }
+        let (img, width, height) = load_image_from_path(path, size)?;
+        Ok(Icon::from_rgba(img, width, height)?)
     }
 }
 
@@ -190,4 +199,72 @@ pub fn icon_from_path<T: DioxusIconTrait, P: AsRef<Path>>(
     size: Option<(u32, u32)>,
 ) -> Result<T> {
     T::path(path, size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgba, RgbaImage};
+
+    fn red_image(width: u32, height: u32) -> RgbaImage {
+        RgbaImage::from_pixel(width, height, Rgba([255, 0, 0, 255]))
+    }
+
+    /// UT for `resize_rgba_image` with a requested size.
+    /// # Brief: a 4x4 solid red image resized to 2x2 yields 8 red RGBA bytes and 2x2 dimensions.
+    #[test]
+    fn ut_resize_rgba_image_scales_to_requested_size() {
+        let (bytes, width, height) =
+            resize_rgba_image(red_image(4, 4), Some((2, 2))).expect("resize should succeed");
+        assert_eq!((width, height), (2, 2));
+        assert_eq!(bytes, vec![255, 0, 0, 255].repeat(4));
+    }
+
+    /// UT for `resize_rgba_image` without a requested size.
+    /// # Brief: `None` preserves the original pixels and dimensions.
+    #[test]
+    fn ut_resize_rgba_image_preserves_size_when_none() {
+        let (bytes, width, height) =
+            resize_rgba_image(red_image(4, 4), None).expect("identity should succeed");
+        assert_eq!((width, height), (4, 4));
+        assert_eq!(bytes, vec![255, 0, 0, 255].repeat(16));
+    }
+
+    /// UT for `resize_rgba_image` with a zero dimension.
+    /// # Brief: zero width or height is rejected with a descriptive error.
+    #[test]
+    fn ut_resize_rgba_image_rejects_zero_dimension() {
+        let err = resize_rgba_image(red_image(4, 4), Some((0, 2)))
+            .expect_err("zero width should be rejected");
+        assert!(
+            err.to_string().contains("icon size must be non-zero"),
+            "unexpected error: {err}"
+        );
+        let err = resize_rgba_image(red_image(4, 4), Some((2, 0)))
+            .expect_err("zero height should be rejected");
+        assert!(
+            err.to_string().contains("icon size must be non-zero"),
+            "unexpected error: {err}"
+        );
+    }
+
+    /// UT for `load_image_from_path` scaling a PNG file.
+    /// # Brief: a 4x4 PNG loaded with size 2x2 yields a 2x2 red image; the temp file is cleaned up.
+    #[test]
+    fn ut_load_image_from_path_scales_png() {
+        let path = std::env::temp_dir().join(format!(
+            "dioxus-default-icon-test-{}.png",
+            std::process::id()
+        ));
+        red_image(4, 4).save(&path).expect("temp PNG should save");
+        let result = load_image_from_path(&path, Some((2, 2)));
+        let _ = std::fs::remove_file(&path);
+        let (bytes, width, height) = result.expect("PNG should load and scale");
+        assert_eq!((width, height), (2, 2));
+        assert_eq!(bytes, vec![255, 0, 0, 255].repeat(4));
+
+        // Cleanup must happen even if the file was already removed by another test run.
+        let missing = std::env::temp_dir().join("dioxus-default-icon-missing-file.png");
+        assert!(load_image_from_path(&missing, None).is_err());
+    }
 }

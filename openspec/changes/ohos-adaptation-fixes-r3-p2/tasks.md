@@ -24,9 +24,9 @@
 
 ## 3. 图标按请求尺寸缩放
 
-- [ ] 3.1 在 `default_icon.rs` 先写：`ut_resize_rgba_image_scales_to_requested_size`、`ut_resize_rgba_image_preserves_size_when_none`、`ut_resize_rgba_image_rejects_zero_dimension`、`ut_load_image_from_path_scales_png`（临时 PNG 文件 4×4→2×2，测试后清理）。`anchor: packages/desktop/src/default_icon.rs::tests`
-- [ ] 3.2 实现 `resize_rgba_image`（`anyhow::Result`，零尺寸 `anyhow::bail!("icon size must be non-zero")`，`Lanczos3`）；`load_image_from_path(path, size)` 解码 RGBA8 后缩放；三处 `path` 改为调用缩放后的加载函数。`anchor: packages/desktop/src/default_icon.rs::resize_rgba_image`、`anchor: packages/desktop/src/default_icon.rs::load_image_from_path`
-- [ ] 3.3 运行 `cargo test -p dioxus-desktop --lib default_icon`；记录本组增量覆盖率目标 ≥90%。
+- [x] 3.1 在 `default_icon.rs` 先写：`ut_resize_rgba_image_scales_to_requested_size`、`ut_resize_rgba_image_preserves_size_when_none`、`ut_resize_rgba_image_rejects_zero_dimension`、`ut_load_image_from_path_scales_png`（临时 PNG 文件 4×4→2×2，测试后清理）。`anchor: packages/desktop/src/default_icon.rs::tests`
+- [x] 3.2 实现 `resize_rgba_image`（`anyhow::Result`，零尺寸 `anyhow::bail!("icon size must be non-zero")`，`Lanczos3`）；`load_image_from_path(path, size)` 解码 RGBA8 后缩放；三处 `path` 改为调用缩放后的加载函数。`anchor: packages/desktop/src/default_icon.rs::resize_rgba_image`、`anchor: packages/desktop/src/default_icon.rs::load_image_from_path`
+- [x] 3.3 运行 `cargo test -p dioxus-desktop --lib default_icon`；记录本组增量覆盖率目标 ≥90%。
 
 ## 4. 事件转换器 downcast 去 unwrap
 
