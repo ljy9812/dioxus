@@ -32,6 +32,7 @@ round3 检视报告在桌面运行时、资源解析、subsecond、ArkTS FFI 与
 - `ohos-asset-resolution`: OHOS rawfile 存在性检查不读整文件。
 - `ohos-manganis-ffi`: ArkTS FFI 扩展类型集合、运行时编码/解码与模板契约。
 - `ohos-menu-tray-shortcut-verification`: runner menu/tray 默认构建 skip 原因与 manual 文案一致性。
+- `ohos-cli-serve-hmr`: subsecond OHOS anchor 符号与引用改为经 `aslr_reference_with` 惰性选择，替换已删除的 `aslr_reference_for`。
 
 ## Impact
 - 受影响 crate：`dioxus-desktop`、`dioxus-asset-resolver`、`dioxus-subsecond`、`manganis-macro`、`manganis`、`dioxus-cli-config`、`dioxus-cli`（仅 `build/ohos_ffi.rs` 与 FFI 模板契约）、`example-ohos-runner`、`08-apis` 示例。

@@ -1059,14 +1059,6 @@ mod tests {
         );
     }
 
-    /// UT for host ASLR reference resolution.
-    /// # Brief: `aslr_reference` runs the non-OHOS provider on the host without panicking.
-    #[test]
-    #[cfg(not(target_family = "wasm"))]
-    fn ut_subsecond_aslr_reference_runs_on_host() {
-        let _ = aslr_reference();
-    }
-
     #[test]
     fn subsecond_anchor_offset_invalid() {
         let err = anchor_offset(0x1000, 0x2000).unwrap_err();
