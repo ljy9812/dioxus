@@ -10,6 +10,17 @@ use std::time::Duration;
 use crate::harness::timeout;
 use crate::harness::{TestFuture, TestOutcome};
 
+/// Reason `tray.add` is skipped, or an empty string when supported.
+pub(crate) fn tray_add_skip_reason(is_ohos: bool, autotest: bool) -> &'static str {
+    if !is_ohos {
+        "tray.add requires OHOS"
+    } else if !autotest {
+        "tray.add requires the autotest feature"
+    } else {
+        ""
+    }
+}
+
 #[cfg(all(target_env = "ohos", feature = "autotest"))]
 pub fn add() -> TestFuture {
     Box::pin(async {
@@ -106,13 +117,9 @@ pub fn add() -> TestFuture {
 #[cfg(not(all(target_env = "ohos", feature = "autotest")))]
 pub fn add() -> TestFuture {
     Box::pin(async {
-        #[cfg(target_env = "ohos")]
-        {
-            TestOutcome::Skip("tray.add requires the autotest feature".to_string())
-        }
-        #[cfg(not(target_env = "ohos"))]
-        {
-            TestOutcome::Skip("ohos only".to_string())
-        }
+        TestOutcome::Skip(
+            tray_add_skip_reason(cfg!(target_env = "ohos"), cfg!(feature = "autotest"))
+                .to_string(),
+        )
     })
 }

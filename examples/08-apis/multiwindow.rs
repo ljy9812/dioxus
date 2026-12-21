@@ -30,7 +30,12 @@ pub fn app() -> Element {
         };
         #[cfg(not(target_env = "ohos"))]
         let cfg = Default::default();
-        window.new_window(VirtualDom::new(popup), cfg);
+        let pending = window.new_window(VirtualDom::new(popup), cfg);
+        spawn(async move {
+            if let Err(err) = pending.resolve().await {
+                dioxus::logger::tracing::warn!("failed to create popup window: {err}");
+            }
+        });
     };
 
     rsx! {

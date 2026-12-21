@@ -514,3 +514,55 @@ mod registration_checks {
         ));
     }
 }
+
+#[cfg(test)]
+mod skip_reason_checks {
+    use super::menu::{menu_simulate_click_skip_reason, menu_visible_skip_reason};
+    use super::tray::tray_add_skip_reason;
+    use crate::views::manual::manual_panel_unavailable_message;
+
+    /// UT for menu and tray skip reasons.
+    /// # Brief: skip helpers report the OHOS and autotest requirements in a fixed order.
+    #[test]
+    fn ut_menu_tray_skip_reasons() {
+        assert_eq!(
+            menu_simulate_click_skip_reason(false, false),
+            "menu.simulate_click requires OHOS"
+        );
+        assert_eq!(
+            menu_simulate_click_skip_reason(true, false),
+            "menu.simulate_click requires the autotest feature"
+        );
+        assert_eq!(menu_simulate_click_skip_reason(true, true), "");
+        assert_eq!(
+            menu_visible_skip_reason(false),
+            "menu.visible requires OHOS"
+        );
+        assert_eq!(menu_visible_skip_reason(true), "");
+        assert_eq!(tray_add_skip_reason(false, false), "tray.add requires OHOS");
+        assert_eq!(
+            tray_add_skip_reason(true, false),
+            "tray.add requires the autotest feature"
+        );
+        assert_eq!(tray_add_skip_reason(true, true), "");
+    }
+
+    /// UT for the manual panel unavailable message.
+    /// # Brief: non-OHOS and OHOS without a platform feature get distinct guidance.
+    #[test]
+    fn ut_manual_panel_unavailable_message() {
+        assert_eq!(
+            manual_panel_unavailable_message(false, false),
+            "Manual panel is only available on OHOS device builds."
+        );
+        assert_eq!(
+            manual_panel_unavailable_message(false, true),
+            "Manual panel is only available on OHOS device builds."
+        );
+        let ohos = manual_panel_unavailable_message(true, false);
+        assert!(ohos.contains("mobile"), "unexpected message: {ohos}");
+        assert!(ohos.contains("desktop"), "unexpected message: {ohos}");
+        assert!(!ohos.contains("非 OHOS"), "unexpected message: {ohos}");
+        assert_eq!(manual_panel_unavailable_message(true, true), "");
+    }
+}

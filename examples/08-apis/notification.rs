@@ -23,13 +23,23 @@ pub fn app() -> Element {
     }
 }
 
+/// Returns the message shown when system notifications are unavailable.
+pub(crate) fn notification_unavailable_message(is_ohos: bool) -> &'static str {
+    if is_ohos {
+        "System notifications are unavailable in this OHOS build; enable the `mobile` or `desktop` platform feature."
+    } else {
+        "System notifications are only available on OpenHarmony."
+    }
+}
+
 #[cfg(all(target_env = "ohos", any(feature = "mobile", feature = "desktop")))]
 use ohos::controls;
 
 #[cfg(not(all(target_env = "ohos", any(feature = "mobile", feature = "desktop"))))]
 fn controls(_status: Signal<String>) -> Element {
+    let message = notification_unavailable_message(cfg!(target_env = "ohos"));
     rsx! {
-        p { style: "color: #666;", "System notifications are only available on OpenHarmony." }
+        p { style: "color: #666;", "{message}" }
     }
 }
 
@@ -98,5 +108,24 @@ mod ohos {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::notification_unavailable_message;
+
+    /// UT for `notification_unavailable_message`.
+    /// # Brief: non-OHOS builds get the original message while OHOS builds without a platform feature mention mobile and desktop.
+    #[test]
+    fn ut_notification_unavailable_message() {
+        assert_eq!(
+            notification_unavailable_message(false),
+            "System notifications are only available on OpenHarmony."
+        );
+        let ohos = notification_unavailable_message(true);
+        assert!(ohos.contains("unavailable"), "unexpected message: {ohos}");
+        assert!(ohos.contains("mobile"), "unexpected message: {ohos}");
+        assert!(ohos.contains("desktop"), "unexpected message: {ohos}");
     }
 }

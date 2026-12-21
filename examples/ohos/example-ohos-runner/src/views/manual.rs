@@ -8,6 +8,20 @@
 
 use dioxus::prelude::*;
 
+/// Returns the message shown when the manual panel is unavailable.
+pub(crate) fn manual_panel_unavailable_message(
+    is_ohos: bool,
+    platform_feature: bool,
+) -> &'static str {
+    if !is_ohos {
+        "Manual panel is only available on OHOS device builds."
+    } else if !platform_feature {
+        "Manual panel is unavailable in this OHOS build; enable the `mobile` or `desktop` platform feature."
+    } else {
+        ""
+    }
+}
+
 #[component]
 pub fn Manual() -> Element {
     let log = use_signal(String::new);
@@ -16,8 +30,8 @@ pub fn Manual() -> Element {
         div { style: "padding: 16px; font-family: sans-serif;",
             h1 { "手动用例 (Manual)" }
             p {
-                "以下操作需要真机确认，自动套件只记录 Skip。步骤见 \
-                 notes/manual-tests-ohos.md。"
+                "以下操作需要真机确认，自动套件只记录 Skip。步骤见工作区外的 \
+                 notes/manual-tests-ohos.md（不随仓库分发）。"
             }
             {controls}
             pre {
@@ -640,7 +654,11 @@ use ohos_panel::controls;
 
 #[cfg(not(all(target_env = "ohos", any(feature = "mobile", feature = "desktop"))))]
 fn controls(_log: Signal<String>) -> Element {
+    let message = manual_panel_unavailable_message(
+        cfg!(target_env = "ohos"),
+        cfg!(any(feature = "mobile", feature = "desktop")),
+    );
     rsx! {
-        p { "非 OHOS 构建：手动面板在设备上可用。" }
+        p { "{message}" }
     }
 }

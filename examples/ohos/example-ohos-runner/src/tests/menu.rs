@@ -11,6 +11,26 @@ use std::time::Duration;
 use crate::harness::timeout;
 use crate::harness::{TestFuture, TestOutcome};
 
+/// Reason `menu.simulate_click` is skipped, or an empty string when supported.
+pub(crate) fn menu_simulate_click_skip_reason(is_ohos: bool, autotest: bool) -> &'static str {
+    if !is_ohos {
+        "menu.simulate_click requires OHOS"
+    } else if !autotest {
+        "menu.simulate_click requires the autotest feature"
+    } else {
+        ""
+    }
+}
+
+/// Reason `menu.visible` is skipped, or an empty string when supported.
+pub(crate) fn menu_visible_skip_reason(is_ohos: bool) -> &'static str {
+    if !is_ohos {
+        "menu.visible requires OHOS"
+    } else {
+        ""
+    }
+}
+
 #[cfg(all(target_env = "ohos", feature = "autotest"))]
 pub fn simulate_click() -> TestFuture {
     Box::pin(async {
@@ -113,14 +133,10 @@ pub fn simulate_click() -> TestFuture {
 #[cfg(not(all(target_env = "ohos", feature = "autotest")))]
 pub fn simulate_click() -> TestFuture {
     Box::pin(async {
-        #[cfg(target_env = "ohos")]
-        {
-            TestOutcome::Skip("menu.simulate_click requires the autotest feature".to_string())
-        }
-        #[cfg(not(target_env = "ohos"))]
-        {
-            TestOutcome::Skip("menu simulate click requires OHOS".to_string())
-        }
+        TestOutcome::Skip(
+            menu_simulate_click_skip_reason(cfg!(target_env = "ohos"), cfg!(feature = "autotest"))
+                .to_string(),
+        )
     })
 }
 
@@ -235,5 +251,7 @@ async fn wait_visible(
 
 #[cfg(not(target_env = "ohos"))]
 pub fn visible() -> TestFuture {
-    Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
+    Box::pin(async {
+        TestOutcome::Skip(menu_visible_skip_reason(cfg!(target_env = "ohos")).to_string())
+    })
 }
