@@ -215,6 +215,22 @@ pub fn background_color_argb(transparent: bool, bg: Option<(u8, u8, u8, u8)>) ->
     }
 }
 
+/// Converts an OHOS ARGB color into RGBA components.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn argb_to_rgba(argb: u32) -> (u8, u8, u8, u8) {
+    let a = (argb >> 24) as u8;
+    let r = ((argb >> 16) & 0xFF) as u8;
+    let g = ((argb >> 8) & 0xFF) as u8;
+    let b = (argb & 0xFF) as u8;
+    (r, g, b, a)
+}
+
+/// Returns the RGBA background color of an OHOS child window, if one is set.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn ohos_child_background_rgba(cfg: &SubWindowConfig) -> Option<(u8, u8, u8, u8)> {
+    cfg.background_color.map(argb_to_rgba)
+}
+
 /// The normalized configuration used to create an OHOS sub-window.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -698,5 +714,44 @@ mod tests {
         assert!(mapped.visible);
         assert!(!mapped.maximized);
         assert!(!mapped.fullscreen);
+    }
+
+    /// UT for `argb_to_rgba`.
+    /// # Brief: packed ARGB values split into red, green, blue and alpha components.
+    #[test]
+    fn ut_argb_to_rgba_components() {
+        assert_eq!(argb_to_rgba(0xC8FF8000), (0xFF, 0x80, 0x00, 0xC8));
+        assert_eq!(argb_to_rgba(0x00000000), (0, 0, 0, 0));
+        assert_eq!(argb_to_rgba(0x11223344), (0x22, 0x33, 0x44, 0x11));
+    }
+
+    /// UT for `ohos_child_background_rgba`.
+    /// # Brief: absent colors map to None and present ARGB colors map to RGBA components.
+    #[test]
+    fn ut_ohos_child_background_rgba_variants() {
+        let base = SubWindowConfig {
+            name: "popup".into(),
+            width: None,
+            height: None,
+            x: None,
+            y: None,
+            decorations: true,
+            transparent: false,
+            background_color: None,
+            resizable: true,
+            visible: true,
+            maximized: false,
+            fullscreen: false,
+        };
+        assert_eq!(ohos_child_background_rgba(&base), None);
+
+        let colored = SubWindowConfig {
+            background_color: Some(0xC8FF8000),
+            ..base
+        };
+        assert_eq!(
+            ohos_child_background_rgba(&colored),
+            Some((0xFF, 0x80, 0x00, 0xC8))
+        );
     }
 }

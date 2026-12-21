@@ -160,12 +160,14 @@ impl DesktopService {
     pub fn new_window(&self, dom: VirtualDom, cfg: Config) -> PendingDesktopContext {
         let (window, context) = PendingWebview::new(dom, cfg);
 
-        self.shared
+        let send_result = self
+            .shared
             .proxy
             .send_event(UserWindowEvent::NewWindow)
-            .unwrap();
-
-        self.shared.pending_webviews.borrow_mut().push(window);
+            .map_err(|err| format!("{err:?}"));
+        dispatch_new_window(send_result, window, |window| {
+            self.shared.pending_webviews.borrow_mut().push(window)
+        });
 
         context
     }
@@ -205,10 +207,13 @@ impl DesktopService {
     /// `SubWindow` calls the OS destroy-window path. Window state persistence
     /// is disabled on OpenHarmony.
     pub fn close(&self) {
-        let _ = self
-            .shared
-            .proxy
-            .send_event(UserWindowEvent::CloseWindow(self.id()));
+        let _ = report_send_event(
+            self.shared
+                .proxy
+                .send_event(UserWindowEvent::CloseWindow(self.id()))
+                .map_err(|err| format!("{err:?}")),
+            "close window",
+        );
     }
 
     /// Close a particular window, given its ID
@@ -219,10 +224,13 @@ impl DesktopService {
     /// `SubWindow` destroys that window. Window state persistence is disabled
     /// on OpenHarmony.
     pub fn close_window(&self, id: WindowId) {
-        let _ = self
-            .shared
-            .proxy
-            .send_event(UserWindowEvent::CloseWindow(id));
+        let _ = report_send_event(
+            self.shared
+                .proxy
+                .send_event(UserWindowEvent::CloseWindow(id))
+                .map_err(|err| format!("{err:?}")),
+            "close window",
+        );
     }
 
     /// change window to fullscreen
@@ -415,6 +423,38 @@ fn handle_drag_result(result: Result<(), impl std::fmt::Display>) {
     }
 }
 
+/// Reports the result of sending a window event.
+///
+/// Returns `true` on success and logs `action` plus the error on failure.
+pub(crate) fn report_send_event(
+    result: Result<(), impl std::fmt::Display>,
+    action: &str,
+) -> bool {
+    match result {
+        Ok(()) => true,
+        Err(err) => {
+            tracing::error!("failed to {action}: {err}");
+            false
+        }
+    }
+}
+
+/// Queues a newly created window when its creation event was sent successfully.
+///
+/// A failed send drops `window` so the matching pending context resolves to a
+/// cancellation error.
+fn dispatch_new_window<W>(
+    send_result: Result<(), impl std::fmt::Display>,
+    window: W,
+    push: impl FnOnce(W),
+) -> bool {
+    let sent = report_send_event(send_result, "create window");
+    if sent {
+        push(window);
+    }
+    sent
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,5 +491,49 @@ mod tests {
     fn ut_drag_error_log_does_not_panic() {
         handle_drag_result(Ok::<(), &str>(()));
         handle_drag_result(Err::<(), &str>("drag failed"));
+    }
+
+    /// UT for `report_send_event`.
+    /// # Brief: successful sends return true and failed sends return false.
+    #[test]
+    fn ut_report_send_event_ok_and_err() {
+        assert!(report_send_event(Ok::<(), &str>(()), "test action"));
+        assert!(!report_send_event(Err::<(), &str>("boom"), "test action"));
+    }
+
+    /// UT for `dispatch_new_window`.
+    /// # Brief: windows are queued only when the creation event was sent successfully.
+    #[test]
+    fn ut_dispatch_new_window_success_and_failure() {
+        let mut pushed = Vec::new();
+        assert!(dispatch_new_window(Ok::<(), &str>(()), 1u32, |window| {
+            pushed.push(window)
+        }));
+        assert_eq!(pushed, vec![1]);
+
+        let mut pushed = Vec::new();
+        assert!(!dispatch_new_window(
+            Err::<(), &str>("boom"),
+            2u32,
+            |window| pushed.push(window)
+        ));
+        assert!(pushed.is_empty());
+    }
+
+    /// UT for the pending window cancellation path.
+    /// # Brief: dropping a pending window after a failed send resolves the pending context to Err(Canceled).
+    #[test]
+    fn ut_new_window_send_failure_cancels_pending() {
+        let (window, pending) = PendingWebview::new(
+            VirtualDom::new(|| Ok(dioxus_core::VNode::placeholder())),
+            Config::default(),
+        );
+        let mut pushed = Vec::new();
+        let sent = dispatch_new_window(Err::<(), &str>("closed"), window, |window| {
+            pushed.push(window)
+        });
+        assert!(!sent);
+        assert!(pushed.is_empty());
+        assert!(matches!(poll_once(pending.resolve()), Poll::Ready(Err(_))));
     }
 }
