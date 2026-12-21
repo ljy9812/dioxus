@@ -81,19 +81,37 @@ fn resolve_ohos_setting(field: &str, configured: Option<&str>, default: &str) ->
 
 /// Resolves the ordered, deduplicated list of `requestPermissions` names.
 ///
-/// The result always starts with `ohos.permission.INTERNET`. Each configured
-/// permission is trimmed, validated, and appended when not already present.
+/// The result always starts with `ohos.permission.INTERNET`, followed by the
+/// unified permissions mapped through [`crate::config::ManifestMapper`], then
+/// the explicit `[ohos] permissions`. Each configured permission is trimmed,
+/// validated, and appended when not already present.
 pub(crate) fn ohos_request_permissions(config: &DioxusConfig) -> Result<Vec<String>> {
-    let mut permissions = vec![INTERNET_PERMISSION.to_string()];
+    fn push_unique(permissions: &mut Vec<String>, seen: &mut HashSet<String>, name: &str) {
+        if seen.insert(name.to_string()) {
+            permissions.push(name.to_string());
+        }
+    }
+
+    let mut permissions = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    seen.insert(INTERNET_PERMISSION.to_string());
+    push_unique(&mut permissions, &mut seen, INTERNET_PERMISSION);
+
+    let mapped = crate::config::ManifestMapper::from_config(
+        &config.permissions,
+        &config.deep_links,
+        &config.background,
+        &config.android,
+        &config.ios,
+        &config.macos,
+    );
+    for name in &mapped.ohos_permissions {
+        push_unique(&mut permissions, &mut seen, name);
+    }
 
     for raw in &config.ohos.permissions {
         let name = raw.trim();
         validate_permission_name(name)?;
-        if seen.insert(name.to_string()) {
-            permissions.push(name.to_string());
-        }
+        push_unique(&mut permissions, &mut seen, name);
     }
 
     Ok(permissions)
@@ -204,9 +222,16 @@ pub(crate) fn ohos_deep_link_skills(config: &DioxusConfig) -> Result<Vec<OhosSki
 fn validate_deep_link_host(host: &str) -> Result<()> {
     let rest = host.strip_prefix("*.").unwrap_or(host);
     let valid = !rest.is_empty()
-        && rest
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'));
+        && !rest.starts_with('.')
+        && !rest.ends_with('.')
+        && rest.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        });
     if !valid {
         bail!("invalid OHOS deep link host '{host}' in [deep_links] hosts");
     }

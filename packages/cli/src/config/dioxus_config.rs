@@ -20,7 +20,7 @@ pub(crate) struct DioxusConfig {
 
     /// Unified permissions configuration.
     /// Permissions declared here are automatically mapped to platform-specific
-    /// identifiers (AndroidManifest.xml, Info.plist, etc.)
+    /// identifiers (AndroidManifest.xml, Info.plist, OHOS requestPermissions, etc.)
     #[serde(default)]
     pub(crate) permissions: PermissionsConfig,
 

@@ -51,6 +51,33 @@ pub(crate) fn validate_hotpatch_support(bundle: BundleFormat, enabled: bool) -> 
     Ok(())
 }
 
+pub(crate) fn hotpatch_target_supported_for_triple(
+    bundle: BundleFormat,
+    triple: &target_lexicon::Triple,
+) -> bool {
+    match bundle {
+        BundleFormat::Ohos => crate::build::ohos_hotpatch_triple_supported(triple),
+        _ => hotpatch_target_supported(bundle),
+    }
+}
+
+pub(crate) fn validate_hotpatch_support_for_triple(
+    bundle: BundleFormat,
+    triple: &target_lexicon::Triple,
+    enabled: bool,
+) -> Result<()> {
+    if !enabled || hotpatch_target_supported_for_triple(bundle, triple) {
+        return Ok(());
+    }
+    if bundle == BundleFormat::Ohos {
+        anyhow::bail!(
+            "Hot-patching is not supported for the Ohos target on {triple}: \
+             OHOS hot-patch anchors are only available for aarch64 and x86_64"
+        );
+    }
+    anyhow::bail!("Hot-patching is not supported for the {bundle:?} target");
+}
+
 pub(crate) fn hot_reload_lib_path(path: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_path_buf()
@@ -198,9 +225,9 @@ impl AppServer {
         let watch_fs = args.watch.unwrap_or(true);
         let use_hotpatch_engine = args.hot_patch;
 
-        validate_hotpatch_support(client.bundle, use_hotpatch_engine)?;
+        validate_hotpatch_support_for_triple(client.bundle, &client.triple, use_hotpatch_engine)?;
         if let Some(server) = server.as_ref() {
-            validate_hotpatch_support(server.bundle, use_hotpatch_engine)?;
+            validate_hotpatch_support_for_triple(server.bundle, &server.triple, use_hotpatch_engine)?;
         }
 
         let client = AppBuilder::new(&client)?;

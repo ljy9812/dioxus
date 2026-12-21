@@ -73,6 +73,19 @@ pub(crate) fn anchor_instruction_bytes(arch: object::Architecture) -> Option<&'s
     }
 }
 
+/// Whether the triple's architecture has an OHOS hot-patch anchor instruction.
+pub(crate) fn ohos_hotpatch_triple_supported(triple: &Triple) -> bool {
+    use target_lexicon::Architecture;
+    let arch = match triple.architecture {
+        Architecture::Aarch64(_) => object::Architecture::Aarch64,
+        Architecture::X86_64 => object::Architecture::X86_64,
+        Architecture::Arm(_) => object::Architecture::Arm,
+        Architecture::X86_32(_) => object::Architecture::I386,
+        _ => return false,
+    };
+    anchor_instruction_bytes(arch).is_some()
+}
+
 /// Resolve the ASLR offset from the patch's sentinel address and the runtime reference.
 pub(crate) fn resolve_aslr_offset(
     sentinel_addr: Option<u64>,

@@ -78,6 +78,10 @@ fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
     hash
 }
 
+/// Directory names skipped when vendoring packages and collecting manifests.
+pub(crate) const OHOS_VENDOR_SKIP_DIRS: &[&str] =
+    &["oh_modules", "node_modules", "build", ".hvigor"];
+
 /// Collects the root, entry and vendored `oh-package.json5` manifests.
 pub(crate) fn collect_ohos_dependency_manifests(root: &Path) -> Result<Vec<(PathBuf, String)>> {
     let mut manifests = Vec::new();
@@ -124,6 +128,10 @@ fn collect_vendor_manifests(
             .file_type()
             .with_context(|| format!("failed to inspect {}", path.display()))?;
         if file_type.is_dir() {
+            let name = entry.file_name();
+            if OHOS_VENDOR_SKIP_DIRS.contains(&name.to_string_lossy().as_ref()) {
+                continue;
+            }
             collect_vendor_manifests(root, &path, out)?;
         } else if file_type.is_file() && entry.file_name() == "oh-package.json5" {
             let relative = match path.strip_prefix(root) {

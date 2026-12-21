@@ -37,29 +37,29 @@
 ## 4. 构建配置与依赖（`request.rs`、`ohos_project.rs`）
 
 - [x] 4.1 更新 `ohos_env_vars_with_merges_flags_and_tool_paths` 断言 `OHOS_NDK_HOME == Some("/sdk/12/native")`；编写版本常量测试 `ability_version_constants_match_table`；`anchor: packages/cli/src/build/request.rs::tests::ohos_env_vars_with_merges_flags_and_tool_paths`
-- [ ] 4.2 修改 `ohos_env_vars_with_lookup` 导出 `OHOS_NDK_HOME = paths.sdk_native`；定义 `OHOS_ABILITY_PACKAGE_RELEASE`/`OHOS_ABILITY_PACKAGE_WEBVIEW_RELEASE` 并让 `OHOS_ABILITY_PACKAGES` 引用；验证 4.1 测试与既有版本测试通过；`anchor: packages/cli/src/build/request.rs::ohos_env_vars_with_lookup`
+- [x] 4.2 修改 `ohos_env_vars_with_lookup` 导出 `OHOS_NDK_HOME = paths.sdk_native`；定义 `OHOS_ABILITY_PACKAGE_RELEASE`/`OHOS_ABILITY_PACKAGE_WEBVIEW_RELEASE` 并让 `OHOS_ABILITY_PACKAGES` 引用；验证 4.1 测试与既有版本测试通过；`anchor: packages/cli/src/build/request.rs::ohos_env_vars_with_lookup`
 - [x] 4.3 编写 workspace 依赖改写测试（`workspace:*`/`^`/`~`/版本、devDependencies、未知包错误、无条目字节不变、缺失 Ok、非法 JSON5、幂等）；`anchor: packages/cli/src/build/request.rs::tests::workspace_specs_rewritten_for_all_workspace_protocols`
-- [ ] 4.4 用 `serde_json5` 实现 `rewrite_ohos_workspace_spec` 结构化改写并替换既有两处 `.replace`；验证 4.3 测试通过；`anchor: packages/cli/src/build/request.rs::rewrite_ohos_workspace_spec`
+- [x] 4.4 用 `serde_json5` 实现 `rewrite_ohos_workspace_spec` 结构化改写并替换既有两处 `.replace`；验证 4.3 测试通过；`anchor: packages/cli/src/build/request.rs::rewrite_ohos_workspace_spec`
 - [x] 4.5 编写 `copy_ohos_package_dir` 清理/跳过测试与 `collect_ohos_dependency_manifests` vendor 跳过测试；扩展 `ohos_install_needed_and_clean_removes_state` 断言 vendor 保留；`anchor: packages/cli/src/build/request.rs::tests::copy_package_dir_cleans_stale_keeps_oh_modules`
-- [ ] 4.6 在 `ohos_project.rs` 定义 `OHOS_VENDOR_SKIP_DIRS`，让 `collect_vendor_manifests` 跳过四类目录；在 `copy_ohos_package_dir` 复制前清理目标（保留 `oh_modules`）并跳过四类目录；验证 4.5 测试通过；`anchor: packages/cli/src/build/request.rs::copy_ohos_package_dir`
-- [ ] 4.7 运行 `cargo test -p dioxus-cli --bin dx request ohos_project` 确认通过；`anchor: packages/cli/src/build/ohos_project.rs::collect_vendor_manifests`
+- [x] 4.6 在 `ohos_project.rs` 定义 `OHOS_VENDOR_SKIP_DIRS`，让 `collect_vendor_manifests` 跳过四类目录；在 `copy_ohos_package_dir` 复制前清理目标（保留 `oh_modules`）并跳过四类目录；验证 4.5 测试通过；`anchor: packages/cli/src/build/request.rs::copy_ohos_package_dir`
+- [x] 4.7 运行 `cargo test -p dioxus-cli --bin dx request ohos_project` 确认通过；`anchor: packages/cli/src/build/ohos_project.rs::collect_vendor_manifests`
 
 ## 5. 清单与配置（权限映射、DeepLink host）
 
 - [x] 5.1 在 `ohos_manifest.rs` 编写 host 合法/非法与 skills 渲染测试；`anchor: packages/cli/src/build/ohos_manifest.rs::tests::deep_link_host_rejects_invalid`
-- [ ] 5.2 实现收紧的 `validate_deep_link_host`（label 边界/空标签/首尾点/大小写/字符集）并保留错误含原值；验证 5.1 测试通过；`anchor: packages/cli/src/build/ohos_manifest.rs::validate_deep_link_host`
+- [x] 5.2 实现收紧的 `validate_deep_link_host`（label 边界/空标签/首尾点/大小写/字符集）并保留错误含原值；验证 5.1 测试通过；`anchor: packages/cli/src/build/ohos_manifest.rs::validate_deep_link_host`
 - [x] 5.3 编写 `ManifestMapper` OHOS 映射测试（19 字段全覆盖）与 `ohos_request_permissions` 映射/去重/渲染测试；`anchor: packages/cli/src/config/manifest_mapper.rs::tests::mapper_ohos_permissions_covers_all_fields`
-- [ ] 5.4 在 `ManifestMapper` 增加 `ohos_permissions` 与 `map_ohos_permissions`，更新 `dioxus_config.rs` 注释提及 OHOS（不修改 `manifest.rs`）；验证映射测试通过；`anchor: packages/cli/src/config/manifest_mapper.rs::from_config`
-- [ ] 5.5 在 `ohos_request_permissions` 中按 INTERNET → 统一映射 → 显式 OHOS 权限顺序合并去重；验证 `module_template_renders_mapped_permissions_once` 与权限测试通过；`anchor: packages/cli/src/build/ohos_manifest.rs::ohos_request_permissions`
-- [ ] 5.6 运行 `cargo test -p dioxus-cli --bin dx ohos_manifest manifest_mapper` 确认通过；`anchor: packages/cli/src/build/ohos_manifest.rs::tests::ohos_permissions_default_internet_only`
+- [x] 5.4 在 `ManifestMapper` 增加 `ohos_permissions` 与 `map_ohos_permissions`，更新 `dioxus_config.rs` 注释提及 OHOS（不修改 `manifest.rs`）；验证映射测试通过；`anchor: packages/cli/src/config/manifest_mapper.rs::from_config`
+- [x] 5.5 在 `ohos_request_permissions` 中按 INTERNET → 统一映射 → 显式 OHOS 权限顺序合并去重；验证 `module_template_renders_mapped_permissions_once` 与权限测试通过；`anchor: packages/cli/src/build/ohos_manifest.rs::ohos_request_permissions`
+- [x] 5.6 运行 `cargo test -p dioxus-cli --bin dx ohos_manifest manifest_mapper` 确认通过；`anchor: packages/cli/src/build/ohos_manifest.rs::tests::ohos_permissions_default_internet_only`
 
 ## 6. Hot-patch 架构门控（`patch.rs`、`runner.rs`、`cli/hotpatch.rs`）
 
 - [x] 6.1 在 `patch.rs` 测试模块编写锚点字节与 `ohos_hotpatch_triple_supported` 测试（aarch64/x86_64 支持，armv7/i686 不支持）；`anchor: packages/cli/src/build/patch.rs::tests::ohos_hotpatch_triple_supported_matches_anchors`
-- [ ] 6.2 实现 `ohos_hotpatch_triple_supported` 并复用 `anchor_instruction_bytes`；验证 6.1 测试通过；`anchor: packages/cli/src/build/patch.rs::ohos_hotpatch_triple_supported`
+- [x] 6.2 实现 `ohos_hotpatch_triple_supported` 并复用 `anchor_instruction_bytes`；验证 6.1 测试通过；`anchor: packages/cli/src/build/patch.rs::ohos_hotpatch_triple_supported`
 - [x] 6.3 在 `runner.rs` 测试模块编写 triple 门控测试（aarch64/x86_64 通过、armv7/i686 拒绝含 triple 与 `aarch64`、禁用/非 OHOS 不受影响、入口接线 source 断言）；`anchor: packages/cli/src/serve/runner.rs::tests::ohos_hotpatch_triple_gate_rejects_armv7_and_i686`
-- [ ] 6.4 实现 `hotpatch_target_supported_for_triple` 与 `validate_hotpatch_support_for_triple`，替换 runner.rs 两处调用点与 `cli/hotpatch.rs:53` 调用点；保持既有 bundle 级函数与测试；验证 6.3 测试通过；`anchor: packages/cli/src/serve/runner.rs::validate_hotpatch_support_for_triple`
-- [ ] 6.5 运行 `cargo test -p dioxus-cli --bin dx runner patch` 确认通过；`anchor: packages/cli/src/serve/runner.rs::tests::hotpatch_entry_points_use_triple_validator`
+- [x] 6.4 实现 `hotpatch_target_supported_for_triple` 与 `validate_hotpatch_support_for_triple`，替换 runner.rs 两处调用点与 `cli/hotpatch.rs:53` 调用点；保持既有 bundle 级函数与测试；验证 6.3 测试通过；`anchor: packages/cli/src/serve/runner.rs::validate_hotpatch_support_for_triple`
+- [x] 6.5 运行 `cargo test -p dioxus-cli --bin dx runner patch` 确认通过；`anchor: packages/cli/src/serve/runner.rs::tests::hotpatch_entry_points_use_triple_validator`
 
 ## 7. 脚本与本地配置生成
 

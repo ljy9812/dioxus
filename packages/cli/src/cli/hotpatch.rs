@@ -50,7 +50,7 @@ impl HotpatchTip {
             &targets.client
         };
 
-        crate::serve::validate_hotpatch_support(request.bundle, true)?;
+        crate::serve::validate_hotpatch_support_for_triple(request.bundle, &request.triple, true)?;
 
         let mut serialized_artifacts = String::new();
         std::io::stdin()

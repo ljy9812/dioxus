@@ -376,7 +376,7 @@ fn ohos_env_vars_with_lookup(
         ),
         (
             "OHOS_NDK_HOME".into(),
-            paths.sdk_root.clone().into_os_string(),
+            paths.sdk_native.clone().into_os_string(),
         ),
         (
             "OHOS_SDK_NATIVE".into(),
@@ -3988,6 +3988,12 @@ pub(crate) struct OhosAbilityModule {
     pub(crate) src_path: &'static str,
 }
 
+/// Published `@ohos-rs/ability*` release pinned by the CLI unless
+/// `DIOXUS_OHOS_ABILITY_SRC` vendors a local checkout.
+pub(crate) const OHOS_ABILITY_PACKAGE_RELEASE: &str = "1.0.0-beta.11";
+/// Webview ships one release ahead of the other ability packages.
+pub(crate) const OHOS_ABILITY_PACKAGE_WEBVIEW_RELEASE: &str = "1.0.0-beta.12";
+
 /// The ArkTS packages the generated ability needs: (path relative to the
 /// ability repository root, package name, hvigor module name, published
 /// version). Versions mirror the matching `oh-package.json5` manifests in
@@ -3997,85 +4003,85 @@ pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str, &str)] = &[
         "native_ability",
         "@ohos-rs/ability",
         "native_ability",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/app-control",
         "@ohos-rs/ability-plugin-app-control",
         "plugin_app_control",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/autostart",
         "@ohos-rs/ability-plugin-autostart",
         "plugin_autostart",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/clipboard",
         "@ohos-rs/ability-plugin-clipboard",
         "plugin_clipboard",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/deep-link",
         "@ohos-rs/ability-plugin-deep-link",
         "plugin_deep_link",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/files",
         "@ohos-rs/ability-plugin-files",
         "plugin_files",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/menu",
         "@ohos-rs/ability-plugin-menu",
         "plugin_menu",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/notification",
         "@ohos-rs/ability-plugin-notification",
         "plugin_notification",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/permission",
         "@ohos-rs/ability-plugin-permission",
         "plugin_permission",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/resource",
         "@ohos-rs/ability-plugin-resource",
         "plugin_resource",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/statusbar",
         "@ohos-rs/ability-plugin-statusbar",
         "plugin_statusbar",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/url",
         "@ohos-rs/ability-plugin-url",
         "plugin_url",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
     (
         "plugins/webview",
         "@ohos-rs/ability-plugin-webview",
         "plugin_webview",
-        "1.0.0-beta.12",
+        OHOS_ABILITY_PACKAGE_WEBVIEW_RELEASE,
     ),
     (
         "plugins/window",
         "@ohos-rs/ability-plugin-window",
         "plugin_window",
-        "1.0.0-beta.11",
+        OHOS_ABILITY_PACKAGE_RELEASE,
     ),
 ];
 
@@ -4181,19 +4187,50 @@ fn rewrite_ohos_workspace_spec(module_dir: &Path) -> Result<()> {
     let Ok(source) = std::fs::read_to_string(&manifest) else {
         return Ok(());
     };
-    if !source.contains("workspace:") {
+    let mut value: serde_json::Value = serde_json5::from_str(&source)
+        .with_context(|| format!("failed to parse {}", manifest.display()))?;
+    let mut changed = false;
+    for section in ["dependencies", "devDependencies"] {
+        let Some(dependencies) = value
+            .get_mut(section)
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            continue;
+        };
+        for (dependency, spec) in dependencies.iter_mut() {
+            let Some(spec_text) = spec.as_str() else {
+                continue;
+            };
+            if !spec_text.starts_with("workspace:") {
+                continue;
+            }
+            let rewritten = if dependency == "@ohos-rs/ability" {
+                "file:../../native_ability".to_string()
+            } else if let Some(name) = dependency.strip_prefix("@ohos-rs/ability-plugin-") {
+                if name.is_empty() {
+                    bail!(
+                        "{}: unsupported workspace dependency `{dependency}`",
+                        manifest.display()
+                    );
+                }
+                format!("file:../{name}")
+            } else {
+                bail!(
+                    "{}: unsupported workspace dependency `{dependency}`",
+                    manifest.display()
+                );
+            };
+            *spec = serde_json::Value::String(rewritten);
+            changed = true;
+        }
+    }
+    if !changed {
         return Ok(());
     }
-    let rewritten = source
-        .replace(
-            "\"@ohos-rs/ability-plugin-menu\": \"workspace:*\"",
-            "\"@ohos-rs/ability-plugin-menu\": \"file:../menu\"",
-        )
-        .replace(
-            "\"@ohos-rs/ability\": \"workspace:*\"",
-            "\"@ohos-rs/ability\": \"file:../../native_ability\"",
-        );
-    std::fs::write(&manifest, rewritten)
+    let mut output = serde_json::to_string_pretty(&value)
+        .with_context(|| format!("failed to serialize {}", manifest.display()))?;
+    output.push('\n');
+    std::fs::write(&manifest, output)
         .with_context(|| format!("failed to rewrite {}", manifest.display()))
 }
 
@@ -4403,15 +4440,33 @@ fn link_or_copy_dir(from: &Path, to: &Path) -> Result<()> {
 }
 
 fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
+    fn clean_dst(dst: &Path) -> std::io::Result<()> {
+        if !dst.exists() {
+            return Ok(());
+        }
+        for entry in std::fs::read_dir(dst)? {
+            let entry = entry?;
+            if entry.file_name() == "oh_modules" {
+                continue;
+            }
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                std::fs::remove_dir_all(path)?;
+            } else {
+                std::fs::remove_file(path)?;
+            }
+        }
+        Ok(())
+    }
+
     fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dst)?;
         for entry in std::fs::read_dir(src)? {
             let entry = entry?;
             let name = entry.file_name();
-            if matches!(
-                name.to_string_lossy().as_ref(),
-                "oh_modules" | "node_modules" | "build" | ".hvigor"
-            ) {
+            if crate::build::ohos_project::OHOS_VENDOR_SKIP_DIRS
+                .contains(&name.to_string_lossy().as_ref())
+            {
                 continue;
             }
             let ty = entry.file_type()?;
@@ -4424,6 +4479,12 @@ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
         Ok(())
     }
 
+    clean_dst(dst).with_context(|| {
+        format!(
+            "failed to clean OpenHarmony ability package destination {}",
+            dst.display()
+        )
+    })?;
     copy_dir(src, dst).with_context(|| {
         format!(
             "failed to vendor OpenHarmony ability package {} to {}",

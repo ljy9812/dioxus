@@ -55,6 +55,8 @@ pub struct ManifestMapper {
     pub ios_background_modes: Vec<String>,
     /// Android foreground service types (from BackgroundConfig + android.foreground_service_types)
     pub android_foreground_service_types: Vec<String>,
+    /// OHOS `requestPermissions` names mapped from the unified permissions.
+    pub ohos_permissions: Vec<String>,
 }
 
 impl ManifestMapper {
@@ -89,6 +91,7 @@ impl ManifestMapper {
         mapper.map_homekit(permissions);
         mapper.map_local_network(permissions);
         mapper.map_nearby_wifi(permissions);
+        mapper.map_ohos_permissions(permissions);
 
         // Add raw Android permissions
         for (perm, config) in &android.permissions {
@@ -549,6 +552,112 @@ impl ManifestMapper {
     }
 
     /// Map background mode config to platform-specific background capabilities
+    fn map_ohos_permissions(&mut self, permissions: &PermissionsConfig) {
+        fn push_storage(
+            target: &mut Vec<String>,
+            access: &StorageAccess,
+            read: &str,
+            write: &str,
+        ) {
+            if matches!(access, StorageAccess::Read | StorageAccess::ReadWrite) {
+                target.push(read.to_string());
+            }
+            if matches!(access, StorageAccess::Write | StorageAccess::ReadWrite) {
+                target.push(write.to_string());
+            }
+        }
+
+        if let Some(location) = &permissions.location {
+            match location.precision {
+                LocationPrecision::Fine => {
+                    self.ohos_permissions
+                        .push("ohos.permission.LOCATION".to_string());
+                    self.ohos_permissions
+                        .push("ohos.permission.APPROXIMATELY_LOCATION".to_string());
+                }
+                LocationPrecision::Coarse => {
+                    self.ohos_permissions
+                        .push("ohos.permission.APPROXIMATELY_LOCATION".to_string());
+                }
+            }
+        }
+        if permissions.camera.is_some() {
+            self.ohos_permissions
+                .push("ohos.permission.CAMERA".to_string());
+        }
+        if permissions.microphone.is_some() {
+            self.ohos_permissions
+                .push("ohos.permission.MICROPHONE".to_string());
+        }
+        // OHOS notifications require no requestPermission entry.
+        if let Some(photos) = &permissions.photos {
+            push_storage(
+                &mut self.ohos_permissions,
+                &photos.access,
+                "ohos.permission.READ_IMAGEVIDEO",
+                "ohos.permission.WRITE_IMAGEVIDEO",
+            );
+        }
+        if permissions.bluetooth.is_some() {
+            self.ohos_permissions
+                .push("ohos.permission.ACCESS_BLUETOOTH".to_string());
+        }
+        if permissions.background_location.is_some() {
+            self.ohos_permissions
+                .push("ohos.permission.LOCATION_IN_BACKGROUND".to_string());
+        }
+        if let Some(contacts) = &permissions.contacts {
+            push_storage(
+                &mut self.ohos_permissions,
+                &contacts.access,
+                "ohos.permission.READ_CONTACTS",
+                "ohos.permission.WRITE_CONTACTS",
+            );
+        }
+        if let Some(calendar) = &permissions.calendar {
+            push_storage(
+                &mut self.ohos_permissions,
+                &calendar.access,
+                "ohos.permission.READ_CALENDAR",
+                "ohos.permission.WRITE_CALENDAR",
+            );
+        }
+        if permissions.biometrics.is_some() {
+            self.ohos_permissions
+                .push("ohos.permission.ACCESS_BIOMETRIC".to_string());
+        }
+        if permissions.nfc.is_some() {
+            self.ohos_permissions
+                .push("ohos.permission.NFC_TAG".to_string());
+        }
+        if permissions.motion.is_some() {
+            self.ohos_permissions
+                .push("ohos.permission.ACTIVITY_MOTION".to_string());
+        }
+        if let Some(health) = &permissions.health {
+            push_storage(
+                &mut self.ohos_permissions,
+                &health.access,
+                "ohos.permission.READ_HEALTH_DATA",
+                "ohos.permission.WRITE_HEALTH_DATA",
+            );
+        }
+        if permissions.speech.is_some() {
+            self.ohos_permissions
+                .push("ohos.permission.MICROPHONE".to_string());
+        }
+        if permissions.media_library.is_some() {
+            self.ohos_permissions
+                .push("ohos.permission.READ_AUDIO".to_string());
+        }
+        // siri, homekit and local-network are iOS-only; local-network is
+        // covered by the always-requested INTERNET permission.
+        if permissions.nearby_wifi.is_some() {
+            self.ohos_permissions
+                .push("ohos.permission.GET_WIFI_INFO".to_string());
+        }
+    }
+
     fn map_background_modes(
         &mut self,
         background: &BackgroundConfig,
