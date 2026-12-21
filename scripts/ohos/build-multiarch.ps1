@@ -727,16 +727,21 @@ function Invoke-SelfTest {
             }
             foreach ($triple in $expectedTargets.Keys) {
                 $key = $triple.Replace("-", "_")
-                $flags = [System.Environment]::GetEnvironmentVariable("CFLAGS_$key")
                 $expectedTarget = $expectedTargets[$triple]
-                if (-not $flags -or -not $flags.Contains("--target=$expectedTarget")) {
-                    $failures.Add("Set-ArchCompilerEnv $triple flags expected --target=$expectedTarget got '$flags'")
-                }
-                if ($flags -and $flags.Contains("armv7-linux-ohos")) {
-                    $failures.Add("Set-ArchCompilerEnv $triple flags contain armv7-linux-ohos: '$flags'")
-                }
-                if (-not $flags -or -not $flags.Contains("--sysroot=")) {
-                    $failures.Add("Set-ArchCompilerEnv $triple flags lack --sysroot: '$flags'")
+                foreach ($flagsVar in @("CFLAGS_$key", "CXXFLAGS_$key")) {
+                    $flags = [System.Environment]::GetEnvironmentVariable($flagsVar)
+                    if (-not $flags -or -not $flags.Contains("--target=$expectedTarget")) {
+                        $failures.Add("Set-ArchCompilerEnv $triple $flagsVar expected --target=$expectedTarget got '$flags'")
+                    }
+                    if ($flags -and $flags.Contains("armv7-linux-ohos")) {
+                        $failures.Add("Set-ArchCompilerEnv $triple $flagsVar contains armv7-linux-ohos: '$flags'")
+                    }
+                    if (-not $flags -or -not $flags.Contains("--sysroot=")) {
+                        $failures.Add("Set-ArchCompilerEnv $triple $flagsVar lacks --sysroot: '$flags'")
+                    }
+                    if (-not $flags -or -not $flags.Contains("-D__MUSL__")) {
+                        $failures.Add("Set-ArchCompilerEnv $triple $flagsVar lacks -D__MUSL__: '$flags'")
+                    }
                 }
             }
         } finally {

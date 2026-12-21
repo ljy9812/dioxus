@@ -1701,15 +1701,17 @@ mod tests {
     #[test]
     fn hotpatch_entry_points_use_triple_validator() {
         let runner = include_str!("runner.rs");
+        let production = runner.split("#[cfg(test)]").next().unwrap_or(runner);
+        let normalized = production.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            runner.contains(
+            normalized.contains(
                 "validate_hotpatch_support_for_triple(client.bundle, &client.triple, use_hotpatch_engine)?"
             ),
             "client entry point must validate with the request triple"
         );
         assert!(
-            runner.contains(
-                "validate_hotpatch_support_for_triple(server.bundle, &server.triple, use_hotpatch_engine)?"
+            normalized.contains(
+                "validate_hotpatch_support_for_triple( server.bundle, &server.triple, use_hotpatch_engine, )?;"
             ),
             "server entry point must validate with the request triple"
         );

@@ -551,7 +551,7 @@ impl ManifestMapper {
         self.android_intent_filters = android.intent_filters.clone();
     }
 
-    /// Map background mode config to platform-specific background capabilities
+    /// Map unified permissions to OHOS `requestPermissions` names.
     fn map_ohos_permissions(&mut self, permissions: &PermissionsConfig) {
         fn push_storage(target: &mut Vec<String>, access: &StorageAccess, read: &str, write: &str) {
             if matches!(access, StorageAccess::Read | StorageAccess::ReadWrite) {
@@ -653,6 +653,7 @@ impl ManifestMapper {
         }
     }
 
+    /// Map background mode config to platform-specific background capabilities
     fn map_background_modes(
         &mut self,
         background: &BackgroundConfig,
