@@ -16,13 +16,13 @@
 
 ## 2. OHOS 部署（`ohos_deploy.rs`）
 
-- [ ] 2.1 编写 `ohos_hdc_output_is_error` / `ensure_hdc_success` / `ohos_ps_output_is_error` 标记错误测试；`anchor: packages/cli/src/build/ohos_deploy.rs::tests::hdc_success_rejects_zero_exit_error_markers`
-- [ ] 2.2 扩展 fake hdc 脚本 `*_fail_marker` 模式并先编写 staging、sandbox、File exists 例外测试；`anchor: packages/cli/src/build/ohos_deploy.rs::tests::stage_helpers_reject_error_markers_on_zero_exit`
-- [ ] 2.3 实现统一错误判定并在 mkdir/send/ftpget/sandbox 调用点接入（`already_exists` 为 true 时接受）；通用化 staging 文案为 `Failed to stage OHOS file`；验证 2.1/2.2 测试通过；`anchor: packages/cli/src/build/ohos_deploy.rs::ensure_hdc_success`
-- [ ] 2.4 编写 bftpd 端口参数化测试与 Want 参数编码/解码、命令计划测试（空 args、非空追加、非法输入拒绝、往返）；`anchor: packages/cli/src/build/ohos_deploy.rs::tests::want_args_encoding_roundtrip_and_rejections`
-- [ ] 2.5 实现 `ohos_bftpd_process_running_for_port`（`ohos_bftpd_process_running` 使用 `OHOS_BFTPD_PORT`）；验证 bftpd 测试通过；`anchor: packages/cli/src/build/ohos_deploy.rs::ohos_bftpd_process_running_for_port`
-- [ ] 2.6 实现 `OHOS_WANT_ARGS_KEY`、`encode_ohos_want_args`、`decode_ohos_want_args`，给 `ohos_open_command_plan` 增加 `args: &[String]` 并更新既有测试调用为 `&[]`；验证 Want 参数/命令计划测试通过；`anchor: packages/cli/src/build/ohos_deploy.rs::ohos_open_command_plan`
-- [ ] 2.7 运行 `cargo test -p dioxus-cli --bin dx ohos_deploy` 确认全部通过；`anchor: packages/cli/src/build/ohos_deploy.rs::tests::open_plan_appends_want_args_to_aa_start`
+- [x] 2.1 编写 `ohos_hdc_output_is_error` / `ensure_hdc_success` / `ohos_ps_output_is_error` 标记错误测试；`anchor: packages/cli/src/build/ohos_deploy.rs::tests::hdc_success_rejects_zero_exit_error_markers`
+- [x] 2.2 扩展 fake hdc 脚本 `*_fail_marker` 模式并先编写 staging、sandbox、File exists 例外测试；`anchor: packages/cli/src/build/ohos_deploy.rs::tests::stage_helpers_reject_error_markers_on_zero_exit`
+- [x] 2.3 实现统一错误判定并在 mkdir/send/ftpget/sandbox 调用点接入（`already_exists` 为 true 时接受）；通用化 staging 文案为 `Failed to stage OHOS file`；验证 2.1/2.2 测试通过；`anchor: packages/cli/src/build/ohos_deploy.rs::ensure_hdc_success`
+- [x] 2.4 编写 bftpd 端口参数化测试与 Want 参数编码/解码、命令计划测试（空 args、非空追加、非法输入拒绝、往返）；`anchor: packages/cli/src/build/ohos_deploy.rs::tests::want_args_encoding_roundtrip_and_rejections`
+- [x] 2.5 实现 `ohos_bftpd_process_running_for_port`（`ohos_bftpd_process_running` 使用 `OHOS_BFTPD_PORT`）；验证 bftpd 测试通过；`anchor: packages/cli/src/build/ohos_deploy.rs::ohos_bftpd_process_running_for_port`
+- [x] 2.6 实现 `OHOS_WANT_ARGS_KEY`、`encode_ohos_want_args`、`decode_ohos_want_args`，给 `ohos_open_command_plan` 增加 `args: &[String]` 并更新既有测试调用为 `&[]`；验证 Want 参数/命令计划测试通过；`anchor: packages/cli/src/build/ohos_deploy.rs::ohos_open_command_plan`
+- [x] 2.7 运行 `cargo test -p dioxus-cli --bin dx ohos_deploy` 确认全部通过；`anchor: packages/cli/src/build/ohos_deploy.rs::tests::open_plan_appends_want_args_to_aa_start`
 
 ## 3. Builder（热重载、lldb-server、args 透传）
 

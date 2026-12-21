@@ -1728,6 +1728,7 @@ impl AppBuilder {
                     &hap_path,
                     &env_file,
                     &remote_cache,
+                    &[],
                 );
 
                 for args in commands {
