@@ -71,9 +71,9 @@
 
 ## 11. asset-resolver 存在性检查不读整文件
 
-- [ ] 11.1 在 `native.rs` 先写：`ut_normalize_ohos_asset_path_variants`、`ut_find_rawfile_candidate_selection`。`anchor: packages/asset-resolver/src/native.rs::tests`
-- [ ] 11.2 抽取 `normalize_ohos_asset_path`、`find_rawfile_candidate`；`ohos_resource` 新增 `rawfile_exists`（`raw_dir.files.contains_key`，不调用 `open_file64`/`file_size`/`read`）与 `read_rawfile` 复用候选选择；新增 `to_ohos_load_asset_exists`（debug override 用 `.is_file()`）并让 `resolve_native_asset_path` 改用它；`to_ohos_load_asset` 复用归一化且 debug override 用 `.is_file()`。静态检查 `rawfile_exists` 函数体无 `open_file64`/`file_size`/`read`。`anchor: packages/asset-resolver/src/native.rs::normalize_ohos_asset_path`、`anchor: packages/asset-resolver/src/native.rs::find_rawfile_candidate`、`anchor: packages/asset-resolver/src/native.rs::rawfile_exists`、`anchor: packages/asset-resolver/src/native.rs::to_ohos_load_asset_exists`、`anchor: packages/asset-resolver/src/native.rs::resolve_native_asset_path`
-- [ ] 11.3 运行 `cargo test -p dioxus-asset-resolver --lib native`；记录本组增量覆盖率目标 ≥90%。
+- [x] 11.1 在 `native.rs` 先写：`ut_normalize_ohos_asset_path_variants`、`ut_find_rawfile_candidate_selection`。`anchor: packages/asset-resolver/src/native.rs::tests`
+- [x] 11.2 抽取 `normalize_ohos_asset_path`、`find_rawfile_candidate`；`ohos_resource` 新增 `rawfile_exists`（`raw_dir.files.contains_key`，不调用 `open_file64`/`file_size`/`read`）与 `read_rawfile` 复用候选选择；新增 `to_ohos_load_asset_exists`（debug override 用 `.is_file()`）并让 `resolve_native_asset_path` 改用它；`to_ohos_load_asset` 复用归一化且 debug override 用 `.is_file()`。静态检查 `rawfile_exists` 函数体无 `open_file64`/`file_size`/`read`。`anchor: packages/asset-resolver/src/native.rs::normalize_ohos_asset_path`、`anchor: packages/asset-resolver/src/native.rs::find_rawfile_candidate`、`anchor: packages/asset-resolver/src/native.rs::rawfile_exists`、`anchor: packages/asset-resolver/src/native.rs::to_ohos_load_asset_exists`、`anchor: packages/asset-resolver/src/native.rs::resolve_native_asset_path`
+- [x] 11.3 运行 `cargo test -p dioxus-asset-resolver --lib native`；记录本组增量覆盖率目标 ≥90%。
 
 ## 12. subsecond OHOS 锚点惰性选择
 

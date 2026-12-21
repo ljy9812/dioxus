@@ -36,13 +36,45 @@ pub(crate) fn resolve_native_asset_path(path: &str) -> Result<PathBuf, AssetPath
         {
             // If the asset exists in the OpenHarmony resource manager, return the can't be represented as a path
             // error instead
-            if to_ohos_load_asset(path).is_some() {
+            if to_ohos_load_asset_exists(path) {
                 return AssetPathError::CannotRepresentAsPath;
             }
         }
 
         AssetPathError::NotFound
     })
+}
+
+/// Normalizes a URI path into an OpenHarmony rawfile path.
+///
+/// Returns `None` when the decoded path is empty, a directory, or not valid UTF-8.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn normalize_ohos_asset_path(filepath: &str) -> Option<String> {
+    let normalized = percent_encoding::percent_decode_str(filepath)
+        .decode_utf8()
+        .ok()?
+        .replace('\\', "/");
+    let normalized = normalized.trim();
+    let normalized = normalized
+        .trim_start_matches("/assets/")
+        .trim_start_matches('/');
+    if normalized.is_empty() || normalized.ends_with('/') {
+        return None;
+    }
+    Some(normalized.to_string())
+}
+
+/// Selects the first OpenHarmony rawfile candidate that `contains` reports as present.
+///
+/// Checks the normalized path first, then the `assets/`-prefixed fallback.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn find_rawfile_candidate(
+    normalized: &str,
+    contains: impl Fn(&str) -> bool,
+) -> Option<String> {
+    [normalized.to_string(), format!("assets/{normalized}")]
+        .into_iter()
+        .find(|candidate| contains(candidate))
 }
 
 /// Try to resolve the path of an asset from a given URI path.
@@ -295,6 +327,25 @@ mod ohos_resource {
         PROVIDER.replace(provider);
     }
 
+    /// Checks whether `normalized` exists in the resource manager's rawfile directory.
+    ///
+    /// Only inspects the directory entry map; it never opens, sizes, or reads the file.
+    pub fn rawfile_exists(normalized: &str) -> bool {
+        let Some(manager) = PROVIDER.with(|provider| provider()).flatten() else {
+            return false;
+        };
+        let _guard = READ_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        manager.with(|manager| {
+            let Ok(raw_dir) = manager.open_dir("", true) else {
+                return false;
+            };
+            find_rawfile_candidate(normalized, |candidate| {
+                raw_dir.files.contains_key(candidate)
+            })
+            .is_some()
+        })
+    }
+
     pub fn read_rawfile(normalized: &str) -> Option<Vec<u8>> {
         // Take the manager under the provider lock, then release the provider
         // lock before acquiring the serialized read lock.
@@ -304,9 +355,9 @@ mod ohos_resource {
         // to the native manager internally; `with` exposes the binding manager.
         manager.with(|manager| {
             let raw_dir = manager.open_dir("", true).ok()?;
-            let raw_path = [normalized.to_string(), format!("assets/{normalized}")]
-                .into_iter()
-                .find(|candidate| raw_dir.files.contains_key(candidate))?;
+            let raw_path = find_rawfile_candidate(normalized, |candidate| {
+                raw_dir.files.contains_key(candidate)
+            })?;
 
             let raw_file = raw_dir.open_file64(raw_path);
             let file_size = raw_file.file_size();
@@ -326,30 +377,40 @@ pub fn set_ohos_resource_manager_provider(provider: ohos_resource::ResourceManag
 
 #[cfg(target_env = "ohos")]
 fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
-    let normalized = percent_encoding::percent_decode_str(filepath)
-        .decode_utf8()
-        .ok()?
-        .replace('\\', "/");
-    let normalized = normalized.trim();
-    let normalized = normalized
-        .trim_start_matches("/assets/")
-        .trim_start_matches('/');
-    if normalized.is_empty() || normalized.ends_with('/') {
-        return None;
-    }
+    let normalized = normalize_ohos_asset_path(filepath)?;
 
     #[cfg(debug_assertions)]
     {
         let override_root = dioxus_cli_config::ohos_asset_override_dir();
-        let override_path = override_root.join(normalized);
-        if override_path.exists() {
+        let override_path = override_root.join(&normalized);
+        if override_path.is_file() {
             if let Ok(bytes) = std::fs::read(override_path) {
                 return Some(bytes);
             }
         }
     }
 
-    ohos_resource::read_rawfile(normalized)
+    ohos_resource::read_rawfile(&normalized)
+}
+
+/// Checks whether an asset exists without reading its contents.
+#[cfg(target_env = "ohos")]
+fn to_ohos_load_asset_exists(filepath: &str) -> bool {
+    let Some(normalized) = normalize_ohos_asset_path(filepath) else {
+        return false;
+    };
+
+    #[cfg(debug_assertions)]
+    {
+        if dioxus_cli_config::ohos_asset_override_dir()
+            .join(&normalized)
+            .is_file()
+        {
+            return true;
+        }
+    }
+
+    ohos_resource::rawfile_exists(&normalized)
 }
 
 #[cfg(test)]
@@ -368,6 +429,53 @@ mod tests {
     #[test]
     fn ut_get_asset_root_is_available() {
         assert!(get_asset_root().is_some());
+    }
+
+    /// UT for `normalize_ohos_asset_path`.
+    /// # Brief: leading slash variants normalize to the same relative path while blank, directory and invalid UTF-8 inputs return None.
+    #[test]
+    fn ut_normalize_ohos_asset_path_variants() {
+        for input in [
+            "/assets/img/logo.png",
+            "\\assets\\img\\logo.png",
+            "/img/logo.png",
+            "img/logo.png",
+        ] {
+            assert_eq!(
+                normalize_ohos_asset_path(input).as_deref(),
+                Some("img/logo.png"),
+                "input {input:?}"
+            );
+        }
+
+        for input in [" ", "/", "dir/", "%FF"] {
+            assert_eq!(normalize_ohos_asset_path(input), None, "input {input:?}");
+        }
+    }
+
+    /// UT for `find_rawfile_candidate`.
+    /// # Brief: the normalized candidate wins over the assets-prefixed fallback and no match returns None.
+    #[test]
+    fn ut_find_rawfile_candidate_selection() {
+        assert_eq!(
+            find_rawfile_candidate("img.png", |candidate| candidate == "assets/img.png").as_deref(),
+            Some("assets/img.png")
+        );
+        assert_eq!(
+            find_rawfile_candidate("img.png", |candidate| candidate == "img.png").as_deref(),
+            Some("img.png")
+        );
+        assert_eq!(
+            find_rawfile_candidate("img.png", |candidate| {
+                candidate == "img.png" || candidate == "assets/img.png"
+            })
+            .as_deref(),
+            Some("img.png")
+        );
+        assert_eq!(
+            find_rawfile_candidate("img.png", |_| false),
+            None
+        );
     }
 }
 
