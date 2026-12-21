@@ -36,11 +36,11 @@
 
 ## 4. 构建配置与依赖（`request.rs`、`ohos_project.rs`）
 
-- [ ] 4.1 更新 `ohos_env_vars_with_merges_flags_and_tool_paths` 断言 `OHOS_NDK_HOME == Some("/sdk/12/native")`；编写版本常量测试 `ability_version_constants_match_table`；`anchor: packages/cli/src/build/request.rs::tests::ohos_env_vars_with_merges_flags_and_tool_paths`
+- [x] 4.1 更新 `ohos_env_vars_with_merges_flags_and_tool_paths` 断言 `OHOS_NDK_HOME == Some("/sdk/12/native")`；编写版本常量测试 `ability_version_constants_match_table`；`anchor: packages/cli/src/build/request.rs::tests::ohos_env_vars_with_merges_flags_and_tool_paths`
 - [ ] 4.2 修改 `ohos_env_vars_with_lookup` 导出 `OHOS_NDK_HOME = paths.sdk_native`；定义 `OHOS_ABILITY_PACKAGE_RELEASE`/`OHOS_ABILITY_PACKAGE_WEBVIEW_RELEASE` 并让 `OHOS_ABILITY_PACKAGES` 引用；验证 4.1 测试与既有版本测试通过；`anchor: packages/cli/src/build/request.rs::ohos_env_vars_with_lookup`
-- [ ] 4.3 编写 workspace 依赖改写测试（`workspace:*`/`^`/`~`/版本、devDependencies、未知包错误、无条目字节不变、缺失 Ok、非法 JSON5、幂等）；`anchor: packages/cli/src/build/request.rs::tests::workspace_specs_rewritten_for_all_workspace_protocols`
+- [x] 4.3 编写 workspace 依赖改写测试（`workspace:*`/`^`/`~`/版本、devDependencies、未知包错误、无条目字节不变、缺失 Ok、非法 JSON5、幂等）；`anchor: packages/cli/src/build/request.rs::tests::workspace_specs_rewritten_for_all_workspace_protocols`
 - [ ] 4.4 用 `serde_json5` 实现 `rewrite_ohos_workspace_spec` 结构化改写并替换既有两处 `.replace`；验证 4.3 测试通过；`anchor: packages/cli/src/build/request.rs::rewrite_ohos_workspace_spec`
-- [ ] 4.5 编写 `copy_ohos_package_dir` 清理/跳过测试与 `collect_ohos_dependency_manifests` vendor 跳过测试；扩展 `ohos_install_needed_and_clean_removes_state` 断言 vendor 保留；`anchor: packages/cli/src/build/request.rs::tests::copy_package_dir_cleans_stale_keeps_oh_modules`
+- [x] 4.5 编写 `copy_ohos_package_dir` 清理/跳过测试与 `collect_ohos_dependency_manifests` vendor 跳过测试；扩展 `ohos_install_needed_and_clean_removes_state` 断言 vendor 保留；`anchor: packages/cli/src/build/request.rs::tests::copy_package_dir_cleans_stale_keeps_oh_modules`
 - [ ] 4.6 在 `ohos_project.rs` 定义 `OHOS_VENDOR_SKIP_DIRS`，让 `collect_vendor_manifests` 跳过四类目录；在 `copy_ohos_package_dir` 复制前清理目标（保留 `oh_modules`）并跳过四类目录；验证 4.5 测试通过；`anchor: packages/cli/src/build/request.rs::copy_ohos_package_dir`
 - [ ] 4.7 运行 `cargo test -p dioxus-cli --bin dx request ohos_project` 确认通过；`anchor: packages/cli/src/build/ohos_project.rs::collect_vendor_manifests`
 

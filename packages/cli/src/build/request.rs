@@ -2577,7 +2577,7 @@ impl BuildRequest {
 
             let root = self.root_dir();
             let abi = super::ohos_lib_dir(&self.triple)?;
-            super::ohos_project::ohos_clean_stale_artifacts(&root, abi)?;
+            crate::build::ohos_project::ohos_clean_stale_artifacts(&root, abi)?;
 
             let tools = self.workspace.ohos_tools()?;
             let ohpm = tools.ohpm()?;
@@ -2586,18 +2586,18 @@ impl BuildRequest {
             // `ohpm install` only has to re-run when the generated dependency
             // set changed. The last installed fingerprint is kept inside
             // `oh_modules` and compared against the current manifests.
-            let manifests = super::ohos_project::collect_ohos_dependency_manifests(&root)?;
-            let fingerprint = super::ohos_project::ohos_dependency_fingerprint(&manifests);
+            let manifests = crate::build::ohos_project::collect_ohos_dependency_manifests(&root)?;
+            let fingerprint = crate::build::ohos_project::ohos_dependency_fingerprint(&manifests);
             let oh_modules = root.join("oh_modules");
             let fingerprint_path = oh_modules.join(".dioxus-deps-fingerprint");
             let installed_fingerprint = std::fs::read_to_string(&fingerprint_path).ok();
-            let install_needed = super::ohos_project::ohos_install_needed(
+            let install_needed = crate::build::ohos_project::ohos_install_needed(
                 oh_modules.exists(),
                 installed_fingerprint.as_deref(),
                 &fingerprint,
             );
             if install_needed {
-                super::ohos_project::clean_ohos_ohpm_state(&root)?;
+                crate::build::ohos_project::clean_ohos_ohpm_state(&root)?;
 
                 let output = Command::new(&ohpm)
                     .arg("install")
@@ -2683,7 +2683,7 @@ impl BuildRequest {
         let success = initializer.get_or_init(|| {
             if ctx.is_primary_build() {
                 if self.bundle == BundleFormat::Ohos {
-                    super::ohos_project::ohos_reset_ohos_build_outputs(&self.root_dir())?;
+                    crate::build::ohos_project::ohos_reset_ohos_build_outputs(&self.root_dir())?;
                 } else {
                     _ = remove_dir_all(self.exe_dir()?);
                 }
@@ -3182,16 +3182,16 @@ impl BuildRequest {
         let deep_link_skills = super::ohos_deep_link_skills(&self.config)?;
         let settings = super::ohos_manifest::ohos_template_settings(&self.config)?;
         let (signing_configs_json, signing_config) =
-            match super::ohos_project::previous_ohos_signing_profile(
+            match crate::build::ohos_project::previous_ohos_signing_profile(
                 &root.join("build-profile.json5"),
             )? {
                 Some((json, name)) => (
                     json,
-                    Some(super::ohos_project::escape_json_string_content(&name)?),
+                    Some(crate::build::ohos_project::escape_json_string_content(&name)?),
                 ),
                 None => ("[]".to_string(), None),
             };
-        let hbs_data = super::ohos_project::OhosHandlebarsObjects {
+        let hbs_data = crate::build::ohos_project::OhosHandlebarsObjects {
             app_name: self.bundled_app_name(),
             bundle_name: self.bundle_identifier(),
             description,
@@ -3212,7 +3212,7 @@ impl BuildRequest {
 
         write(
             root.join("build-profile.json5"),
-            super::ohos_project::render_ohos_template(
+            crate::build::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/build-profile.json5.hbs"),
                 &hbs_data,
             )?,
@@ -3231,7 +3231,7 @@ impl BuildRequest {
         )?;
         write(
             root.join("oh-package.json5"),
-            super::ohos_project::render_ohos_template(
+            crate::build::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/oh-package.json5.hbs"),
                 &hbs_data,
             )?,
@@ -3239,14 +3239,14 @@ impl BuildRequest {
 
         write(
             app_scope.join("app.json5"),
-            super::ohos_project::render_ohos_template(
+            crate::build::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/AppScope/app.json5.hbs"),
                 &hbs_data,
             )?,
         )?;
         write(
             app_scope_element.join("string.json"),
-            super::ohos_project::render_ohos_template(
+            crate::build::ohos_project::render_ohos_template(
                 include_str!(
                     "../../assets/ohos/gen/AppScope/resources/base/element/string.json.hbs"
                 ),
@@ -3259,8 +3259,8 @@ impl BuildRequest {
                 "../../assets/ohos/gen/AppScope/resources/base/media/layered_image.json"
             ),
         )?;
-        super::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("background.png"))?;
-        super::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("foreground.png"))?;
+        crate::build::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("background.png"))?;
+        crate::build::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("foreground.png"))?;
 
         write(
             entry.join("build-profile.json5"),
@@ -3276,21 +3276,21 @@ impl BuildRequest {
         )?;
         write(
             entry.join("oh-package.json5"),
-            super::ohos_project::render_ohos_template(
+            crate::build::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/entry/oh-package.json5.hbs"),
                 &hbs_data,
             )?,
         )?;
         write(
             entry.join("src").join("main").join("module.json5"),
-            super::ohos_project::render_ohos_template(
+            crate::build::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/entry/src/main/module.json5.hbs"),
                 &hbs_data,
             )?,
         )?;
         write(
             entry_ets.join("entryability").join("EntryAbility.ets"),
-            super::ohos_project::render_ohos_template(
+            crate::build::ohos_project::render_ohos_template(
                 include_str!(
                     "../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs"
                 ),
@@ -3307,7 +3307,7 @@ impl BuildRequest {
         )?;
         write(
             entry_ets.join("pages").join("Index.ets"),
-            super::ohos_project::render_ohos_template(
+            crate::build::ohos_project::render_ohos_template(
                 include_str!("../../assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs"),
                 &hbs_data,
             )?,
@@ -3333,7 +3333,7 @@ impl BuildRequest {
         )?;
         write(
             entry_element.join("string.json"),
-            super::ohos_project::render_ohos_template(
+            crate::build::ohos_project::render_ohos_template(
                 include_str!(
                     "../../assets/ohos/gen/entry/src/main/resources/base/element/string.json.hbs"
                 ),
@@ -3358,9 +3358,9 @@ impl BuildRequest {
                 "../../assets/ohos/gen/entry/src/main/resources/base/media/layered_image.json"
             ),
         )?;
-        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("background.png"))?;
-        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("foreground.png"))?;
-        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("startIcon.png"))?;
+        crate::build::ohos_project::write_ohos_placeholder_png(&entry_media.join("background.png"))?;
+        crate::build::ohos_project::write_ohos_placeholder_png(&entry_media.join("foreground.png"))?;
+        crate::build::ohos_project::write_ohos_placeholder_png(&entry_media.join("startIcon.png"))?;
 
         Ok(())
     }
@@ -4157,7 +4157,7 @@ impl BuildRequest {
             let dst = root.join("vendor").join(relative);
             copy_ohos_package_dir(&src, &dst)?;
             ensure_ohos_har_hvigorfile(&dst)?;
-            super::ohos_project::skip_arkts_api11_check(&dst)?;
+            crate::build::ohos_project::skip_arkts_api11_check(&dst)?;
             rewrite_ohos_workspace_spec(&dst)?;
             deps.push(OhosAbilityDep {
                 name,
@@ -4515,6 +4515,22 @@ mod tests {
         }
     }
 
+    /// UT: the release constants carry the pinned versions and every table
+    /// entry references the matching constant.
+    #[test]
+    fn ability_version_constants_match_table() {
+        assert_eq!(OHOS_ABILITY_PACKAGE_RELEASE, "1.0.0-beta.11");
+        assert_eq!(OHOS_ABILITY_PACKAGE_WEBVIEW_RELEASE, "1.0.0-beta.12");
+        for (relative, package, _, version) in OHOS_ABILITY_PACKAGES {
+            let expected = if *relative == "plugins/webview" {
+                OHOS_ABILITY_PACKAGE_WEBVIEW_RELEASE
+            } else {
+                OHOS_ABILITY_PACKAGE_RELEASE
+            };
+            assert_eq!(*version, expected, "{package} ({relative})");
+        }
+    }
+
     /// Resolve the ability checkout for host tests: `DIOXUS_OHOS_ABILITY_SRC`
     /// when set, otherwise the sibling `deps-tauri3/openharmony-ability`
     /// snapshot used by the workspace. Returns `None` when neither exists
@@ -4717,6 +4733,191 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// UT: every `workspace:` protocol variant in dependencies and
+    /// devDependencies maps to its local `file:` path.
+    #[test]
+    fn workspace_specs_rewritten_for_all_workspace_protocols() {
+        let dir = TempDir::new().expect("temp dir");
+        let manifest = dir.path().join("oh-package.json5");
+        std::fs::write(
+            &manifest,
+            "{\n  \"dependencies\": {\n    \"@ohos-rs/ability\": \"workspace:*\",\n    \"@ohos-rs/ability-plugin-menu\": \"workspace:^\",\n    \"@ohos-rs/ability-plugin-webview\": \"workspace:~\",\n  },\n  \"devDependencies\": {\n    \"@ohos-rs/ability\": \"workspace:1.0.0\",\n  },\n}\n",
+        )
+        .expect("write manifest");
+        rewrite_ohos_workspace_spec(dir.path()).expect("rewrite workspace specs");
+        let parsed: serde_json::Value = serde_json5::from_str(
+            &std::fs::read_to_string(&manifest).expect("read rewritten manifest"),
+        )
+        .expect("rewritten manifest must be valid JSON5");
+        assert_eq!(
+            parsed["dependencies"]["@ohos-rs/ability"],
+            serde_json::json!("file:../../native_ability")
+        );
+        assert_eq!(
+            parsed["dependencies"]["@ohos-rs/ability-plugin-menu"],
+            serde_json::json!("file:../menu")
+        );
+        assert_eq!(
+            parsed["dependencies"]["@ohos-rs/ability-plugin-webview"],
+            serde_json::json!("file:../webview")
+        );
+        assert_eq!(
+            parsed["devDependencies"]["@ohos-rs/ability"],
+            serde_json::json!("file:../../native_ability")
+        );
+    }
+
+    /// UT: an unknown `workspace:` dependency reports the package and the
+    /// manifest path.
+    #[test]
+    fn workspace_spec_unknown_dependency_errors() {
+        let dir = TempDir::new().expect("temp dir");
+        let manifest = dir.path().join("oh-package.json5");
+        std::fs::write(
+            &manifest,
+            "{\n  \"dependencies\": {\n    \"lodash\": \"workspace:*\",\n  },\n}\n",
+        )
+        .expect("write manifest");
+        let error = rewrite_ohos_workspace_spec(dir.path())
+            .expect_err("unknown workspace dependency must fail")
+            .to_string();
+        assert!(error.contains("lodash"), "{error}");
+        assert!(error.contains("oh-package.json5"), "{error}");
+    }
+
+    /// UT: a manifest without workspace specs stays byte-identical, a missing
+    /// manifest succeeds, and invalid JSON5 reports the manifest path.
+    #[test]
+    fn workspace_spec_no_workspace_unchanged_missing_ok_invalid_err() {
+        let dir = TempDir::new().expect("temp dir");
+        let manifest = dir.path().join("oh-package.json5");
+        let plain = "{\n  \"dependencies\": {\n    \"@ohos-rs/ability\": \"file:../../native_ability\",\n  },\n}\n";
+        std::fs::write(&manifest, plain).expect("write manifest");
+        rewrite_ohos_workspace_spec(dir.path()).expect("plain manifest succeeds");
+        assert_eq!(
+            std::fs::read_to_string(&manifest).expect("read manifest"),
+            plain
+        );
+
+        let missing = TempDir::new().expect("temp dir");
+        rewrite_ohos_workspace_spec(missing.path()).expect("missing manifest succeeds");
+
+        std::fs::write(&manifest, "{ bad").expect("write invalid manifest");
+        let error = rewrite_ohos_workspace_spec(dir.path())
+            .expect_err("invalid JSON5 must fail")
+            .to_string();
+        assert!(error.contains("oh-package.json5"), "{error}");
+    }
+
+    /// UT: rewriting a manifest twice leaves the bytes unchanged.
+    #[test]
+    fn workspace_spec_rewrite_is_idempotent() {
+        let dir = TempDir::new().expect("temp dir");
+        let manifest = dir.path().join("oh-package.json5");
+        std::fs::write(
+            &manifest,
+            "{\n  \"dependencies\": {\n    \"@ohos-rs/ability\": \"workspace:*\",\n  },\n}\n",
+        )
+        .expect("write manifest");
+        rewrite_ohos_workspace_spec(dir.path()).expect("first rewrite");
+        let first = std::fs::read_to_string(&manifest).expect("read first rewrite");
+        serde_json5::from_str::<serde_json::Value>(&first).expect("rewritten manifest parses");
+        rewrite_ohos_workspace_spec(dir.path()).expect("second rewrite");
+        let second = std::fs::read_to_string(&manifest).expect("read second rewrite");
+        assert_eq!(first, second);
+    }
+
+    /// UT: copying a package cleans stale destination entries, keeps an
+    /// existing `oh_modules` directory, and skips dependency/build directories.
+    #[test]
+    fn copy_package_dir_cleans_stale_keeps_oh_modules() {
+        let dir = TempDir::new().expect("temp dir");
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+
+        let write = |path: &Path, contents: &str| {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create parent");
+            }
+            std::fs::write(path, contents).expect("write fixture");
+        };
+        write(&dst.join("stale.txt"), "stale");
+        write(&dst.join("old").join("x"), "old");
+        write(&dst.join("oh_modules").join("keep.txt"), "keep");
+
+        write(&src.join("a.txt"), "a");
+        write(&src.join("sub").join("b.txt"), "b");
+        write(&src.join("oh_modules").join("dep.txt"), "dep");
+        write(&src.join("node_modules").join("n.txt"), "n");
+        write(&src.join("build").join("b.txt"), "build");
+        write(&src.join(".hvigor").join("h.txt"), "hvigor");
+
+        copy_ohos_package_dir(&src, &dst).expect("copy package dir");
+
+        assert!(!dst.join("stale.txt").exists());
+        assert!(!dst.join("old").exists());
+        assert!(dst.join("oh_modules").join("keep.txt").exists());
+        assert!(dst.join("a.txt").exists());
+        assert!(dst.join("sub").join("b.txt").exists());
+        assert!(!dst.join("oh_modules").join("dep.txt").exists());
+        assert!(!dst.join("node_modules").join("n.txt").exists());
+        assert!(!dst.join("build").join("b.txt").exists());
+        assert!(!dst.join(".hvigor").join("h.txt").exists());
+    }
+
+    /// UT: vendor manifest collection and fingerprinting skip dependency and
+    /// build directories while still collecting normal vendor manifests.
+    #[test]
+    fn vendor_manifests_skip_dependency_and_build_dirs() {
+        let dir = TempDir::new().expect("temp dir");
+        let root = dir.path();
+        let write = |relative: &str, contents: &str| {
+            let path = root.join(relative);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create parent");
+            }
+            std::fs::write(path, contents).expect("write fixture");
+        };
+        write("oh-package.json5", "{}");
+        write("entry/oh-package.json5", "{}");
+        write("vendor/a/oh-package.json5", "{\"version\":\"1\"}");
+        write("vendor/a/oh_modules/x/oh-package.json5", "{\"version\":\"2\"}");
+        write("vendor/a/node_modules/x/oh-package.json5", "{\"version\":\"3\"}");
+        write("vendor/a/build/x/oh-package.json5", "{\"version\":\"4\"}");
+        write("vendor/a/.hvigor/x/oh-package.json5", "{\"version\":\"5\"}");
+
+        let manifests =
+            crate::build::ohos_project::collect_ohos_dependency_manifests(root).expect("collect manifests");
+        let paths: Vec<String> = manifests
+            .iter()
+            .map(|(path, _)| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert!(paths.iter().any(|p| p == "oh-package.json5"), "{paths:?}");
+        assert!(
+            paths.iter().any(|p| p == "entry/oh-package.json5"),
+            "{paths:?}"
+        );
+        assert!(
+            paths.iter().any(|p| p == "vendor/a/oh-package.json5"),
+            "{paths:?}"
+        );
+        for skipped in ["oh_modules", "node_modules", "build", ".hvigor"] {
+            assert!(
+                !paths.iter().any(|p| p.contains(skipped)),
+                "{skipped} manifest must be skipped: {paths:?}"
+            );
+        }
+
+        let before = crate::build::ohos_project::ohos_dependency_fingerprint(&manifests);
+        write("vendor/a/oh_modules/x/oh-package.json5", "{\"version\":\"99\"}");
+        write("vendor/a/build/x/oh-package.json5", "{\"version\":\"99\"}");
+        let after = crate::build::ohos_project::ohos_dependency_fingerprint(
+            &crate::build::ohos_project::collect_ohos_dependency_manifests(root)
+                .expect("collect manifests"),
+        );
+        assert_eq!(before, after);
+    }
+
     /// UT: OHOS default bundle id is lower-case and underscores dashes.
     #[test]
     fn bundle_identifier_default_ohos_is_lowercase_underscored() {
@@ -4889,7 +5090,7 @@ mod tests {
         };
         assert!(vars.iter().any(|(name, value)| name.as_ref().contains("CC")
             && value.to_string_lossy().replace('\\', "/") == "/sdk/12/clang"));
-        assert_eq!(get("OHOS_NDK_HOME").as_deref(), Some("/sdk/12"));
+        assert_eq!(get("OHOS_NDK_HOME").as_deref(), Some("/sdk/12/native"));
         assert_eq!(get("OHOS_SDK_NATIVE").as_deref(), Some("/sdk/12/native"));
         assert_eq!(
             get("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER").as_deref(),

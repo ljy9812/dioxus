@@ -169,12 +169,26 @@ fn ohos_install_needed_and_clean_removes_state() {
     );
     write_file(&root.join("oh-package-lock.json5"), b"{}");
     write_file(&root.join("entry").join("oh-package-lock.json5"), b"{}");
+    write_file(
+        &root
+            .join("vendor")
+            .join("a")
+            .join("oh_modules")
+            .join("keep.txt"),
+        b"keep",
+    );
 
     clean_ohos_ohpm_state(root).expect("clean state");
     assert!(!root.join("oh_modules").exists());
     assert!(!root.join("entry").join("oh_modules").exists());
     assert!(!root.join("oh-package-lock.json5").exists());
     assert!(!root.join("entry").join("oh-package-lock.json5").exists());
+    assert!(root
+        .join("vendor")
+        .join("a")
+        .join("oh_modules")
+        .join("keep.txt")
+        .exists());
     clean_ohos_ohpm_state(root).expect("clean state is idempotent");
 }
 
