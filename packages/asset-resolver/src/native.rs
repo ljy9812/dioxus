@@ -306,6 +306,7 @@ pub fn get_mime_from_ext(ext: Option<&str>) -> &'static str {
 mod ohos_resource {
     use std::sync::Mutex;
 
+    use super::find_rawfile_candidate;
     use crate::util::RefreshableSlot;
     use openharmony_ability_plugin_resource::ResourceManager;
 
