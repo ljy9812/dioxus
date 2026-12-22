@@ -13,6 +13,8 @@ use super::{device, hilog, DeviceInfo, TestResult, TestSummary};
 
 const NDJSON_FILE: &str = "test-report.ndjson";
 const SUMMARY_FILE: &str = "test-report.json";
+#[cfg(test)]
+const CLEAR_FAIL_CHILD_ENV: &str = "EXAMPLE_OHOS_RUNNER_CLEAR_FAIL_CHILD";
 
 pub struct ReportWriter {
     dir: PathBuf,
@@ -22,7 +24,7 @@ impl ReportWriter {
     /// Creates the report directory and truncates the NDJSON file for this run.
     pub fn start() -> Self {
         let dir = ensure_dir();
-        let _ = fs::write(dir.join(NDJSON_FILE), "");
+        clear_ndjson(&dir.join(NDJSON_FILE));
         Self { dir }
     }
 
@@ -78,6 +80,15 @@ pub fn ensure_dir() -> PathBuf {
     dir
 }
 
+/// Truncates the NDJSON report so a new run does not mix with a previous one.
+/// A failure (for example a read-only or missing directory) is logged instead
+/// of being swallowed silently.
+fn clear_ndjson(path: &Path) {
+    if let Err(error) = fs::write(path, "") {
+        hilog::warn(&format!("clear {} failed: {error}", path.display()));
+    }
+}
+
 #[derive(serde::Serialize)]
 struct ReportDoc<'a> {
     timestamp_unix: u64,
@@ -110,6 +121,99 @@ mod tests {
         assert_eq!(json["status"], "skip");
         assert_eq!(json["duration_ms"], 7);
         assert_eq!(json["error"], "by hand");
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "example-ohos-runner-report-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn clear_ndjson_success_truncates() {
+        let dir = temp_dir("clear-ok");
+        let path = dir.join(NDJSON_FILE);
+        fs::write(&path, "{\"id\":\"stale\"}\n").unwrap();
+
+        clear_ndjson(&path);
+
+        assert!(path.exists());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn report_writer_start_uses_report_dir() {
+        let exe = std::env::current_exe().unwrap();
+        let output = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "harness::report::tests::report_writer_start_child",
+                "--nocapture",
+            ])
+            .env(CLEAR_FAIL_CHILD_ENV, "start")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "child failed: {stdout}");
+        assert!(stdout.contains("report_start_ok"), "stdout: {stdout}");
+    }
+
+    /// Subprocess entry point for `report_writer_start_uses_report_dir`; it
+    /// sets the global base path in a fresh process so the shared `OnceLock`
+    /// cannot race with the harness tests.
+    #[test]
+    fn report_writer_start_child() {
+        if std::env::var(CLEAR_FAIL_CHILD_ENV).as_deref() != Ok("start") {
+            return;
+        }
+        let base = temp_dir("start-base");
+        crate::harness::set_base_path(&base);
+        let writer = ReportWriter::start();
+        assert_eq!(writer.dir(), crate::harness::report_dir().as_path());
+        let ndjson = writer.dir().join(NDJSON_FILE);
+        assert!(ndjson.exists());
+        assert_eq!(fs::read_to_string(&ndjson).unwrap(), "");
+        println!("report_start_ok");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn clear_ndjson_failure_logs_warn() {
+        let exe = std::env::current_exe().unwrap();
+        let output = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "harness::report::tests::clear_ndjson_failure_child",
+                "--nocapture",
+            ])
+            .env(CLEAR_FAIL_CHILD_ENV, "fail")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "child failed: {stdout}");
+        assert!(stdout.contains("clear "), "stdout: {stdout}");
+        assert!(stdout.contains(" failed: "), "stdout: {stdout}");
+    }
+
+    /// Subprocess entry point for `clear_ndjson_failure_logs_warn`; the parent
+    /// captures this test's stdout (libtest hides it without `--nocapture`).
+    #[test]
+    fn clear_ndjson_failure_child() {
+        if std::env::var(CLEAR_FAIL_CHILD_ENV).as_deref() != Ok("fail") {
+            return;
+        }
+        let dir = temp_dir("clear-fail");
+        let path = dir.join(NDJSON_FILE);
+        fs::create_dir_all(&path).unwrap();
+
+        clear_ndjson(&path);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

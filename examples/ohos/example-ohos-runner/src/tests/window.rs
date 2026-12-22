@@ -525,9 +525,14 @@ mod source_checks {
         let config = compact(CONFIG);
         assert!(config.contains(
             "#[cfg(not(target_env = \"ohos\"))] { \
-             let always_on_top = dioxus_cli_config::always_on_top().unwrap_or(true); \
-             if cfg!(debug_assertions) { \
+             if let Some(always_on_top) = debug_always_on_top( false, \
+             dioxus_cli_config::always_on_top(), cfg!(debug_assertions), ) { \
              window = window.with_always_on_top(always_on_top); } }"
+        ));
+        assert!(config.contains(
+            "fn debug_always_on_top(target_ohos: bool, env_value: Option<bool>, debug: bool) \
+             -> Option<bool> { if target_ohos || !debug { None } else { \
+             Some(env_value.unwrap_or(true)) } }"
         ));
     }
 
