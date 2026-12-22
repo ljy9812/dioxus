@@ -254,6 +254,17 @@ plugin-accessibility 15 / plugin-resource 4 / plugin-autostart 6 全绿（共 34
   `13cda3c07636d189f83af436f7ddfd99b2741edd`（父 `11ea0debc3c55fd8106ab725e49f214380a8c0a7`，
   2 文件：`tao/src/platform_impl/ohos/window.rs`、`tao/src/window.rs`），均不改写历史、
   不 force push；排除 `Cargo.lock`、`target/`、`.botgate-gate/`，未推送任何构建产物或签名材料。
+- r4 同步引入的 ArkTS 编译错误修复增量 commit：
+  `0d57bdab65cc129eaceb3a477e388d7b158cfc95`（父
+  `13cda3c07636d189f83af436f7ddfd99b2741edd`，2 文件）：
+  `openharmony-ability/plugins/webview/src/main/ets/WebviewContracts.ets`（`ControllerPayload`
+  增加 `enabled?: boolean | null`，修复 `set-web-debugging-access` 读取 `req.enabled` 的编译错误）
+  与 `openharmony-ability/plugins/window/src/main/ets/WindowPlatformActions.ets`
+  （`request-user-attention` 通知改用 `notificationSlotType` 并显式标注
+  `notificationManager.SlotType`，修复 `SlotType` 枚举不匹配的编译错误）。修复后
+  `dx build --platform ohos --package example-ohos-runner --features autotest` exit 0，
+  hvigor ArkTS 编译通过并产出签名 HAP；真机执行项仍待真机验证（见
+  `../notes/manual-tests-ohos.md` §19.8）。
 
 关键修复摘要（#16/#17/#18/#25）：
 
