@@ -1,4 +1,5 @@
 use super::{AppBuilder, ServeUpdate, WebServer};
+use crate::build::ohos_deploy::{ensure_hdc_success, ohos_port_forward_cleanup_plan};
 use crate::{
     platform_override::CommandWithPlatformOverrides, BuildArtifacts, BuildId, BuildMode,
     BuildTargets, BuilderUpdate, BundleFormat, HotpatchModuleCache, Result, ServeArgs, TailwindCli,
@@ -31,6 +32,26 @@ use std::{
 use syn::spanned::Spanned;
 use tokio::process::Command;
 
+/// Map a hotreload asset result into served `/assets/` paths.
+fn collect_bundled_asset_paths(result: Result<Option<Vec<PathBuf>>>) -> Vec<PathBuf> {
+    match result {
+        Ok(Some(bundled_names)) => bundled_names
+            .into_iter()
+            .map(|name| PathBuf::from("/assets/").join(name))
+            .collect(),
+        Ok(None) => Vec::new(),
+        Err(err) => {
+            tracing::error!("{err:#}");
+            Vec::new()
+        }
+    }
+}
+
+/// Bundle-level hot-patch support check.
+///
+/// OpenHarmony is deliberately excluded here: its hot-patch anchors are only
+/// available for aarch64 and x86_64, so OHOS support must be decided with the
+/// target triple via [`hotpatch_target_supported_for_triple`].
 pub(crate) fn hotpatch_target_supported(bundle: BundleFormat) -> bool {
     match bundle {
         BundleFormat::Web
@@ -39,17 +60,9 @@ pub(crate) fn hotpatch_target_supported(bundle: BundleFormat) -> bool {
         | BundleFormat::Linux
         | BundleFormat::Server
         | BundleFormat::Ios
-        | BundleFormat::Android
-        | BundleFormat::Ohos => true,
+        | BundleFormat::Android => true,
+        BundleFormat::Ohos => false,
     }
-}
-
-#[allow(dead_code)] // kept for compatibility; covered by bundle-level tests
-pub(crate) fn validate_hotpatch_support(bundle: BundleFormat, enabled: bool) -> Result<()> {
-    if enabled && !hotpatch_target_supported(bundle) {
-        anyhow::bail!("Hot-patching is not supported for the {bundle:?} target");
-    }
-    Ok(())
 }
 
 pub(crate) fn hotpatch_target_supported_for_triple(
@@ -452,11 +465,9 @@ impl AppServer {
 
             // If it's an asset, we want to hotreload it
             // todo(jon): don't hardcode this here
-            if let Some(bundled_names) = self.client.hotreload_bundled_assets(path).await {
-                for bundled_name in bundled_names {
-                    assets.push(PathBuf::from("/assets/").join(bundled_name));
-                }
-            }
+            assets.extend(collect_bundled_asset_paths(
+                self.client.hotreload_bundled_assets(path).await,
+            ));
 
             // If it's in the public dir, we sync it and trigger a full rebuild
             if self.client.build.path_is_in_public_dir(path) {
@@ -721,7 +732,9 @@ impl AppServer {
                 tracing::trace!("Skipping server open: will open once build completes");
             } else {
                 tracing::debug!("Opening server build");
-                server.soft_kill().await;
+                if let Err(err) = server.soft_kill().await {
+                    tracing::warn!("Failed to stop previous server build: {err:#}");
+                }
                 server
                     .open(
                         devserver_ip,
@@ -744,7 +757,9 @@ impl AppServer {
         }
 
         // Start the new app before we kill the old one to give it a little bit of time
-        self.client.soft_kill().await;
+        if let Err(err) = self.client.soft_kill().await {
+            tracing::warn!("Failed to stop previous client build: {err:#}");
+        }
         self.client
             .open(
                 devserver_ip,
@@ -762,10 +777,15 @@ impl AppServer {
 
     /// Shutdown all the running processes
     pub(crate) async fn shutdown(&mut self) -> Result<()> {
-        self.client.soft_kill().await;
+        let mut first_error: Option<anyhow::Error> = None;
+        if let Err(err) = self.client.soft_kill().await {
+            first_error.get_or_insert(err);
+        }
 
         if let Some(server) = self.server.as_mut() {
-            server.soft_kill().await;
+            if let Err(err) = server.soft_kill().await {
+                first_error.get_or_insert(err);
+            }
         }
 
         // If the client is running on Android, we need to remove the port forwarding
@@ -785,10 +805,51 @@ impl AppServer {
             }
         }
 
+        if matches!(self.client.build.bundle, BundleFormat::Ohos) {
+            self.cleanup_ohos_port_forwards().await;
+        }
+
         // force the tailwind watcher to stop - if we don't, it eats our stdin
         self.tw_watcher.abort();
 
-        Ok(())
+        match first_error {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+
+    /// Remove the OpenHarmony devserver/debugger port forwardings best-effort.
+    async fn cleanup_ohos_port_forwards(&self) {
+        let hdc = match self.workspace.ohos_tools().and_then(|tools| tools.hdc()) {
+            Ok(hdc) => hdc,
+            Err(err) => {
+                tracing::error!("failed to locate hdc for OpenHarmony port cleanup: {err:#}");
+                return;
+            }
+        };
+        let plan = ohos_port_forward_cleanup_plan(
+            self.client.build.device_name.as_deref(),
+            self.devserver_port,
+            10086,
+        );
+        for command in plan {
+            let label = format!("hdc {}", command.join(" "));
+            match Command::new(&hdc).args(&command).output().await {
+                Ok(output) => {
+                    if let Err(err) = ensure_hdc_success(
+                        &label,
+                        output.status.success(),
+                        &String::from_utf8_lossy(&output.stdout),
+                        &String::from_utf8_lossy(&output.stderr),
+                    ) {
+                        tracing::error!("failed to clean up OpenHarmony port forwarding: {err:#}");
+                    }
+                }
+                Err(err) => {
+                    tracing::error!("failed to run {label}: {err:#}");
+                }
+            }
+        }
     }
 
     /// Perform a full rebuild of the app, equivalent to `cargo rustc` from scratch with no incremental
@@ -1552,7 +1613,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hotpatch_target_supported_covers_all_formats() {
+    fn hotpatch_target_supported_requires_triple_for_ohos() {
         for bundle in [
             BundleFormat::Web,
             BundleFormat::MacOS,
@@ -1561,57 +1622,36 @@ mod tests {
             BundleFormat::Server,
             BundleFormat::Ios,
             BundleFormat::Android,
-            BundleFormat::Ohos,
         ] {
             assert!(
                 hotpatch_target_supported(bundle),
                 "{bundle:?} should support hotpatch"
             );
         }
+        assert!(!hotpatch_target_supported(BundleFormat::Ohos));
 
         let source = include_str!("runner.rs");
-        let start = source
+        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+        assert!(
+            !production.contains("fn validate_hotpatch_support("),
+            "validate_hotpatch_support must be removed"
+        );
+        let start = production
             .find("pub(crate) fn hotpatch_target_supported")
             .expect("hotpatch_target_supported must exist");
-        let rest = &source[start..];
+        let rest = &production[start..];
         let end = rest.find("\n}").expect("function body must end");
         let body = &rest[..end];
         assert!(!body.contains("_ =>"), "wildcard arm found in: {body}");
         assert!(!body.contains("_=>"), "wildcard arm found in: {body}");
-    }
 
-    #[test]
-    fn ohos_hotpatch_validation_passes() {
-        let result = validate_hotpatch_support(BundleFormat::Ohos, true);
-        assert!(result.is_ok(), "{result:?}");
-        let source = include_str!("runner.rs");
-        let old_const = ["HOTPATCH_", "UNSUPPORTED_OHOS"].concat();
-        let old_message = [
-            "Hot-patching (--hot-patch) is not supported for the ",
-            "OpenHarmony target",
-        ]
-        .concat();
-        assert!(!source.contains(&old_const));
-        assert!(!source.contains(&old_message));
-    }
-
-    #[test]
-    fn hotpatch_validation_disabled_or_other_formats() {
-        assert!(validate_hotpatch_support(BundleFormat::Ohos, false).is_ok());
-        for bundle in [
-            BundleFormat::Web,
-            BundleFormat::MacOS,
-            BundleFormat::Windows,
-            BundleFormat::Linux,
-            BundleFormat::Server,
-            BundleFormat::Ios,
-            BundleFormat::Android,
-        ] {
-            assert!(
-                validate_hotpatch_support(bundle, true).is_ok(),
-                "{bundle:?} should allow hotpatch"
-            );
-        }
+        let aarch64: target_lexicon::Triple =
+            "aarch64-unknown-linux-ohos".parse().expect("valid triple");
+        assert!(validate_hotpatch_support_for_triple(BundleFormat::Ohos, &aarch64, true).is_ok());
+        let armv7: target_lexicon::Triple =
+            "armv7-unknown-linux-ohos".parse().expect("valid triple");
+        assert!(validate_hotpatch_support_for_triple(BundleFormat::Ohos, &armv7, true).is_err());
+        assert!(validate_hotpatch_support_for_triple(BundleFormat::Ohos, &armv7, false).is_ok());
     }
 
     /// UT: aarch64 and x86_64 OHOS triples pass the hot-patch triple gate.
@@ -1681,7 +1721,6 @@ mod tests {
         assert!(validate_hotpatch_support_for_triple(BundleFormat::Ohos, &armv7, false).is_ok());
         let gnu: target_lexicon::Triple = "x86_64-unknown-linux-gnu".parse().expect("valid triple");
         assert!(validate_hotpatch_support_for_triple(BundleFormat::Linux, &gnu, true).is_ok());
-        assert!(validate_hotpatch_support(BundleFormat::Ohos, true).is_ok());
         for bundle in [
             BundleFormat::Web,
             BundleFormat::MacOS,
@@ -1690,10 +1729,10 @@ mod tests {
             BundleFormat::Server,
             BundleFormat::Ios,
             BundleFormat::Android,
-            BundleFormat::Ohos,
         ] {
             assert!(hotpatch_target_supported(bundle), "{bundle:?}");
         }
+        assert!(!hotpatch_target_supported(BundleFormat::Ohos));
     }
 
     /// UT: both serve entry points and the hotpatch CLI use the triple-aware
@@ -1722,6 +1761,16 @@ mod tests {
             ),
             "hotpatch CLI must validate with the request triple"
         );
+    }
+
+    #[test]
+    fn collect_bundled_asset_paths_maps_results() {
+        assert_eq!(
+            collect_bundled_asset_paths(Ok(Some(vec![PathBuf::from("a.js")]))),
+            vec![PathBuf::from("/assets/a.js")]
+        );
+        assert!(collect_bundled_asset_paths(Ok(None)).is_empty());
+        assert!(collect_bundled_asset_paths(Err(anyhow::anyhow!("push failed"))).is_empty());
     }
 
     #[test]

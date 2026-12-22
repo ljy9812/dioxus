@@ -29,7 +29,8 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 use super::ohos_deploy::{
     copy_ohos_staged_file_to_sandbox, ensure_hdc_success, ohos_asset_push_outcome,
     ohos_debugger_attach_plan_or_err, ohos_force_stop_command, ohos_open_command_plan,
-    stage_ohos_file_to_sandbox, stage_ohos_file_to_session_cache, write_ohos_env_file,
+    parse_ohos_pidof_output, stage_ohos_file_to_sandbox, stage_ohos_file_to_session_cache,
+    write_ohos_env_file,
 };
 use super::{BuildContext, BuildId, BuildMode, HotpatchModuleCache, PatchError};
 
@@ -39,6 +40,61 @@ fn ohos_launched_log(application_id: &str) -> String {
 
 fn ohos_launch_failed_log(application_id: &str, error: &str) -> String {
     format!("Failed to launch OpenHarmony app ({application_id}): {error}")
+}
+
+/// Run every `hdc` command in the launch plan, failing on the first error.
+async fn execute_ohos_open_commands(hdc: &Path, commands: &[Vec<String>]) -> Result<()> {
+    for command_args in commands {
+        let label = format!("hdc {}", command_args.join(" "));
+        let output = Command::new(hdc)
+            .args(command_args)
+            .output()
+            .await
+            .with_context(|| format!("Failed to run {label}"))?;
+        ensure_hdc_success(
+            &label,
+            output.status.success(),
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        )?;
+    }
+    Ok(())
+}
+
+/// Force-stop an OpenHarmony application on the selected device.
+async fn force_stop_ohos_app(hdc: &Path, device: Option<&str>, bundle_id: &str) -> Result<()> {
+    let args = ohos_force_stop_command(device, bundle_id);
+    let label = format!("hdc {}", args.join(" "));
+    let output = Command::new(hdc)
+        .args(&args)
+        .output()
+        .await
+        .with_context(|| format!("Failed to run {label} for {bundle_id}"))?;
+    ensure_hdc_success(
+        &label,
+        output.status.success(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+    )
+    .with_context(|| format!("Failed to force-stop OpenHarmony application {bundle_id}"))
+}
+
+/// Validate the `pidof` output for an OpenHarmony application and return the
+/// PID text expected by [`ohos_debugger_attach_plan_or_err`].
+fn ohos_debugger_pid_output(
+    bundle_id: &str,
+    status_success: bool,
+    stdout: &str,
+    stderr: &str,
+) -> Result<String> {
+    ensure_hdc_success(
+        &format!("hdc shell pidof {bundle_id}"),
+        status_success,
+        stdout,
+        stderr,
+    )?;
+    parse_ohos_pidof_output(stdout)?;
+    Ok(stdout.to_string())
 }
 
 /// Where a processed hotreloaded asset should be pushed.
@@ -815,7 +871,7 @@ impl AppBuilder {
     /// This complex logic is necessary for things like window state preservation to work properly.
     ///
     /// Also wipes away the entropy executables if they exist.
-    pub(crate) async fn soft_kill(&mut self) {
+    pub(crate) async fn soft_kill(&mut self) -> Result<()> {
         use futures_util::FutureExt;
 
         if matches!(self.build.bundle, BundleFormat::Ohos) {
@@ -823,47 +879,23 @@ impl AppBuilder {
                 spawn_handle.abort();
             }
             let bundle_id = self.build.bundle_identifier();
-            let tools = match self.build.workspace.ohos_tools() {
-                Ok(tools) => tools,
-                Err(err) => {
-                    tracing::warn!(
-                        "Failed to resolve OpenHarmony tools for force-stop of {bundle_id}: {err}"
-                    );
-                    return;
-                }
-            };
-            let hdc = match tools.hdc() {
-                Ok(hdc) => hdc,
-                Err(err) => {
-                    tracing::warn!(
-                        "Failed to locate hdc for OpenHarmony force-stop of {bundle_id}: {err}"
-                    );
-                    return;
-                }
-            };
-            let args = ohos_force_stop_command(self.build.device_name.as_deref(), &bundle_id);
-            match Command::new(hdc).args(&args).output().await {
-                Ok(output) if output.status.success() => {}
-                Ok(output) => tracing::warn!(
-                    "OpenHarmony force-stop did not succeed for {bundle_id}: {}{}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                ),
-                Err(err) => {
-                    tracing::warn!("Failed to run OpenHarmony force-stop for {bundle_id}: {err}")
-                }
-            }
-            return;
+            let tools = self.build.workspace.ohos_tools().with_context(|| {
+                format!("Failed to resolve OpenHarmony tools for force-stop of {bundle_id}")
+            })?;
+            let hdc = tools.hdc().with_context(|| {
+                format!("Failed to locate hdc for OpenHarmony force-stop of {bundle_id}")
+            })?;
+            return force_stop_ohos_app(&hdc, self.build.device_name.as_deref(), &bundle_id).await;
         }
 
         // Kill any running executables on Windows
         let Some(mut process) = self.child.take() else {
-            return;
+            return Ok(());
         };
 
         let Some(pid) = process.id() else {
             _ = process.kill().await;
-            return;
+            return Ok(());
         };
 
         // on unix, we can send a signal to the process to shut down
@@ -897,6 +929,7 @@ impl AppBuilder {
         if let Some(spawn_handle) = self.spawn_handle.take() {
             spawn_handle.abort();
         }
+        Ok(())
     }
 
     /// Apply the artifacts produced by a thin (hotpatch) build to the currently running app and
@@ -1091,8 +1124,10 @@ impl AppBuilder {
     pub(crate) async fn hotreload_bundled_assets(
         &self,
         changed_file: &PathBuf,
-    ) -> Option<Vec<PathBuf>> {
-        let artifacts = self.artifacts.as_ref()?;
+    ) -> Result<Option<Vec<PathBuf>>> {
+        let Some(artifacts) = self.artifacts.as_ref() else {
+            return Ok(None);
+        };
 
         // Use the build dir if there's no runtime asset dir as the override. For the case of ios apps,
         // we won't actually be using the build dir.
@@ -1102,12 +1137,20 @@ impl AppBuilder {
         };
 
         // Canonicalize the path as Windows may use long-form paths "\\\\?\\C:\\".
-        let changed_file = dunce::canonicalize(changed_file)
-            .inspect_err(|e| tracing::debug!("Failed to canonicalize hotreloaded asset: {e}"))
-            .ok()?;
+        let changed_file = match dunce::canonicalize(changed_file) {
+            Ok(path) => path,
+            Err(err) => {
+                tracing::debug!(
+                    "Failed to canonicalize hotreloaded asset {changed_file:?}: {err:#}"
+                );
+                return Ok(None);
+            }
+        };
 
         // The asset might've been renamed thanks to the manifest, let's attempt to reload that too
-        let resources = artifacts.assets.get_assets_for_source(&changed_file)?;
+        let Some(resources) = artifacts.assets.get_assets_for_source(&changed_file) else {
+            return Ok(None);
+        };
         let mut bundled_names = Vec::new();
         for resource in resources {
             let output_path = asset_dir.join(resource.bundled_path());
@@ -1143,15 +1186,14 @@ impl AppBuilder {
                     let result = self
                         .copy_file_to_ohos_tmp(&output_path, &bundled_name)
                         .await;
-                    if let Some(asset) = ohos_asset_push_outcome(&bundled_name, result) {
-                        bundled_names.push(asset);
-                    }
+                    ohos_asset_push_outcome(&bundled_name, result)?;
+                    bundled_names.push(bundled_name);
                 }
                 HotreloadPushTarget::Local => bundled_names.push(bundled_name),
             }
         }
 
-        Some(bundled_names)
+        Ok(Some(bundled_names))
     }
 
     /// Copy this file to the tmp folder on the android device, returning the path to the copied file
@@ -1803,64 +1845,37 @@ impl AppBuilder {
         envs: Vec<(String, String)>,
         args: Vec<String>,
     ) -> Result<()> {
-        let hap_path = self.build.ohos_hap_path();
+        let hap_path = self.build.ohos_hap_path()?;
         let session_cache = self.build.session_cache_dir();
         let application_id = self.build.bundle_identifier();
         let device = self.build.device_name.clone();
         let hdc = self.build.workspace.ohos_tools()?.hdc()?;
+        let port = devserver_socket.port();
+        let remote_cache = dioxus_cli_config::ohos_session_cache_dir();
+        let env_file = write_ohos_env_file(&session_cache, &envs)?;
+        let commands = ohos_open_command_plan(
+            device.as_deref(),
+            &application_id,
+            port,
+            &hap_path,
+            &env_file,
+            &remote_cache,
+            &args,
+        );
 
-        let task = tokio::task::spawn(async move {
-            let result: Result<()> = async {
-                let port = devserver_socket.port();
-                let remote_cache = dioxus_cli_config::ohos_session_cache_dir();
-                let env_file = write_ohos_env_file(&session_cache, &envs)?;
-                let commands = ohos_open_command_plan(
-                    device.as_deref(),
-                    &application_id,
-                    port,
-                    &hap_path,
-                    &env_file,
-                    &remote_cache,
-                    &args,
-                );
-
-                for command_args in commands {
-                    let label = format!("hdc {}", command_args.join(" "));
-                    let output = Command::new(&hdc)
-                        .args(&command_args)
-                        .output()
-                        .await
-                        .with_context(|| format!("Failed to run {label}"))?;
-                    ensure_hdc_success(
-                        &label,
-                        output.status.success(),
-                        &String::from_utf8_lossy(&output.stdout),
-                        &String::from_utf8_lossy(&output.stderr),
-                    )?;
-                }
-
+        match execute_ohos_open_commands(&hdc, &commands).await {
+            Ok(()) => {
+                tracing::info!("{}", ohos_launched_log(&application_id));
                 Ok(())
             }
-            .await;
-
-            match result {
-                Ok(()) => {
-                    tracing::info!("{}", ohos_launched_log(&application_id));
-                    Ok(())
-                }
-                Err(err) => {
-                    tracing::error!(
-                        "{}",
-                        ohos_launch_failed_log(&application_id, &err.to_string())
-                    );
-                    Err(err)
-                }
+            Err(err) => {
+                tracing::error!(
+                    "{}",
+                    ohos_launch_failed_log(&application_id, &err.to_string())
+                );
+                Err(err)
             }
-        });
-
-        self.spawn_handle = Some(task);
-
-        Ok(())
+        }
     }
 
     fn make_entropy_path(exe: &PathBuf) -> PathBuf {
@@ -2139,11 +2154,8 @@ impl AppBuilder {
                     .context("Failed to query OpenHarmony application PID")?;
                 let stdout = String::from_utf8_lossy(&pidof.stdout).into_owned();
                 let stderr = String::from_utf8_lossy(&pidof.stderr).into_owned();
-                let pid_output = if stdout.trim().is_empty() {
-                    stderr
-                } else {
-                    stdout
-                };
+                let pid_output =
+                    ohos_debugger_pid_output(&bundle_id, pidof.status.success(), &stdout, &stderr)?;
 
                 let expected_lldb = tools.llvm_bin().join("lldb-server");
                 let lldb_server = expected_lldb.is_file().then_some(expected_lldb.as_path());
@@ -2568,187 +2580,4 @@ impl AppBuilder {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_asset_options() -> manganis::AssetOptions {
-        manganis::AssetOptions::builder()
-            .with_hash_suffix(false)
-            .into_asset_options()
-    }
-    /// UT: processing a hotreloaded asset writes the output and reports success.
-    #[test]
-    fn process_hotreloaded_asset_writes_output_on_success() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let source = dir.path().join("hello.txt");
-        let output = dir.path().join("out").join("hello.txt");
-        std::fs::write(&source, b"abc")?;
-        let options = test_asset_options();
-        assert!(process_hotreloaded_asset(&options, &source, &output, None));
-        assert_eq!(std::fs::read(&output)?, b"abc");
-        Ok(())
-    }
-
-    /// UT: a missing hotreload source returns false and leaves no output.
-    #[test]
-    fn process_hotreloaded_asset_skips_missing_source() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let source = dir.path().join("missing.txt");
-        let output = dir.path().join("out").join("missing.txt");
-        let options = test_asset_options();
-        assert!(!process_hotreloaded_asset(&options, &source, &output, None));
-        assert!(!output.exists());
-        Ok(())
-    }
-
-    /// UT: failed asset processing is skipped instead of pushing stale files.
-    #[test]
-    fn hotreload_push_target_skips_failed_assets() {
-        for bundle in [BundleFormat::Android, BundleFormat::Ohos, BundleFormat::Web] {
-            assert_eq!(
-                hotreload_push_target(bundle, false),
-                HotreloadPushTarget::Skip
-            );
-        }
-        let source = include_str!("builder.rs");
-        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
-        let processed = production.find("process_hotreloaded_asset(").expect("call");
-        let skip = production[processed..]
-            .find("Skip => continue")
-            .expect("skip");
-        assert!(skip > 0);
-    }
-
-    /// UT: successfully processed assets select their platform push target.
-    #[test]
-    fn hotreload_push_target_selects_platform_on_success() {
-        let cases = [
-            (BundleFormat::Android, HotreloadPushTarget::Android),
-            (BundleFormat::Ohos, HotreloadPushTarget::Ohos),
-            (BundleFormat::Web, HotreloadPushTarget::Local),
-            (BundleFormat::Linux, HotreloadPushTarget::Local),
-        ];
-        for (bundle, target) in cases {
-            assert_eq!(hotreload_push_target(bundle, true), target);
-        }
-    }
-
-    /// UT: lldb-server exit summaries cover clean, status, and signal exits.
-    #[test]
-    fn lldb_server_exit_summary_strings() {
-        let cases = [
-            ((true, Some(0)), "OpenHarmony lldb-server exited cleanly"),
-            (
-                (false, Some(1)),
-                "OpenHarmony lldb-server exited with status 1",
-            ),
-            (
-                (false, None),
-                "OpenHarmony lldb-server terminated by signal",
-            ),
-        ];
-        for ((success, code), expected) in cases {
-            assert_eq!(lldb_server_exit_summary(success, code), expected);
-        }
-    }
-
-    /// UT: the monitor drains stderr and reports the child exit status.
-    #[tokio::test]
-    async fn monitor_lldb_server_reports_exit_and_stderr() {
-        let (shell, fail_args, ok_args) = if cfg!(windows) {
-            (
-                "cmd",
-                ["/C", "echo boom 1>&2 & exit /b 3"],
-                ["/C", "exit /b 0"],
-            )
-        } else {
-            ("sh", ["-c", "echo boom >&2; exit 3"], ["-c", "exit 0"])
-        };
-
-        let child = Command::new(shell)
-            .args(fail_args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn failing child");
-        let exit = monitor_ohos_lldb_server(child).await;
-        assert!(!exit.success);
-        assert!(exit.summary.contains("status 3"), "{}", exit.summary);
-        assert!(exit.stderr.contains("boom"), "{}", exit.stderr);
-
-        let child = Command::new(shell)
-            .args(ok_args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn succeeding child");
-        let exit = monitor_ohos_lldb_server(child).await;
-        assert!(exit.success);
-        assert_eq!(exit.summary, "OpenHarmony lldb-server exited cleanly");
-
-        let source = include_str!("builder.rs");
-        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
-        let debugger_start = production
-            .find("fn open_debugger")
-            .expect("open_debugger must exist");
-        let debugger = &production[debugger_start..];
-        assert!(
-            debugger.contains("monitor_ohos_lldb_server(") && debugger.contains("Stdio::null()"),
-            "open_debugger must spawn the monitor with null stdio"
-        );
-    }
-
-    /// UT: open forwards owned args into open_ohos and the command plan.
-    #[test]
-    fn builder_open_wiring_forwards_args() {
-        let source = include_str!("builder.rs");
-        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
-        assert!(
-            production.contains("self.open_ohos(devserver_ip, envs, args.to_vec())"),
-            "open must forward args.to_vec()"
-        );
-        let open_start = production
-            .find("async fn open_ohos")
-            .expect("open_ohos must exist");
-        let rest = &production[open_start..];
-        let header_end = rest.find("-> Result<()>").expect("open_ohos return type");
-        let header = &rest[..header_end];
-        assert!(header.contains("args: Vec<String>"), "{header}");
-        let spawn_start = rest.find("tokio::task::spawn").expect("open_ohos spawn");
-        let spawn_body = &rest[spawn_start..];
-        let plan_call = spawn_body
-            .find("ohos_open_command_plan(")
-            .expect("command plan call");
-        let plan_end = spawn_body[plan_call..]
-            .find(");")
-            .map(|offset| plan_call + offset)
-            .unwrap_or(spawn_body.len());
-        let plan_args = &spawn_body[plan_call..plan_end];
-        assert!(plan_args.contains("&args"), "{plan_args}");
-    }
-
-    /// UT: the pre-install force-stop command targets the bundle on the
-    /// implicit hdc device (no `-t`).
-    #[test]
-    fn ohos_force_stop_args_target_bundle() {
-        let args = ohos_force_stop_command(None, "com.example.app");
-        assert_eq!(args, vec!["shell", "aa", "force-stop", "com.example.app"]);
-        assert!(!args.iter().any(|arg| arg == "-t"));
-    }
-
-    /// UT: OHOS launch success/failure log strings stay stable for scripts.
-    #[test]
-    fn ohos_launch_log_messages_are_stable() {
-        assert_eq!(
-            ohos_launched_log("com.example.app"),
-            "OpenHarmony app launched: com.example.app"
-        );
-        let failed = ohos_launch_failed_log("com.example.app", "boom");
-        assert_eq!(
-            failed,
-            "Failed to launch OpenHarmony app (com.example.app): boom"
-        );
-        assert!(failed.contains("Failed to launch OpenHarmony app"));
-        assert!(failed.contains("boom"));
-    }
-}
+mod tests;

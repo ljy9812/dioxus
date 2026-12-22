@@ -116,7 +116,7 @@ impl Bundle {
             // Web and Server use their root_dir directly.
             BundleFormat::Web | BundleFormat::Server => bundles.push(client.root_dir()),
             BundleFormat::Ohos => {
-                let hap = client.ohos_hap_path();
+                let hap = client.ohos_hap_path()?;
                 bundles.push(copy_ohos_hap_to_bundle_dir(
                     &hap,
                     &client.bundle_dir(BundleFormat::Ohos),

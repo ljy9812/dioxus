@@ -40,7 +40,7 @@ export default class EntryAbility extends NativeAbility {
     new LazyPlugin(() => new ResourcePlugin()),
     // The scheme prefixes the response URI notification taps deliver; it must
     // match the scheme the Rust side parses (`notification.parse_response`).
-    new LazyPlugin(() => new NotificationPlugin({ scheme: "dioxus" })),
+    new LazyPlugin(() => new NotificationPlugin({ scheme: "{{notification_scheme}}" })),
     // P4 capabilities: file dialogs, clipboard, external URL / reveal, deep
     // links, autostart settings and runtime permission requests. Each bridges
     // to the matching Rust plugin registered by `dioxus_desktop`.
@@ -62,7 +62,9 @@ export default class EntryAbility extends NativeAbility {
     // The Dioxus WebView draws edge-to-edge; keep it under the system bars.
     // Best-effort: on PC free-window mode (102) awaiting this call leaves the
     // later content mount pending (SetUIContent timeout), so do not await.
-    mainWindow.setWindowLayoutFullScreen(true).catch(() => {})
+    mainWindow.setWindowLayoutFullScreen(true).catch((err: Error) => {
+      console.error("dioxus: setWindowLayoutFullScreen failed: " + String(err))
+    })
     // Let NativeAbility mount its default MainPage (route "NativeAbility").
     // MainPage owns the DefaultXComponent host, safe-area expansion, IME
     // pre-key dispatch, cursor feed and the menu/navigation slot hosts; the

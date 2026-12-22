@@ -1,7 +1,8 @@
 {
   "module": {
     "name": "entry",
-    "type": "entry",
+    "type": "entry",{{#if ohos_background_modes}}
+    "backgroundModes": [{{#each ohos_background_modes}}"{{this}}"{{#unless @last}},{{/unless}}{{/each}}],{{/if}}
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
     "deviceTypes": [
@@ -11,7 +12,6 @@
     ],
     "deliveryWithInstall": true,
     "installationFree": false,
-    "pages": "$profile:main_pages",
     "abilities": [
       {
         "name": "EntryAbility",
@@ -59,8 +59,8 @@
     ],
     "requestPermissions": [{{#each request_permissions}}
       {
-        "name": "{{this}}",
-        "reason": "$string:permission_reason",
+        "name": "{{name}}",
+        "reason": "$string:{{reason_resource}}",
         "usedScene": {
           "abilities": [
             "EntryAbility"

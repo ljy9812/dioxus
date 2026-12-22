@@ -21,6 +21,14 @@ fn skip_ohos_harness_if_unavailable(case: &str) -> bool {
     false
 }
 
+/// OHOS device triples accepted in addition to the host-derived triple.
+const OHOS_DEVICE_TRIPLES: [&str; 4] = [
+    "aarch64-unknown-linux-ohos",
+    "armv7-unknown-linux-ohos",
+    "x86_64-unknown-linux-ohos",
+    "i686-unknown-linux-ohos",
+];
+
 #[tokio::test]
 async fn run_harness() {
     test_harnesses().await;
@@ -155,14 +163,9 @@ async fn test_harnesses() {
                 // A connected OHOS device's CPU ABI takes precedence over the
                 // host architecture; otherwise the build targets the host.
                 let expected = TestHarnessBuilder::host_ohos_triple();
-                let device_triples = [
-                    "aarch64-unknown-linux-ohos",
-                    "armv7-unknown-linux-ohos",
-                    "x86_64-unknown-linux-ohos",
-                ];
                 assert!(
                     t.client.triple == expected
-                        || device_triples.contains(&t.client.triple.to_string().as_str()),
+                        || OHOS_DEVICE_TRIPLES.contains(&t.client.triple.to_string().as_str()),
                     "unexpected OHOS triple {:?} (host {:?})",
                     t.client.triple,
                     expected
@@ -561,5 +564,21 @@ fn main() {
         } else {
             "x86_64-unknown-linux-ohos".parse().unwrap()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT for harness_fullstack_multi_target: includes the i686 OHOS device triple.
+    #[test]
+    fn harness_fullstack_multi_target_includes_ohos_i686() {
+        assert!(OHOS_DEVICE_TRIPLES.contains(&"i686-unknown-linux-ohos"));
+        assert!(OHOS_DEVICE_TRIPLES.contains(&"aarch64-unknown-linux-ohos"));
+        assert!(OHOS_DEVICE_TRIPLES.contains(&"armv7-unknown-linux-ohos"));
+        assert!(OHOS_DEVICE_TRIPLES.contains(&"x86_64-unknown-linux-ohos"));
+        let source = include_str!("test_harnesses.rs");
+        assert!(source.contains("OHOS_DEVICE_TRIPLES.contains(&t.client.triple"));
     }
 }

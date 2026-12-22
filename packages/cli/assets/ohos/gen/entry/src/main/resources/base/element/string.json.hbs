@@ -11,10 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "{{app_name}}"
-    },
+    }{{#each permission_reasons}},
     {
-      "name": "permission_reason",
-      "value": "Required for application features"
-    }
+      "name": "{{name}}",
+      "value": "{{value}}"
+    }{{/each}}
   ]
 }

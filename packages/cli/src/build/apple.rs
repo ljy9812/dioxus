@@ -228,7 +228,7 @@ impl BuildRequest {
                         &InfoPlistData {
                             display_name: self.bundled_app_name(),
                             bundle_name: self.bundled_app_name(),
-                            executable_name: self.platform_exe_name(),
+                            executable_name: self.platform_exe_name()?,
                             bundle_identifier: self.bundle_identifier(),
                             version: self.crate_version(),
                             permissions,
@@ -262,7 +262,7 @@ impl BuildRequest {
                         &InfoPlistData {
                             display_name: self.bundled_app_name(),
                             bundle_name: self.bundled_app_name(),
-                            executable_name: self.platform_exe_name(),
+                            executable_name: self.platform_exe_name()?,
                             bundle_identifier: self.bundle_identifier(),
                             version: self.crate_version(),
                             permissions,

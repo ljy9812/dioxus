@@ -1,6 +1,7 @@
 use super::*;
 use crate::build::ohos_manifest::{
-    ohos_template_settings, DEFAULT_OHOS_COMPATIBLE_SDK_VERSION, DEFAULT_OHOS_RUNTIME_OS,
+    ohos_template_settings, OhosPermissionEntry, OhosPermissionReason,
+    DEFAULT_OHOS_COMPATIBLE_SDK_VERSION, DEFAULT_OHOS_RUNTIME_OS,
 };
 use crate::DioxusConfig;
 use std::fs;
@@ -13,14 +14,15 @@ fn hbs_data() -> OhosHandlebarsObjects {
         app_name: "Demo".to_string(),
         bundle_name: "com.example.demo".to_string(),
         description: "Description".to_string(),
-        library_name: "libdemo.so".to_string(),
         module_name: "demo".to_string(),
-        project_name: "demo".to_string(),
         version: "0.1.0".to_string(),
         version_code: 100,
         ability_deps: Vec::new(),
         ability_modules: Vec::new(),
-        request_permissions: Vec::new(),
+        request_permissions: Vec::<OhosPermissionEntry>::new(),
+        permission_reasons: Vec::<OhosPermissionReason>::new(),
+        ohos_background_modes: Vec::new(),
+        notification_scheme: "dioxus".to_string(),
         deep_link_skills: Vec::new(),
         signing_configs_json: "[]".to_string(),
         signing_config: None,
@@ -229,19 +231,155 @@ fn ohos_reset_ohos_build_outputs_removes_libs_and_outputs() {
     assert!(!root.join("entry/build/default/outputs").exists());
 }
 
-/// UT: special characters are rendered verbatim, never HTML-escaped.
+/// UT: JSON string fields escape quotes, backslashes and control characters
+/// while leaving HTML-looking characters untouched.
 #[test]
-fn ohos_handlebars_does_not_html_escape() {
+fn ohos_template_escapes_json_string_fields() {
     let mut data = hbs_data();
-    data.app_name = r#"A&B<C>"'"#.to_string();
-    data.description = "x&y".to_string();
-    let rendered =
-        render_ohos_template("{{app_name}} {{description}}", &data).expect("render template");
-    assert!(rendered.contains(r#"A&B<C>"'"#), "{rendered}");
-    assert!(rendered.contains("x&y"), "{rendered}");
+    let description = "A&B<C>\"'\\\n\u{1}";
+    data.description = description.to_string();
+    let rendered = render_ohos_template("{{description}}", &data).expect("render template");
+    assert_eq!(rendered, r#"A&B<C>\"'\\\n\u0001"#);
+    let parsed: String =
+        serde_json5::from_str(&format!("\"{rendered}\"")).expect("valid escaped JSON string");
+    assert_eq!(parsed, description);
     for escaped in ["&amp;", "&lt;", "&gt;", "&quot;", "&#x27;"] {
         assert!(!rendered.contains(escaped), "{escaped} in {rendered}");
     }
+}
+
+/// UT: triple-stache signing JSON is inserted raw while the double-stache name
+/// is escaped exactly once.
+#[test]
+fn ohos_signing_configs_json_is_not_escaped() {
+    let signing_json = r#"[{"name":"a\"b"}]"#;
+    let rendered = render_build_profile(
+        signing_json,
+        Some(r#"a"b"#),
+        DEFAULT_OHOS_COMPATIBLE_SDK_VERSION,
+        DEFAULT_OHOS_RUNTIME_OS,
+    );
+    assert!(
+        rendered.contains(r#""signingConfigs": [{"name":"a\"b"}]"#),
+        "{rendered}"
+    );
+    let value: serde_json::Value = serde_json5::from_str(&rendered).expect("valid json5");
+    assert_eq!(
+        value["app"]["signingConfigs"][0]["name"].as_str(),
+        Some("a\"b")
+    );
+    assert_eq!(
+        value["app"]["products"][0]["signingConfig"].as_str(),
+        Some("a\"b")
+    );
+    assert!(!rendered.contains(r#"\\\"b"#), "{rendered}");
+}
+
+/// UT: the JSON escape helper escapes control characters per RFC 8259.
+#[test]
+fn ohos_escape_escapes_control_characters() {
+    assert_eq!(escape_ohos_json_string("\u{0}"), r"\u0000");
+    assert_eq!(escape_ohos_json_string("\u{1f}"), r"\u001f");
+    assert_eq!(escape_ohos_json_string("\t"), r"\t");
+    assert_eq!(escape_ohos_json_string("\r"), r"\r");
+    assert_eq!(escape_ohos_json_string("\u{8}"), r"\b");
+    assert_eq!(escape_ohos_json_string("\u{c}"), r"\f");
+    assert_eq!(escape_ohos_json_string("'&<>你好"), "'&<>你好");
+    assert_eq!(escape_ohos_json_string("\"\\\n"), r#"\"\\\n"#);
+}
+
+/// UT: template data drops unused fields and every shipped template renders.
+#[test]
+fn ohos_handlebars_data_omits_unused_fields() {
+    let value = serde_json::to_value(hbs_data()).expect("serialize data");
+    let object = value.as_object().expect("object");
+    assert!(!object.contains_key("library_name"), "{value}");
+    assert!(!object.contains_key("project_name"), "{value}");
+
+    let gen = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/ohos/gen");
+    let mut templates = Vec::new();
+    collect_hbs_files(&gen, &mut templates);
+    assert!(
+        !templates.is_empty(),
+        "expected templates under {}",
+        gen.display()
+    );
+    for template in templates {
+        let source = fs::read_to_string(&template).expect("read template");
+        render_ohos_template(&source, &hbs_data())
+            .unwrap_or_else(|error| panic!("{}: {error}", template.display()));
+    }
+}
+
+fn collect_hbs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).expect("read template dir") {
+        let entry = entry.expect("template entry");
+        let path = entry.path();
+        if path.is_dir() {
+            collect_hbs_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "hbs") {
+            out.push(path);
+        }
+    }
+}
+
+/// UT: default description replaces the placeholder with an app-specific one.
+#[test]
+fn ohos_default_description_is_not_placeholder() {
+    assert_eq!(
+        crate::build::ohos_default_description(None, "my-app"),
+        "my-app (Dioxus OHOS app)"
+    );
+    assert_eq!(
+        crate::build::ohos_default_description(Some("Custom"), "my-app"),
+        "Custom"
+    );
+    let rendered = render_ohos_template("{{description}}", &hbs_data()).expect("render");
+    assert!(!rendered.contains("Please describe the basic information."));
+}
+
+/// UT: EntryAbility logs fullscreen layout failures instead of swallowing them.
+#[test]
+fn ohos_entry_ability_logs_fullscreen_failure() {
+    let rendered = render_ohos_template(
+        include_str!(
+            "../../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs"
+        ),
+        &hbs_data(),
+    )
+    .expect("render EntryAbility.ets");
+    assert!(!rendered.contains(".catch(() => {})"), "{rendered}");
+    assert!(rendered.contains("console.error"), "{rendered}");
+    assert!(rendered.contains("setWindowLayoutFullScreen"), "{rendered}");
+}
+
+/// UT: the legacy Index page and main_pages profile are no longer generated.
+#[test]
+fn ohos_project_omits_legacy_index_page() {
+    let gen = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/ohos/gen");
+    assert!(!gen.join("entry/src/main/ets/pages/Index.ets.hbs").exists());
+    assert!(!gen
+        .join("entry/src/main/resources/base/profile/main_pages.json")
+        .exists());
+
+    let rendered = render_ohos_template(
+        include_str!("../../../assets/ohos/gen/entry/src/main/module.json5.hbs"),
+        &hbs_data(),
+    )
+    .expect("render module.json5");
+    assert!(!rendered.contains("main_pages"), "{rendered}");
+    let value: serde_json::Value = serde_json5::from_str(&rendered).expect("valid json5");
+    assert!(value["module"].get("pages").is_none(), "{rendered}");
+
+    let source = include_str!("../request.rs");
+    assert!(
+        !source.contains("Index.ets.hbs"),
+        "request.rs writes Index.ets"
+    );
+    assert!(
+        !source.contains("main_pages.json"),
+        "request.rs writes main_pages.json"
+    );
 }
 
 /// UT: missing metadata gets a single Api11ArkTSCheck entry.
@@ -510,20 +648,14 @@ fn previous_signing_profile_rejects_missing_first_name() {
         .is_none());
 }
 
-/// UT: signing config names are JSON-escaped before template insertion.
+/// UT: signing config names are JSON-escaped by the template engine exactly once.
 #[test]
 fn signing_config_name_is_escaped_for_template() {
-    assert_eq!(
-        escape_json_string_content("myDebug").expect("escape simple name"),
-        "myDebug"
-    );
-    assert_eq!(
-        escape_json_string_content(r#"a"b\c"#).expect("escape quoted name"),
-        r#"a\"b\\c"#
-    );
+    assert_eq!(escape_ohos_json_string("myDebug"), "myDebug");
+    assert_eq!(escape_ohos_json_string(r#"a"b\c"#), r#"a\"b\\c"#);
     let rendered = render_build_profile(
         "[]",
-        Some(&escape_json_string_content(r#"a"b"#).expect("escape name")),
+        Some(r#"a"b"#),
         DEFAULT_OHOS_COMPATIBLE_SDK_VERSION,
         DEFAULT_OHOS_RUNTIME_OS,
     );

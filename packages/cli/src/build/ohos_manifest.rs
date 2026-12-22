@@ -9,7 +9,7 @@
 //! Both resolvers are pure and reject invalid names at build time so a bad
 //! `Dioxus.toml` fails the build instead of producing a broken manifest.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{bail, Result};
 
@@ -30,8 +30,41 @@ pub(crate) struct OhosSkill {
     pub(crate) uris: Vec<OhosUri>,
 }
 
+/// One requested permission and the string resource naming its reason.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct OhosPermissionEntry {
+    pub(crate) name: String,
+    pub(crate) reason_resource: String,
+}
+
+/// One `string.json` resource carrying a permission reason.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct OhosPermissionReason {
+    pub(crate) name: String,
+    pub(crate) value: String,
+}
+
 /// The permission every generated app declares exactly once.
 const INTERNET_PERMISSION: &str = "ohos.permission.INTERNET";
+
+/// Permission required by OHOS when `backgroundModes` is declared.
+const KEEP_BACKGROUND_RUNNING_PERMISSION: &str = "ohos.permission.KEEP_BACKGROUND_RUNNING";
+
+/// OHOS `backgroundModes` values accepted from `[ohos] background_modes`.
+const OHOS_BACKGROUND_MODES: &[&str] = &[
+    "dataTransfer",
+    "audioPlayback",
+    "audioRecording",
+    "location",
+    "bluetoothInteraction",
+    "multiDeviceConnection",
+    "wifiInteraction",
+    "voip",
+    "taskKeeping",
+];
+
+/// Default notification tap URL scheme.
+const DEFAULT_NOTIFICATION_SCHEME: &str = "dioxus";
 
 /// Default `compatibleSdkVersion` rendered into `build-profile.json5`.
 pub(crate) const DEFAULT_OHOS_COMPATIBLE_SDK_VERSION: &str = "5.0.0(12)";
@@ -70,10 +103,11 @@ fn resolve_ohos_setting(field: &str, configured: Option<&str>, default: &str) ->
     if value.is_empty()
         || value.contains('"')
         || value.contains('\'')
+        || value.contains('\\')
         || value.chars().any(char::is_control)
     {
         bail!(
-            "invalid [ohos] {field}: value must be non-empty and contain no quotes or control characters"
+            "invalid [ohos] {field}: value must be non-empty and contain no quotes, backslashes or control characters"
         );
     }
     Ok(value.to_string())
@@ -81,10 +115,11 @@ fn resolve_ohos_setting(field: &str, configured: Option<&str>, default: &str) ->
 
 /// Resolves the ordered, deduplicated list of `requestPermissions` names.
 ///
-/// The result always starts with `ohos.permission.INTERNET`, followed by the
-/// unified permissions mapped through [`crate::config::ManifestMapper`], then
-/// the explicit `[ohos] permissions`. Each configured permission is trimmed,
-/// validated, and appended when not already present.
+/// The result always starts with `ohos.permission.INTERNET`, followed by
+/// `ohos.permission.KEEP_BACKGROUND_RUNNING` when background modes are active,
+/// then the unified permissions mapped through [`crate::config::ManifestMapper`],
+/// then the explicit `[ohos] permissions`. Each configured permission is
+/// trimmed, validated, and appended when not already present.
 pub(crate) fn ohos_request_permissions(config: &DioxusConfig) -> Result<Vec<String>> {
     fn push_unique(permissions: &mut Vec<String>, seen: &mut HashSet<String>, name: &str) {
         if seen.insert(name.to_string()) {
@@ -95,6 +130,14 @@ pub(crate) fn ohos_request_permissions(config: &DioxusConfig) -> Result<Vec<Stri
     let mut permissions = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     push_unique(&mut permissions, &mut seen, INTERNET_PERMISSION);
+
+    if !ohos_background_modes(config)?.is_empty() {
+        push_unique(
+            &mut permissions,
+            &mut seen,
+            KEEP_BACKGROUND_RUNNING_PERMISSION,
+        );
+    }
 
     let mapped = crate::config::ManifestMapper::from_config(
         &config.permissions,
@@ -115,6 +158,168 @@ pub(crate) fn ohos_request_permissions(config: &DioxusConfig) -> Result<Vec<Stri
     }
 
     Ok(permissions)
+}
+
+/// Resolves the ordered, deduplicated OHOS `backgroundModes` list.
+///
+/// Unified `[background]` flags come first, followed by validated
+/// `[ohos] background_modes` entries. Values are case-sensitive.
+pub(crate) fn ohos_background_modes(config: &DioxusConfig) -> Result<Vec<String>> {
+    let mapped = crate::config::ManifestMapper::from_config(
+        &config.permissions,
+        &config.deep_links,
+        &config.background,
+        &config.android,
+        &config.ios,
+        &config.macos,
+    );
+    let mut modes = mapped.ohos_background_modes;
+    for raw in &config.ohos.background_modes {
+        let mode = raw.trim();
+        if !OHOS_BACKGROUND_MODES.contains(&mode) {
+            bail!(
+                "invalid [ohos] background_modes value '{raw}'; allowed values are: {}",
+                OHOS_BACKGROUND_MODES.join(", ")
+            );
+        }
+        if !modes.iter().any(|existing| existing == mode) {
+            modes.push(mode.to_string());
+        }
+    }
+    Ok(modes)
+}
+
+/// Resolves the validated per-permission reason map keyed by permission name.
+fn resolve_permission_reason_map(config: &DioxusConfig) -> Result<BTreeMap<String, String>> {
+    let mut reasons = BTreeMap::new();
+    for (raw_name, raw_value) in &config.ohos.permission_reasons {
+        let name = raw_name.trim();
+        validate_permission_name(name).map_err(|error| {
+            anyhow::anyhow!("invalid [ohos] permission_reasons key '{raw_name}': {error}")
+        })?;
+        let value = raw_value.trim();
+        if value.is_empty() || value.chars().any(char::is_control) {
+            bail!(
+                "invalid [ohos] permission_reasons value for '{raw_name}': value must be non-empty and contain no control characters"
+            );
+        }
+        reasons.insert(name.to_string(), value.to_string());
+    }
+    Ok(reasons)
+}
+
+/// Generates the `string.json` resource name for a permission reason.
+pub(crate) fn permission_reason_resource_name(permission: &str) -> String {
+    let mut resource = String::from("permission_reason_");
+    for ch in permission.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() || lower == '_' {
+            resource.push(lower);
+        } else {
+            resource.push('_');
+        }
+    }
+    resource
+}
+
+fn permission_reason_value(
+    permission: &str,
+    reasons: &BTreeMap<String, String>,
+    app_name: &str,
+) -> String {
+    reasons
+        .get(permission)
+        .cloned()
+        .unwrap_or_else(|| format!("{app_name} needs this permission to run"))
+}
+
+/// Resolves requested permissions together with their reason string resources.
+pub(crate) fn ohos_permission_entries(
+    config: &DioxusConfig,
+    _app_name: &str,
+) -> Result<Vec<OhosPermissionEntry>> {
+    resolve_permission_reason_map(config)?;
+    let permissions = ohos_request_permissions(config)?;
+    Ok(permissions
+        .into_iter()
+        .map(|name| OhosPermissionEntry {
+            reason_resource: permission_reason_resource_name(&name),
+            name,
+        })
+        .collect())
+}
+
+/// Resolves the `string.json` reason resources for every requested permission.
+pub(crate) fn ohos_permission_reasons(
+    config: &DioxusConfig,
+    app_name: &str,
+) -> Result<Vec<OhosPermissionReason>> {
+    let reasons = resolve_permission_reason_map(config)?;
+    let permissions = ohos_request_permissions(config)?;
+    Ok(permissions
+        .into_iter()
+        .map(|name| OhosPermissionReason {
+            name: permission_reason_resource_name(&name),
+            value: permission_reason_value(&name, &reasons, app_name),
+        })
+        .collect())
+}
+
+/// Resolves and validates the notification tap URL scheme.
+pub(crate) fn ohos_notification_scheme(config: &DioxusConfig) -> Result<String> {
+    let Some(raw) = config.ohos.notification_scheme.as_deref() else {
+        return Ok(DEFAULT_NOTIFICATION_SCHEME.to_string());
+    };
+    let scheme = raw.trim();
+    let mut chars = scheme.chars();
+    let valid_start = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    let valid_rest = chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    if !valid_start || !valid_rest {
+        bail!(
+            "invalid [ohos] notification_scheme '{raw}': expected an RFC 3986 scheme starting with an ASCII letter and containing only letters, digits, '+', '-' or '.'"
+        );
+    }
+    Ok(scheme.to_string())
+}
+
+/// Resolves the OHOS shared library name, defaulting to the executable name
+/// with `-` replaced by `_`.
+pub(crate) fn resolve_ohos_lib_name(
+    configured: Option<&str>,
+    executable_name: &str,
+) -> Result<String> {
+    let name = match configured {
+        Some(value) => value.trim().to_string(),
+        None => executable_name.replace('-', "_"),
+    };
+    validate_ohos_lib_name(&name)?;
+    Ok(name)
+}
+
+/// Validates an OHOS shared library name.
+pub(crate) fn validate_ohos_lib_name(name: &str) -> Result<()> {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".so") {
+        bail!("invalid [ohos] lib_name '{name}': must not end with '.so'");
+    }
+    let mut chars = name.chars();
+    let valid = match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() => {
+            chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
+        _ => false,
+    };
+    if !valid {
+        bail!(
+            "invalid [ohos] lib_name '{name}': must be non-empty, start with an ASCII letter and contain only ASCII letters, digits or '_'"
+        );
+    }
+    if lower.starts_with("lib") {
+        bail!(
+            "invalid [ohos] lib_name '{name}': must not start with 'lib' (the generated library is prefixed with lib automatically)"
+        );
+    }
+    Ok(())
 }
 
 /// Resolves the ordered, deduplicated list of deep-link URL schemes.
@@ -286,20 +491,51 @@ mod tests {
 
     #[derive(serde::Serialize)]
     struct HbsData {
-        request_permissions: Vec<String>,
+        request_permissions: Vec<OhosPermissionEntry>,
         deep_link_skills: Vec<OhosSkill>,
+        ohos_background_modes: Vec<String>,
     }
 
-    fn render(request_permissions: Vec<String>, deep_link_skills: Vec<OhosSkill>) -> String {
+    #[derive(serde::Serialize)]
+    struct StringHbsData {
+        description: String,
+        app_name: String,
+        permission_reasons: Vec<OhosPermissionReason>,
+    }
+
+    fn entries_from_names(names: Vec<String>) -> Vec<OhosPermissionEntry> {
+        names
+            .into_iter()
+            .map(|name| OhosPermissionEntry {
+                reason_resource: permission_reason_resource_name(&name),
+                name,
+            })
+            .collect()
+    }
+
+    fn render_with_modes(
+        request_permissions: Vec<OhosPermissionEntry>,
+        deep_link_skills: Vec<OhosSkill>,
+        ohos_background_modes: Vec<String>,
+    ) -> String {
         let hbs = handlebars::Handlebars::new();
         hbs.render_template(
             MODULE_TEMPLATE,
             &HbsData {
                 request_permissions,
                 deep_link_skills,
+                ohos_background_modes,
             },
         )
         .expect("render module.json5")
+    }
+
+    fn render(request_permissions: Vec<String>, deep_link_skills: Vec<OhosSkill>) -> String {
+        render_with_modes(
+            entries_from_names(request_permissions),
+            deep_link_skills,
+            Vec::new(),
+        )
     }
 
     fn config_with_ohos_and_deep_links(
@@ -368,6 +604,124 @@ mod tests {
                 "ohos.permission.READ_PASTEBOARD",
             ]
         );
+    }
+
+    /// UT: `[ohos] background_modes` accepts the nine allowed values and
+    /// rejects unknown, wrong-case or empty values with the offending input.
+    #[test]
+    fn ohos_background_modes_validates_enum_values() {
+        for mode in [
+            "dataTransfer",
+            "audioPlayback",
+            "audioRecording",
+            "location",
+            "bluetoothInteraction",
+            "multiDeviceConnection",
+            "wifiInteraction",
+            "voip",
+            "taskKeeping",
+        ] {
+            let mut config = DioxusConfig::default();
+            config.ohos.background_modes = vec![mode.to_string()];
+            assert_eq!(
+                ohos_background_modes(&config).expect("allowed mode"),
+                vec![mode.to_string()],
+                "mode {mode} must be accepted"
+            );
+        }
+
+        for invalid in ["Location", "audio", "task-keeping", ""] {
+            let mut config = DioxusConfig::default();
+            config.ohos.background_modes = vec![invalid.to_string()];
+            let error = ohos_background_modes(&config)
+                .expect_err("invalid background mode must be rejected")
+                .to_string();
+            assert!(
+                error.contains(&format!("'{invalid}'")),
+                "error must name the invalid value: {error}"
+            );
+            assert!(
+                error.contains("dataTransfer"),
+                "error must list the allowed values: {error}"
+            );
+        }
+
+        let mut config = DioxusConfig::default();
+        config.ohos.background_modes = vec!["location".to_string(), " location ".to_string()];
+        assert_eq!(
+            ohos_background_modes(&config).expect("trimmed duplicate"),
+            vec!["location".to_string()]
+        );
+    }
+
+    /// UT: active background modes inject KEEP_BACKGROUND_RUNNING in order and
+    /// render `backgroundModes`; an empty list does neither.
+    #[test]
+    fn ohos_background_modes_adds_permission_and_template() {
+        let mut config = DioxusConfig::default();
+        config.background.location = true;
+        config.ohos.background_modes = vec!["audioPlayback".to_string()];
+        config.ohos.permissions = vec!["ohos.permission.CAMERA".to_string()];
+
+        let modes = ohos_background_modes(&config).expect("modes");
+        assert_eq!(modes, vec!["location", "audioPlayback"]);
+
+        let permissions = ohos_request_permissions(&config).expect("permissions");
+        assert_eq!(
+            permissions,
+            vec![
+                INTERNET_PERMISSION,
+                KEEP_BACKGROUND_RUNNING_PERMISSION,
+                "ohos.permission.CAMERA",
+            ]
+        );
+
+        let rendered = render_with_modes(
+            entries_from_names(permissions.clone()),
+            Vec::new(),
+            modes.clone(),
+        );
+        assert!(
+            rendered.contains(r#""backgroundModes": ["location","audioPlayback"],"#),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("ohos.permission.KEEP_BACKGROUND_RUNNING"),
+            "{rendered}"
+        );
+
+        let mut empty_config = DioxusConfig::default();
+        empty_config.ohos.permissions = vec!["ohos.permission.CAMERA".to_string()];
+        let empty_modes = ohos_background_modes(&empty_config).expect("no modes");
+        assert!(empty_modes.is_empty());
+        let permissions = ohos_request_permissions(&empty_config).expect("permissions");
+        assert_eq!(
+            permissions,
+            vec![INTERNET_PERMISSION, "ohos.permission.CAMERA"],
+            "empty modes must not inject KEEP_BACKGROUND_RUNNING"
+        );
+        let rendered = render_with_modes(entries_from_names(permissions), Vec::new(), empty_modes);
+        assert!(
+            !rendered.contains("backgroundModes"),
+            "empty modes must not render backgroundModes: {rendered}"
+        );
+
+        let mut dedup_config = DioxusConfig::default();
+        dedup_config.ohos.background_modes = vec!["location".to_string()];
+        dedup_config.ohos.permissions = vec![KEEP_BACKGROUND_RUNNING_PERMISSION.to_string()];
+        let permissions = ohos_request_permissions(&dedup_config).expect("permissions");
+        assert_eq!(
+            permissions,
+            vec![INTERNET_PERMISSION, KEEP_BACKGROUND_RUNNING_PERMISSION],
+            "explicit KEEP_BACKGROUND_RUNNING stays deduplicated"
+        );
+
+        let default_config = DioxusConfig::default();
+        let permissions = ohos_request_permissions(&default_config).expect("default permissions");
+        assert_eq!(permissions, vec![INTERNET_PERMISSION]);
+        let rendered = render_with_modes(entries_from_names(permissions), Vec::new(), Vec::new());
+        assert!(!rendered.contains("backgroundModes"), "{rendered}");
+        assert!(!rendered.contains("KEEP_BACKGROUND_RUNNING"), "{rendered}");
     }
 
     /// UT: rendered module.json5 declares each mapped permission exactly once.
@@ -690,6 +1044,210 @@ mod tests {
         .expect_err("quoted path must fail")
         .to_string();
         assert!(error.contains("paths"), "{error}");
+    }
+
+    /// UT: permission reason resources are unique per permission and default
+    /// to an app-specific sentence.
+    #[test]
+    fn ohos_permission_reasons_generate_unique_resources() {
+        let mut config =
+            config_with_permissions(&["ohos.permission.INTERNET", "ohos.permission.CAMERA"]);
+        config.ohos.permission_reasons.insert(
+            "ohos.permission.CAMERA".to_string(),
+            "Camera needed".to_string(),
+        );
+
+        let entries = ohos_permission_entries(&config, "Demo").expect("permission entries");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].name, "ohos.permission.INTERNET");
+        assert_eq!(
+            entries[0].reason_resource,
+            "permission_reason_ohos_permission_internet"
+        );
+        assert_eq!(entries[1].name, "ohos.permission.CAMERA");
+        assert_eq!(
+            entries[1].reason_resource,
+            "permission_reason_ohos_permission_camera"
+        );
+
+        let reasons = ohos_permission_reasons(&config, "Demo").expect("permission reasons");
+        assert_eq!(
+            reasons[0].name,
+            "permission_reason_ohos_permission_internet"
+        );
+        assert_eq!(reasons[0].value, "Demo needs this permission to run");
+        assert_eq!(reasons[1].name, "permission_reason_ohos_permission_camera");
+        assert_eq!(reasons[1].value, "Camera needed");
+
+        let hbs = handlebars::Handlebars::new();
+        let rendered_string = hbs
+            .render_template(
+                include_str!(
+                    "../../assets/ohos/gen/entry/src/main/resources/base/element/string.json.hbs"
+                ),
+                &StringHbsData {
+                    description: "Demo app".to_string(),
+                    app_name: "Demo".to_string(),
+                    permission_reasons: reasons,
+                },
+            )
+            .expect("render string.json");
+        let value: serde_json::Value =
+            serde_json5::from_str(&rendered_string).expect("valid string.json");
+        let strings = value["string"].as_array().expect("string array");
+        for (name, expected) in [
+            (
+                "permission_reason_ohos_permission_internet",
+                "Demo needs this permission to run",
+            ),
+            ("permission_reason_ohos_permission_camera", "Camera needed"),
+        ] {
+            let found = strings
+                .iter()
+                .find(|entry| entry.get("name").and_then(|n| n.as_str()) == Some(name))
+                .unwrap_or_else(|| panic!("missing {name} in {rendered_string}"));
+            assert_eq!(found["value"].as_str(), Some(expected));
+        }
+
+        let rendered_module = render_with_modes(entries, Vec::new(), Vec::new());
+        let module: serde_json::Value =
+            serde_json5::from_str(&rendered_module).expect("valid module.json5");
+        let requested = module["module"]["requestPermissions"]
+            .as_array()
+            .expect("requestPermissions array");
+        assert_eq!(requested.len(), 2);
+        assert_eq!(
+            requested[0]["reason"].as_str(),
+            Some("$string:permission_reason_ohos_permission_internet")
+        );
+        assert_eq!(
+            requested[1]["reason"].as_str(),
+            Some("$string:permission_reason_ohos_permission_camera")
+        );
+    }
+
+    /// UT: invalid permission reason keys/values fail and unrequested keys are
+    /// ignored.
+    #[test]
+    fn ohos_permission_reasons_rejects_invalid() {
+        let mut config = config_with_permissions(&["ohos.permission.CAMERA"]);
+        config
+            .ohos
+            .permission_reasons
+            .insert("ohos.permission.CAMERA".to_string(), "   ".to_string());
+        let error = ohos_permission_entries(&config, "Demo")
+            .expect_err("empty reason must fail")
+            .to_string();
+        assert!(error.contains("ohos.permission.CAMERA"), "{error}");
+
+        let mut config = config_with_permissions(&["ohos.permission.CAMERA"]);
+        config.ohos.permission_reasons.insert(
+            "ohos.permission.CAMERA".to_string(),
+            "line\nbreak".to_string(),
+        );
+        let error = ohos_permission_entries(&config, "Demo")
+            .expect_err("control char reason must fail")
+            .to_string();
+        assert!(error.contains("ohos.permission.CAMERA"), "{error}");
+
+        let mut config = config_with_permissions(&["ohos.permission.CAMERA"]);
+        config
+            .ohos
+            .permission_reasons
+            .insert("bad-name".to_string(), "Reason".to_string());
+        let error = ohos_permission_entries(&config, "Demo")
+            .expect_err("invalid key must fail")
+            .to_string();
+        assert!(error.contains("bad-name"), "{error}");
+
+        let mut config = config_with_permissions(&["ohos.permission.INTERNET"]);
+        config.ohos.permission_reasons.insert(
+            "ohos.permission.MICROPHONE".to_string(),
+            "Mic needed".to_string(),
+        );
+        let entries = ohos_permission_entries(&config, "Demo").expect("entries");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "ohos.permission.INTERNET");
+        let reasons = ohos_permission_reasons(&config, "Demo").expect("reasons");
+        assert_eq!(reasons.len(), 1);
+        assert_eq!(
+            reasons[0].name,
+            "permission_reason_ohos_permission_internet"
+        );
+    }
+
+    /// UT: notification scheme defaults to `dioxus` and rejects invalid values.
+    #[test]
+    fn ohos_notification_scheme_defaults_and_validates() {
+        let config = DioxusConfig::default();
+        assert_eq!(
+            ohos_notification_scheme(&config).expect("default scheme"),
+            "dioxus"
+        );
+
+        let mut config = DioxusConfig::default();
+        config.ohos.notification_scheme = Some("my-app".to_string());
+        assert_eq!(
+            ohos_notification_scheme(&config).expect("configured scheme"),
+            "my-app"
+        );
+
+        for invalid in ["1bad", "", "a b", "a/b"] {
+            let mut config = DioxusConfig::default();
+            config.ohos.notification_scheme = Some(invalid.to_string());
+            let error = ohos_notification_scheme(&config)
+                .expect_err("invalid notification scheme must fail")
+                .to_string();
+            assert!(error.contains("notification_scheme"), "{invalid}: {error}");
+        }
+
+        let entry_ability = include_str!(
+            "../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs"
+        );
+        let hbs = handlebars::Handlebars::new();
+        #[derive(serde::Serialize)]
+        struct EntryAbilityData {
+            module_name: String,
+            notification_scheme: String,
+        }
+        let rendered = hbs
+            .render_template(
+                entry_ability,
+                &EntryAbilityData {
+                    module_name: "demo".to_string(),
+                    notification_scheme: "my-app".to_string(),
+                },
+            )
+            .expect("render EntryAbility.ets");
+        assert!(
+            rendered.contains("new NotificationPlugin({ scheme: \"my-app\" })"),
+            "{rendered}"
+        );
+    }
+
+    /// UT: [ohos] settings reject backslashes with the field name.
+    #[test]
+    fn ohos_setting_rejects_backslash() {
+        let mut config = DioxusConfig::default();
+        config.ohos.compatible_sdk_version = Some(r"5.0.0(12)\x".to_string());
+        let error = ohos_template_settings(&config)
+            .expect_err("backslash sdk version must fail")
+            .to_string();
+        assert!(error.contains("compatible_sdk_version"), "{error}");
+        assert!(error.contains("backslash"), "{error}");
+
+        let mut config = DioxusConfig::default();
+        config.ohos.runtime_os = Some(r"Harmony\OS".to_string());
+        let error = ohos_template_settings(&config)
+            .expect_err("backslash runtime must fail")
+            .to_string();
+        assert!(error.contains("runtime_os"), "{error}");
+        assert!(error.contains("backslash"), "{error}");
+
+        let mut config = DioxusConfig::default();
+        config.ohos.compatible_sdk_version = Some("5.0.0(12)".to_string());
+        config.ohos.runtime_os = Some("HarmonyOS".to_string());
+        assert!(ohos_template_settings(&config).is_ok());
     }
 
     /// Vendored plugin HARs must not declare their own `requestPermissions`;

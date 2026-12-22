@@ -57,6 +57,8 @@ pub struct ManifestMapper {
     pub android_foreground_service_types: Vec<String>,
     /// OHOS `requestPermissions` names mapped from the unified permissions.
     pub ohos_permissions: Vec<String>,
+    /// OHOS `backgroundModes` mapped from `[background]`.
+    pub ohos_background_modes: Vec<String>,
 }
 
 impl ManifestMapper {
@@ -695,6 +697,28 @@ impl ManifestMapper {
         }
         self.ios_background_modes = ios_modes;
 
+        // Build OHOS backgroundModes from unified config
+        let mut ohos_modes: Vec<String> = Vec::new();
+        if background.location {
+            ohos_modes.push("location".to_string());
+        }
+        if background.audio {
+            ohos_modes.push("audioPlayback".to_string());
+        }
+        if background.fetch {
+            ohos_modes.push("dataTransfer".to_string());
+        }
+        if background.voip {
+            ohos_modes.push("voip".to_string());
+        }
+        if background.bluetooth {
+            ohos_modes.push("bluetoothInteraction".to_string());
+        }
+        if background.processing {
+            ohos_modes.push("taskKeeping".to_string());
+        }
+        self.ohos_background_modes = ohos_modes;
+
         // Build Android foreground service types and permissions
         let mut android_types: Vec<String> = Vec::new();
         if background.location {
@@ -1023,5 +1047,98 @@ mod tests {
             .android_permissions
             .iter()
             .any(|p| p.permission == "android.permission.CAMERA"));
+    }
+
+    /// UT: unified [background] flags map to OHOS backgroundModes in order.
+    #[test]
+    fn mapper_maps_background_to_ohos_modes() {
+        let mapper = |background: &BackgroundConfig| {
+            ManifestMapper::from_config(
+                &PermissionsConfig::default(),
+                &DeepLinkConfig::default(),
+                background,
+                &AndroidConfig::default(),
+                &IosConfig::default(),
+                &MacosConfig::default(),
+            )
+            .ohos_background_modes
+        };
+
+        let all = BackgroundConfig {
+            location: true,
+            audio: true,
+            fetch: true,
+            remote_notifications: true,
+            voip: true,
+            bluetooth: true,
+            external_accessory: true,
+            processing: true,
+        };
+        assert_eq!(
+            mapper(&all),
+            vec![
+                "location",
+                "audioPlayback",
+                "dataTransfer",
+                "voip",
+                "bluetoothInteraction",
+                "taskKeeping",
+            ]
+        );
+
+        let unmapped = BackgroundConfig {
+            remote_notifications: true,
+            external_accessory: true,
+            ..Default::default()
+        };
+        assert!(mapper(&unmapped).is_empty());
+
+        let cases: [(BackgroundConfig, &str); 6] = [
+            (
+                BackgroundConfig {
+                    location: true,
+                    ..Default::default()
+                },
+                "location",
+            ),
+            (
+                BackgroundConfig {
+                    audio: true,
+                    ..Default::default()
+                },
+                "audioPlayback",
+            ),
+            (
+                BackgroundConfig {
+                    fetch: true,
+                    ..Default::default()
+                },
+                "dataTransfer",
+            ),
+            (
+                BackgroundConfig {
+                    voip: true,
+                    ..Default::default()
+                },
+                "voip",
+            ),
+            (
+                BackgroundConfig {
+                    bluetooth: true,
+                    ..Default::default()
+                },
+                "bluetoothInteraction",
+            ),
+            (
+                BackgroundConfig {
+                    processing: true,
+                    ..Default::default()
+                },
+                "taskKeeping",
+            ),
+        ];
+        for (background, expected) in cases {
+            assert_eq!(mapper(&background), vec![expected.to_string()]);
+        }
     }
 }

@@ -13,7 +13,7 @@ use syn::spanned::Spanned;
 pub(crate) const OHOS_ABILITY_REPO: &str =
     "https://github.com/harmony-contrib/openharmony-ability.git";
 /// Pinned revision of `openharmony-ability` used by generated projects.
-pub(crate) const OHOS_ABILITY_REV: &str = "d723ff89";
+pub(crate) const OHOS_ABILITY_REV: &str = "2a74f81d";
 /// Exact napi version matching `Cargo.lock: napi-ohos 1.2.0`.
 ///
 /// This must match the napi version used by openharmony-ability itself, or the
@@ -197,7 +197,16 @@ pub(crate) fn adapt_ohos_scaffold_with_options(
     path: &Path,
     options: &OhosScaffoldOptions,
 ) -> Result<()> {
-    update_ohos_cargo_toml(path, options)?;
+    adapt_ohos_scaffold_with_options_and_env(path, options, ability_src_from_env())
+}
+
+/// Apply the OHOS scaffold with an explicit ability source override for tests.
+pub(crate) fn adapt_ohos_scaffold_with_options_and_env(
+    path: &Path,
+    options: &OhosScaffoldOptions,
+    env_ability_src: Option<PathBuf>,
+) -> Result<()> {
+    update_ohos_cargo_toml_with_env(path, options, env_ability_src)?;
     let has_public_app = update_ohos_main_rs(path)?;
     let lib_outcome = write_ohos_lib_rs(path, has_public_app)?;
     match lib_outcome {
@@ -217,7 +226,15 @@ pub(crate) fn adapt_ohos_scaffold_with_options(
     Ok(())
 }
 
-pub(crate) fn update_ohos_cargo_toml(path: &Path, options: &OhosScaffoldOptions) -> Result<()> {
+fn ability_src_from_env() -> Option<PathBuf> {
+    std::env::var_os("DIOXUS_OHOS_ABILITY_SRC").map(PathBuf::from)
+}
+
+fn update_ohos_cargo_toml_with_env(
+    path: &Path,
+    options: &OhosScaffoldOptions,
+    env_ability_src: Option<PathBuf>,
+) -> Result<()> {
     let cargo_toml_path = path.join("Cargo.toml");
     let cargo_toml = std::fs::read_to_string(&cargo_toml_path)
         .with_context(|| format!("failed to read {}", cargo_toml_path.display()))?;
@@ -238,10 +255,10 @@ pub(crate) fn update_ohos_cargo_toml(path: &Path, options: &OhosScaffoldOptions)
         features["mobile"] = array_item(["dioxus/mobile"]);
     }
 
-    let sibling_crates = options
-        .dioxus_path
-        .as_deref()
-        .and_then(find_sibling_ability_crates);
+    let sibling_crates = match options.dioxus_path.as_deref() {
+        Some(path) => find_sibling_ability_crates(path),
+        None => env_ability_src.and_then(|src| ability_crates_in(&src.join("crates"))),
+    };
     let target = ensure_table(&mut doc["target"])?;
     let ohos_target = ensure_child_table(target, r#"cfg(target_env = "ohos")"#)?;
     let ohos_dependencies = ensure_child_table(ohos_target, "dependencies")?;
@@ -758,19 +775,54 @@ fn upsert_inline_dep(
     table[key] = toml_edit::Item::Value(toml_edit::Value::InlineTable(inline));
 }
 
-pub(crate) fn find_sibling_ability_crates(dioxus_path: &Path) -> Option<AbilityCrates> {
-    for ancestor in dioxus_path.ancestors() {
-        let crates_dir = ancestor
-            .join("deps-tauri3")
-            .join("openharmony-ability")
-            .join("crates");
-        let ability = crates_dir.join("ability");
-        let derive = crates_dir.join("derive");
-        if ability.join("Cargo.toml").is_file() && derive.join("Cargo.toml").is_file() {
-            return Some(AbilityCrates { ability, derive });
-        }
+/// Locate the `ability` and `derive` crates inside a `crates` directory.
+pub(crate) fn ability_crates_in(crates_dir: &Path) -> Option<AbilityCrates> {
+    let ability = crates_dir.join("ability");
+    let derive = crates_dir.join("derive");
+    (ability.join("Cargo.toml").is_file() && derive.join("Cargo.toml").is_file())
+        .then_some(AbilityCrates { ability, derive })
+}
+
+/// Ordered candidate `crates` directories for the sibling ability layout.
+///
+/// The explicit `DIOXUS_OHOS_ABILITY_SRC` override comes first, then
+/// `deps-tauri3/openharmony-ability/crates` under every ancestor, then a
+/// sibling `openharmony-ability/crates` under every ancestor.
+pub(crate) fn ability_crates_candidates(
+    dioxus_path: &Path,
+    env_src: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(env_src) = env_src {
+        candidates.push(env_src.join("crates"));
     }
-    None
+    let ancestors: Vec<&Path> = dioxus_path.ancestors().collect();
+    for ancestor in &ancestors {
+        candidates.push(
+            ancestor
+                .join("deps-tauri3")
+                .join("openharmony-ability")
+                .join("crates"),
+        );
+    }
+    for ancestor in &ancestors {
+        candidates.push(ancestor.join("openharmony-ability").join("crates"));
+    }
+    candidates
+}
+
+fn find_sibling_ability_crates_with(
+    dioxus_path: &Path,
+    env_src: Option<&Path>,
+) -> Option<AbilityCrates> {
+    ability_crates_candidates(dioxus_path, env_src)
+        .into_iter()
+        .find_map(|crates_dir| ability_crates_in(&crates_dir))
+}
+
+pub(crate) fn find_sibling_ability_crates(dioxus_path: &Path) -> Option<AbilityCrates> {
+    let env_src = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC").map(PathBuf::from);
+    find_sibling_ability_crates_with(dioxus_path, env_src.as_deref())
 }
 
 pub(crate) fn toml_path_string(path: &Path) -> String {

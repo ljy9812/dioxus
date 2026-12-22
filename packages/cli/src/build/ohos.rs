@@ -82,9 +82,12 @@ fn ohos_abilist_query_args(device: Option<&str>) -> Vec<String> {
 pub(crate) fn choose_ohos_triple(
     explicit: Option<Triple>,
     probed: Option<Triple>,
-    host: impl FnOnce() -> Triple,
-) -> Triple {
-    explicit.or(probed).unwrap_or_else(host)
+    host: impl FnOnce() -> Result<Triple>,
+) -> Result<Triple> {
+    match explicit.or(probed) {
+        Some(triple) => Ok(triple),
+        None => host(),
+    }
 }
 
 /// ABI subdirectory of `entry/libs` for the given OHOS triple.
@@ -297,12 +300,14 @@ impl OhosTools {
             .args(["list", "targets"])
             .output()
             .ok()?;
-        let stdout = String::from_utf8_lossy(&targets.stdout);
-        stdout
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty() && !line.eq_ignore_ascii_case("[empty]"))
-            .map(str::to_string)
+        if !targets.status.success() {
+            tracing::warn!(
+                "hdc list targets failed: {}",
+                String::from_utf8_lossy(&targets.stderr)
+            );
+            return None;
+        }
+        parse_ohos_hdc_targets(&String::from_utf8_lossy(&targets.stdout))
     }
 
     pub(crate) fn ar_path(&self) -> PathBuf {
@@ -472,20 +477,51 @@ fn version_sort_key(version: &str) -> Vec<u64> {
         .collect()
 }
 
+/// Parse `hdc list targets` output into the first valid device serial.
+///
+/// Empty lines, `[empty]` (ASCII case-insensitive) and lines containing
+/// whitespace (hdc error messages) are skipped.
+pub(crate) fn parse_ohos_hdc_targets(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .find(|line| {
+            !line.is_empty()
+                && !line.eq_ignore_ascii_case("[empty]")
+                && !line.chars().any(char::is_whitespace)
+        })
+        .map(str::to_string)
+}
+
 /// The DevEco Studio installation directory, if it can be found.
 fn deveco_home() -> Option<PathBuf> {
-    var_or_debug("DEVECO_HOME")
-        .or_else(|| var_or_debug("DEVECO_STUDIO_HOME"))
-        .or_else(|| {
-            std::env::var_os("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .map(|path| path.join("Programs").join("DevEco Studio"))
-                .filter(|path| path.exists())
-        })
-        .or_else(|| {
-            let mac = PathBuf::from("/Applications/DevEco-Studio.app/Contents");
-            mac.exists().then_some(mac)
-        })
+    deveco_home_with(var_or_debug, |path| path.exists())
+}
+
+/// Resolve the DevEco Studio home from environment overrides and platform
+/// install locations.
+fn deveco_home_with(
+    env: impl Fn(&str) -> Option<PathBuf>,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    if let Some(path) = env("DEVECO_HOME") {
+        return Some(path);
+    }
+    if let Some(path) = env("DEVECO_STUDIO_HOME") {
+        return Some(path);
+    }
+
+    let mut candidates = Vec::new();
+    if let Some(local_appdata) = env("LOCALAPPDATA") {
+        candidates.push(local_appdata.join("Programs").join("DevEco Studio"));
+    }
+    candidates.push(PathBuf::from("/Applications/DevEco-Studio.app/Contents"));
+    if let Some(home) = env("HOME").or_else(|| env("USERPROFILE")) {
+        candidates.push(home.join("deveco-studio"));
+    }
+    candidates.push(PathBuf::from("/opt/deveco-studio"));
+    candidates.push(PathBuf::from("/usr/local/deveco-studio"));
+    candidates.into_iter().find(|path| exists(path))
 }
 
 /// Guidance included in every OHOS SDK tool resolution error.

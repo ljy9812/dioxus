@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use handlebars::Handlebars;
 
-use super::ohos_manifest::OhosSkill;
+use super::ohos_manifest::{OhosPermissionEntry, OhosPermissionReason, OhosSkill};
 use super::request::{OhosAbilityDep, OhosAbilityModule};
 
 /// Serialized data shared by every OHOS project template.
@@ -16,14 +16,15 @@ pub(crate) struct OhosHandlebarsObjects {
     pub(crate) app_name: String,
     pub(crate) bundle_name: String,
     pub(crate) description: String,
-    pub(crate) library_name: String,
     pub(crate) module_name: String,
-    pub(crate) project_name: String,
     pub(crate) version: String,
     pub(crate) version_code: u64,
     pub(crate) ability_deps: Vec<OhosAbilityDep>,
     pub(crate) ability_modules: Vec<OhosAbilityModule>,
-    pub(crate) request_permissions: Vec<String>,
+    pub(crate) request_permissions: Vec<OhosPermissionEntry>,
+    pub(crate) permission_reasons: Vec<OhosPermissionReason>,
+    pub(crate) ohos_background_modes: Vec<String>,
+    pub(crate) notification_scheme: String,
     pub(crate) deep_link_skills: Vec<OhosSkill>,
     pub(crate) signing_configs_json: String,
     pub(crate) signing_config: Option<String>,
@@ -31,13 +32,41 @@ pub(crate) struct OhosHandlebarsObjects {
     pub(crate) runtime_os: String,
 }
 
-/// A Handlebars registry that never HTML-escapes project strings.
+/// Escapes a string for insertion between double quotes in JSON/JSON5 while
+/// leaving non-ASCII and HTML-looking characters untouched.
+///
+/// Double quotes, backslashes and all control characters are escaped per
+/// RFC 8259 so template output is always valid JSON.
+pub(crate) fn escape_ohos_json_string(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            '\u{0008}' => escaped.push_str("\\b"),
+            '\u{000c}' => escaped.push_str("\\f"),
+            ch if ch.is_control() => {
+                use std::fmt::Write;
+                let _ = write!(escaped, "\\u{:04x}", u32::from(ch));
+            }
+            ch => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
+/// A Handlebars registry that JSON-escapes project strings instead of
+/// HTML-escaping them.
 ///
 /// The OHOS templates render JSON5 manifests; HTML entities would corrupt
-/// descriptions and paths containing `&`, `<`, quotes and similar characters.
+/// descriptions and paths, while raw quotes or newlines would produce invalid
+/// JSON.
 pub(crate) fn new_ohos_handlebars() -> Handlebars<'static> {
     let mut hbs = Handlebars::new();
-    hbs.register_escape_fn(handlebars::no_escape);
+    hbs.register_escape_fn(escape_ohos_json_string);
     hbs
 }
 
@@ -353,17 +382,6 @@ pub(crate) fn previous_ohos_signing_profile(path: &Path) -> Result<Option<(Strin
     let json =
         serde_json::to_string(configs).context("failed to serialize previous signingConfigs")?;
     Ok(Some((json, first_name.to_string())))
-}
-
-/// Escape a value for insertion between double quotes in a JSON/JSON5
-/// template without HTML escaping the rest of the rendered document.
-pub(crate) fn escape_json_string_content(value: &str) -> Result<String> {
-    let quoted = serde_json::to_string(value).context("failed to escape JSON string content")?;
-    let content = quoted
-        .strip_prefix('"')
-        .and_then(|content| content.strip_suffix('"'))
-        .context("serialized JSON string must be quoted")?;
-    Ok(content.to_string())
 }
 
 #[cfg(test)]

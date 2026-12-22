@@ -412,19 +412,20 @@ fn linux_rpath_link_args(is_ohos: bool) -> Vec<String> {
 
 /// Build the host-derived OpenHarmony triple used when neither an explicit
 /// target nor a connected device determines the target.
-fn host_ohos_triple(arch: Architecture) -> Triple {
+///
+/// Only architectures with a published OHOS target are accepted; unsupported
+/// hosts return an error instead of silently falling back to the host triple.
+fn host_ohos_triple(arch: Architecture) -> Result<Triple> {
     let target = match arch {
-        Architecture::X86_32(_) | Architecture::X86_64 => "x86_64-unknown-linux-ohos",
+        Architecture::Aarch64(_) => "aarch64-unknown-linux-ohos",
+        Architecture::X86_64 => "x86_64-unknown-linux-ohos",
         Architecture::Arm(_) => "armv7-unknown-linux-ohos",
-        _ => "aarch64-unknown-linux-ohos",
+        Architecture::X86_32(_) => "i686-unknown-linux-ohos",
+        other => bail!("Unsupported OpenHarmony host architecture: {other:?}"),
     };
-    match target.parse() {
-        Ok(triple) => triple,
-        Err(error) => {
-            tracing::error!("Failed to parse built-in OpenHarmony host triple {target}: {error}");
-            Triple::host()
-        }
-    }
+    target
+        .parse::<Triple>()
+        .with_context(|| format!("failed to parse OpenHarmony triple {target}"))
 }
 
 /// This struct is used to plan the build process.
@@ -572,23 +573,26 @@ fn valid_ohos_bundle_name(identifier: &str) -> bool {
 
 /// Resolve the bundle identifier from an optional user override and the
 /// platform-specific default.
+///
+/// Invalid OHOS overrides return an error so request planning fails early;
+/// other platforms keep their logging fallback behavior.
 fn resolve_bundle_identifier(
     override_id: Option<&str>,
     bundle: BundleFormat,
     executable_name: &str,
-) -> String {
+) -> Result<String> {
     use convert_case::{Case, Casing};
 
     if let Some(identifier) = override_id {
         if bundle == BundleFormat::Ohos {
             if valid_ohos_bundle_name(identifier) {
-                return identifier.to_string();
+                return Ok(identifier.to_string());
             }
-            tracing::error!(
+            bail!(
                 "Invalid OpenHarmony bundle identifier {identifier:?}; expected at least two dot-separated segments starting with an ASCII letter and containing only ASCII letters, digits or '_'"
             );
         } else if valid_bundle_identifier(identifier) {
-            return identifier.to_string();
+            return Ok(identifier.to_string());
         } else {
             tracing::error!(
                 "Invalid bundle identifier: {identifier:?}. Must contain at least one '.' and not start/end with '.'. E.g. `com.example.app`"
@@ -599,13 +603,81 @@ fn resolve_bundle_identifier(
     if matches!(bundle, BundleFormat::Ohos) {
         // HarmonyOS bundle names are lower-case package identifiers; the
         // generic PascalCase default can fail bundle validation and signing.
-        format!(
+        Ok(format!(
             "com.example.{}",
             executable_name.replace('-', "_").to_lowercase()
-        )
+        ))
     } else {
-        format!("com.example.{}", executable_name.to_case(Case::Pascal))
+        Ok(format!(
+            "com.example.{}",
+            executable_name.to_case(Case::Pascal)
+        ))
     }
+}
+
+/// Resolve the platform-specific executable file name.
+fn platform_exe_name_for(
+    bundle: BundleFormat,
+    operating_system: OperatingSystem,
+    executable_name: &str,
+    android_lib_name: impl FnOnce() -> String,
+    ohos_lib_name: impl FnOnce() -> Result<String>,
+) -> Result<String> {
+    match bundle {
+        // mac/ios are unixy and dont have an exe extension
+        BundleFormat::MacOS | BundleFormat::Ios => Ok(executable_name.to_string()),
+
+        // the server binary is always called "server" to avoid antivirus issues when the
+        // binary name changes between builds (the folder name already identifies the project)
+        BundleFormat::Server => Ok(match operating_system {
+            OperatingSystem::Windows => "server.exe".to_string(),
+            _ => "server".to_string(),
+        }),
+
+        BundleFormat::Windows => Ok(match operating_system {
+            OperatingSystem::Windows => format!("{executable_name}.exe"),
+            _ => executable_name.to_string(),
+        }),
+
+        // from the apk spec, the root exe is a shared library
+        // defaults to "main" (libmain.so) per NativeActivity convention, overridable in Dioxus.toml
+        BundleFormat::Android => {
+            let lib_name = android_lib_name();
+            Ok(format!("lib{lib_name}.so"))
+        }
+        BundleFormat::Ohos => Ok(format!("lib{}.so", ohos_lib_name()?)),
+
+        // this will be wrong, I think, but not important?
+        BundleFormat::Web => Ok(format!("{executable_name}_bg.wasm")),
+
+        // todo: maybe this should be called AppRun?
+        BundleFormat::Linux => Ok(executable_name.to_string()),
+    }
+}
+
+/// Resolved OHOS template fields derived from the config and package metadata.
+struct OhosManifestFields {
+    description: String,
+    request_permissions: Vec<super::ohos_manifest::OhosPermissionEntry>,
+    permission_reasons: Vec<super::ohos_manifest::OhosPermissionReason>,
+    ohos_background_modes: Vec<String>,
+    notification_scheme: String,
+}
+
+/// Resolve the config-driven fields rendered into the OHOS app templates.
+fn resolve_ohos_manifest_fields(
+    config: &DioxusConfig,
+    package_description: Option<&str>,
+    executable_name: &str,
+    app_name: &str,
+) -> Result<OhosManifestFields> {
+    Ok(OhosManifestFields {
+        description: ohos_default_description(package_description, executable_name),
+        request_permissions: super::ohos_manifest::ohos_permission_entries(config, app_name)?,
+        permission_reasons: super::ohos_manifest::ohos_permission_reasons(config, app_name)?,
+        ohos_background_modes: super::ohos_manifest::ohos_background_modes(config)?,
+        notification_scheme: super::ohos_manifest::ohos_notification_scheme(config)?,
+    })
 }
 
 impl BuildRequest {
@@ -970,6 +1042,15 @@ impl BuildRequest {
 
                 renderer = renderer.or(Some(Renderer::Webview));
                 bundle_format = bundle_format.or(Some(BundleFormat::Ohos));
+                resolve_bundle_identifier(
+                    config.resolved_identifier(crate::config::BundlePlatform::Ohos),
+                    BundleFormat::Ohos,
+                    &target_name,
+                )?;
+                super::ohos_manifest::resolve_ohos_lib_name(
+                    config.ohos.lib_name.as_deref(),
+                    &target_name,
+                )?;
                 // Prefer the connected device's CPU ABI: hosts are usually
                 // x86_64 while OHOS phones are arm64. Fall back to the host
                 // architecture (emulator on x86_64) when no device is attached.
@@ -977,7 +1058,7 @@ impl BuildRequest {
                     .and_then(|tools| tools.autodetect_device_triple_for(device.as_deref()));
                 triple = Some(super::choose_ohos_triple(triple, probed, || {
                     host_ohos_triple(Triple::host().architecture)
-                }));
+                })?);
             }
             Platform::Server => {
                 if main_package.features.contains_key("server") && renderer.is_none() {
@@ -1453,7 +1534,7 @@ impl BuildRequest {
                         artifact.fresh,
                     );
                     let artifact_output = artifact.executable.map(Into::into).or_else(|| {
-                        let expected = self.platform_exe_name();
+                        let expected = self.platform_exe_name().ok()?;
                         artifact.filenames.iter().find_map(|path| {
                             path.file_name()
                                 .filter(|name| *name == expected.as_str())
@@ -1491,16 +1572,19 @@ impl BuildRequest {
 
         let direct_output = || {
             if matches!(self.executable_type(), TargetKind::Lib | TargetKind::CDyLib) {
+                let Ok(platform_exe_name) = self.platform_exe_name() else {
+                    return None;
+                };
                 let profile_dir = self
                     .target_dir
                     .join(self.triple.to_string())
                     .join(&self.profile);
-                let direct = profile_dir.join(self.platform_exe_name());
+                let direct = profile_dir.join(&platform_exe_name);
                 if direct.exists() {
                     return Some(direct);
                 }
 
-                let in_deps = profile_dir.join("deps").join(self.platform_exe_name());
+                let in_deps = profile_dir.join("deps").join(&platform_exe_name);
                 if in_deps.exists() {
                     return Some(in_deps);
                 }
@@ -1830,7 +1914,15 @@ impl BuildRequest {
         let hdc = tools.hdc();
         let hvigorw = tools.hvigorw();
         let ohpm = tools.ohpm();
-        verify_ohos_tooling_with(&tools, &self.triple, hdc, hvigorw, ohpm, is_executable_path)
+        verify_ohos_tooling_with(
+            &tools,
+            &self.triple,
+            hdc,
+            hvigorw,
+            ohpm,
+            is_executable_path,
+            is_directory_path,
+        )
     }
 
     fn bundle_openssl_lib_dir(&self) -> Option<PathBuf> {
@@ -3087,55 +3179,18 @@ impl BuildRequest {
         self.root_dir().join("entry")
     }
 
-    pub(crate) fn ohos_hap_path(&self) -> PathBuf {
-        let output_dir = self
-            .ohos_entry_dir()
-            .join("build")
-            .join("default")
-            .join("outputs")
-            .join("default");
-
-        for candidate in ["entry-default-signed.hap", "entry-default-unsigned.hap"] {
-            let path = output_dir.join(candidate);
-            if path.exists() {
-                return path;
-            }
-        }
-
-        output_dir.join("entry-default-signed.hap")
+    pub(crate) fn ohos_hap_path(&self) -> Result<PathBuf> {
+        resolve_ohos_hap_path(&self.ohos_entry_dir())
     }
 
-    pub(crate) fn platform_exe_name(&self) -> String {
-        match self.bundle {
-            // mac/ios are unixy and dont have an exe extension
-            BundleFormat::MacOS | BundleFormat::Ios => self.executable_name().to_string(),
-
-            // the server binary is always called "server" to avoid antivirus issues when the
-            // binary name changes between builds (the folder name already identifies the project)
-            BundleFormat::Server => match self.triple.operating_system {
-                OperatingSystem::Windows => "server.exe".to_string(),
-                _ => "server".to_string(),
-            },
-
-            BundleFormat::Windows => match self.triple.operating_system {
-                OperatingSystem::Windows => format!("{}.exe", self.executable_name()),
-                _ => self.executable_name().to_string(),
-            },
-
-            // from the apk spec, the root exe is a shared library
-            // defaults to "main" (libmain.so) per NativeActivity convention, overridable in Dioxus.toml
-            BundleFormat::Android => {
-                let lib_name = self.android_lib_name();
-                format!("lib{lib_name}.so")
-            }
-            BundleFormat::Ohos => format!("lib{}.so", self.executable_name().replace('-', "_")),
-
-            // this will be wrong, I think, but not important?
-            BundleFormat::Web => format!("{}_bg.wasm", self.executable_name()),
-
-            // todo: maybe this should be called AppRun?
-            BundleFormat::Linux => self.executable_name().to_string(),
-        }
+    pub(crate) fn platform_exe_name(&self) -> Result<String> {
+        platform_exe_name_for(
+            self.bundle,
+            self.triple.operating_system,
+            self.executable_name(),
+            || self.android_lib_name(),
+            || self.ohos_lib_name(),
+        )
     }
 
     fn build_ohos_app_dir(&self) -> Result<()> {
@@ -3166,43 +3221,47 @@ impl BuildRequest {
         create_dir_all(entry.join("libs"))?;
         create_dir_all(entry_ets.join("entryability"))?;
         create_dir_all(entry_ets.join("entrybackupability"))?;
-        create_dir_all(entry_ets.join("pages"))?;
         create_dir_all(entry_ets.join("ffi"))?;
         create_dir_all(&entry_element)?;
         create_dir_all(&entry_media)?;
         create_dir_all(&entry_profile)?;
 
-        let description = self
-            .package()
-            .description
-            .clone()
-            .unwrap_or_else(|| "Please describe the basic information.".to_string());
         let (ability_deps, ability_modules) = Self::ohos_ability_setup(&root)?;
-        let request_permissions = super::ohos_request_permissions(&self.config)?;
+        let app_name = self.bundled_app_name();
+        let OhosManifestFields {
+            description,
+            request_permissions,
+            permission_reasons,
+            ohos_background_modes,
+            notification_scheme,
+        } = resolve_ohos_manifest_fields(
+            &self.config,
+            self.package().description.as_deref(),
+            self.executable_name(),
+            &app_name,
+        )?;
         let deep_link_skills = super::ohos_deep_link_skills(&self.config)?;
         let settings = super::ohos_manifest::ohos_template_settings(&self.config)?;
         let (signing_configs_json, signing_config) =
             match super::ohos_project::previous_ohos_signing_profile(
                 &root.join("build-profile.json5"),
             )? {
-                Some((json, name)) => (
-                    json,
-                    Some(super::ohos_project::escape_json_string_content(&name)?),
-                ),
+                Some((json, name)) => (json, Some(name)),
                 None => ("[]".to_string(), None),
             };
         let hbs_data = super::ohos_project::OhosHandlebarsObjects {
-            app_name: self.bundled_app_name(),
+            app_name,
             bundle_name: self.bundle_identifier(),
             description,
-            library_name: self.platform_exe_name(),
-            module_name: self.ohos_module_name(),
-            project_name: self.package().name.replace('-', "_"),
+            module_name: self.ohos_module_name()?,
             version: self.crate_version(),
-            version_code: self.ohos_version_code(),
+            version_code: self.ohos_version_code()?,
             ability_deps,
             ability_modules,
             request_permissions,
+            permission_reasons,
+            ohos_background_modes,
+            notification_scheme,
             deep_link_skills,
             signing_configs_json,
             signing_config,
@@ -3306,13 +3365,6 @@ impl BuildRequest {
             ),
         )?;
         write(
-            entry_ets.join("pages").join("Index.ets"),
-            super::ohos_project::render_ohos_template(
-                include_str!("../../assets/ohos/gen/entry/src/main/ets/pages/Index.ets.hbs"),
-                &hbs_data,
-            )?,
-        )?;
-        write(
             entry_ets.join("ffi").join("ffi_registry.ets"),
             super::ohos_ffi::OHOS_FFI_REGISTRY_ETS,
         )?;
@@ -3344,12 +3396,6 @@ impl BuildRequest {
             entry_profile.join("backup_config.json"),
             include_bytes!(
                 "../../assets/ohos/gen/entry/src/main/resources/base/profile/backup_config.json"
-            ),
-        )?;
-        write(
-            entry_profile.join("main_pages.json"),
-            include_bytes!(
-                "../../assets/ohos/gen/entry/src/main/resources/base/profile/main_pages.json"
             ),
         )?;
         write(
@@ -3485,18 +3531,25 @@ impl BuildRequest {
         self.executable_name().to_case(Case::Pascal)
     }
 
-    fn ohos_module_name(&self) -> String {
-        self.executable_name().replace('-', "_")
+    fn ohos_lib_name(&self) -> Result<String> {
+        super::ohos_manifest::resolve_ohos_lib_name(
+            self.config.ohos.lib_name.as_deref(),
+            self.executable_name(),
+        )
+    }
+
+    fn ohos_module_name(&self) -> Result<String> {
+        self.ohos_lib_name()
     }
 
     /// Encode a crate version as an OpenHarmony `versionCode`.
     ///
     /// Formula: `major * 1_000_000 + minor * 1_000 + patch`. The numeric
     /// semantics are kept stable so published packages keep increasing;
-    /// only this documentation was added.
-    fn ohos_version_code(&self) -> u64 {
+    /// components above 999 cannot be encoded and are rejected.
+    fn ohos_version_code(&self) -> Result<u64> {
         let version = &self.package().version;
-        version.major * 1_000_000 + version.minor * 1_000 + version.patch
+        encode_ohos_version_code(version.major, version.minor, version.patch)
     }
 
     /// Get the crate version from Cargo.toml (e.g., "0.1.0")
@@ -3510,18 +3563,31 @@ impl BuildRequest {
         use crate::config::BundlePlatform;
 
         let platform: BundlePlatform = self.bundle.into();
-        resolve_bundle_identifier(
+        match resolve_bundle_identifier(
             self.config.resolved_identifier(platform),
             self.bundle,
             self.executable_name(),
-        )
+        ) {
+            Ok(identifier) => identifier,
+            Err(error) => {
+                tracing::error!("{error}");
+                if self.bundle == BundleFormat::Ohos {
+                    format!(
+                        "com.example.{}",
+                        self.executable_name().replace('-', "_").to_lowercase()
+                    )
+                } else {
+                    format!("com.example.{}", self.bundled_app_name())
+                }
+            }
+        }
     }
 
     /// The item that we'll try to run directly if we need to.
     ///
     /// todo(jon): we should name the app properly instead of making up the exe name. It's kinda okay for dev mode, but def not okay for prod
     pub(crate) fn main_exe(&self) -> Result<PathBuf> {
-        Ok(self.exe_dir()?.join(self.platform_exe_name()))
+        Ok(self.exe_dir()?.join(self.platform_exe_name()?))
     }
 
     pub(crate) fn is_wasm_or_wasi(&self) -> bool {
@@ -4182,10 +4248,54 @@ impl BuildRequest {
 /// `workspace:*` (an ohpm-workspace protocol older checkouts resolve via
 /// `file:` specs). The generated project has no workspace, so rewrite it to
 /// the sibling path inside `vendor/`.
+/// Resolve the final HAP path, preferring the signed artifact and failing when
+/// neither candidate exists.
+fn resolve_ohos_hap_path(entry_dir: &Path) -> Result<PathBuf> {
+    let output_dir = entry_dir
+        .join("build")
+        .join("default")
+        .join("outputs")
+        .join("default");
+    let signed = output_dir.join("entry-default-signed.hap");
+    if signed.exists() {
+        return Ok(signed);
+    }
+    let unsigned = output_dir.join("entry-default-unsigned.hap");
+    if unsigned.exists() {
+        return Ok(unsigned);
+    }
+    bail!(
+        "OpenHarmony HAP not found; checked {} and {}",
+        signed.display(),
+        unsigned.display()
+    )
+}
+
+/// Encode a crate version as an OpenHarmony `versionCode`.
+fn encode_ohos_version_code(major: u64, minor: u64, patch: u64) -> Result<u64> {
+    if major > 999 || minor > 999 || patch > 999 {
+        bail!(
+            "version {major}.{minor}.{patch} cannot be encoded as OpenHarmony versionCode; major, minor and patch must be <= 999"
+        );
+    }
+    Ok(major * 1_000_000 + minor * 1_000 + patch)
+}
+
+/// Default app description used when `[package] description` is unset.
+pub(crate) fn ohos_default_description(description: Option<&str>, executable_name: &str) -> String {
+    description
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{executable_name} (Dioxus OHOS app)"))
+}
+
 fn rewrite_ohos_workspace_spec(module_dir: &Path) -> Result<()> {
     let manifest = module_dir.join("oh-package.json5");
-    let Ok(source) = std::fs::read_to_string(&manifest) else {
-        return Ok(());
+    let source = match std::fs::read_to_string(&manifest) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", manifest.display()));
+        }
     };
     let mut value: serde_json::Value = serde_json5::from_str(&source)
         .with_context(|| format!("failed to parse {}", manifest.display()))?;
@@ -4235,8 +4345,8 @@ fn rewrite_ohos_workspace_spec(module_dir: &Path) -> Result<()> {
 }
 
 /// Hvigor requires a `hvigorfile.ts` in every source module. Some upstream
-/// plugin packages (e.g. `plugins/webview-cookie` at 396896d) omit it, so the
-/// vendored copy gets the standard HAR task file when the source lacks one.
+/// plugin packages omit `hvigorfile.ts`, so the vendored copy gets the
+/// standard HAR task file when the source lacks one.
 fn ensure_ohos_har_hvigorfile(module_dir: &Path) -> Result<()> {
     let hvigorfile = module_dir.join("hvigorfile.ts");
     if hvigorfile.exists() {
@@ -4258,8 +4368,14 @@ fn verify_ohos_tooling_with(
     hvigorw: Result<PathBuf>,
     ohpm: Result<PathBuf>,
     is_executable: impl Fn(&Path) -> bool,
+    is_directory: impl Fn(&Path) -> bool,
 ) -> Result<()> {
     let linker = tools.ohos_linker(triple)?;
+    let cc = tools.ohos_cc(triple);
+    let cxx = tools.ohos_cxx(triple);
+    let ar = tools.ar_path();
+    let ranlib = tools.ranlib();
+    let sysroot = tools.sysroot();
     let hdc = hdc.unwrap_or_else(|_| tools.expected_hdc_path());
     let hvigorw = hvigorw.unwrap_or_else(|_| {
         tools.expected_deveco_tool_path(&["tools", "hvigor", "bin"], &["hvigorw.bat", "hvigorw"])
@@ -4267,7 +4383,34 @@ fn verify_ohos_tooling_with(
     let ohpm = ohpm.unwrap_or_else(|_| {
         tools.expected_deveco_tool_path(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"])
     });
-    verify_ohos_tool_paths(&linker, &hdc, &hvigorw, &ohpm, is_executable)
+    verify_ohos_tool_paths(
+        &OhosToolPaths {
+            linker: &linker,
+            cc: &cc,
+            cxx: &cxx,
+            ar: &ar,
+            ranlib: &ranlib,
+            sysroot: &sysroot,
+            hdc: &hdc,
+            hvigorw: &hvigorw,
+            ohpm: &ohpm,
+        },
+        is_executable,
+        is_directory,
+    )
+}
+
+/// Tool paths validated before an OpenHarmony build starts.
+struct OhosToolPaths<'a> {
+    linker: &'a Path,
+    cc: &'a Path,
+    cxx: &'a Path,
+    ar: &'a Path,
+    ranlib: &'a Path,
+    sysroot: &'a Path,
+    hdc: &'a Path,
+    hvigorw: &'a Path,
+    ohpm: &'a Path,
 }
 
 /// Validate the OpenHarmony toolchain binaries that `dx` invokes directly.
@@ -4275,17 +4418,34 @@ fn verify_ohos_tooling_with(
 /// The check is ordered so the first missing tool is reported explicitly; on
 /// Unix a tool must also carry an execute bit.
 fn verify_ohos_tool_paths(
-    linker: &Path,
-    hdc: &Path,
-    hvigorw: &Path,
-    ohpm: &Path,
+    tools: &OhosToolPaths<'_>,
     is_executable: impl Fn(&Path) -> bool,
+    is_directory: impl Fn(&Path) -> bool,
 ) -> Result<()> {
     for (name, path) in [
-        ("linker", linker),
-        ("hdc", hdc),
-        ("hvigorw", hvigorw),
-        ("ohpm", ohpm),
+        ("linker", tools.linker),
+        ("cc", tools.cc),
+        ("cxx", tools.cxx),
+        ("ar", tools.ar),
+        ("ranlib", tools.ranlib),
+    ] {
+        if !is_executable(path) {
+            anyhow::bail!(
+                "OpenHarmony tool {name} is missing or not executable at {}; ensure OHOS_SDK_NATIVE, OHOS_NDK_HOME, OHOS_SDK_HOME or DEVECO_SDK_HOME points to a valid SDK",
+                path.display()
+            );
+        }
+    }
+    if !is_directory(tools.sysroot) {
+        anyhow::bail!(
+            "OpenHarmony tool sysroot is missing or not a directory at {}; ensure OHOS_SDK_NATIVE, OHOS_NDK_HOME, OHOS_SDK_HOME or DEVECO_SDK_HOME points to a valid SDK",
+            tools.sysroot.display()
+        );
+    }
+    for (name, path) in [
+        ("hdc", tools.hdc),
+        ("hvigorw", tools.hvigorw),
+        ("ohpm", tools.ohpm),
     ] {
         if !is_executable(path) {
             anyhow::bail!(
@@ -4295,6 +4455,10 @@ fn verify_ohos_tool_paths(
         }
     }
     Ok(())
+}
+
+fn is_directory_path(path: &Path) -> bool {
+    path.is_dir()
 }
 
 fn is_executable_path(path: &Path) -> bool {
@@ -4718,7 +4882,13 @@ mod tests {
     /// `notification.parse_response` runner test both use the `dioxus` scheme.
     #[test]
     fn notification_scheme_matches_the_rust_side() {
-        assert!(ENTRY_ABILITY_TEMPLATE.contains(r#"scheme: "dioxus""#));
+        assert!(ENTRY_ABILITY_TEMPLATE
+            .contains(r#"new NotificationPlugin({ scheme: "{{notification_scheme}}" })"#));
+        let config = DioxusConfig::default();
+        assert_eq!(
+            crate::build::ohos_manifest::ohos_notification_scheme(&config).expect("default scheme"),
+            "dioxus"
+        );
     }
 
     /// Stale vendored packages (e.g. `plugins/webview-cookie` from an older
@@ -4991,11 +5161,13 @@ mod tests {
     #[test]
     fn bundle_identifier_default_ohos_is_lowercase_underscored() {
         assert_eq!(
-            resolve_bundle_identifier(None, BundleFormat::Ohos, "example-ohos-runner"),
+            resolve_bundle_identifier(None, BundleFormat::Ohos, "example-ohos-runner")
+                .expect("default OHOS id"),
             "com.example.example_ohos_runner"
         );
         assert_eq!(
-            resolve_bundle_identifier(None, BundleFormat::Ohos, "MyApp-v2"),
+            resolve_bundle_identifier(None, BundleFormat::Ohos, "MyApp-v2")
+                .expect("default OHOS id"),
             "com.example.myapp_v2"
         );
     }
@@ -5004,7 +5176,7 @@ mod tests {
     #[test]
     fn bundle_identifier_default_non_ohos_is_pascal_case() {
         assert_eq!(
-            resolve_bundle_identifier(None, BundleFormat::Linux, "my-app"),
+            resolve_bundle_identifier(None, BundleFormat::Linux, "my-app").expect("default id"),
             "com.example.MyApp"
         );
     }
@@ -5022,25 +5194,22 @@ mod tests {
             BundleFormat::Ios,
         ] {
             assert_eq!(
-                resolve_bundle_identifier(Some("com.acme.app"), bundle, "my-app"),
+                resolve_bundle_identifier(Some("com.acme.app"), bundle, "my-app")
+                    .expect("valid override"),
                 "com.acme.app",
                 "{bundle:?}"
             );
         }
     }
 
-    /// UT: invalid overrides are logged and fall back to the defaults.
+    /// UT: invalid non-OHOS overrides are logged and fall back to the defaults.
     #[test]
     fn bundle_identifier_ignores_invalid_override() {
         for invalid in [".a", "a.", "nodot", "a..b"] {
             assert!(!valid_bundle_identifier(invalid), "{invalid}");
             assert_eq!(
-                resolve_bundle_identifier(Some(invalid), BundleFormat::Ohos, "my-app"),
-                "com.example.my_app",
-                "{invalid}"
-            );
-            assert_eq!(
-                resolve_bundle_identifier(Some(invalid), BundleFormat::Linux, "my-app"),
+                resolve_bundle_identifier(Some(invalid), BundleFormat::Linux, "my-app")
+                    .expect("fallback id"),
                 "com.example.MyApp",
                 "{invalid}"
             );
@@ -5049,20 +5218,24 @@ mod tests {
         assert!(valid_bundle_identifier("a.b"));
     }
 
-    /// UT: invalid OHOS overrides fall back to the default lower-case name.
+    /// UT: invalid OHOS overrides fail planning instead of silently falling back.
     #[test]
-    fn bundle_identifier_ignores_invalid_ohos_override() {
+    fn ohos_identifier_invalid_override_fails() {
+        for invalid in ["com.bad-name.app", "com.1app", "com"] {
+            let error = resolve_bundle_identifier(Some(invalid), BundleFormat::Ohos, "MyApp")
+                .expect_err("invalid OHOS identifier must fail")
+                .to_string();
+            assert!(error.contains(invalid), "{invalid}: {error}");
+        }
         assert_eq!(
-            resolve_bundle_identifier(Some("com.bad-name.app"), BundleFormat::Ohos, "MyApp-v2"),
-            "com.example.myapp_v2"
-        );
-        assert_eq!(
-            resolve_bundle_identifier(Some("com.1app"), BundleFormat::Ohos, "MyApp-v2"),
-            "com.example.myapp_v2"
-        );
-        assert_eq!(
-            resolve_bundle_identifier(Some("com.acme_app.app"), BundleFormat::Ohos, "MyApp-v2"),
+            resolve_bundle_identifier(Some("com.acme_app.app"), BundleFormat::Ohos, "MyApp")
+                .expect("valid OHOS override"),
             "com.acme_app.app"
+        );
+        assert_eq!(
+            resolve_bundle_identifier(None, BundleFormat::Ohos, "MyApp")
+                .expect("default OHOS identifier"),
+            "com.example.myapp"
         );
     }
 
@@ -5216,7 +5389,8 @@ mod tests {
         assert_eq!(cc_env_key_with(base, triple, &lookup), base);
     }
 
-    /// UT: the host-derived OHOS triple maps each host architecture family.
+    /// UT: the host-derived OHOS triple maps each supported host architecture
+    /// and rejects unsupported ones instead of falling back to the host triple.
     #[test]
     fn host_ohos_triple_maps_architectures() {
         let parse_arch = |triple: &str| -> Architecture {
@@ -5226,17 +5400,49 @@ mod tests {
                 .architecture
         };
         assert_eq!(
-            host_ohos_triple(parse_arch("x86_64-unknown-linux-gnu")).to_string(),
+            host_ohos_triple(parse_arch("x86_64-unknown-linux-gnu"))
+                .expect("x86_64")
+                .to_string(),
             "x86_64-unknown-linux-ohos"
         );
         assert_eq!(
-            host_ohos_triple(parse_arch("armv7-unknown-linux-gnueabihf")).to_string(),
+            host_ohos_triple(parse_arch("armv7-unknown-linux-gnueabihf"))
+                .expect("arm")
+                .to_string(),
             "armv7-unknown-linux-ohos"
         );
         assert_eq!(
-            host_ohos_triple(parse_arch("aarch64-unknown-linux-gnu")).to_string(),
+            host_ohos_triple(parse_arch("aarch64-unknown-linux-gnu"))
+                .expect("aarch64")
+                .to_string(),
             "aarch64-unknown-linux-ohos"
         );
+        assert_eq!(
+            host_ohos_triple(parse_arch("i686-unknown-linux-gnu"))
+                .expect("i686")
+                .to_string(),
+            "i686-unknown-linux-ohos"
+        );
+    }
+
+    /// UT: unsupported host architectures fail without host fallback.
+    #[test]
+    fn host_ohos_triple_maps_architectures_without_host_fallback() {
+        let parse_arch = |triple: &str| -> Architecture {
+            triple
+                .parse::<Triple>()
+                .expect("valid host triple")
+                .architecture
+        };
+        for host in ["riscv64gc-unknown-linux-gnu", "wasm32-unknown-unknown"] {
+            let error = host_ohos_triple(parse_arch(host))
+                .expect_err("unsupported host must fail")
+                .to_string();
+            assert!(
+                error.contains("Unsupported OpenHarmony host architecture"),
+                "{host}: {error}"
+            );
+        }
     }
 
     /// UT: OHOS target detection covers bundle format and target triples.
@@ -5267,6 +5473,344 @@ mod tests {
         );
     }
 
+    /// UT: OHOS library names default to the underscored executable name,
+    /// accept an override and reject invalid values.
+    #[test]
+    fn ohos_lib_name_defaults_overrides_and_validates() {
+        use crate::build::ohos_manifest::resolve_ohos_lib_name;
+
+        assert_eq!(
+            resolve_ohos_lib_name(None, "my-app").expect("default lib name"),
+            "my_app"
+        );
+        assert_eq!(
+            resolve_ohos_lib_name(Some("custom_app"), "my-app").expect("override lib name"),
+            "custom_app"
+        );
+        let name = resolve_ohos_lib_name(Some("custom_app"), "my-app").expect("lib name");
+        assert_eq!(format!("lib{name}.so"), "libcustom_app.so");
+
+        for invalid in ["", "libfoo", "Libfoo", "foo.so", "1app", "a-b", "应用"] {
+            let error = resolve_ohos_lib_name(Some(invalid), "my-app")
+                .expect_err("invalid lib name must fail")
+                .to_string();
+            assert!(error.contains("lib_name"), "{invalid}: {error}");
+        }
+    }
+
+    /// UT: OHOS template fields combine config values with package metadata.
+    #[test]
+    fn ohos_manifest_fields_resolve_config_and_metadata() {
+        let mut config = DioxusConfig::default();
+        config.ohos.permissions = vec!["ohos.permission.CAMERA".to_string()];
+        config.ohos.background_modes = vec!["location".to_string()];
+        config.ohos.notification_scheme = Some("custom".to_string());
+        let fields = resolve_ohos_manifest_fields(&config, Some("Custom"), "my-app", "MyApp")
+            .expect("manifest fields");
+        assert_eq!(fields.description, "Custom");
+        assert_eq!(fields.notification_scheme, "custom");
+        assert_eq!(fields.ohos_background_modes, vec!["location"]);
+        let names: Vec<&str> = fields
+            .request_permissions
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "ohos.permission.INTERNET",
+                "ohos.permission.KEEP_BACKGROUND_RUNNING",
+                "ohos.permission.CAMERA",
+            ]
+        );
+        assert!(
+            fields
+                .permission_reasons
+                .iter()
+                .any(|reason| reason.value.contains("MyApp")),
+            "default reason should name the app"
+        );
+
+        let defaults =
+            resolve_ohos_manifest_fields(&DioxusConfig::default(), None, "my-app", "MyApp")
+                .expect("default fields");
+        assert_eq!(defaults.description, "my-app (Dioxus OHOS app)");
+        assert_eq!(defaults.notification_scheme, "dioxus");
+        assert!(defaults.ohos_background_modes.is_empty());
+    }
+
+    /// UT: platform executable names cover every bundle format and OS, and
+    /// OHOS lib_name errors propagate.
+    #[test]
+    fn platform_exe_name_for_covers_bundle_formats() {
+        let name = |bundle, os, exe: &str| {
+            platform_exe_name_for(
+                bundle,
+                os,
+                exe,
+                || "main".to_string(),
+                || Ok("custom".to_string()),
+            )
+            .expect("platform exe name")
+        };
+        assert_eq!(
+            name(BundleFormat::MacOS, OperatingSystem::Linux, "my-app"),
+            "my-app"
+        );
+        assert_eq!(
+            name(BundleFormat::Ios, OperatingSystem::Linux, "my-app"),
+            "my-app"
+        );
+        assert_eq!(
+            name(BundleFormat::Server, OperatingSystem::Windows, "my-app"),
+            "server.exe"
+        );
+        assert_eq!(
+            name(BundleFormat::Server, OperatingSystem::Linux, "my-app"),
+            "server"
+        );
+        assert_eq!(
+            name(BundleFormat::Windows, OperatingSystem::Windows, "my-app"),
+            "my-app.exe"
+        );
+        assert_eq!(
+            name(BundleFormat::Windows, OperatingSystem::Linux, "my-app"),
+            "my-app"
+        );
+        assert_eq!(
+            name(BundleFormat::Android, OperatingSystem::Linux, "my-app"),
+            "libmain.so"
+        );
+        assert_eq!(
+            name(BundleFormat::Ohos, OperatingSystem::Linux, "my-app"),
+            "libcustom.so"
+        );
+        assert_eq!(
+            name(BundleFormat::Web, OperatingSystem::Linux, "my-app"),
+            "my-app_bg.wasm"
+        );
+        assert_eq!(
+            name(BundleFormat::Linux, OperatingSystem::Linux, "my-app"),
+            "my-app"
+        );
+
+        let error = platform_exe_name_for(
+            BundleFormat::Ohos,
+            OperatingSystem::Linux,
+            "my-app",
+            String::new,
+            || Err(anyhow::anyhow!("bad lib name")),
+        )
+        .expect_err("OHOS lib_name errors must propagate")
+        .to_string();
+        assert!(error.contains("bad lib name"), "{error}");
+    }
+
+    /// UT: HAP path resolution requires an existing artifact.
+    #[test]
+    fn ohos_hap_path_requires_existing_file() {
+        let temp = TempDir::new().expect("temp dir");
+        let entry = temp.path().join("entry");
+        let output = entry
+            .join("build")
+            .join("default")
+            .join("outputs")
+            .join("default");
+        std::fs::create_dir_all(&output).expect("create outputs");
+
+        let error = resolve_ohos_hap_path(&entry)
+            .expect_err("missing HAP must fail")
+            .to_string();
+        assert!(error.contains("not found"), "{error}");
+        assert!(error.contains("entry-default-signed.hap"), "{error}");
+        assert!(error.contains("entry-default-unsigned.hap"), "{error}");
+
+        let unsigned = output.join("entry-default-unsigned.hap");
+        std::fs::write(&unsigned, b"hap").expect("write unsigned");
+        assert_eq!(
+            resolve_ohos_hap_path(&entry).expect("unsigned HAP"),
+            unsigned
+        );
+
+        let signed = output.join("entry-default-signed.hap");
+        std::fs::write(&signed, b"hap").expect("write signed");
+        assert_eq!(resolve_ohos_hap_path(&entry).expect("signed HAP"), signed);
+    }
+
+    /// UT: versionCode encoding accepts components up to 999 and rejects larger.
+    #[test]
+    fn ohos_version_code_rejects_components_over_999() {
+        assert_eq!(
+            encode_ohos_version_code(1, 2, 3).expect("version code"),
+            1_002_003
+        );
+        assert_eq!(
+            encode_ohos_version_code(0, 999, 999).expect("version code"),
+            999_999
+        );
+        for (major, minor, patch, label) in [(1, 1000, 0, "1.1000.0"), (0, 0, 1000, "0.0.1000")] {
+            let error = encode_ohos_version_code(major, minor, patch)
+                .expect_err("out of range version must fail")
+                .to_string();
+            assert!(error.contains(label), "{error}");
+            assert!(error.contains("999"), "{error}");
+        }
+    }
+
+    /// UT: workspace spec rewriting ignores missing files but propagates other
+    /// read errors and parse failures.
+    #[test]
+    fn rewrite_ohos_workspace_spec_propagates_read_errors() {
+        let temp = TempDir::new().expect("temp dir");
+        let missing = temp.path().join("missing");
+        assert!(rewrite_ohos_workspace_spec(&missing).is_ok());
+
+        let unreadable = temp.path().join("unreadable");
+        std::fs::create_dir_all(unreadable.join("oh-package.json5")).expect("create dir fixture");
+        let error = rewrite_ohos_workspace_spec(&unreadable)
+            .expect_err("directory manifest must fail")
+            .to_string();
+        assert!(
+            error.contains("oh-package.json5"),
+            "read error must include path: {error}"
+        );
+
+        let invalid = temp.path().join("invalid");
+        std::fs::create_dir_all(&invalid).expect("create dir");
+        std::fs::write(invalid.join("oh-package.json5"), "{not json5").expect("write invalid");
+        let error = rewrite_ohos_workspace_spec(&invalid)
+            .expect_err("invalid json5 must fail")
+            .to_string();
+        assert!(error.contains("failed to parse"), "{error}");
+
+        let valid = temp.path().join("valid");
+        std::fs::create_dir_all(&valid).expect("create dir");
+        std::fs::write(
+            valid.join("oh-package.json5"),
+            r#"{"dependencies":{"@ohos-rs/ability":"workspace:*"}}"#,
+        )
+        .expect("write valid");
+        rewrite_ohos_workspace_spec(&valid).expect("rewrite workspace spec");
+        let rewritten =
+            std::fs::read_to_string(valid.join("oh-package.json5")).expect("read rewritten");
+        assert!(
+            rewritten.contains("file:../../native_ability"),
+            "{rewritten}"
+        );
+    }
+
+    /// UT: tooling verification checks every required tool path in order.
+    #[test]
+    fn verify_ohos_tool_paths_checks_cc_cxx_ar_ranlib_sysroot() {
+        let paths = [
+            ("linker", Path::new("/sdk/llvm/bin/clang")),
+            ("cc", Path::new("/sdk/llvm/bin/clang-cc")),
+            ("cxx", Path::new("/sdk/llvm/bin/clang++")),
+            ("ar", Path::new("/sdk/llvm/bin/llvm-ar")),
+            ("ranlib", Path::new("/sdk/llvm/bin/llvm-ranlib")),
+            ("sysroot", Path::new("/sdk/native/sysroot")),
+            ("hdc", Path::new("/sdk/toolchains/hdc")),
+            ("hvigorw", Path::new("/deveco/hvigorw")),
+            ("ohpm", Path::new("/deveco/ohpm")),
+        ];
+        for (missing, _) in paths {
+            let error = verify_ohos_tool_paths(
+                &OhosToolPaths {
+                    linker: paths[0].1,
+                    cc: paths[1].1,
+                    cxx: paths[2].1,
+                    ar: paths[3].1,
+                    ranlib: paths[4].1,
+                    sysroot: paths[5].1,
+                    hdc: paths[6].1,
+                    hvigorw: paths[7].1,
+                    ohpm: paths[8].1,
+                },
+                |path| path != paths.iter().find(|(name, _)| *name == missing).unwrap().1,
+                |path| missing != "sysroot" || path != paths[5].1,
+            )
+            .expect_err("missing tool must fail")
+            .to_string();
+            let expected_path = paths.iter().find(|(name, _)| *name == missing).unwrap().1;
+            assert!(error.contains(missing), "{missing}: {error}");
+            assert!(
+                error.contains(&expected_path.display().to_string()),
+                "{missing}: {error}"
+            );
+        }
+        verify_ohos_tool_paths(
+            &OhosToolPaths {
+                linker: paths[0].1,
+                cc: paths[1].1,
+                cxx: paths[2].1,
+                ar: paths[3].1,
+                ranlib: paths[4].1,
+                sysroot: paths[5].1,
+                hdc: paths[6].1,
+                hvigorw: paths[7].1,
+                ohpm: paths[8].1,
+            },
+            |_| true,
+            |_| true,
+        )
+        .expect("all tools present must pass");
+    }
+
+    /// UT: real executable files plus a sysroot directory pass, while a file
+    /// named sysroot is rejected as not a directory.
+    #[test]
+    fn verify_ohos_tool_paths_accepts_real_sysroot_directory() {
+        fn write_tool(path: &Path) -> std::io::Result<()> {
+            std::fs::write(path, b"")?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+            }
+            Ok(())
+        }
+
+        let dir = TempDir::new().expect("temp dir");
+        let root = dir.path();
+        let bin = root.join("llvm").join("bin");
+        std::fs::create_dir_all(&bin).expect("create bin");
+        let linker = bin.join("clang");
+        let cc = bin.join("clang-cc");
+        let cxx = bin.join("clang++");
+        let ar = bin.join("llvm-ar");
+        let ranlib = bin.join("llvm-ranlib");
+        let hdc = root.join("hdc");
+        let hvigorw = root.join("hvigorw");
+        let ohpm = root.join("ohpm");
+        for path in [&linker, &cc, &cxx, &ar, &ranlib, &hdc, &hvigorw, &ohpm] {
+            write_tool(path).expect("write tool");
+        }
+        let sysroot = root.join("sysroot");
+        std::fs::create_dir_all(&sysroot).expect("create sysroot");
+
+        let paths = || OhosToolPaths {
+            linker: &linker,
+            cc: &cc,
+            cxx: &cxx,
+            ar: &ar,
+            ranlib: &ranlib,
+            sysroot: &sysroot,
+            hdc: &hdc,
+            hvigorw: &hvigorw,
+            ohpm: &ohpm,
+        };
+        verify_ohos_tool_paths(&paths(), is_executable_path, is_directory_path)
+            .expect("real tools and sysroot directory must pass");
+
+        std::fs::remove_dir(&sysroot).expect("remove sysroot dir");
+        std::fs::write(&sysroot, b"not a directory").expect("write sysroot file");
+        let error = verify_ohos_tool_paths(&paths(), is_executable_path, is_directory_path)
+            .expect_err("sysroot file must fail")
+            .to_string();
+        assert!(error.contains("sysroot"), "{error}");
+        assert!(error.contains("not a directory"), "{error}");
+    }
+
     /// UT: resolver failures fall back to expected SDK paths and still report
     /// every supported SDK environment variable.
     #[test]
@@ -5284,6 +5828,16 @@ mod tests {
             "OHOS_SDK_HOME",
             "DEVECO_SDK_HOME",
         ];
+        let is_tool = |path: &Path| {
+            path == tools.ohos_cc(&triple)
+                || path == tools.ohos_cxx(&triple)
+                || path == tools.ar_path()
+                || path == tools.ranlib()
+                || path == tools.sysroot()
+                || path == Path::new("/deveco/hvigorw")
+                || path == Path::new("/deveco/ohpm")
+                || path.to_string_lossy().contains("clang")
+        };
 
         let hdc_error = verify_ohos_tooling_with(
             &tools,
@@ -5291,7 +5845,8 @@ mod tests {
             Err(anyhow::Error::msg("hdc missing")),
             Ok(PathBuf::from("/deveco/hvigorw")),
             Ok(PathBuf::from("/deveco/ohpm")),
-            |path| path.to_string_lossy().contains("clang"),
+            |path| is_tool(path),
+            |path| path == tools.sysroot(),
         )
         .expect_err("missing hdc must fail")
         .to_string();
@@ -5309,9 +5864,8 @@ mod tests {
             Ok(PathBuf::from("/sdk/toolchains/hdc")),
             Err(anyhow::Error::msg("hvigorw missing")),
             Ok(PathBuf::from("/deveco/ohpm")),
-            |path| {
-                path.to_string_lossy().contains("clang") || path == Path::new("/sdk/toolchains/hdc")
-            },
+            |path| is_tool(path) || path == Path::new("/sdk/toolchains/hdc"),
+            |path| path == tools.sysroot(),
         )
         .expect_err("missing hvigorw must fail")
         .to_string();
@@ -5332,10 +5886,11 @@ mod tests {
             Ok(PathBuf::from("/deveco/hvigorw")),
             Err(anyhow::Error::msg("ohpm missing")),
             |path| {
-                path.to_string_lossy().contains("clang")
+                is_tool(path)
                     || path == Path::new("/sdk/toolchains/hdc")
                     || path == Path::new("/deveco/hvigorw")
             },
+            |path| path == tools.sysroot(),
         )
         .expect_err("missing ohpm must fail")
         .to_string();
@@ -5356,11 +5911,12 @@ mod tests {
             Ok(PathBuf::from("/deveco/hvigorw")),
             Ok(PathBuf::from("/deveco/ohpm")),
             |path| {
-                path.to_string_lossy().contains("clang")
+                is_tool(path)
                     || path == Path::new("/sdk/toolchains/hdc")
                     || path == Path::new("/deveco/hvigorw")
                     || path == Path::new("/deveco/ohpm")
             },
+            |path| path == tools.sysroot(),
         )
         .expect("all tools present and executable must pass");
     }
@@ -5369,11 +5925,30 @@ mod tests {
     #[test]
     fn verify_ohos_tool_paths_reports_missing_hvigorw() {
         let linker = Path::new("/sdk/llvm/bin/clang");
+        let cc = Path::new("/sdk/llvm/bin/clang-cc");
+        let cxx = Path::new("/sdk/llvm/bin/clang++");
+        let ar = Path::new("/sdk/llvm/bin/llvm-ar");
+        let ranlib = Path::new("/sdk/llvm/bin/llvm-ranlib");
+        let sysroot = Path::new("/sdk/native/sysroot");
         let hdc = Path::new("/sdk/toolchains/hdc");
         let hvigorw = Path::new("/deveco/tools/hvigor/bin/hvigorw");
         let ohpm = Path::new("/deveco/tools/ohpm/bin/ohpm");
-        let error = verify_ohos_tool_paths(linker, hdc, hvigorw, ohpm, |path| path != hvigorw)
-            .expect_err("missing hvigorw must fail");
+        let error = verify_ohos_tool_paths(
+            &OhosToolPaths {
+                linker,
+                cc,
+                cxx,
+                ar,
+                ranlib,
+                sysroot,
+                hdc,
+                hvigorw,
+                ohpm,
+            },
+            |path| path != hvigorw,
+            |_| true,
+        )
+        .expect_err("missing hvigorw must fail");
         let message = error.to_string();
         assert!(message.contains("hvigorw"), "{message}");
         assert!(
@@ -5394,16 +5969,32 @@ mod tests {
     #[test]
     fn verify_ohos_tool_paths_reports_missing_linker_and_hdc() {
         let linker = Path::new("/sdk/llvm/bin/clang");
+        let cc = Path::new("/sdk/llvm/bin/clang-cc");
+        let cxx = Path::new("/sdk/llvm/bin/clang++");
+        let ar = Path::new("/sdk/llvm/bin/llvm-ar");
+        let ranlib = Path::new("/sdk/llvm/bin/llvm-ranlib");
+        let sysroot = Path::new("/sdk/native/sysroot");
         let hdc = Path::new("/sdk/toolchains/hdc");
         let hvigorw = Path::new("/deveco/hvigorw");
         let ohpm = Path::new("/deveco/ohpm");
+        let paths = || OhosToolPaths {
+            linker,
+            cc,
+            cxx,
+            ar,
+            ranlib,
+            sysroot,
+            hdc,
+            hvigorw,
+            ohpm,
+        };
 
-        let error = verify_ohos_tool_paths(linker, hdc, hvigorw, ohpm, |path| path != linker)
+        let error = verify_ohos_tool_paths(&paths(), |path| path != linker, |_| true)
             .expect_err("missing linker must fail");
         assert!(error.to_string().contains("linker"), "{error}");
         assert!(error.to_string().contains("/sdk/llvm/bin/clang"), "{error}");
 
-        let error = verify_ohos_tool_paths(linker, hdc, hvigorw, ohpm, |path| path != hdc)
+        let error = verify_ohos_tool_paths(&paths(), |path| path != hdc, |_| true)
             .expect_err("missing hdc must fail");
         assert!(error.to_string().contains("hdc"), "{error}");
         assert!(error.to_string().contains("/sdk/toolchains/hdc"), "{error}");
@@ -5413,11 +6004,30 @@ mod tests {
     #[test]
     fn verify_ohos_tool_paths_rejects_non_executable_ohpm() {
         let linker = Path::new("/sdk/llvm/bin/clang");
+        let cc = Path::new("/sdk/llvm/bin/clang-cc");
+        let cxx = Path::new("/sdk/llvm/bin/clang++");
+        let ar = Path::new("/sdk/llvm/bin/llvm-ar");
+        let ranlib = Path::new("/sdk/llvm/bin/llvm-ranlib");
+        let sysroot = Path::new("/sdk/native/sysroot");
         let hdc = Path::new("/sdk/toolchains/hdc");
         let hvigorw = Path::new("/deveco/hvigorw");
         let ohpm = Path::new("/deveco/ohpm");
-        let error = verify_ohos_tool_paths(linker, hdc, hvigorw, ohpm, |path| path != ohpm)
-            .expect_err("non-executable ohpm must fail");
+        let error = verify_ohos_tool_paths(
+            &OhosToolPaths {
+                linker,
+                cc,
+                cxx,
+                ar,
+                ranlib,
+                sysroot,
+                hdc,
+                hvigorw,
+                ohpm,
+            },
+            |path| path != ohpm,
+            |_| true,
+        )
+        .expect_err("non-executable ohpm must fail");
         let message = error.to_string();
         assert!(message.contains("ohpm"), "{message}");
         assert!(message.contains("not executable"), "{message}");

@@ -449,15 +449,21 @@ fn choose_ohos_triple_prefers_explicit_then_probed_then_host() {
     let host: Triple = "x86_64-unknown-linux-ohos".parse().unwrap();
 
     assert_eq!(
-        choose_ohos_triple(Some(explicit.clone()), Some(probed.clone()), || host
-            .clone()),
+        choose_ohos_triple(Some(explicit.clone()), Some(probed.clone()), || Ok(
+            host.clone()
+        ))
+        .unwrap(),
         explicit
     );
     assert_eq!(
-        choose_ohos_triple(None, Some(probed.clone()), || host.clone()),
+        choose_ohos_triple(None, Some(probed.clone()), || Ok(host.clone())).unwrap(),
         probed
     );
-    assert_eq!(choose_ohos_triple(None, None, || host.clone()), host);
+    assert_eq!(
+        choose_ohos_triple(None, None, || Ok(host.clone())).unwrap(),
+        host
+    );
+    assert!(choose_ohos_triple(None, None, || anyhow::bail!("no host")).is_err());
 }
 
 /// UT: hdc target args are omitted without a device serial.
@@ -572,4 +578,110 @@ fn ohos_patch_manifest_contract() {
         .as_array()
         .expect("manifest patches must be an array");
     assert!(!patches.is_empty(), "manifest patches must be non-empty");
+}
+
+/// UT: DevEco home falls back to Linux install locations.
+#[test]
+fn deveco_home_falls_back_to_linux_paths() {
+    let opt = PathBuf::from("/opt/deveco-studio");
+    let usr_local = PathBuf::from("/usr/local/deveco-studio");
+    let home = PathBuf::from("/home/tester");
+    let home_deveco = home.join("deveco-studio");
+
+    let env_with_home = |name: &str| -> Option<PathBuf> {
+        match name {
+            "HOME" => Some(home.clone()),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        deveco_home_with(env_with_home, |path| path == opt),
+        Some(opt.clone())
+    );
+    assert_eq!(
+        deveco_home_with(env_with_home, |path| path == home_deveco),
+        Some(home_deveco.clone())
+    );
+    assert_eq!(
+        deveco_home_with(env_with_home, |path| path == usr_local),
+        Some(usr_local.clone())
+    );
+
+    let env_userprofile = |name: &str| -> Option<PathBuf> {
+        match name {
+            "USERPROFILE" => Some(home.clone()),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        deveco_home_with(env_userprofile, |path| path == home_deveco),
+        Some(home_deveco.clone())
+    );
+
+    let env_explicit = |name: &str| -> Option<PathBuf> {
+        match name {
+            "DEVECO_HOME" => Some(PathBuf::from("/custom/deveco")),
+            "DEVECO_STUDIO_HOME" => Some(PathBuf::from("/studio/deveco")),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        deveco_home_with(env_explicit, |_| false),
+        Some(PathBuf::from("/custom/deveco"))
+    );
+    let env_studio = |name: &str| -> Option<PathBuf> {
+        match name {
+            "DEVECO_STUDIO_HOME" => Some(PathBuf::from("/studio/deveco")),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        deveco_home_with(env_studio, |_| false),
+        Some(PathBuf::from("/studio/deveco"))
+    );
+
+    let local_appdata = PathBuf::from("/local/appdata");
+    let windows_deveco = local_appdata.join("Programs").join("DevEco Studio");
+    let env_windows = |name: &str| -> Option<PathBuf> {
+        match name {
+            "LOCALAPPDATA" => Some(local_appdata.clone()),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        deveco_home_with(env_windows, |path| path == windows_deveco),
+        Some(windows_deveco)
+    );
+}
+
+/// UT: `hdc list targets` output parsing skips empty and error lines.
+#[test]
+fn first_device_serial_parses_targets_output() {
+    assert_eq!(parse_ohos_hdc_targets("[empty]\n"), None);
+    assert_eq!(parse_ohos_hdc_targets("ERR: something\n"), None);
+    assert_eq!(parse_ohos_hdc_targets(""), None);
+    assert_eq!(
+        parse_ohos_hdc_targets("SERIAL1\nSERIAL2\n"),
+        Some("SERIAL1".to_string())
+    );
+    assert_eq!(
+        parse_ohos_hdc_targets("[empty]\nSERIAL1\n"),
+        Some("SERIAL1".to_string())
+    );
+    assert_eq!(
+        parse_ohos_hdc_targets("[EMPTY]\r\nSERIAL1\r\n"),
+        Some("SERIAL1".to_string())
+    );
+
+    let source = include_str!("../ohos.rs");
+    let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+    let start = production
+        .find("pub(crate) fn first_device_serial")
+        .expect("first_device_serial must exist");
+    let rest = &production[start..];
+    let end = rest.find("\n    }\n").unwrap_or(rest.len());
+    assert!(
+        rest[..end].contains("targets.status.success()"),
+        "first_device_serial must check hdc exit status"
+    );
 }

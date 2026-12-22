@@ -671,7 +671,7 @@ fn ensure_child_table_replaces_non_table_without_panic() -> Result<()> {
 #[test]
 fn scaffold_pins_ability_rev_and_exact_napi_version() -> Result<()> {
     let (_dir, app) = scaffold_fixture()?;
-    adapt_ohos_scaffold(&app)?;
+    adapt_ohos_scaffold_with_options_and_env(&app, &OhosScaffoldOptions::default(), None)?;
     let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
     let deps = ohos_dependencies(&doc).context("ohos dependencies")?;
     for name in ["openharmony-ability", "openharmony-ability-derive"] {
@@ -744,5 +744,89 @@ fn scaffold_path_dependency_omits_ability_rev() -> Result<()> {
         assert!(dep.get("path").is_some(), "{name}");
         assert!(dep.get("rev").is_none(), "{name}");
     }
+    Ok(())
+}
+
+/// UT: scaffold uses the synced ability rev and env/ancestor layout candidates.
+#[test]
+fn scaffold_uses_synced_ability_rev_and_layout_candidates() -> Result<()> {
+    assert_eq!(OHOS_ABILITY_REV, "2a74f81d");
+
+    // No sibling layout: generated Cargo.toml pins the synced git rev.
+    let (_dir, app) = scaffold_fixture()?;
+    adapt_ohos_scaffold_with_options_and_env(&app, &OhosScaffoldOptions::default(), None)?;
+    let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
+    let deps = ohos_dependencies(&doc).context("ohos dependencies")?;
+    for name in ["openharmony-ability", "openharmony-ability-derive"] {
+        let dep = inline_dep(deps, name).context("inline dep")?;
+        assert_eq!(
+            dep.get("git").and_then(|v| v.as_str()),
+            Some(OHOS_ABILITY_REPO)
+        );
+        assert_eq!(dep.get("rev").and_then(|v| v.as_str()), Some("2a74f81d"));
+    }
+
+    let dir = TempDir::new()?;
+    let root = dir.path();
+    let dioxus_dir = root.join("dioxus").join("packages").join("dioxus");
+    fs::create_dir_all(&dioxus_dir)?;
+
+    let make_crates = |crates_dir: &Path| -> Result<()> {
+        for name in ["ability", "derive"] {
+            let crate_dir = crates_dir.join(name);
+            fs::create_dir_all(&crate_dir)?;
+            fs::write(crate_dir.join("Cargo.toml"), "[package]\nname = \"stub\"\n")?;
+        }
+        Ok(())
+    };
+
+    // Env override points at an openharmony-ability repo root.
+    let env_root = root.join("env-ability");
+    make_crates(&env_root.join("crates"))?;
+    let from_env =
+        find_sibling_ability_crates_with(&dioxus_dir, Some(&env_root)).context("env layout")?;
+    assert_eq!(from_env.ability, env_root.join("crates").join("ability"));
+    assert_eq!(from_env.derive, env_root.join("crates").join("derive"));
+
+    // Ancestor deps-tauri3 layout still hits.
+    let deps_crates = root
+        .join("deps-tauri3")
+        .join("openharmony-ability")
+        .join("crates");
+    make_crates(&deps_crates)?;
+    let from_deps =
+        find_sibling_ability_crates_with(&dioxus_dir, None).context("deps-tauri3 layout")?;
+    assert_eq!(from_deps.ability, deps_crates.join("ability"));
+
+    // Candidate order: env -> deps-tauri3 -> sibling.
+    let sibling_crates = root.join("openharmony-ability").join("crates");
+    let candidates = ability_crates_candidates(&dioxus_dir, Some(&env_root));
+    assert_eq!(candidates.first(), Some(&env_root.join("crates")));
+    let deps_pos = candidates
+        .iter()
+        .position(|path| path == &deps_crates)
+        .context("deps-tauri3 candidate")?;
+    let sibling_pos = candidates
+        .iter()
+        .position(|path| path == &sibling_crates)
+        .context("sibling candidate")?;
+    assert!(deps_pos < sibling_pos, "{candidates:?}");
+    assert!(candidates.len() > 2);
+
+    // Env override wins over ancestor layouts when both exist.
+    let preferred =
+        find_sibling_ability_crates_with(&dioxus_dir, Some(&env_root)).context("preferred")?;
+    assert_eq!(preferred.ability, env_root.join("crates").join("ability"));
+
+    // Sibling layout hits when no env or deps-tauri3 candidate exists.
+    let dir = TempDir::new()?;
+    let root = dir.path();
+    let dioxus_dir = root.join("dioxus").join("packages").join("dioxus");
+    fs::create_dir_all(&dioxus_dir)?;
+    let sibling_crates = root.join("openharmony-ability").join("crates");
+    make_crates(&sibling_crates)?;
+    let from_sibling =
+        find_sibling_ability_crates_with(&dioxus_dir, None).context("sibling layout")?;
+    assert_eq!(from_sibling.ability, sibling_crates.join("ability"));
     Ok(())
 }

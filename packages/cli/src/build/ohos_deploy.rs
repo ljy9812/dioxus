@@ -63,11 +63,53 @@ pub(crate) fn ensure_hdc_success(
 }
 
 /// Check whether `ps -ef` output contains a `bftpd` process on `port`.
+///
+/// Matching is token-based: a process token whose basename is `bftpd` must be
+/// followed by an exact `-p <port>` argument pair, so `-p 90210` does not match
+/// port `9021`.
 pub(crate) fn ohos_bftpd_process_running_for_port(ps_output: &str, port: u16) -> bool {
-    let needle = format!("-p {port}");
-    ps_output
-        .split(['\n', '\r'])
-        .any(|line| line.contains("bftpd") && line.contains(&needle))
+    let port = port.to_string();
+    ps_output.split(['\n', '\r']).any(|line| {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        let has_bftpd = tokens
+            .iter()
+            .any(|token| token.rsplit(['/', '\\']).next() == Some("bftpd"));
+        let has_port = tokens
+            .windows(2)
+            .any(|pair| pair[0] == "-p" && pair[1] == port);
+        has_bftpd && has_port
+    })
+}
+
+/// Ordered `hdc` commands that remove the OpenHarmony port forwardings used by
+/// `dx serve` and the debugger.
+pub(crate) fn ohos_port_forward_cleanup_plan(
+    device: Option<&str>,
+    devserver_port: u16,
+    debugger_host_port: u16,
+) -> Vec<Vec<String>> {
+    let prefix = ohos_hdc_target_args(device);
+    let command = |parts: &[String]| {
+        let mut args = prefix.clone();
+        args.extend(parts.iter().cloned());
+        args
+    };
+    let devserver_port = format!("tcp:{devserver_port}");
+    let debugger_host_port = format!("tcp:{debugger_host_port}");
+    vec![
+        command(&[
+            "rport".to_string(),
+            "rm".to_string(),
+            devserver_port.clone(),
+            devserver_port,
+        ]),
+        command(&[
+            "fport".to_string(),
+            "rm".to_string(),
+            debugger_host_port.clone(),
+            debugger_host_port,
+        ]),
+    ]
 }
 
 /// Check whether `ps -ef` output contains a `bftpd` process on the default port.
@@ -81,6 +123,11 @@ pub(crate) fn ohos_ps_output_is_error(status_success: bool, output: &str) -> boo
 }
 
 /// Encode CLI arguments for the `dioxus.args` want parameter.
+///
+/// Returns `None` when `args` is empty. Otherwise each argument is encoded as
+/// `decimal_byte_len ':' lowercase_hex_bytes`, where the length is the UTF-8
+/// byte length and every byte is written as two lowercase hex digits. An empty
+/// argument encodes as `0:`. Encodings are concatenated without separators.
 pub(crate) fn encode_ohos_want_args(args: &[String]) -> Option<String> {
     if args.is_empty() {
         return None;
@@ -97,79 +144,26 @@ pub(crate) fn encode_ohos_want_args(args: &[String]) -> Option<String> {
     Some(encoded)
 }
 
-#[allow(dead_code)] // round-trip helper; device-side decoding lands in p2
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
-
-/// Decode CLI arguments previously encoded by [`encode_ohos_want_args`].
-#[allow(dead_code)] // round-trip helper; device-side decoding lands in p2
-pub(crate) fn decode_ohos_want_args(encoded: &str) -> anyhow::Result<Vec<String>> {
-    if encoded.is_empty() {
-        return Ok(Vec::new());
-    }
-    let bytes = encoded.as_bytes();
-    let mut index = 0usize;
-    let mut args = Vec::new();
-    while index < bytes.len() {
-        let rest = encoded.get(index..).unwrap_or("");
-        let colon = rest.find(':').ok_or_else(|| {
-            anyhow::anyhow!("invalid OHOS want args encoding: missing length separator")
-        })?;
-        let length_text = rest.get(..colon).unwrap_or("");
-        if length_text.is_empty() || !length_text.bytes().all(|byte| byte.is_ascii_digit()) {
-            bail!("invalid OHOS want args encoding: bad argument length");
-        }
-        let length = length_text.parse::<usize>().map_err(|_| {
-            anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
-        })?;
-        let hex_start = index
-            .checked_add(colon)
-            .and_then(|value| value.checked_add(1))
-            .ok_or_else(|| {
-                anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
-            })?;
-        let hex_len = length.checked_mul(2).ok_or_else(|| {
-            anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
-        })?;
-        let hex_end = hex_start.checked_add(hex_len).ok_or_else(|| {
-            anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
-        })?;
-        if hex_end > bytes.len() {
-            bail!("invalid OHOS want args encoding: truncated argument");
-        }
-        let mut decoded = Vec::with_capacity(length);
-        let mut cursor = hex_start;
-        while cursor < hex_end {
-            let high_byte = *bytes.get(cursor).ok_or_else(|| {
-                anyhow::anyhow!("invalid OHOS want args encoding: truncated argument")
-            })?;
-            let low_byte = *bytes.get(cursor + 1).ok_or_else(|| {
-                anyhow::anyhow!("invalid OHOS want args encoding: truncated argument")
-            })?;
-            let high = hex_nibble(high_byte)
-                .ok_or_else(|| anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit"))?;
-            let low = hex_nibble(low_byte)
-                .ok_or_else(|| anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit"))?;
-            decoded.push((high << 4) | low);
-            cursor += 2;
-        }
-        let decoded = String::from_utf8(decoded)
-            .map_err(|_| anyhow::anyhow!("invalid OHOS want args encoding: invalid UTF-8"))?;
-        args.push(decoded);
-        index = hex_end;
-    }
-    Ok(args)
-}
-
 /// Whether any post-start process sample confirmed `bftpd` is running.
 pub(crate) fn ohos_bftpd_start_confirmed(samples: &[bool]) -> bool {
     samples.iter().any(|sample| *sample)
+}
+
+/// Escape a value for the line-oriented OHOS `.env` file.
+///
+/// Backslashes, line feeds and carriage returns are backslash-escaped; all
+/// other characters are written verbatim. Consumers split on the first `=`.
+pub(crate) fn escape_ohos_env_value(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
 
 /// Write the devserver environment file into the local session cache directory.
@@ -184,11 +178,16 @@ pub(crate) fn write_ohos_env_file(
             env_path.display()
         )
     })?;
-    let contents = envs
-        .iter()
-        .map(|(key, value)| format!("{key}={value}"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut lines = Vec::with_capacity(envs.len());
+    for (key, value) in envs {
+        if key.is_empty() || key.contains('=') || key.contains(['\n', '\r']) {
+            bail!(
+                "invalid OpenHarmony env key {key:?}: keys must be non-empty and contain no '=', '\\r' or '\\n'"
+            );
+        }
+        lines.push(format!("{key}={}", escape_ohos_env_value(value)));
+    }
+    let contents = lines.join("\n");
     std::fs::write(&env_path, contents).with_context(|| {
         format!(
             "failed to write OpenHarmony env file {}",
@@ -198,21 +197,16 @@ pub(crate) fn write_ohos_env_file(
     Ok(env_path)
 }
 
-/// Log a failed hotreload push and exclude the asset from the returned list.
-pub(crate) fn ohos_asset_push_outcome(
-    bundled_name: &Path,
-    result: Result<PathBuf>,
-) -> Option<PathBuf> {
+/// Convert a hotreload asset push result into a propagated error.
+pub(crate) fn ohos_asset_push_outcome(bundled_name: &Path, result: Result<PathBuf>) -> Result<()> {
     match result {
-        Ok(path) => Some(path),
-        Err(err) => {
-            tracing::error!(
-                asset = %bundled_name.display(),
-                error = %err,
-                "failed to push hotreload asset to OpenHarmony device"
-            );
-            None
-        }
+        Ok(_) => Ok(()),
+        Err(err) => Err(err).with_context(|| {
+            format!(
+                "failed to push hotreload asset {} to OpenHarmony device",
+                bundled_name.display()
+            )
+        }),
     }
 }
 
@@ -285,21 +279,22 @@ pub(crate) struct OhosDebuggerPlan {
 }
 
 /// Parse the output of `hdc shell pidof <bundle>`.
+///
+/// Every whitespace-separated token must be a decimal PID; the first PID is
+/// returned when an app has multiple processes.
 pub(crate) fn parse_ohos_pidof_output(output: &str) -> Result<u32> {
     let trimmed = output.trim();
     if trimmed.is_empty() {
         bail!("pidof output is empty; the application is not running");
     }
-    let mut tokens = trimmed.split_whitespace();
-    let first = tokens
-        .next()
-        .context("pidof output is empty; the application is not running")?;
-    if tokens.next().is_some() {
-        bail!("pidof output contains multiple values: {output:?}");
+    let mut first = None;
+    for token in trimmed.split_whitespace() {
+        let pid = token
+            .parse::<u32>()
+            .with_context(|| format!("pidof output contains a non-numeric value: {token:?}"))?;
+        first.get_or_insert(pid);
     }
-    first
-        .parse::<u32>()
-        .with_context(|| format!("pidof output is not a decimal PID: {first:?}"))
+    first.context("pidof output is empty; the application is not running")
 }
 
 /// Build the `hdc` commands and CodeLLDB URL for attaching to an OHOS app.
@@ -612,6 +607,77 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// Test-only decoder mirroring the p2 device-side wire format.
+    fn hex_nibble(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    /// Decode CLI arguments previously encoded by [`encode_ohos_want_args`].
+    fn decode_ohos_want_args(encoded: &str) -> anyhow::Result<Vec<String>> {
+        if encoded.is_empty() {
+            return Ok(Vec::new());
+        }
+        let bytes = encoded.as_bytes();
+        let mut index = 0usize;
+        let mut args = Vec::new();
+        while index < bytes.len() {
+            let rest = encoded.get(index..).unwrap_or("");
+            let colon = rest.find(':').ok_or_else(|| {
+                anyhow::anyhow!("invalid OHOS want args encoding: missing length separator")
+            })?;
+            let length_text = rest.get(..colon).unwrap_or("");
+            if length_text.is_empty() || !length_text.bytes().all(|byte| byte.is_ascii_digit()) {
+                anyhow::bail!("invalid OHOS want args encoding: bad argument length");
+            }
+            let length = length_text.parse::<usize>().map_err(|_| {
+                anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
+            })?;
+            let hex_start = index
+                .checked_add(colon)
+                .and_then(|value| value.checked_add(1))
+                .ok_or_else(|| {
+                    anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
+                })?;
+            let hex_len = length.checked_mul(2).ok_or_else(|| {
+                anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
+            })?;
+            let hex_end = hex_start.checked_add(hex_len).ok_or_else(|| {
+                anyhow::anyhow!("invalid OHOS want args encoding: argument length overflow")
+            })?;
+            if hex_end > bytes.len() {
+                anyhow::bail!("invalid OHOS want args encoding: truncated argument");
+            }
+            let mut decoded = Vec::with_capacity(length);
+            let mut cursor = hex_start;
+            while cursor < hex_end {
+                let high_byte = *bytes.get(cursor).ok_or_else(|| {
+                    anyhow::anyhow!("invalid OHOS want args encoding: truncated argument")
+                })?;
+                let low_byte = *bytes.get(cursor + 1).ok_or_else(|| {
+                    anyhow::anyhow!("invalid OHOS want args encoding: truncated argument")
+                })?;
+                let high = hex_nibble(high_byte).ok_or_else(|| {
+                    anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit")
+                })?;
+                let low = hex_nibble(low_byte).ok_or_else(|| {
+                    anyhow::anyhow!("invalid OHOS want args encoding: bad hex digit")
+                })?;
+                decoded.push((high << 4) | low);
+                cursor += 2;
+            }
+            let decoded = String::from_utf8(decoded)
+                .map_err(|_| anyhow::anyhow!("invalid OHOS want args encoding: invalid UTF-8"))?;
+            args.push(decoded);
+            index = hex_end;
+        }
+        Ok(args)
+    }
+
     /// UT: force-stop injects the device serial when one is supplied.
     #[test]
     fn ohos_force_stop_command_uses_device_serial() {
@@ -699,15 +765,29 @@ mod tests {
         ensure_hdc_success("x", true, "", "").expect("clean success must pass");
     }
 
-    /// UT: bftpd matching honors a parameterized port.
+    /// UT: bftpd matching honors a parameterized port with exact token matching.
     #[test]
     fn bftpd_process_matches_parameterized_port() {
         assert!(ohos_bftpd_process_running_for_port(
-            "x bftpd -D -p 9022 -S",
-            9022
+            "/system/bin/bftpd -D -p 9021 -S",
+            9021
+        ));
+        assert!(!ohos_bftpd_process_running_for_port(
+            "/system/bin/bftpd -D -p 9021 -S",
+            902
+        ));
+        assert!(!ohos_bftpd_process_running_for_port("bftpd -p 90210", 9021));
+        assert!(ohos_bftpd_process_running_for_port(
+            "root 1 /system/bin/bftpd -D -p 90210 -S\nroot 2 /system/bin/bftpd -D -p 9021 -S",
+            9021
         ));
         assert!(!ohos_bftpd_process_running_for_port(
             "x bftpd -D -p 9022 -S",
+            9021
+        ));
+        assert!(!ohos_bftpd_process_running_for_port("bftpd -D", 9021));
+        assert!(!ohos_bftpd_process_running_for_port(
+            "x other -D -p 9021 -S",
             9021
         ));
         assert!(ohos_bftpd_process_running("bftpd -p 9021"));
@@ -716,6 +796,27 @@ mod tests {
         let source = include_str!("ohos_deploy.rs");
         let production = source.split("#[cfg(test)]").next().unwrap_or(source);
         assert!(!production.contains("\"-p 9021\""));
+    }
+
+    /// UT: port forward cleanup removes rport and fport for the selected device.
+    #[test]
+    fn ohos_port_forward_cleanup_plan_removes_rport_and_fport() {
+        let plan = ohos_port_forward_cleanup_plan(Some("SERIAL"), 8080, 10086);
+        assert_eq!(
+            plan,
+            vec![
+                vec!["-t", "SERIAL", "rport", "rm", "tcp:8080", "tcp:8080"],
+                vec!["-t", "SERIAL", "fport", "rm", "tcp:10086", "tcp:10086"],
+            ]
+        );
+        let implicit = ohos_port_forward_cleanup_plan(None, 8080, 10086);
+        assert_eq!(
+            implicit,
+            vec![
+                vec!["rport", "rm", "tcp:8080", "tcp:8080"],
+                vec!["fport", "rm", "tcp:10086", "tcp:10086"],
+            ]
+        );
     }
 
     /// UT: command plan without args keeps six commands and no want parameters.
@@ -780,6 +881,7 @@ mod tests {
     /// UT: want args encoding round-trips and rejects malformed input.
     #[test]
     fn want_args_encoding_roundtrip_and_rejections() {
+        assert_eq!(OHOS_WANT_ARGS_KEY, "dioxus.args");
         assert_eq!(encode_ohos_want_args(&[]), None);
         assert_eq!(
             encode_ohos_want_args(&["".to_string()]),
@@ -795,12 +897,24 @@ mod tests {
             Some("6:2d2d666c616711:68656c6c6f20776f726c64")
         );
         assert_eq!(
+            encode_ohos_want_args(&["a:b".to_string()]).as_deref(),
+            Some("3:613a62")
+        );
+        assert_eq!(
+            encode_ohos_want_args(&["你好".to_string()]).as_deref(),
+            Some("6:e4bda0e5a5bd")
+        );
+        assert_eq!(
             decode_ohos_want_args("").expect("empty encoding"),
             Vec::<String>::new()
         );
         assert_eq!(
             decode_ohos_want_args("0:").expect("empty argument"),
             vec!["".to_string()]
+        );
+        assert_eq!(
+            decode_ohos_want_args("3:613a62").expect("colon argument"),
+            vec!["a:b".to_string()]
         );
 
         let roundtrip = vec!["--flag".to_string(), "你好".to_string()];
@@ -863,17 +977,62 @@ mod tests {
         );
     }
 
-    /// UT: failed pushes are logged and excluded from hotreload results.
+    /// UT: env values are escaped and invalid keys are rejected.
     #[test]
-    fn ohos_asset_push_outcome_excludes_failed_asset() {
+    fn write_ohos_env_file_escapes_special_values() {
+        assert_eq!(escape_ohos_env_value("VALUE"), "VALUE");
+        assert_eq!(escape_ohos_env_value("a\nb"), "a\\nb");
+        assert_eq!(escape_ohos_env_value("c\\d"), "c\\\\d");
+        assert_eq!(escape_ohos_env_value("e\rf"), "e\\rf");
+        assert_eq!(escape_ohos_env_value("x=y"), "x=y");
+
+        let dir = TempDir::new().expect("tempdir");
+        let cache = dir.path().join("cache");
+        let env_file = write_ohos_env_file(
+            &cache,
+            &[
+                ("KEY".to_string(), "VALUE".to_string()),
+                ("B".to_string(), "2".to_string()),
+                ("MULTI".to_string(), "a\nb".to_string()),
+                ("SLASH".to_string(), "c\\d".to_string()),
+                ("CR".to_string(), "e\rf".to_string()),
+                ("EQ".to_string(), "x=y".to_string()),
+            ],
+        )
+        .expect("write env");
         assert_eq!(
-            ohos_asset_push_outcome(Path::new("a.js"), Err(anyhow::anyhow!("x"))),
-            None
+            std::fs::read_to_string(&env_file).expect("read env"),
+            "KEY=VALUE\nB=2\nMULTI=a\\nb\nSLASH=c\\\\d\nCR=e\\rf\nEQ=x=y"
         );
-        assert_eq!(
-            ohos_asset_push_outcome(Path::new("a.js"), Ok(PathBuf::from("t"))),
-            Some(PathBuf::from("t"))
+
+        for (key, expected) in [
+            ("", "invalid OpenHarmony env key"),
+            ("A=B", "invalid OpenHarmony env key"),
+            ("A\nB", "invalid OpenHarmony env key"),
+            ("A\rB", "invalid OpenHarmony env key"),
+        ] {
+            let error = write_ohos_env_file(
+                &dir.path().join("invalid"),
+                &[(key.to_string(), "v".to_string())],
+            )
+            .expect_err("invalid env key must fail")
+            .to_string();
+            assert!(error.contains(expected), "{key:?}: {error}");
+        }
+    }
+
+    /// UT: failed pushes are propagated with the asset name.
+    #[test]
+    fn ohos_asset_push_outcome_propagates_failures() {
+        let error = format!(
+            "{:#}",
+            ohos_asset_push_outcome(Path::new("a.js"), Err(anyhow::anyhow!("x")))
+                .expect_err("failed push must propagate")
         );
+        assert!(error.contains("a.js"), "{error}");
+        assert!(error.contains("x"), "{error}");
+        ohos_asset_push_outcome(Path::new("a.js"), Ok(PathBuf::from("t")))
+            .expect("successful push must pass");
     }
 
     /// UT: every planned launch command carries the device selector in order.
@@ -981,13 +1140,30 @@ mod tests {
         }
     }
 
-    /// UT: pidof output must be a single decimal PID; errors name the bundle.
+    /// UT: pidof output takes the first PID and rejects non-numeric values.
+    #[test]
+    fn pidof_multiple_values_takes_first() {
+        assert_eq!(parse_ohos_pidof_output("1 2").expect("first pid"), 1);
+        assert_eq!(parse_ohos_pidof_output("4321").expect("valid pid"), 4321);
+        for invalid in ["", "abc", "12 abc"] {
+            assert!(
+                parse_ohos_pidof_output(invalid).is_err(),
+                "{invalid:?} must be rejected"
+            );
+        }
+    }
+
+    /// UT: debugger attach plan rejects a missing PID.
     #[test]
     fn ohos_debugger_plan_rejects_missing_pid() {
-        assert!(parse_ohos_pidof_output("").is_err());
-        assert!(parse_ohos_pidof_output("1 2").is_err());
-        assert!(parse_ohos_pidof_output("abc").is_err());
+        assert_eq!(parse_ohos_pidof_output("1 2").expect("first pid"), 1);
         assert_eq!(parse_ohos_pidof_output("4321").expect("valid pid"), 4321);
+        for invalid in ["", "abc", "12 abc"] {
+            assert!(
+                parse_ohos_pidof_output(invalid).is_err(),
+                "{invalid:?} must be rejected"
+            );
+        }
 
         let server = Path::new("/sdk/native/llvm/bin/lldb-server");
         let error = ohos_debugger_attach_plan_or_err(

@@ -13,7 +13,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 // ============================================================================
@@ -1598,6 +1598,35 @@ pub struct OhosConfig {
     /// Defaults to `HarmonyOS` when unset.
     #[serde(default)]
     pub runtime_os: Option<String>,
+
+    /// OHOS `backgroundModes` entries merged with the unified `[background]`
+    /// configuration.
+    ///
+    /// Allowed values: `dataTransfer`, `audioPlayback`, `audioRecording`,
+    /// `location`, `bluetoothInteraction`, `multiDeviceConnection`,
+    /// `wifiInteraction`, `voip`, `taskKeeping`.
+    #[serde(default)]
+    pub background_modes: Vec<String>,
+
+    /// Shared library name (without `lib` prefix or `.so` suffix) written into
+    /// the generated OHOS project.
+    ///
+    /// Defaults to the executable name with `-` replaced by `_`.
+    #[serde(default)]
+    pub lib_name: Option<String>,
+
+    /// Per-permission reason strings keyed by full `ohos.permission.*` name.
+    ///
+    /// Unrequested permissions are ignored. Permissions without a configured
+    /// reason receive a default sentence.
+    #[serde(default)]
+    pub permission_reasons: BTreeMap<String, String>,
+
+    /// URL scheme delivered with notification taps.
+    ///
+    /// Defaults to `dioxus`.
+    #[serde(default)]
+    pub notification_scheme: Option<String>,
 }
 
 #[cfg(test)]
@@ -1613,6 +1642,11 @@ mod tests {
             identifier = "com.example.demo"
             compatible_sdk_version = "5.1.0(13)"
             runtime_os = "OpenHarmony"
+            background_modes = ["location", "audioPlayback"]
+            lib_name = "custom_app"
+            notification_scheme = "myapp"
+            [ohos.permission_reasons]
+            "ohos.permission.CAMERA" = "Take photos"
         "#;
 
         #[derive(Deserialize)]
@@ -1639,6 +1673,20 @@ mod tests {
             Some("5.1.0(13)")
         );
         assert_eq!(config.ohos.runtime_os.as_deref(), Some("OpenHarmony"));
+        assert_eq!(
+            config.ohos.background_modes,
+            vec!["location".to_string(), "audioPlayback".to_string()]
+        );
+        assert_eq!(config.ohos.lib_name.as_deref(), Some("custom_app"));
+        assert_eq!(config.ohos.notification_scheme.as_deref(), Some("myapp"));
+        assert_eq!(
+            config
+                .ohos
+                .permission_reasons
+                .get("ohos.permission.CAMERA")
+                .map(String::as_str),
+            Some("Take photos")
+        );
 
         // Missing `[ohos]` stays empty/default.
         let default: Config = toml::from_str("").unwrap();
@@ -1647,6 +1695,10 @@ mod tests {
         assert!(default.ohos.identifier.is_none());
         assert!(default.ohos.compatible_sdk_version.is_none());
         assert!(default.ohos.runtime_os.is_none());
+        assert!(default.ohos.background_modes.is_empty());
+        assert!(default.ohos.lib_name.is_none());
+        assert!(default.ohos.notification_scheme.is_none());
+        assert!(default.ohos.permission_reasons.is_empty());
     }
 
     #[test]

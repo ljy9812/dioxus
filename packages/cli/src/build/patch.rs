@@ -65,6 +65,11 @@ pub enum PatchError {
 pub(crate) const OHOS_ANCHOR_SYMBOL: &str = "__dioxus_subsecond_anchor";
 
 /// Return the per-architecture `ret` instruction bytes used for the OHOS anchor.
+///
+/// OHOS hot-patch anchors are only defined for AArch64 (`ret`, `[0xC0, 0x03,
+/// 0x5F, 0xD6]`) and X86_64 (`ret`, `[0xC3]`). Armv7 and i686 have no reliable
+/// anchor instruction, so callers must reject those triples explicitly with an
+/// error naming the triple and the supported `aarch64`/`x86_64` architectures.
 pub(crate) fn anchor_instruction_bytes(arch: object::Architecture) -> Option<&'static [u8]> {
     match arch {
         object::Architecture::Aarch64 => Some(&[0xC0, 0x03, 0x5F, 0xD6]),
@@ -74,6 +79,9 @@ pub(crate) fn anchor_instruction_bytes(arch: object::Architecture) -> Option<&'s
 }
 
 /// Whether the triple's architecture has an OHOS hot-patch anchor instruction.
+///
+/// Only `aarch64` and `x86_64` are supported; `armv7` and `i686` are rejected
+/// because [`anchor_instruction_bytes`] has no reliable anchor for them.
 pub(crate) fn ohos_hotpatch_triple_supported(triple: &Triple) -> bool {
     use target_lexicon::Architecture;
     let arch = match triple.architecture {

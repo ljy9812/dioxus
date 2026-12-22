@@ -2,6 +2,123 @@ use super::*;
 use crate::{AndroidTools, Result, Workspace};
 use anyhow::{bail, Context};
 use itertools::Itertools;
+use std::path::Path;
+
+/// OHOS Rust target triples checked by `dx doctor`.
+const OHOS_RUST_TARGETS: [&str; 4] = [
+    "aarch64-unknown-linux-ohos",
+    "armv7-unknown-linux-ohos",
+    "x86_64-unknown-linux-ohos",
+    "i686-unknown-linux-ohos",
+];
+
+/// Host-testable summary of the OpenHarmony toolchain state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OhosDoctorReport {
+    pub(crate) native_root: String,
+    pub(crate) hdc: String,
+    pub(crate) ohpm: String,
+    pub(crate) hvigorw: String,
+    pub(crate) targets: Vec<(String, bool)>,
+}
+
+impl OhosDoctorReport {
+    /// Render the OHOS doctor section as plain text.
+    #[cfg(test)]
+    pub(crate) fn render(&self) -> String {
+        let mut rendered = format!(
+            "OHOS\n sdk native: {}\n hdc: {}\n ohpm: {}\n hvigorw: {}",
+            self.native_root, self.hdc, self.ohpm, self.hvigorw
+        );
+        for (target, installed) in &self.targets {
+            rendered.push_str(&format!(
+                "\n {} {target}",
+                if *installed { "✅" } else { "❌" }
+            ));
+        }
+        rendered
+    }
+}
+
+fn display_existing(path: Option<PathBuf>) -> String {
+    match path {
+        Some(path) if path.exists() => path.display().to_string(),
+        _ => "not found".to_string(),
+    }
+}
+
+fn display_hdc(result: Result<PathBuf>) -> String {
+    match result {
+        Ok(path) => path.display().to_string(),
+        Err(_) => "not found".to_string(),
+    }
+}
+
+/// Rendered OHOS section values used by the doctor output.
+struct OhosDoctorSection {
+    ohos_sdk_native: String,
+    ohos_hdc: String,
+    ohos_ohpm: String,
+    ohos_hvigorw: String,
+    ohos_toolchain_lines: String,
+}
+
+/// Resolve the OHOS doctor section from the rustlib directory and host tools.
+fn ohos_doctor_section(rustlib: &Path) -> OhosDoctorSection {
+    let tools = crate::build::get_ohos_tools();
+    let report = ohos_doctor_report(rustlib, tools.as_deref());
+    let ohos_toolchain_lines = ohos_toolchain_lines(&report);
+    OhosDoctorSection {
+        ohos_sdk_native: report.native_root,
+        ohos_hdc: report.hdc,
+        ohos_ohpm: report.ohpm,
+        ohos_hvigorw: report.hvigorw,
+        ohos_toolchain_lines,
+    }
+}
+
+/// Render the per-target toolchain lines appended to the doctor output.
+fn ohos_toolchain_lines(report: &OhosDoctorReport) -> String {
+    report
+        .targets
+        .iter()
+        .map(|(target, installed)| {
+            format!(" {} {target} (OHOS)", if *installed { "✅" } else { "❌" })
+        })
+        .join("\n")
+}
+
+/// Build the OHOS doctor report from the rustlib directory and discovered tools.
+pub(crate) fn ohos_doctor_report(
+    rustlib: &Path,
+    tools: Option<&crate::build::OhosTools>,
+) -> OhosDoctorReport {
+    let targets = OHOS_RUST_TARGETS
+        .iter()
+        .map(|target| ((*target).to_string(), rustlib.join(target).exists()))
+        .collect();
+    match tools {
+        Some(tools) => OhosDoctorReport {
+            native_root: tools.native_root.display().to_string(),
+            hdc: display_hdc(tools.hdc()),
+            ohpm: display_existing(Some(
+                tools.expected_deveco_tool_path(&["tools", "ohpm", "bin"], &["ohpm.bat", "ohpm"]),
+            )),
+            hvigorw: display_existing(Some(tools.expected_deveco_tool_path(
+                &["tools", "hvigor", "bin"],
+                &["hvigorw.bat", "hvigorw"],
+            ))),
+            targets,
+        },
+        None => OhosDoctorReport {
+            native_root: "not found".to_string(),
+            hdc: "not found".to_string(),
+            ohpm: "not found".to_string(),
+            hvigorw: "not found".to_string(),
+            targets,
+        },
+    }
+}
 
 /// Perform a system analysis to verify the system install is working correctly.
 #[derive(Clone, Debug, Parser)]
@@ -183,6 +300,15 @@ impl Doctor {
             has_aarch64_apple_darwin = "✅";
         }
 
+        // OHOS
+        let OhosDoctorSection {
+            ohos_sdk_native,
+            ohos_hdc,
+            ohos_ohpm,
+            ohos_hvigorw,
+            ohos_toolchain_lines,
+        } = ohos_doctor_section(&rustlib);
+
         // Rust tool paths
         let mut rustc_path = "not found".to_string();
         let mut cargo_path = "not found".to_string();
@@ -246,6 +372,12 @@ impl Doctor {
  emulator: {HINT_STYLE}{emulator}{HINT_STYLE:#}
  java_home: {HINT_STYLE}{java_home}{HINT_STYLE:#}
 
+{LINK_STYLE}OHOS{LINK_STYLE:#}
+ sdk native: {HINT_STYLE}{ohos_sdk_native}{HINT_STYLE:#}
+ hdc: {HINT_STYLE}{ohos_hdc}{HINT_STYLE:#}
+ ohpm: {HINT_STYLE}{ohos_ohpm}{HINT_STYLE:#}
+ hvigorw: {HINT_STYLE}{ohos_hvigorw}{HINT_STYLE:#}
+
 {LINK_STYLE}Toolchains{LINK_STYLE:#}
  {HINT_STYLE}{has_wasm32_unknown_unknown}{HINT_STYLE:#} wasm32-unknown-unknown {HINT_STYLE}(web){HINT_STYLE:#}
  {HINT_STYLE}{has_aarch64_linux_android}{HINT_STYLE:#} aarch64-linux-android {HINT_STYLE}(android){HINT_STYLE:#}
@@ -256,6 +388,7 @@ impl Doctor {
  {HINT_STYLE}{has_aarch64_apple_ios}{HINT_STYLE:#} aarch64-apple-ios {HINT_STYLE}(iOS){HINT_STYLE:#}
  {HINT_STYLE}{has_aarch64_apple_ios_sim}{HINT_STYLE:#} aarch64-apple-ios-sim {HINT_STYLE}(iOS){HINT_STYLE:#}
  {HINT_STYLE}{has_aarch64_apple_darwin}{HINT_STYLE:#} aarch64-apple-darwin {HINT_STYLE}(iOS){HINT_STYLE:#}
+{ohos_toolchain_lines}
 
 Get help: {LINK_STYLE}https://discord.gg/XgGxMSkvUM{LINK_STYLE:#}
 More info: {LINK_STYLE}https://dioxuslabs.com/learn/0.7/{LINK_STYLE:#}
@@ -263,5 +396,129 @@ More info: {LINK_STYLE}https://dioxuslabs.com/learn/0.7/{LINK_STYLE:#}
         );
 
         Ok(StructuredOutput::Success)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT: doctor OHOS report lists tools and all four rustlib targets.
+    #[test]
+    fn doctor_ohos_report_lists_tools_and_targets() {
+        let report = ohos_doctor_report(Path::new("/nonexistent-rustlib"), None);
+        assert_eq!(report.native_root, "not found");
+        assert_eq!(report.hdc, "not found");
+        assert_eq!(report.ohpm, "not found");
+        assert_eq!(report.hvigorw, "not found");
+        let names: Vec<&str> = report
+            .targets
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "aarch64-unknown-linux-ohos",
+                "armv7-unknown-linux-ohos",
+                "x86_64-unknown-linux-ohos",
+                "i686-unknown-linux-ohos",
+            ]
+        );
+        assert!(report.targets.iter().all(|(_, installed)| !installed));
+
+        let rendered = report.render();
+        for needle in [
+            "OHOS",
+            "sdk native",
+            "hdc",
+            "ohpm",
+            "hvigorw",
+            "aarch64-unknown-linux-ohos",
+            "armv7-unknown-linux-ohos",
+            "x86_64-unknown-linux-ohos",
+            "i686-unknown-linux-ohos",
+        ] {
+            assert!(rendered.contains(needle), "missing {needle} in {rendered}");
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("aarch64-unknown-linux-ohos"))
+            .expect("create rustlib target");
+        let report = ohos_doctor_report(dir.path(), None);
+        let installed: Vec<(&str, bool)> = report
+            .targets
+            .iter()
+            .map(|(name, installed)| (name.as_str(), *installed))
+            .collect();
+        assert_eq!(
+            installed,
+            vec![
+                ("aarch64-unknown-linux-ohos", true),
+                ("armv7-unknown-linux-ohos", false),
+                ("x86_64-unknown-linux-ohos", false),
+                ("i686-unknown-linux-ohos", false),
+            ]
+        );
+
+        let tools = crate::build::OhosTools {
+            sdk_root: dir.path().join("sdk"),
+            native_root: dir.path().join("sdk").join("native"),
+        };
+        let report = ohos_doctor_report(dir.path(), Some(&tools));
+        assert!(
+            report.native_root.contains("native"),
+            "{}",
+            report.native_root
+        );
+        assert!(report.render().contains("native"), "{}", report.render());
+
+        let toolchain_lines = ohos_toolchain_lines(&report);
+        assert!(
+            toolchain_lines.contains("✅ aarch64-unknown-linux-ohos (OHOS)"),
+            "{toolchain_lines}"
+        );
+        assert!(
+            toolchain_lines.contains("❌ i686-unknown-linux-ohos (OHOS)"),
+            "{toolchain_lines}"
+        );
+
+        let section = ohos_doctor_section(dir.path());
+        assert!(!section.ohos_sdk_native.is_empty());
+        assert!(!section.ohos_hdc.is_empty());
+        assert!(!section.ohos_ohpm.is_empty());
+        assert!(!section.ohos_hvigorw.is_empty());
+        assert!(
+            section
+                .ohos_toolchain_lines
+                .contains("aarch64-unknown-linux-ohos (OHOS)"),
+            "{}",
+            section.ohos_toolchain_lines
+        );
+    }
+
+    /// UT: doctor helpers report missing or existing tool paths without panicking.
+    #[test]
+    fn doctor_display_helpers_handle_missing_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let existing = dir.path().join("hdc");
+        std::fs::write(&existing, b"").expect("write tool");
+        assert_eq!(
+            display_existing(Some(existing.clone())),
+            existing.display().to_string()
+        );
+        assert_eq!(
+            display_existing(Some(dir.path().join("missing"))),
+            "not found"
+        );
+        assert_eq!(display_existing(None), "not found");
+        assert_eq!(
+            display_hdc(Ok(existing.clone())),
+            existing.display().to_string()
+        );
+        assert_eq!(
+            display_hdc(Err(anyhow::anyhow!("hdc missing"))),
+            "not found"
+        );
     }
 }
