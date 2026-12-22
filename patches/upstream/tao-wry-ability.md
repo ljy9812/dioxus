@@ -250,8 +250,10 @@ plugin-accessibility 15 / plugin-resource 4 / plugin-autostart 6 全绿（共 34
   7 文件），`cargo fmt` 后格式化增量 commit
   `11ea0debc3c55fd8106ab725e49f214380a8c0a7`（父 `5790802a2aa4420a0fd5c54e5c08b1833457c4ea`，
   3 文件：`tao/src/ohos_pure.rs`、`tao/src/platform_impl/ohos/{window.rs,event_loop.rs}`，
-  仅格式化），均不改写历史、不 force push；排除 `Cargo.lock`、`target/`、`.botgate-gate/`，
-  未推送任何构建产物或签名材料。
+  仅格式化），审查修复 commit
+  `13cda3c07636d189f83af436f7ddfd99b2741edd`（父 `11ea0debc3c55fd8106ab725e49f214380a8c0a7`，
+  2 文件：`tao/src/platform_impl/ohos/window.rs`、`tao/src/window.rs`），均不改写历史、
+  不 force push；排除 `Cargo.lock`、`target/`、`.botgate-gate/`，未推送任何构建产物或签名材料。
 
 关键修复摘要（#16/#17/#18/#25）：
 
@@ -265,7 +267,7 @@ plugin-accessibility 15 / plugin-resource 4 / plugin-autostart 6 全绿（共 34
   `client.set_window_icon(WindowIconRequest { window_id, rgba, size })`（ArkTS
   `setMissionWindowIcon`）；`None` 以 `size: 0` 恢复打包 Ability 图标；SubWindow、旧 API、
   非桌面形态、非正方形/超限/缺 window_id 跳过并 warn；`seed_creation_attrs` 对创建期
-  `window_icon` 走同一路径。
+  `window_icon` 统一走同一路径（首窗、spawned UIAbility 与 SubWindow 均经 plan 判定）。
 - **#25（tao `set_always_on_top`）**：`ohos_pure::always_on_top_plan` 区分
   UIAbility（记录意图位并派发 `setWindowTopmost`，API 14+、需
   `ohos.permission.WINDOW_TOPMOST`，仅 freeform 生效）与 SubWindow（记 `error!` 并跳过，
@@ -283,7 +285,7 @@ plugin-accessibility 15 / plugin-resource 4 / plugin-autostart 6 全绿（共 34
   拖拽事件桥接；本轮不再修改。
 
 验证命令（串行执行；OHOS target 命令前
-`. D:\xuqiu\dioxus-ohos\scripts\env.ps1`，并设
+`. ../scripts/env.ps1`，并设
 `$env:DIOXUS_OHOS_ABILITY_SRC` 指向 `deps-tauri3/openharmony-ability`；deps host 测试前
 注入 `$env:LIB` 指向 `p3-host-stubs/target/host-stub-libs`，按 crate 分别执行）：
 
@@ -297,17 +299,20 @@ cargo clippy -p wry --all-targets -- -D warnings
 cargo check --manifest-path ../deps-tauri3/tao/Cargo.toml -p tao --lib --tests --target aarch64-unknown-linux-ohos
 cargo check --manifest-path ../deps-tauri3/wry/Cargo.toml -p wry --lib --tests --target aarch64-unknown-linux-ohos
 # 主仓 host 检查与 runner 测试
-D:\xuqiu\dioxus-ohos\scripts\host-check.ps1
+../scripts/host-check.ps1
 cargo test -p example-ohos-runner --lib
 ```
 
 本轮实测（2026-12-22）：宿主单测 tao 36 passed / wry 41 passed（0 failed）；tao 与 wry
 clippy `-D warnings` 清洁；OHOS-target `cargo check --lib --tests`（tao 与 wry）通过；
 `host-check.ps1` 输出 `PASS: host check matrix`；`example-ohos-runner --lib` 30 passed；
+设备 UT（HAD-W32 / API 26 / 2in1）：tao `p3_device_tests` 5 passed（含
+`ut_seed_creation_window_icon_skips_sub_window`、
+`ut_seed_creation_window_icon_handles_spawned_uiability`），wry 2 passed；
 增量覆盖率（基线 `target/deps-tauri3-baseline-r4`，排除 `#[cfg(test)]` 模块与测试文件）
 宿主可插桩新增/修改生产行 60/60 = 100.0%（tao `ohos_pure.rs` 54/54，wry `ohos_pure.rs`
 6/6）；平台不可达行列明：`tao/src/platform_impl/ohos/mod.rs` 1 行、
-`tao/src/platform_impl/ohos/window.rs` 89 行、`tao/src/platform_impl/ohos/event_loop.rs` 4 行、
+`tao/src/platform_impl/ohos/window.rs` 105 行、`tao/src/platform_impl/ohos/event_loop.rs` 4 行、
 `wry/src/ohos/mod.rs` 20 行，另
-`tao/src/window.rs` 17 行与 `wry/src/lib.rs` 8 行为文档注释（0 插桩行）。真机/ArkTS 项
+`tao/src/window.rs` 18 行与 `wry/src/lib.rs` 8 行为文档注释（0 插桩行）。真机/ArkTS 项
 见 `../notes/manual-tests-ohos.md` 第十九章（均标注「待真机验证」）。

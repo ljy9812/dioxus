@@ -49,8 +49,8 @@ and uncommitted.
 
 ## Build prerequisites
 
-- Source the OHOS SDK/NDK environment first (the workspace `scripts/env.ps1`
-  sets the compiler, linker and sysroot variables).
+- Source the OHOS SDK/NDK environment first (the out-of-repo workspace
+  `scripts/env.ps1` sets the compiler, linker and sysroot variables).
 - `DIOXUS_OHOS_ABILITY_SRC` must point at the `openharmony-ability` directory
   of the same `deps-tauri3` checkout; `dx build --platform ohos` uses it to
   stage the ArkTS/HAR sources.

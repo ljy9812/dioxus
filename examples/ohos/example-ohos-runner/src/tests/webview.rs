@@ -1,9 +1,9 @@
 //! WebView capability cases: cookie round trip and PDF export (OHOS only),
 //! plus manual devtools/print verification placeholders.
 //!
-//! On OHOS `WebView::delete_cookie` is a no-op (the platform cookie store has
-//! no per-cookie deletion); `set_cookie` + `cookies_for_url` is the covered
-//! round trip.
+//! On OHOS `WebView::delete_cookie` returns an explicit
+//! `OpenHarmonyWebviewError` (the platform cookie store has no per-cookie
+//! deletion); `set_cookie` + `cookies_for_url` is the covered round trip.
 
 use crate::harness::{TestFuture, TestOutcome};
 
