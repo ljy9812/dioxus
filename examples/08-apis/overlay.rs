@@ -18,50 +18,50 @@ mod desktop_app {
             .launch(app);
     }
 
-fn app() -> Element {
-    let mut show_overlay = use_signal(|| true);
+    fn app() -> Element {
+        let mut show_overlay = use_signal(|| true);
 
-    _ = use_global_shortcut("cmd+g", move |state| {
-        if state == HotKeyState::Pressed {
-            show_overlay.toggle();
-        }
-    });
+        _ = use_global_shortcut("cmd+g", move |state| {
+            if state == HotKeyState::Pressed {
+                show_overlay.toggle();
+            }
+        });
 
-    rsx! {
-        Stylesheet { href: asset!("/examples/assets/overlay.css") }
-        if show_overlay() {
-            div {
-                width: "100%",
-                height: "100%",
-                background_color: "red",
-                border: "1px solid black",
-
+        rsx! {
+            Stylesheet { href: asset!("/examples/assets/overlay.css") }
+            if show_overlay() {
                 div {
                     width: "100%",
-                    height: "10px",
-                    background_color: "black",
-                    onmousedown: move |_| dioxus::desktop::window().drag(),
-                }
+                    height: "100%",
+                    background_color: "red",
+                    border: "1px solid black",
 
-                "This is an overlay!"
+                    div {
+                        width: "100%",
+                        height: "10px",
+                        background_color: "black",
+                        onmousedown: move |_| dioxus::desktop::window().drag(),
+                    }
+
+                    "This is an overlay!"
+                }
             }
         }
     }
-}
 
-fn make_config() -> dioxus::desktop::Config {
-    dioxus::desktop::Config::default().with_window(make_window())
-}
+    fn make_config() -> dioxus::desktop::Config {
+        dioxus::desktop::Config::default().with_window(make_window())
+    }
 
-fn make_window() -> WindowBuilder {
-    WindowBuilder::new()
-        .with_transparent(true)
-        .with_decorations(false)
-        .with_resizable(false)
-        .with_always_on_top(true)
-        .with_position(PhysicalPosition::new(0, 0))
-        .with_max_inner_size(LogicalSize::new(100000, 50))
-}
+    fn make_window() -> WindowBuilder {
+        WindowBuilder::new()
+            .with_transparent(true)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_always_on_top(true)
+            .with_position(PhysicalPosition::new(0, 0))
+            .with_max_inner_size(LogicalSize::new(100000, 50))
+    }
 }
 
 #[cfg(feature = "desktop")]

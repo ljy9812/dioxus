@@ -16,29 +16,29 @@ mod desktop_app {
         dioxus::launch(app);
     }
 
-fn app() -> Element {
-    let mut focused = use_signal(|| true);
+    fn app() -> Element {
+        let mut focused = use_signal(|| true);
 
-    use_wry_event_handler(move |event, _| {
-        if let WryEvent::WindowEvent {
-            event: WindowEvent::Focused(new_focused),
-            ..
-        } = event
-        {
-            focused.set(*new_focused)
-        }
-    });
+        use_wry_event_handler(move |event, _| {
+            if let WryEvent::WindowEvent {
+                event: WindowEvent::Focused(new_focused),
+                ..
+            } = event
+            {
+                focused.set(*new_focused)
+            }
+        });
 
-    rsx! {
-        div { width: "100%", height: "100%", display: "flex", flex_direction: "column", align_items: "center",
-            if focused() {
-                "This window is focused!"
-            } else {
-                "This window is not focused!"
+        rsx! {
+            div { width: "100%", height: "100%", display: "flex", flex_direction: "column", align_items: "center",
+                if focused() {
+                    "This window is focused!"
+                } else {
+                    "This window is not focused!"
+                }
             }
         }
     }
-}
 }
 
 #[cfg(feature = "desktop")]

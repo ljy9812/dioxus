@@ -29,11 +29,11 @@ mod desktop_app {
             .launch(app);
     }
 
-fn app() -> Element {
-    rsx! {
-        h1 { "Custom HTML!" }
+    fn app() -> Element {
+        rsx! {
+            h1 { "Custom HTML!" }
+        }
     }
-}
 }
 
 #[cfg(feature = "desktop")]
