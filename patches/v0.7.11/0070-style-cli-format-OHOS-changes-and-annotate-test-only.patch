@@ -1,8 +1,8 @@
 From 270e9ac180ee83abf48e5f2189fbc5d87ab9c745 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 12:28:19 +0800
-Subject: [PATCH 70/96] style(cli): format OHOS changes and annotate test-only
- helpers
+Subject: [PATCH 070/103] style(cli): format OHOS changes and annotate
+ test-only helpers
 
 ---
  packages/cli/src/build/builder.rs           | 12 ++----

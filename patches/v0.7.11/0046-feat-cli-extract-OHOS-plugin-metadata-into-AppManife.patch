@@ -1,7 +1,7 @@
 From b1b94720e68a0a2f8a2b77311ebd309c9b02b79a Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 20:23:56 +0800
-Subject: [PATCH 46/96] feat(cli): extract OHOS plugin metadata into
+Subject: [PATCH 046/103] feat(cli): extract OHOS plugin metadata into
  AppManifest
 
 ---

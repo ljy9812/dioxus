@@ -1,0 +1,136 @@
+From bff3169304ceb2f959e77341a1b7ae64a84799dd Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Tue, 22 Dec 2026 17:44:21 +0800
+Subject: [PATCH 101/103] =?UTF-8?q?docs:=20=E8=AF=B4=E6=98=8E=20examples/o?=
+ =?UTF-8?q?hos=20=E7=9A=84=20deps-tauri3=20=E5=90=8C=E7=BA=A7=E5=B8=83?=
+ =?UTF-8?q?=E5=B1=80=E4=B8=8E=E8=A6=86=E7=9B=96=E6=96=B9=E5=BC=8F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 三个 OHOS 示例 Cargo.toml 的 OHOS target 依赖上方补充同级布局与禁止个人绝对路径说明
+- 新增 examples/ohos/README.md：同级目录结构、相对路径表、[patch]/path override、构建前置与签名材料约束
+
+关联:
+- Change: ohos-adaptation-fixes-r4-p3
+- Tasks: 4.3
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ examples/ohos/README.md                      | 58 ++++++++++++++++++++
+ examples/ohos/example-ohos-runner/Cargo.toml |  4 ++
+ examples/ohos/hello-ohos/Cargo.toml          |  4 ++
+ examples/ohos/ohos-ffi-demo/Cargo.toml       |  4 ++
+ 4 files changed, 70 insertions(+)
+ create mode 100644 examples/ohos/README.md
+
+diff --git a/examples/ohos/README.md b/examples/ohos/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..81da28a2cdcfc5035951619d5b3e5ea050fc0908
+--- /dev/null
++++ b/examples/ohos/README.md
+@@ -0,0 +1,58 @@
++# OHOS examples
++
++Native OpenHarmony examples for Dioxus: `hello-ohos`, `example-ohos-runner`
++and `ohos-ffi-demo`. Each crate is a `cdylib` built with
++`dx build --platform ohos` (which always passes `--no-default-features
++--features mobile`).
++
++## Repository layout
++
++The crates depend on the local `deps-tauri3` checkout (Tauri 3.0 forks of
++`tao`, `wry` and `openharmony-ability`). `deps-tauri3` must be a sibling of
++the `dioxus` repository root:
++
++```text
++<parent>/
++  dioxus/
++    examples/ohos/hello-ohos/   # this crate
++  deps-tauri3/
++    tao/
++    wry/
++    openharmony-ability/
++```
++
++From a crate directory such as `examples/ohos/hello-ohos`, the relative paths
++`../../../../deps-tauri3/...` resolve as:
++
++| Path | Target |
++|------|--------|
++| `../../../../deps-tauri3/tao` | sibling `deps-tauri3/tao` |
++| `../../../../deps-tauri3/wry` | sibling `deps-tauri3/wry` |
++| `../../../../deps-tauri3/openharmony-ability/crates/ability` | ability crate |
++| `../../../../deps-tauri3/openharmony-ability/crates/derive` | derive macros |
++| `../../../../deps-tauri3/openharmony-ability/crates/plugin-resource` | resource plugin (`ohos-ffi-demo`) |
++
++The workspace root `Cargo.toml` uses the same sibling convention
++(`path = "../deps-tauri3/..."` for `tao`/`wry`). Do not hardcode personal
++absolute paths in `Cargo.toml` files.
++
++## Overriding the layout
++
++If `deps-tauri3` lives elsewhere, keep the repository files unchanged and
++override the dependency source at the workspace level, for example with a
++`[patch]` section in the root `Cargo.toml` (or `[patch."<source>"]` when
++matching a git source), or with a `--config
++'patch.crates-io.tao.path="..."'` command-line override. For the path
++dependencies declared directly in these example manifests, point the
++`openharmony-ability*` entries at your checkout; keep such overrides local
++and uncommitted.
++
++## Build prerequisites
++
++- Source the OHOS SDK/NDK environment first (the workspace `scripts/env.ps1`
++  sets the compiler, linker and sysroot variables).
++- `DIOXUS_OHOS_ABILITY_SRC` must point at the `openharmony-ability` directory
++  of the same `deps-tauri3` checkout; `dx build --platform ohos` uses it to
++  stage the ArkTS/HAR sources.
++- Signing material is only for local device debugging and must not be
++  committed or referenced by absolute paths in repository files.
+diff --git a/examples/ohos/example-ohos-runner/Cargo.toml b/examples/ohos/example-ohos-runner/Cargo.toml
+index bea897c5a43bb1f171cd500b7508cf1b27ba0c7c..d44664e533a3132a0cccbd57634727687da6bbf7 100644
+--- a/examples/ohos/example-ohos-runner/Cargo.toml
++++ b/examples/ohos/example-ohos-runner/Cargo.toml
+@@ -29,6 +29,10 @@ serde_json = { workspace = true }
+ # Used by `08-apis/eval.rs`, which is mounted with `#[path]`.
+ async-std = "1.13.1"
+ 
++# The `../../../../deps-tauri3/...` paths expect a `deps-tauri3` checkout that
++# is a sibling of the `dioxus` repository root (four levels up from this crate).
++# Do not replace them with personal absolute paths; see `examples/ohos/README.md`
++# for overriding the layout with a `[patch]`/path override.
+ [target.'cfg(target_env = "ohos")'.dependencies]
+ openharmony-ability = { path = "../../../../deps-tauri3/openharmony-ability/crates/ability" }
+ openharmony-ability-derive = { path = "../../../../deps-tauri3/openharmony-ability/crates/derive" }
+diff --git a/examples/ohos/hello-ohos/Cargo.toml b/examples/ohos/hello-ohos/Cargo.toml
+index 818bc799a3ed59d70cbfe2865076e610ad6a9567..07d9395cfd3a48b4177d31ec9e34cfaebcfd2feb 100644
+--- a/examples/ohos/hello-ohos/Cargo.toml
++++ b/examples/ohos/hello-ohos/Cargo.toml
+@@ -17,6 +17,10 @@ futures-timer = "3.0"
+ futures-util = { workspace = true }
+ serde_json = { workspace = true }
+ 
++# The `../../../../deps-tauri3/...` paths expect a `deps-tauri3` checkout that
++# is a sibling of the `dioxus` repository root (four levels up from this crate).
++# Do not replace them with personal absolute paths; see `examples/ohos/README.md`
++# for overriding the layout with a `[patch]`/path override.
+ [target.'cfg(target_env = "ohos")'.dependencies]
+ openharmony-ability = { path = "../../../../deps-tauri3/openharmony-ability/crates/ability" }
+ openharmony-ability-derive = { path = "../../../../deps-tauri3/openharmony-ability/crates/derive" }
+diff --git a/examples/ohos/ohos-ffi-demo/Cargo.toml b/examples/ohos/ohos-ffi-demo/Cargo.toml
+index 87afed7894952a1a9a780d3f48941a344d130759..58f31915c98037a566d9046a2cc7c784589074c1 100644
+--- a/examples/ohos/ohos-ffi-demo/Cargo.toml
++++ b/examples/ohos/ohos-ffi-demo/Cargo.toml
+@@ -10,6 +10,10 @@ crate-type = ["cdylib"]
+ [dependencies]
+ manganis = { workspace = true }
+ 
++# The `../../../../deps-tauri3/...` paths expect a `deps-tauri3` checkout that
++# is a sibling of the `dioxus` repository root (four levels up from this crate).
++# Do not replace them with personal absolute paths; see `examples/ohos/README.md`
++# for overriding the layout with a `[patch]`/path override.
+ [target.'cfg(target_env = "ohos")'.dependencies]
+ openharmony-ability = { path = "../../../../deps-tauri3/openharmony-ability/crates/ability" }
+ openharmony-ability-derive = { path = "../../../../deps-tauri3/openharmony-ability/crates/derive" }

@@ -1,7 +1,7 @@
 From ffb0b809b82ecb2868a360d9561c419a9036a95f Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 16 Dec 2026 11:28:52 +0800
-Subject: [PATCH 15/96] feat(ohos): move to the Tauri 3.0 ability stack and
+Subject: [PATCH 015/103] feat(ohos): move to the Tauri 3.0 ability stack and
  wire notifications
 
 - tao/wry/ability now point at deps-tauri3 (tao 52d816ecb, wry 9c3e64ce5,

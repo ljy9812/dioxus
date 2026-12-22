@@ -1,0 +1,1289 @@
+From 7a67ddeb6668fdeb1e75ac417a70f453713b06a8 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Tue, 22 Dec 2026 17:44:21 +0800
+Subject: [PATCH 102/103] =?UTF-8?q?style:=20cargo=20fmt=20=E6=A0=BC?=
+ =?UTF-8?q?=E5=BC=8F=E5=8C=96=2008-apis=20=E7=A4=BA=E4=BE=8B=E6=A8=A1?=
+ =?UTF-8?q?=E5=9D=97=E7=BC=A9=E8=BF=9B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+改动概述:
+- 对 15d62e42b 中 mod desktop_app 内容执行 cargo fmt 统一缩进
+
+关联:
+- Change: ohos-adaptation-fixes-r4-p3
+- Tasks: 3.5
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ examples/08-apis/custom_html.rs       |   8 +-
+ examples/08-apis/overlay.rs           |  68 ++---
+ examples/08-apis/video_stream.rs      | 297 ++++++++++-----------
+ examples/08-apis/wgpu_child_window.rs | 358 +++++++++++++-------------
+ examples/08-apis/window_event.rs      | 172 ++++++-------
+ examples/08-apis/window_focus.rs      |  36 +--
+ examples/08-apis/window_popup.rs      |  94 +++----
+ examples/08-apis/window_zoom.rs       |  26 +-
+ 8 files changed, 531 insertions(+), 528 deletions(-)
+
+diff --git a/examples/08-apis/custom_html.rs b/examples/08-apis/custom_html.rs
+index e876431104d7f769610afde736989e02f54cc479..d0feee754cfb6a367e3d59670d508d9269681caa 100644
+--- a/examples/08-apis/custom_html.rs
++++ b/examples/08-apis/custom_html.rs
+@@ -29,12 +29,12 @@ mod desktop_app {
+             .launch(app);
+     }
+ 
+-fn app() -> Element {
+-    rsx! {
+-        h1 { "Custom HTML!" }
++    fn app() -> Element {
++        rsx! {
++            h1 { "Custom HTML!" }
++        }
+     }
+ }
+-}
+ 
+ #[cfg(feature = "desktop")]
+ fn main() {
+diff --git a/examples/08-apis/overlay.rs b/examples/08-apis/overlay.rs
+index 9a196f795deea2de602aabf03d87f0790a07b7ac..56639bb15570fe1adf9267e576666019b432e4ea 100644
+--- a/examples/08-apis/overlay.rs
++++ b/examples/08-apis/overlay.rs
+@@ -18,50 +18,50 @@ mod desktop_app {
+             .launch(app);
+     }
+ 
+-fn app() -> Element {
+-    let mut show_overlay = use_signal(|| true);
++    fn app() -> Element {
++        let mut show_overlay = use_signal(|| true);
+ 
+-    _ = use_global_shortcut("cmd+g", move |state| {
+-        if state == HotKeyState::Pressed {
+-            show_overlay.toggle();
+-        }
+-    });
+-
+-    rsx! {
+-        Stylesheet { href: asset!("/examples/assets/overlay.css") }
+-        if show_overlay() {
+-            div {
+-                width: "100%",
+-                height: "100%",
+-                background_color: "red",
+-                border: "1px solid black",
++        _ = use_global_shortcut("cmd+g", move |state| {
++            if state == HotKeyState::Pressed {
++                show_overlay.toggle();
++            }
++        });
+ 
++        rsx! {
++            Stylesheet { href: asset!("/examples/assets/overlay.css") }
++            if show_overlay() {
+                 div {
+                     width: "100%",
+-                    height: "10px",
+-                    background_color: "black",
+-                    onmousedown: move |_| dioxus::desktop::window().drag(),
+-                }
++                    height: "100%",
++                    background_color: "red",
++                    border: "1px solid black",
++
++                    div {
++                        width: "100%",
++                        height: "10px",
++                        background_color: "black",
++                        onmousedown: move |_| dioxus::desktop::window().drag(),
++                    }
+ 
+-                "This is an overlay!"
++                    "This is an overlay!"
++                }
+             }
+         }
+     }
+-}
+ 
+-fn make_config() -> dioxus::desktop::Config {
+-    dioxus::desktop::Config::default().with_window(make_window())
+-}
++    fn make_config() -> dioxus::desktop::Config {
++        dioxus::desktop::Config::default().with_window(make_window())
++    }
+ 
+-fn make_window() -> WindowBuilder {
+-    WindowBuilder::new()
+-        .with_transparent(true)
+-        .with_decorations(false)
+-        .with_resizable(false)
+-        .with_always_on_top(true)
+-        .with_position(PhysicalPosition::new(0, 0))
+-        .with_max_inner_size(LogicalSize::new(100000, 50))
+-}
++    fn make_window() -> WindowBuilder {
++        WindowBuilder::new()
++            .with_transparent(true)
++            .with_decorations(false)
++            .with_resizable(false)
++            .with_always_on_top(true)
++            .with_position(PhysicalPosition::new(0, 0))
++            .with_max_inner_size(LogicalSize::new(100000, 50))
++    }
+ }
+ 
+ #[cfg(feature = "desktop")]
+diff --git a/examples/08-apis/video_stream.rs b/examples/08-apis/video_stream.rs
+index 3a12a081377b894c1a33d709a85384f0fd378688..837942f7bd5320bf7614ebf12c20e63f9b62e7d9 100644
+--- a/examples/08-apis/video_stream.rs
++++ b/examples/08-apis/video_stream.rs
+@@ -21,169 +21,172 @@ mod desktop_app {
+         dioxus::launch(app);
+     }
+ 
+-fn app() -> Element {
+-    // Any request to /videos will be handled by this handler
+-    use_asset_handler("videos", move |request, responder| {
+-        // Using spawn works, but is slower than a dedicated thread
+-        tokio::task::spawn(async move {
+-            let video_file = PathBuf::from(VIDEO_PATH);
+-            let mut file = tokio::fs::File::open(&video_file).await.unwrap();
+-
+-            match get_stream_response(&mut file, &request).await {
+-                Ok(response) => responder.respond(response),
+-                Err(err) => eprintln!("Error: {}", err),
+-            }
++    fn app() -> Element {
++        // Any request to /videos will be handled by this handler
++        use_asset_handler("videos", move |request, responder| {
++            // Using spawn works, but is slower than a dedicated thread
++            tokio::task::spawn(async move {
++                let video_file = PathBuf::from(VIDEO_PATH);
++                let mut file = tokio::fs::File::open(&video_file).await.unwrap();
++
++                match get_stream_response(&mut file, &request).await {
++                    Ok(response) => responder.respond(response),
++                    Err(err) => eprintln!("Error: {}", err),
++                }
++            });
+         });
+-    });
+-
+-    rsx! {
+-        div {
+-            video {
+-                src: "/videos/test_video.mp4",
+-                autoplay: true,
+-                controls: true,
+-                width: 640,
+-                height: 480
++
++        rsx! {
++            div {
++                video {
++                    src: "/videos/test_video.mp4",
++                    autoplay: true,
++                    controls: true,
++                    width: 640,
++                    height: 480
++                }
+             }
+         }
+     }
+-}
+-
+-/// This was taken from wry's example
+-async fn get_stream_response(
+-    asset: &mut (impl tokio::io::AsyncSeek + tokio::io::AsyncRead + Unpin + Send + Sync),
+-    request: &AssetRequest,
+-) -> Result<Response<Vec<u8>>, Box<dyn std::error::Error>> {
+-    // get stream length
+-    let len = {
+-        let old_pos = asset.stream_position().await?;
+-        let len = asset.seek(SeekFrom::End(0)).await?;
+-        asset.seek(SeekFrom::Start(old_pos)).await?;
+-        len
+-    };
+-
+-    let mut resp = ResponseBuilder::new().header(CONTENT_TYPE, "video/mp4");
+-
+-    // if the webview sent a range header, we need to send a 206 in return
+-    // Actually only macOS and Windows are supported. Linux will ALWAYS return empty headers.
+-    let http_response = if let Some(range_header) = request.headers().get("range") {
+-        let not_satisfiable = || {
+-            ResponseBuilder::new()
+-                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+-                .header(CONTENT_RANGE, format!("bytes */{len}"))
+-                .body(vec![])
+-        };
+ 
+-        // parse range header
+-        let ranges = if let Ok(ranges) = http_range::HttpRange::parse(range_header.to_str()?, len) {
+-            ranges
+-                .iter()
+-                // map the output back to spec range <start-end>, example: 0-499
+-                .map(|r| (r.start, r.start + r.length - 1))
+-                .collect::<Vec<_>>()
+-        } else {
+-            return Ok(not_satisfiable()?);
++    /// This was taken from wry's example
++    async fn get_stream_response(
++        asset: &mut (impl tokio::io::AsyncSeek + tokio::io::AsyncRead + Unpin + Send + Sync),
++        request: &AssetRequest,
++    ) -> Result<Response<Vec<u8>>, Box<dyn std::error::Error>> {
++        // get stream length
++        let len = {
++            let old_pos = asset.stream_position().await?;
++            let len = asset.seek(SeekFrom::End(0)).await?;
++            asset.seek(SeekFrom::Start(old_pos)).await?;
++            len
+         };
+ 
+-        /// The Maximum bytes we send in one range
+-        const MAX_LEN: u64 = 1000 * 1024;
+-
+-        if ranges.len() == 1 {
+-            let &(start, mut end) = ranges.first().unwrap();
+-
+-            // check if a range is not satisfiable
+-            //
+-            // this should be already taken care of by HttpRange::parse
+-            // but checking here again for extra assurance
+-            if start >= len || end >= len || end < start {
+-                return Ok(not_satisfiable()?);
+-            }
+-
+-            // adjust end byte for MAX_LEN
+-            end = start + (end - start).min(len - start).min(MAX_LEN - 1);
++        let mut resp = ResponseBuilder::new().header(CONTENT_TYPE, "video/mp4");
++
++        // if the webview sent a range header, we need to send a 206 in return
++        // Actually only macOS and Windows are supported. Linux will ALWAYS return empty headers.
++        let http_response = if let Some(range_header) = request.headers().get("range") {
++            let not_satisfiable = || {
++                ResponseBuilder::new()
++                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
++                    .header(CONTENT_RANGE, format!("bytes */{len}"))
++                    .body(vec![])
++            };
++
++            // parse range header
++            let ranges =
++                if let Ok(ranges) = http_range::HttpRange::parse(range_header.to_str()?, len) {
++                    ranges
++                        .iter()
++                        // map the output back to spec range <start-end>, example: 0-499
++                        .map(|r| (r.start, r.start + r.length - 1))
++                        .collect::<Vec<_>>()
++                } else {
++                    return Ok(not_satisfiable()?);
++                };
++
++            /// The Maximum bytes we send in one range
++            const MAX_LEN: u64 = 1000 * 1024;
++
++            if ranges.len() == 1 {
++                let &(start, mut end) = ranges.first().unwrap();
++
++                // check if a range is not satisfiable
++                //
++                // this should be already taken care of by HttpRange::parse
++                // but checking here again for extra assurance
++                if start >= len || end >= len || end < start {
++                    return Ok(not_satisfiable()?);
++                }
+ 
+-            // calculate number of bytes needed to be read
+-            let bytes_to_read = end + 1 - start;
++                // adjust end byte for MAX_LEN
++                end = start + (end - start).min(len - start).min(MAX_LEN - 1);
+ 
+-            // allocate a buf with a suitable capacity
+-            let mut buf = Vec::with_capacity(bytes_to_read as usize);
+-            // seek the file to the starting byte
+-            asset.seek(SeekFrom::Start(start)).await?;
+-            // read the needed bytes
+-            asset.take(bytes_to_read).read_to_end(&mut buf).await?;
++                // calculate number of bytes needed to be read
++                let bytes_to_read = end + 1 - start;
+ 
+-            resp = resp.header(CONTENT_RANGE, format!("bytes {start}-{end}/{len}"));
+-            resp = resp.header(CONTENT_LENGTH, end + 1 - start);
+-            resp = resp.status(StatusCode::PARTIAL_CONTENT);
+-            resp.body(buf)
+-        } else {
+-            let mut buf = Vec::new();
+-            let ranges = ranges
+-                .iter()
+-                .filter_map(|&(start, mut end)| {
+-                    // filter out unsatisfiable ranges
+-                    //
+-                    // this should be already taken care of by HttpRange::parse
+-                    // but checking here again for extra assurance
+-                    if start >= len || end >= len || end < start {
+-                        None
+-                    } else {
+-                        // adjust end byte for MAX_LEN
+-                        end = start + (end - start).min(len - start).min(MAX_LEN - 1);
+-                        Some((start, end))
+-                    }
+-                })
+-                .collect::<Vec<_>>();
+-
+-            let boundary = format!("{:x}", rand::random::<u64>());
+-            let boundary_sep = format!("\r\n--{boundary}\r\n");
+-            let boundary_closer = format!("\r\n--{boundary}\r\n");
+-
+-            resp = resp.header(
+-                CONTENT_TYPE,
+-                format!("multipart/byteranges; boundary={boundary}"),
+-            );
+-
+-            for (end, start) in ranges {
+-                // a new range is being written, write the range boundary
+-                buf.write_all(boundary_sep.as_bytes()).await?;
+-
+-                // write the needed headers `Content-Type` and `Content-Range`
+-                buf.write_all(format!("{CONTENT_TYPE}: video/mp4\r\n").as_bytes())
+-                    .await?;
+-                buf.write_all(format!("{CONTENT_RANGE}: bytes {start}-{end}/{len}\r\n").as_bytes())
++                // allocate a buf with a suitable capacity
++                let mut buf = Vec::with_capacity(bytes_to_read as usize);
++                // seek the file to the starting byte
++                asset.seek(SeekFrom::Start(start)).await?;
++                // read the needed bytes
++                asset.take(bytes_to_read).read_to_end(&mut buf).await?;
++
++                resp = resp.header(CONTENT_RANGE, format!("bytes {start}-{end}/{len}"));
++                resp = resp.header(CONTENT_LENGTH, end + 1 - start);
++                resp = resp.status(StatusCode::PARTIAL_CONTENT);
++                resp.body(buf)
++            } else {
++                let mut buf = Vec::new();
++                let ranges = ranges
++                    .iter()
++                    .filter_map(|&(start, mut end)| {
++                        // filter out unsatisfiable ranges
++                        //
++                        // this should be already taken care of by HttpRange::parse
++                        // but checking here again for extra assurance
++                        if start >= len || end >= len || end < start {
++                            None
++                        } else {
++                            // adjust end byte for MAX_LEN
++                            end = start + (end - start).min(len - start).min(MAX_LEN - 1);
++                            Some((start, end))
++                        }
++                    })
++                    .collect::<Vec<_>>();
++
++                let boundary = format!("{:x}", rand::random::<u64>());
++                let boundary_sep = format!("\r\n--{boundary}\r\n");
++                let boundary_closer = format!("\r\n--{boundary}\r\n");
++
++                resp = resp.header(
++                    CONTENT_TYPE,
++                    format!("multipart/byteranges; boundary={boundary}"),
++                );
++
++                for (end, start) in ranges {
++                    // a new range is being written, write the range boundary
++                    buf.write_all(boundary_sep.as_bytes()).await?;
++
++                    // write the needed headers `Content-Type` and `Content-Range`
++                    buf.write_all(format!("{CONTENT_TYPE}: video/mp4\r\n").as_bytes())
++                        .await?;
++                    buf.write_all(
++                        format!("{CONTENT_RANGE}: bytes {start}-{end}/{len}\r\n").as_bytes(),
++                    )
+                     .await?;
+ 
+-                // write the separator to indicate the start of the range body
+-                buf.write_all("\r\n".as_bytes()).await?;
++                    // write the separator to indicate the start of the range body
++                    buf.write_all("\r\n".as_bytes()).await?;
+ 
+-                // calculate number of bytes needed to be read
+-                let bytes_to_read = end + 1 - start;
++                    // calculate number of bytes needed to be read
++                    let bytes_to_read = end + 1 - start;
+ 
+-                let mut local_buf = vec![0_u8; bytes_to_read as usize];
+-                asset.seek(SeekFrom::Start(start)).await?;
+-                asset.read_exact(&mut local_buf).await?;
+-                buf.extend_from_slice(&local_buf);
+-            }
+-            // all ranges have been written, write the closing boundary
+-            buf.write_all(boundary_closer.as_bytes()).await?;
++                    let mut local_buf = vec![0_u8; bytes_to_read as usize];
++                    asset.seek(SeekFrom::Start(start)).await?;
++                    asset.read_exact(&mut local_buf).await?;
++                    buf.extend_from_slice(&local_buf);
++                }
++                // all ranges have been written, write the closing boundary
++                buf.write_all(boundary_closer.as_bytes()).await?;
+ 
++                resp.body(buf)
++            }
++        } else {
++            resp = resp.header(CONTENT_LENGTH, len);
++            let mut buf = Vec::with_capacity(len as usize);
++            asset.read_to_end(&mut buf).await?;
+             resp.body(buf)
+-        }
+-    } else {
+-        resp = resp.header(CONTENT_LENGTH, len);
+-        let mut buf = Vec::with_capacity(len as usize);
+-        asset.read_to_end(&mut buf).await?;
+-        resp.body(buf)
+-    };
+-
+-    http_response.map_err(Into::into)
+-}
++        };
+ 
+-fn ensure_video_is_loaded() {
+-    let video_file = PathBuf::from(VIDEO_PATH);
+-    if !video_file.exists() {
+-        tokio::runtime::Runtime::new()
++        http_response.map_err(Into::into)
++    }
++
++    fn ensure_video_is_loaded() {
++        let video_file = PathBuf::from(VIDEO_PATH);
++        if !video_file.exists() {
++            tokio::runtime::Runtime::new()
+             .unwrap()
+             .block_on(async move {
+                 println!("Downloading video file...");
+@@ -195,9 +198,9 @@ fn ensure_video_is_loaded() {
+                     file.write_all(&chunk).await.unwrap();
+                 }
+             });
++        }
+     }
+ }
+-}
+ 
+ #[cfg(feature = "desktop")]
+ fn main() {
+diff --git a/examples/08-apis/wgpu_child_window.rs b/examples/08-apis/wgpu_child_window.rs
+index d25cb96efef9fc6caf450f9e46c6041ff65adac3..47d0e08eb9d0542477b4125c1c4b48721074571a 100644
+--- a/examples/08-apis/wgpu_child_window.rs
++++ b/examples/08-apis/wgpu_child_window.rs
+@@ -40,101 +40,101 @@ mod desktop_app {
+             .launch(app);
+     }
+ 
+-fn app() -> Element {
+-    let graphics_resources = consume_context::<Arc<GraphicsContext>>();
+-
+-    // on first render request a redraw
+-    use_effect(|| {
+-        window().window.request_redraw();
+-    });
+-
+-    use_wry_event_handler(move |event, _| {
+-        use dioxus::desktop::tao::event::WindowEvent;
+-
+-        if let WryEvent::WindowEvent {
+-            event: WindowEvent::Resized(new_size),
+-            ..
+-        } = event
+-        {
+-            graphics_resources.with_resources(|srcs| {
+-                let mut cfg = srcs.config.clone();
+-                cfg.width = new_size.width;
+-                cfg.height = new_size.height;
+-                srcs.surface.configure(&srcs.device, &cfg);
+-            });
++    fn app() -> Element {
++        let graphics_resources = consume_context::<Arc<GraphicsContext>>();
+ 
++        // on first render request a redraw
++        use_effect(|| {
+             window().window.request_redraw();
+-        }
+-    });
+-
+-    rsx! {
+-        div {
+-            color: "blue",
+-            width: "100vw",
+-            height: "100vh",
+-            display: "flex",
+-            justify_content: "center",
+-            align_items: "center",
+-            font_size: "20px",
+-            div { "text overlaid on a wgpu surface!" }
+-        }
+-    }
+-}
+-
+-/// This borrows from the `window` which is contained within an `Arc` so we need to wrap it in a self-borrowing struct
+-/// to be able to borrow the window for the wgpu::Surface
+-#[ouroboros::self_referencing]
+-struct GraphicsContext {
+-    desktop: Arc<Window>,
+-    #[borrows(desktop)]
+-    #[not_covariant]
+-    resources: GraphicsResources<'this>,
+-}
++        });
+ 
+-struct GraphicsResources<'a> {
+-    surface: wgpu::Surface<'a>,
+-    device: wgpu::Device,
+-    pipeline: wgpu::RenderPipeline,
+-    queue: wgpu::Queue,
+-    config: wgpu::SurfaceConfiguration,
+-}
++        use_wry_event_handler(move |event, _| {
++            use dioxus::desktop::tao::event::WindowEvent;
++
++            if let WryEvent::WindowEvent {
++                event: WindowEvent::Resized(new_size),
++                ..
++            } = event
++            {
++                graphics_resources.with_resources(|srcs| {
++                    let mut cfg = srcs.config.clone();
++                    cfg.width = new_size.width;
++                    cfg.height = new_size.height;
++                    srcs.surface.configure(&srcs.device, &cfg);
++                });
++
++                window().window.request_redraw();
++            }
++        });
+ 
+-impl<'a> GraphicsResources<'a> {
+-    async fn new(window: Arc<Window>) -> Self {
+-        let size = window.inner_size();
++        rsx! {
++            div {
++                color: "blue",
++                width: "100vw",
++                height: "100vh",
++                display: "flex",
++                justify_content: "center",
++                align_items: "center",
++                font_size: "20px",
++                div { "text overlaid on a wgpu surface!" }
++            }
++        }
++    }
+ 
+-        let instance = wgpu::Instance::default();
++    /// This borrows from the `window` which is contained within an `Arc` so we need to wrap it in a self-borrowing struct
++    /// to be able to borrow the window for the wgpu::Surface
++    #[ouroboros::self_referencing]
++    struct GraphicsContext {
++        desktop: Arc<Window>,
++        #[borrows(desktop)]
++        #[not_covariant]
++        resources: GraphicsResources<'this>,
++    }
+ 
+-        let surface: wgpu::Surface<'a> = instance.create_surface(window).unwrap();
+-        let adapter = instance
+-            .request_adapter(&wgpu::RequestAdapterOptions {
+-                power_preference: wgpu::PowerPreference::default(),
+-                force_fallback_adapter: false,
+-                // Request an adapter which can render to our surface
+-                compatible_surface: Some(&surface),
+-            })
+-            .await
+-            .expect("Failed to find an appropriate adapter");
++    struct GraphicsResources<'a> {
++        surface: wgpu::Surface<'a>,
++        device: wgpu::Device,
++        pipeline: wgpu::RenderPipeline,
++        queue: wgpu::Queue,
++        config: wgpu::SurfaceConfiguration,
++    }
+ 
+-        // Create the logical device and command queue
+-        let (device, queue) = adapter
+-            .request_device(&wgpu::DeviceDescriptor {
++    impl<'a> GraphicsResources<'a> {
++        async fn new(window: Arc<Window>) -> Self {
++            let size = window.inner_size();
++
++            let instance = wgpu::Instance::default();
++
++            let surface: wgpu::Surface<'a> = instance.create_surface(window).unwrap();
++            let adapter = instance
++                .request_adapter(&wgpu::RequestAdapterOptions {
++                    power_preference: wgpu::PowerPreference::default(),
++                    force_fallback_adapter: false,
++                    // Request an adapter which can render to our surface
++                    compatible_surface: Some(&surface),
++                })
++                .await
++                .expect("Failed to find an appropriate adapter");
++
++            // Create the logical device and command queue
++            let (device, queue) = adapter
++                .request_device(&wgpu::DeviceDescriptor {
++                    label: None,
++                    required_features: wgpu::Features::empty(),
++                    // Make sure we use the texture resolution limits from the adapter, so we can support images the size of the swapchain.
++                    required_limits: wgpu::Limits::downlevel_webgl2_defaults()
++                        .using_resolution(adapter.limits()),
++                    memory_hints: wgpu::MemoryHints::default(),
++                    ..Default::default()
++                })
++                .await
++                .expect("Failed to create device");
++
++            // Load the shaders from disk
++            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                 label: None,
+-                required_features: wgpu::Features::empty(),
+-                // Make sure we use the texture resolution limits from the adapter, so we can support images the size of the swapchain.
+-                required_limits: wgpu::Limits::downlevel_webgl2_defaults()
+-                    .using_resolution(adapter.limits()),
+-                memory_hints: wgpu::MemoryHints::default(),
+-                ..Default::default()
+-            })
+-            .await
+-            .expect("Failed to create device");
+-
+-        // Load the shaders from disk
+-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+-            label: None,
+-            source: wgpu::ShaderSource::Wgsl(
+-                r#"
++                source: wgpu::ShaderSource::Wgsl(
++                    r#"
+ @vertex
+ fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> @builtin(position) vec4<f32> {
+     let x = f32(i32(in_vertex_index) - 1);
+@@ -147,107 +147,107 @@ fn fs_main() -> @location(0) vec4<f32> {
+     return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+ }
+ "#
+-                .into(),
+-            ),
+-        });
+-
+-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+-            label: None,
+-            bind_group_layouts: &[],
+-            push_constant_ranges: &[],
+-        });
++                    .into(),
++                ),
++            });
+ 
+-        let swapchain_capabilities = surface.get_capabilities(&adapter);
+-        let swapchain_format = swapchain_capabilities.formats[0];
+-
+-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+-            label: None,
+-            layout: Some(&pipeline_layout),
+-            vertex: wgpu::VertexState {
+-                module: &shader,
+-                entry_point: Some("vs_main"),
+-                buffers: &[],
+-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+-            },
+-            fragment: Some(wgpu::FragmentState {
+-                module: &shader,
+-                entry_point: Some("fs_main"),
+-                targets: &[Some(swapchain_format.into())],
+-                compilation_options: wgpu::PipelineCompilationOptions::default(),
+-            }),
+-            primitive: wgpu::PrimitiveState::default(),
+-            depth_stencil: None,
+-            multisample: wgpu::MultisampleState::default(),
+-            multiview: None,
+-            cache: None,
+-        });
++            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++                label: None,
++                bind_group_layouts: &[],
++                push_constant_ranges: &[],
++            });
+ 
+-        let config = wgpu::SurfaceConfiguration {
+-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+-            format: swapchain_format,
+-            width: size.width,
+-            height: size.height,
+-            present_mode: wgpu::PresentMode::Fifo,
+-            desired_maximum_frame_latency: 2,
+-            alpha_mode: wgpu::CompositeAlphaMode::PostMultiplied,
+-            view_formats: vec![],
+-        };
+-
+-        surface.configure(&device, &config);
+-
+-        GraphicsResources {
+-            surface,
+-            device,
+-            pipeline,
+-            queue,
+-            config,
+-        }
+-    }
++            let swapchain_capabilities = surface.get_capabilities(&adapter);
++            let swapchain_format = swapchain_capabilities.formats[0];
+ 
+-    fn render(&self) {
+-        let GraphicsResources {
+-            surface,
+-            device,
+-            pipeline,
+-            queue,
+-            ..
+-        } = self;
+-
+-        let frame = surface
+-            .get_current_texture()
+-            .expect("Failed to acquire next swap chain texture");
+-        let view = frame
+-            .texture
+-            .create_view(&wgpu::TextureViewDescriptor::default());
+-
+-        let mut encoder =
+-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+-
+-        {
+-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
++            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                 label: None,
+-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+-                    view: &view,
+-                    resolve_target: None,
+-                    ops: wgpu::Operations {
+-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+-                        store: wgpu::StoreOp::Store,
+-                    },
+-                    depth_slice: None,
+-                })],
+-                depth_stencil_attachment: None,
+-                timestamp_writes: None,
+-                occlusion_query_set: None,
++                layout: Some(&pipeline_layout),
++                vertex: wgpu::VertexState {
++                    module: &shader,
++                    entry_point: Some("vs_main"),
++                    buffers: &[],
++                    compilation_options: wgpu::PipelineCompilationOptions::default(),
++                },
++                fragment: Some(wgpu::FragmentState {
++                    module: &shader,
++                    entry_point: Some("fs_main"),
++                    targets: &[Some(swapchain_format.into())],
++                    compilation_options: wgpu::PipelineCompilationOptions::default(),
++                }),
++                primitive: wgpu::PrimitiveState::default(),
++                depth_stencil: None,
++                multisample: wgpu::MultisampleState::default(),
++                multiview: None,
++                cache: None,
+             });
+-            rpass.set_pipeline(pipeline);
+-            rpass.draw(0..3, 0..1);
++
++            let config = wgpu::SurfaceConfiguration {
++                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
++                format: swapchain_format,
++                width: size.width,
++                height: size.height,
++                present_mode: wgpu::PresentMode::Fifo,
++                desired_maximum_frame_latency: 2,
++                alpha_mode: wgpu::CompositeAlphaMode::PostMultiplied,
++                view_formats: vec![],
++            };
++
++            surface.configure(&device, &config);
++
++            GraphicsResources {
++                surface,
++                device,
++                pipeline,
++                queue,
++                config,
++            }
+         }
+ 
+-        queue.submit(Some(encoder.finish()));
+-        frame.present();
++        fn render(&self) {
++            let GraphicsResources {
++                surface,
++                device,
++                pipeline,
++                queue,
++                ..
++            } = self;
++
++            let frame = surface
++                .get_current_texture()
++                .expect("Failed to acquire next swap chain texture");
++            let view = frame
++                .texture
++                .create_view(&wgpu::TextureViewDescriptor::default());
++
++            let mut encoder =
++                device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
++
++            {
++                let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
++                    label: None,
++                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
++                        view: &view,
++                        resolve_target: None,
++                        ops: wgpu::Operations {
++                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
++                            store: wgpu::StoreOp::Store,
++                        },
++                        depth_slice: None,
++                    })],
++                    depth_stencil_attachment: None,
++                    timestamp_writes: None,
++                    occlusion_query_set: None,
++                });
++                rpass.set_pipeline(pipeline);
++                rpass.draw(0..3, 0..1);
++            }
++
++            queue.submit(Some(encoder.finish()));
++            frame.present();
++        }
+     }
+ }
+-}
+ 
+ #[cfg(all(feature = "desktop", feature = "gpu"))]
+ fn main() {
+diff --git a/examples/08-apis/window_event.rs b/examples/08-apis/window_event.rs
+index 9eaf04424b6cf932050d005133fe98515b2cdf94..01566467c92624a76e6a970d2f80135ac571bedd 100644
+--- a/examples/08-apis/window_event.rs
++++ b/examples/08-apis/window_event.rs
+@@ -26,117 +26,117 @@ mod desktop_app {
+             .launch(app)
+     }
+ 
+-fn app() -> Element {
+-    rsx!(
+-        document::Link { href: "https://unpkg.com/tailwindcss@^2/dist/tailwind.min.css", rel: "stylesheet" }
+-        Header {}
+-        div { class: "container mx-auto",
+-            div { class: "grid grid-cols-5",
+-                SetOnTop {}
+-                SetDecorations {}
+-                SetTitle {}
++    fn app() -> Element {
++        rsx!(
++            document::Link { href: "https://unpkg.com/tailwindcss@^2/dist/tailwind.min.css", rel: "stylesheet" }
++            Header {}
++            div { class: "container mx-auto",
++                div { class: "grid grid-cols-5",
++                    SetOnTop {}
++                    SetDecorations {}
++                    SetTitle {}
++                }
+             }
+-        }
+-    )
+-}
++        )
++    }
+ 
+-#[component]
+-fn Header() -> Element {
+-    let mut fullscreen = use_signal(|| false);
++    #[component]
++    fn Header() -> Element {
++        let mut fullscreen = use_signal(|| false);
+ 
+-    rsx! {
+-        header { class: "text-gray-400 bg-gray-900 body-font", onmousedown: move |_| window().drag(),
+-            div { class: "container mx-auto flex flex-wrap p-5 flex-col md:flex-row items-center",
+-                a { class: "flex title-font font-medium items-center text-white mb-4 md:mb-0",
+-                    span { class: "ml-3 text-xl", "Dioxus" }
+-                }
+-                nav { class: "md:ml-auto flex flex-wrap items-center text-base justify-center" }
++        rsx! {
++            header { class: "text-gray-400 bg-gray-900 body-font", onmousedown: move |_| window().drag(),
++                div { class: "container mx-auto flex flex-wrap p-5 flex-col md:flex-row items-center",
++                    a { class: "flex title-font font-medium items-center text-white mb-4 md:mb-0",
++                        span { class: "ml-3 text-xl", "Dioxus" }
++                    }
++                    nav { class: "md:ml-auto flex flex-wrap items-center text-base justify-center" }
+ 
+-                // Set the window to minimized
+-                button {
+-                    class: "inline-flex items-center bg-gray-800 border-0 py-1 px-3 focus:outline-none hover:bg-gray-700 rounded text-base mt-4 md:mt-0",
+-                    onmousedown: |evt| evt.stop_propagation(),
+-                    onclick: move |_| window().set_minimized(true),
+-                    "Minimize"
+-                }
++                    // Set the window to minimized
++                    button {
++                        class: "inline-flex items-center bg-gray-800 border-0 py-1 px-3 focus:outline-none hover:bg-gray-700 rounded text-base mt-4 md:mt-0",
++                        onmousedown: |evt| evt.stop_propagation(),
++                        onclick: move |_| window().set_minimized(true),
++                        "Minimize"
++                    }
+ 
+-                // Toggle fullscreen
+-                button {
+-                    class: "inline-flex items-center bg-gray-800 border-0 py-1 px-3 focus:outline-none hover:bg-gray-700 rounded text-base mt-4 md:mt-0",
+-                    onmousedown: |evt| evt.stop_propagation(),
+-                    onclick: move |_| {
+-                        window().set_fullscreen(!fullscreen());
+-                        window().set_resizable(fullscreen());
+-                        fullscreen.toggle();
+-                    },
+-                    "Fullscreen"
+-                }
++                    // Toggle fullscreen
++                    button {
++                        class: "inline-flex items-center bg-gray-800 border-0 py-1 px-3 focus:outline-none hover:bg-gray-700 rounded text-base mt-4 md:mt-0",
++                        onmousedown: |evt| evt.stop_propagation(),
++                        onclick: move |_| {
++                            window().set_fullscreen(!fullscreen());
++                            window().set_resizable(fullscreen());
++                            fullscreen.toggle();
++                        },
++                        "Fullscreen"
++                    }
+ 
+-                // Close the window
+-                // If the window is the last window open, the app will close, if you configured the close behavior to do so
+-                button {
+-                    class: "inline-flex items-center bg-gray-800 border-0 py-1 px-3 focus:outline-none hover:bg-gray-700 rounded text-base mt-4 md:mt-0",
+-                    onmousedown: |evt| evt.stop_propagation(),
+-                    onclick: move |_| window().close(),
+-                    "Close"
++                    // Close the window
++                    // If the window is the last window open, the app will close, if you configured the close behavior to do so
++                    button {
++                        class: "inline-flex items-center bg-gray-800 border-0 py-1 px-3 focus:outline-none hover:bg-gray-700 rounded text-base mt-4 md:mt-0",
++                        onmousedown: |evt| evt.stop_propagation(),
++                        onclick: move |_| window().close(),
++                        "Close"
++                    }
+                 }
+             }
+         }
+     }
+-}
+ 
+-#[component]
+-fn SetOnTop() -> Element {
+-    let mut always_on_top = use_signal(|| false);
++    #[component]
++    fn SetOnTop() -> Element {
++        let mut always_on_top = use_signal(|| false);
+ 
+-    rsx! {
+-        div {
+-            button {
+-                class: "inline-flex items-center text-white bg-green-500 border-0 py-1 px-3 hover:bg-green-700 rounded",
+-                onmousedown: |evt| evt.stop_propagation(),
+-                onclick: move |_| {
+-                    window().set_always_on_top(!always_on_top());
+-                    always_on_top.toggle();
+-                },
+-                "Always On Top"
++        rsx! {
++            div {
++                button {
++                    class: "inline-flex items-center text-white bg-green-500 border-0 py-1 px-3 hover:bg-green-700 rounded",
++                    onmousedown: |evt| evt.stop_propagation(),
++                    onclick: move |_| {
++                        window().set_always_on_top(!always_on_top());
++                        always_on_top.toggle();
++                    },
++                    "Always On Top"
++                }
+             }
+         }
+     }
+-}
+ 
+-#[component]
+-fn SetDecorations() -> Element {
+-    let mut decorations = use_signal(|| false);
++    #[component]
++    fn SetDecorations() -> Element {
++        let mut decorations = use_signal(|| false);
+ 
+-    rsx! {
+-        div {
+-            button {
+-                class: "inline-flex items-center text-white bg-blue-500 border-0 py-1 px-3 hover:bg-green-700 rounded",
+-                onmousedown: |evt| evt.stop_propagation(),
+-                onclick: move |_| {
+-                    window().set_decorations(!decorations());
+-                    decorations.toggle();
+-                },
+-                "Set Decorations"
++        rsx! {
++            div {
++                button {
++                    class: "inline-flex items-center text-white bg-blue-500 border-0 py-1 px-3 hover:bg-green-700 rounded",
++                    onmousedown: |evt| evt.stop_propagation(),
++                    onclick: move |_| {
++                        window().set_decorations(!decorations());
++                        decorations.toggle();
++                    },
++                    "Set Decorations"
++                }
+             }
+         }
+     }
+-}
+ 
+-#[component]
+-fn SetTitle() -> Element {
+-    rsx! {
+-        div {
+-            button {
+-                class: "inline-flex items-center text-white bg-blue-500 border-0 py-1 px-3 hover:bg-green-700 rounded",
+-                onmousedown: |evt| evt.stop_propagation(),
+-                onclick: move |_| window().set_title("Dioxus Application"),
+-                "Change Title"
++    #[component]
++    fn SetTitle() -> Element {
++        rsx! {
++            div {
++                button {
++                    class: "inline-flex items-center text-white bg-blue-500 border-0 py-1 px-3 hover:bg-green-700 rounded",
++                    onmousedown: |evt| evt.stop_propagation(),
++                    onclick: move |_| window().set_title("Dioxus Application"),
++                    "Change Title"
++                }
+             }
+         }
+     }
+ }
+-}
+ 
+ #[cfg(feature = "desktop")]
+ fn main() {
+diff --git a/examples/08-apis/window_focus.rs b/examples/08-apis/window_focus.rs
+index 9f74d197a43a77e7d3ec569c3094a349179d7b9f..59b336df0978da7c3caf10ba8123ff174e1acc77 100644
+--- a/examples/08-apis/window_focus.rs
++++ b/examples/08-apis/window_focus.rs
+@@ -16,30 +16,30 @@ mod desktop_app {
+         dioxus::launch(app);
+     }
+ 
+-fn app() -> Element {
+-    let mut focused = use_signal(|| true);
++    fn app() -> Element {
++        let mut focused = use_signal(|| true);
+ 
+-    use_wry_event_handler(move |event, _| {
+-        if let WryEvent::WindowEvent {
+-            event: WindowEvent::Focused(new_focused),
+-            ..
+-        } = event
+-        {
+-            focused.set(*new_focused)
+-        }
+-    });
++        use_wry_event_handler(move |event, _| {
++            if let WryEvent::WindowEvent {
++                event: WindowEvent::Focused(new_focused),
++                ..
++            } = event
++            {
++                focused.set(*new_focused)
++            }
++        });
+ 
+-    rsx! {
+-        div { width: "100%", height: "100%", display: "flex", flex_direction: "column", align_items: "center",
+-            if focused() {
+-                "This window is focused!"
+-            } else {
+-                "This window is not focused!"
++        rsx! {
++            div { width: "100%", height: "100%", display: "flex", flex_direction: "column", align_items: "center",
++                if focused() {
++                    "This window is focused!"
++                } else {
++                    "This window is not focused!"
++                }
+             }
+         }
+     }
+ }
+-}
+ 
+ #[cfg(feature = "desktop")]
+ fn main() {
+diff --git a/examples/08-apis/window_popup.rs b/examples/08-apis/window_popup.rs
+index ea5df5449276d745b514221557a54b349dd6454a..766727de5d188e7b1603c6fcaa32aeae554a3e4f 100644
+--- a/examples/08-apis/window_popup.rs
++++ b/examples/08-apis/window_popup.rs
+@@ -10,67 +10,67 @@ mod desktop_app {
+         dioxus::LaunchBuilder::desktop().launch(app);
+     }
+ 
+-fn app() -> Element {
+-    let mut emails_sent = use_signal(|| Vec::new() as Vec<String>);
++    fn app() -> Element {
++        let mut emails_sent = use_signal(|| Vec::new() as Vec<String>);
+ 
+-    // Wait for responses to the compose channel, and then push them to the emails_sent signal.
+-    let handle = use_coroutine(move |mut rx: UnboundedReceiver<String>| async move {
+-        use futures_util::StreamExt;
+-        while let Some(message) = rx.next().await {
+-            emails_sent.push(message);
+-        }
+-    });
++        // Wait for responses to the compose channel, and then push them to the emails_sent signal.
++        let handle = use_coroutine(move |mut rx: UnboundedReceiver<String>| async move {
++            use futures_util::StreamExt;
++            while let Some(message) = rx.next().await {
++                emails_sent.push(message);
++            }
++        });
+ 
+-    let open_compose_window = move |_evt: MouseEvent| {
+-        let tx = handle.tx();
+-        dioxus::desktop::window().new_window(
+-            VirtualDom::new_with_props(popup, Rc::new(move |s| tx.unbounded_send(s).unwrap())),
+-            Default::default(),
+-        );
+-    };
++        let open_compose_window = move |_evt: MouseEvent| {
++            let tx = handle.tx();
++            dioxus::desktop::window().new_window(
++                VirtualDom::new_with_props(popup, Rc::new(move |s| tx.unbounded_send(s).unwrap())),
++                Default::default(),
++            );
++        };
+ 
+-    rsx! {
+-        h1 { "This is your email" }
+-        button { onclick: open_compose_window, "Click to compose a new email" }
+-        ul {
+-            for message in emails_sent.read().iter() {
+-                li {
+-                    h3 { "email" }
+-                    span { "{message}" }
++        rsx! {
++            h1 { "This is your email" }
++            button { onclick: open_compose_window, "Click to compose a new email" }
++            ul {
++                for message in emails_sent.read().iter() {
++                    li {
++                        h3 { "email" }
++                        span { "{message}" }
++                    }
+                 }
+             }
+         }
+     }
+-}
+ 
+-fn popup(send: Rc<dyn Fn(String)>) -> Element {
+-    let mut user_input = use_signal(String::new);
+-    let window = dioxus::desktop::use_window();
++    fn popup(send: Rc<dyn Fn(String)>) -> Element {
++        let mut user_input = use_signal(String::new);
++        let window = dioxus::desktop::use_window();
+ 
+-    let close_window = move |_| {
+-        println!("Attempting to close Window B");
+-        window.close();
+-    };
++        let close_window = move |_| {
++            println!("Attempting to close Window B");
++            window.close();
++        };
+ 
+-    rsx! {
+-        div {
+-            h1 { "Compose a new email" }
+-            button {
+-                onclick: close_window,
+-                "Close Window B (button)"
+-            }
+-            button {
+-                onclick: move |_| {
+-                    send(user_input.cloned());
+-                    dioxus::desktop::window().close();
+-                },
+-                "Send"
++        rsx! {
++            div {
++                h1 { "Compose a new email" }
++                button {
++                    onclick: close_window,
++                    "Close Window B (button)"
++                }
++                button {
++                    onclick: move |_| {
++                        send(user_input.cloned());
++                        dioxus::desktop::window().close();
++                    },
++                    "Send"
++                }
++                input { oninput: move |e| user_input.set(e.value()), value: "{user_input}" }
+             }
+-            input { oninput: move |e| user_input.set(e.value()), value: "{user_input}" }
+         }
+     }
+ }
+-}
+ 
+ #[cfg(feature = "desktop")]
+ fn main() {
+diff --git a/examples/08-apis/window_zoom.rs b/examples/08-apis/window_zoom.rs
+index 326fad00466bbc93c62e10f483f0516aa525b726..f68e5aafe620a2b1206416a9f8db8c3c42e437f2 100644
+--- a/examples/08-apis/window_zoom.rs
++++ b/examples/08-apis/window_zoom.rs
+@@ -10,25 +10,25 @@ mod desktop_app {
+         dioxus::LaunchBuilder::desktop().launch(app);
+     }
+ 
+-fn app() -> Element {
+-    let mut level = use_signal(|| 1.0);
++    fn app() -> Element {
++        let mut level = use_signal(|| 1.0);
+ 
+-    rsx! {
+-        h1 { "Zoom level: {level}" }
+-        p { "Change the zoom level of the webview by typing a number in the input below." }
+-        input {
+-            r#type: "number",
+-            value: "{level}",
+-            oninput: move |e| {
+-                if let Ok(new_zoom) = e.value().parse::<f64>() {
+-                    level.set(new_zoom);
+-                    _ = dioxus::desktop::window().webview.zoom(new_zoom);
++        rsx! {
++            h1 { "Zoom level: {level}" }
++            p { "Change the zoom level of the webview by typing a number in the input below." }
++            input {
++                r#type: "number",
++                value: "{level}",
++                oninput: move |e| {
++                    if let Ok(new_zoom) = e.value().parse::<f64>() {
++                        level.set(new_zoom);
++                        _ = dioxus::desktop::window().webview.zoom(new_zoom);
++                    }
+                 }
+             }
+         }
+     }
+ }
+-}
+ 
+ #[cfg(feature = "desktop")]
+ fn main() {

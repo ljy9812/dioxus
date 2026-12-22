@@ -1,8 +1,8 @@
 From ff8d34debc5fd990dff124b91191ad0954948652 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:02:27 +0800
-Subject: [PATCH 72/96] fix(cli,scripts): tighten hotpatch source assertion and
- script flag selftests
+Subject: [PATCH 072/103] fix(cli,scripts): tighten hotpatch source assertion
+ and script flag selftests
 
 ---
  packages/cli/src/config/manifest_mapper.rs | 3 ++-

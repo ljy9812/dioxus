@@ -1,0 +1,611 @@
+From 15d62e42bc3f878a1a80191eb825da381cd5fcfd Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Tue, 22 Dec 2026 17:26:57 +0800
+Subject: [PATCH 099/103] =?UTF-8?q?fix:=20=E4=BF=AE=E5=A4=8D=20OHOS=20?=
+ =?UTF-8?q?=E7=A4=BA=E4=BE=8B=20feature=20=E9=97=A8=E6=8E=A7=E4=B8=8E?=
+ =?UTF-8?q?=E5=A4=9A=E7=AA=97=E5=8F=A3=E7=A4=BA=E4=BE=8B=E5=AF=B9=E9=BD=90?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 移除根 Cargo.toml 中 13 个 08-apis 示例的 required-features，兼容 dx OHOS --no-default-features --features mobile 构建
+- 8 个 desktop-only 示例包入 #[cfg(feature = "desktop")] mod desktop_app 并提供 fallback main（wgpu_child_window 同时要求 gpu）
+- multiwindow_with_tray_icon 对齐 multiwindow：OHOS 递增 label multiwindow-tray-N，等待 pending.resolve().await 并记录失败
+
+改动概述:
+- Cargo.toml（仅 08-apis [[example]] required-features 行）
+- examples/08-apis/{window_popup,custom_html,window_event,overlay,video_stream,window_focus,window_zoom,wgpu_child_window,multiwindow_with_tray_icon}.rs
+
+测试情况:
+- 13 条 OHOS mobile cargo check 全通过；12 条 desktop + wgpu --features gpu cargo check 全通过
+- fallback 运行 exit 0 且 stderr 含 requires the `desktop` feature；host-check PASS
+
+关联:
+- Change: ohos-adaptation-fixes-r4-p3
+- openspec: openspec/changes/ohos-adaptation-fixes-r4-p3/
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ Cargo.toml                                    | 13 ----
+ examples/08-apis/custom_html.rs               | 37 ++++++---
+ .../08-apis/multiwindow_with_tray_icon.rs     | 21 ++++-
+ examples/08-apis/overlay.rs                   | 33 +++++---
+ examples/08-apis/video_stream.rs              | 47 +++++++----
+ examples/08-apis/wgpu_child_window.rs         | 77 +++++++++++--------
+ examples/08-apis/window_event.rs              | 41 ++++++----
+ examples/08-apis/window_focus.rs              | 29 +++++--
+ examples/08-apis/window_popup.rs              | 25 ++++--
+ examples/08-apis/window_zoom.rs               | 23 +++++-
+ 10 files changed, 236 insertions(+), 110 deletions(-)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 85742064652d1cb62a5028586adddb7e36a82a2b..56a1470f409aa15244e8ea06a1c9d970b246582a 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -953,25 +953,21 @@ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "window_popup"
+-required-features = ["desktop"]
+ path = "examples/08-apis/window_popup.rs"
+ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "custom_html"
+-required-features = ["desktop"]
+ path = "examples/08-apis/custom_html.rs"
+ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "multiwindow_with_tray_icon"
+-required-features = ["desktop"]
+ path = "examples/08-apis/multiwindow_with_tray_icon.rs"
+ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "window_event"
+-required-features = ["desktop"]
+ path = "examples/08-apis/window_event.rs"
+ doc-scrape-examples = true
+ 
+@@ -987,7 +983,6 @@ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "overlay"
+-required-features = ["desktop"]
+ path = "examples/08-apis/overlay.rs"
+ doc-scrape-examples = true
+ 
+@@ -998,7 +993,6 @@ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "video_stream"
+-required-features = ["desktop"]
+ path = "examples/08-apis/video_stream.rs"
+ doc-scrape-examples = true
+ 
+@@ -1014,7 +1008,6 @@ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "window_focus"
+-required-features = ["desktop"]
+ path = "examples/08-apis/window_focus.rs"
+ doc-scrape-examples = true
+ 
+@@ -1025,13 +1018,11 @@ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "notification"
+-required-features = ["desktop"]
+ path = "examples/08-apis/notification.rs"
+ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "shortcut"
+-required-features = ["desktop"]
+ path = "examples/08-apis/shortcut.rs"
+ doc-scrape-examples = true
+ 
+@@ -1048,24 +1039,20 @@ doc-scrape-examples = true
+ [[example]]
+ name = "wgpu_child_window"
+ path = "examples/08-apis/wgpu_child_window.rs"
+-required-features = ["gpu", "desktop"]
+ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "multiwindow"
+-required-features = ["desktop"]
+ path = "examples/08-apis/multiwindow.rs"
+ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "window_zoom"
+-required-features = ["desktop"]
+ path = "examples/08-apis/window_zoom.rs"
+ doc-scrape-examples = true
+ 
+ [[example]]
+ name = "custom_menu"
+-required-features = ["desktop"]
+ path = "examples/08-apis/custom_menu.rs"
+ doc-scrape-examples = true
+ 
+diff --git a/examples/08-apis/custom_html.rs b/examples/08-apis/custom_html.rs
+index b0db59ceb1a121c5901406f7b9bda4f89bdd17af..e876431104d7f769610afde736989e02f54cc479 100644
+--- a/examples/08-apis/custom_html.rs
++++ b/examples/08-apis/custom_html.rs
+@@ -1,13 +1,15 @@
+ //! This example shows how to use a custom index.html and custom <HEAD> extensions
+ //! to add things like stylesheets, scripts, and third-party JS libraries.
+ 
+-use dioxus::prelude::*;
++#[cfg(feature = "desktop")]
++mod desktop_app {
++    use dioxus::prelude::*;
+ 
+-fn main() {
+-    dioxus::LaunchBuilder::new()
+-        .with_cfg(
+-            dioxus::desktop::Config::new().with_custom_index(
+-                r#"
++    pub(super) fn run() {
++        dioxus::LaunchBuilder::new()
++            .with_cfg(
++                dioxus::desktop::Config::new().with_custom_index(
++                    r#"
+ <!DOCTYPE html>
+ <html>
+   <head>
+@@ -21,14 +23,27 @@ fn main() {
+   </body>
+ </html>
+         "#
+-                .into(),
+-            ),
+-        )
+-        .launch(app);
+-}
++                    .into(),
++                ),
++            )
++            .launch(app);
++    }
+ 
+ fn app() -> Element {
+     rsx! {
+         h1 { "Custom HTML!" }
+     }
+ }
++}
++
++#[cfg(feature = "desktop")]
++fn main() {
++    desktop_app::run();
++}
++
++#[cfg(not(feature = "desktop"))]
++fn main() {
++    eprintln!(
++        "custom_html example requires the `desktop` feature (cargo run --example custom_html --features desktop)"
++    );
++}
+diff --git a/examples/08-apis/multiwindow_with_tray_icon.rs b/examples/08-apis/multiwindow_with_tray_icon.rs
+index 690807a3bb41ad238a527063ab614f337788341b..7f643948f0923dfaaae3485cad203adbb264ae39 100644
+--- a/examples/08-apis/multiwindow_with_tray_icon.rs
++++ b/examples/08-apis/multiwindow_with_tray_icon.rs
+@@ -72,7 +72,26 @@ pub fn app() -> Element {
+                 let window = dioxus::mobile::window();
+                 #[cfg(not(target_env = "ohos"))]
+                 let window = dioxus::desktop::window();
+-                window.new_window(VirtualDom::new(popup), Default::default());
++                // OpenHarmony allows only one sub-window per OS-level window name; give
++                // each window a distinct label so repeated clicks create new windows.
++                #[cfg(target_env = "ohos")]
++                let cfg = {
++                    use std::sync::atomic::{AtomicUsize, Ordering};
++                    static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(1);
++                    let label = format!(
++                        "multiwindow-tray-{}",
++                        NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
++                    );
++                    dioxus::mobile::Config::new().with_ohos_window_label(label)
++                };
++                #[cfg(not(target_env = "ohos"))]
++                let cfg = Default::default();
++                let pending = window.new_window(VirtualDom::new(popup), cfg);
++                spawn(async move {
++                    if let Err(err) = pending.resolve().await {
++                        dioxus::logger::tracing::warn!("failed to create popup window: {err}");
++                    }
++                });
+             },
+             "New Window"
+         }
+diff --git a/examples/08-apis/overlay.rs b/examples/08-apis/overlay.rs
+index 24573fea8ffad17d1e2877b4762f67736c36573d..9a196f795deea2de602aabf03d87f0790a07b7ac 100644
+--- a/examples/08-apis/overlay.rs
++++ b/examples/08-apis/overlay.rs
+@@ -5,16 +5,18 @@
+ //!
+ //! We also add a global shortcut to toggle the overlay on and off, so you could build a raycast-type app with this.
+ 
+-use dioxus::desktop::{
+-    HotKeyState, LogicalSize, WindowBuilder, tao::dpi::PhysicalPosition, use_global_shortcut,
+-};
+-use dioxus::prelude::*;
++#[cfg(feature = "desktop")]
++mod desktop_app {
++    use dioxus::desktop::{
++        HotKeyState, LogicalSize, WindowBuilder, tao::dpi::PhysicalPosition, use_global_shortcut,
++    };
++    use dioxus::prelude::*;
+ 
+-fn main() {
+-    dioxus::LaunchBuilder::desktop()
+-        .with_cfg(make_config())
+-        .launch(app);
+-}
++    pub(super) fn run() {
++        dioxus::LaunchBuilder::desktop()
++            .with_cfg(make_config())
++            .launch(app);
++    }
+ 
+ fn app() -> Element {
+     let mut show_overlay = use_signal(|| true);
+@@ -60,3 +62,16 @@ fn make_window() -> WindowBuilder {
+         .with_position(PhysicalPosition::new(0, 0))
+         .with_max_inner_size(LogicalSize::new(100000, 50))
+ }
++}
++
++#[cfg(feature = "desktop")]
++fn main() {
++    desktop_app::run();
++}
++
++#[cfg(not(feature = "desktop"))]
++fn main() {
++    eprintln!(
++        "overlay example requires the `desktop` feature (cargo run --example overlay --features desktop)"
++    );
++}
+diff --git a/examples/08-apis/video_stream.rs b/examples/08-apis/video_stream.rs
+index 5ed068fd3fc0f9b79d57eae2464172a836d944da..3a12a081377b894c1a33d709a85384f0fd378688 100644
+--- a/examples/08-apis/video_stream.rs
++++ b/examples/08-apis/video_stream.rs
+@@ -2,22 +2,24 @@
+ //!
+ //! You could load in any file type, but this example uses a video file.
+ 
+-use dioxus::desktop::wry::http;
+-use dioxus::desktop::wry::http::Response;
+-use dioxus::desktop::{AssetRequest, use_asset_handler};
+-use dioxus::prelude::*;
+-use http::{header::*, response::Builder as ResponseBuilder, status::StatusCode};
+-use std::{io::SeekFrom, path::PathBuf};
+-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+-
+-const VIDEO_PATH: &str = "./examples/assets/test_video.mp4";
+-
+-fn main() {
+-    // For the sake of this example, we will download the video file if it doesn't exist
+-    ensure_video_is_loaded();
+-
+-    dioxus::launch(app);
+-}
++#[cfg(feature = "desktop")]
++mod desktop_app {
++    use dioxus::desktop::wry::http;
++    use dioxus::desktop::wry::http::Response;
++    use dioxus::desktop::{AssetRequest, use_asset_handler};
++    use dioxus::prelude::*;
++    use http::{header::*, response::Builder as ResponseBuilder, status::StatusCode};
++    use std::{io::SeekFrom, path::PathBuf};
++    use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
++
++    const VIDEO_PATH: &str = "./examples/assets/test_video.mp4";
++
++    pub(super) fn run() {
++        // For the sake of this example, we will download the video file if it doesn't exist
++        ensure_video_is_loaded();
++
++        dioxus::launch(app);
++    }
+ 
+ fn app() -> Element {
+     // Any request to /videos will be handled by this handler
+@@ -195,3 +197,16 @@ fn ensure_video_is_loaded() {
+             });
+     }
+ }
++}
++
++#[cfg(feature = "desktop")]
++fn main() {
++    desktop_app::run();
++}
++
++#[cfg(not(feature = "desktop"))]
++fn main() {
++    eprintln!(
++        "video_stream example requires the `desktop` feature (cargo run --example video_stream --features desktop)"
++    );
++}
+diff --git a/examples/08-apis/wgpu_child_window.rs b/examples/08-apis/wgpu_child_window.rs
+index 9ade4d400208c864ad3e78119063c99a1d523c5a..d25cb96efef9fc6caf450f9e46c6041ff65adac3 100644
+--- a/examples/08-apis/wgpu_child_window.rs
++++ b/examples/08-apis/wgpu_child_window.rs
+@@ -5,38 +5,40 @@
+ //!
+ //! To use this feature set `with_as_child_window()` on your desktop config which will then let you
+ 
+-use dioxus::prelude::*;
+-use dioxus::{
+-    desktop::tao::{event::Event as WryEvent, window::Window},
+-    desktop::{Config, tao::window::WindowBuilder, use_wry_event_handler, window},
+-};
+-use std::sync::Arc;
++#[cfg(all(feature = "desktop", feature = "gpu"))]
++mod desktop_app {
++    use dioxus::prelude::*;
++    use dioxus::{
++        desktop::tao::{event::Event as WryEvent, window::Window},
++        desktop::{Config, tao::window::WindowBuilder, use_wry_event_handler, window},
++    };
++    use std::sync::Arc;
+ 
+-fn main() {
+-    let config = Config::new()
+-        .with_window(WindowBuilder::new().with_transparent(true))
+-        .with_on_window(|window, dom| {
+-            let resources = Arc::new(pollster::block_on(async {
+-                let resource = GraphicsContextAsyncBuilder {
+-                    desktop: window,
+-                    resources_builder: |ctx| Box::pin(GraphicsResources::new(ctx.clone())),
+-                }
+-                .build()
+-                .await;
+-
+-                resource.with_resources(|resources| resources.render());
+-
+-                resource
+-            }));
+-
+-            dom.provide_root_context(resources);
+-        })
+-        .with_as_child_window();
+-
+-    dioxus::LaunchBuilder::desktop()
+-        .with_cfg(config)
+-        .launch(app);
+-}
++    pub(super) fn run() {
++        let config = Config::new()
++            .with_window(WindowBuilder::new().with_transparent(true))
++            .with_on_window(|window, dom| {
++                let resources = Arc::new(pollster::block_on(async {
++                    let resource = GraphicsContextAsyncBuilder {
++                        desktop: window,
++                        resources_builder: |ctx| Box::pin(GraphicsResources::new(ctx.clone())),
++                    }
++                    .build()
++                    .await;
++
++                    resource.with_resources(|resources| resources.render());
++
++                    resource
++                }));
++
++                dom.provide_root_context(resources);
++            })
++            .with_as_child_window();
++
++        dioxus::LaunchBuilder::desktop()
++            .with_cfg(config)
++            .launch(app);
++    }
+ 
+ fn app() -> Element {
+     let graphics_resources = consume_context::<Arc<GraphicsContext>>();
+@@ -245,3 +247,16 @@ fn fs_main() -> @location(0) vec4<f32> {
+         frame.present();
+     }
+ }
++}
++
++#[cfg(all(feature = "desktop", feature = "gpu"))]
++fn main() {
++    desktop_app::run();
++}
++
++#[cfg(not(all(feature = "desktop", feature = "gpu")))]
++fn main() {
++    eprintln!(
++        "wgpu_child_window example requires the `desktop` feature and the `gpu` feature (cargo run --example wgpu_child_window --features desktop,gpu)"
++    );
++}
+diff --git a/examples/08-apis/window_event.rs b/examples/08-apis/window_event.rs
+index 99e05271d8884cfc0fb76bd68fa875f724d50f37..9eaf04424b6cf932050d005133fe98515b2cdf94 100644
+--- a/examples/08-apis/window_event.rs
++++ b/examples/08-apis/window_event.rs
+@@ -9,20 +9,22 @@
+ //!
+ //! The entire featuresuite of wry and tao is available to you
+ 
+-use dioxus::desktop::{Config, WindowBuilder, window};
+-use dioxus::prelude::*;
++#[cfg(feature = "desktop")]
++mod desktop_app {
++    use dioxus::desktop::{Config, WindowBuilder, window};
++    use dioxus::prelude::*;
+ 
+-fn main() {
+-    dioxus::LaunchBuilder::desktop()
+-        .with_cfg(
+-            Config::new().with_window(
+-                WindowBuilder::new()
+-                    .with_title("Borderless Window")
+-                    .with_decorations(false),
+-            ),
+-        )
+-        .launch(app)
+-}
++    pub(super) fn run() {
++        dioxus::LaunchBuilder::desktop()
++            .with_cfg(
++                Config::new().with_window(
++                    WindowBuilder::new()
++                        .with_title("Borderless Window")
++                        .with_decorations(false),
++                ),
++            )
++            .launch(app)
++    }
+ 
+ fn app() -> Element {
+     rsx!(
+@@ -134,3 +136,16 @@ fn SetTitle() -> Element {
+         }
+     }
+ }
++}
++
++#[cfg(feature = "desktop")]
++fn main() {
++    desktop_app::run();
++}
++
++#[cfg(not(feature = "desktop"))]
++fn main() {
++    eprintln!(
++        "window_event example requires the `desktop` feature (cargo run --example window_event --features desktop)"
++    );
++}
+diff --git a/examples/08-apis/window_focus.rs b/examples/08-apis/window_focus.rs
+index 9290c766dc3700be17e7a32dc2fdb160a6c2fd44..9f74d197a43a77e7d3ec569c3094a349179d7b9f 100644
+--- a/examples/08-apis/window_focus.rs
++++ b/examples/08-apis/window_focus.rs
+@@ -5,14 +5,16 @@
+ //!
+ //! This lets you do things like backgrounding tasks, pausing animations, or changing the UI when the window is focused or not.
+ 
+-use dioxus::desktop::tao::event::Event as WryEvent;
+-use dioxus::desktop::tao::event::WindowEvent;
+-use dioxus::desktop::use_wry_event_handler;
+-use dioxus::prelude::*;
++#[cfg(feature = "desktop")]
++mod desktop_app {
++    use dioxus::desktop::tao::event::Event as WryEvent;
++    use dioxus::desktop::tao::event::WindowEvent;
++    use dioxus::desktop::use_wry_event_handler;
++    use dioxus::prelude::*;
+ 
+-fn main() {
+-    dioxus::launch(app);
+-}
++    pub(super) fn run() {
++        dioxus::launch(app);
++    }
+ 
+ fn app() -> Element {
+     let mut focused = use_signal(|| true);
+@@ -37,3 +39,16 @@ fn app() -> Element {
+         }
+     }
+ }
++}
++
++#[cfg(feature = "desktop")]
++fn main() {
++    desktop_app::run();
++}
++
++#[cfg(not(feature = "desktop"))]
++fn main() {
++    eprintln!(
++        "window_focus example requires the `desktop` feature (cargo run --example window_focus --features desktop)"
++    );
++}
+diff --git a/examples/08-apis/window_popup.rs b/examples/08-apis/window_popup.rs
+index b2fcfcb6e32464a11dead82000bdebaa4b344f84..ea5df5449276d745b514221557a54b349dd6454a 100644
+--- a/examples/08-apis/window_popup.rs
++++ b/examples/08-apis/window_popup.rs
+@@ -1,12 +1,14 @@
+ //! This example shows how to create a popup window and send data back to the parent window.
+ //! Currently Dioxus doesn't support nested renderers, hence the need to create popups as separate windows.
+ 
+-use dioxus::prelude::*;
+-use std::rc::Rc;
++#[cfg(feature = "desktop")]
++mod desktop_app {
++    use dioxus::prelude::*;
++    use std::rc::Rc;
+ 
+-fn main() {
+-    dioxus::LaunchBuilder::desktop().launch(app);
+-}
++    pub(super) fn run() {
++        dioxus::LaunchBuilder::desktop().launch(app);
++    }
+ 
+ fn app() -> Element {
+     let mut emails_sent = use_signal(|| Vec::new() as Vec<String>);
+@@ -68,3 +70,16 @@ fn popup(send: Rc<dyn Fn(String)>) -> Element {
+         }
+     }
+ }
++}
++
++#[cfg(feature = "desktop")]
++fn main() {
++    desktop_app::run();
++}
++
++#[cfg(not(feature = "desktop"))]
++fn main() {
++    eprintln!(
++        "window_popup example requires the `desktop` feature (cargo run --example window_popup --features desktop)"
++    );
++}
+diff --git a/examples/08-apis/window_zoom.rs b/examples/08-apis/window_zoom.rs
+index fea162f12fddb434643997add317e093511a076d..326fad00466bbc93c62e10f483f0516aa525b726 100644
+--- a/examples/08-apis/window_zoom.rs
++++ b/examples/08-apis/window_zoom.rs
+@@ -2,11 +2,13 @@
+ //!
+ //! This example shows how to adjust the zoom of a desktop app using the webview.zoom method.
+ 
+-use dioxus::prelude::*;
++#[cfg(feature = "desktop")]
++mod desktop_app {
++    use dioxus::prelude::*;
+ 
+-fn main() {
+-    dioxus::LaunchBuilder::desktop().launch(app);
+-}
++    pub(super) fn run() {
++        dioxus::LaunchBuilder::desktop().launch(app);
++    }
+ 
+ fn app() -> Element {
+     let mut level = use_signal(|| 1.0);
+@@ -26,3 +28,16 @@ fn app() -> Element {
+         }
+     }
+ }
++}
++
++#[cfg(feature = "desktop")]
++fn main() {
++    desktop_app::run();
++}
++
++#[cfg(not(feature = "desktop"))]
++fn main() {
++    eprintln!(
++        "window_zoom example requires the `desktop` feature (cargo run --example window_zoom --features desktop)"
++    );
++}

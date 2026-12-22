@@ -1,0 +1,63 @@
+From a45c193313805a8c290b47874a7506901f13f4e5 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Tue, 22 Dec 2026 17:58:11 +0800
+Subject: [PATCH 103/103] =?UTF-8?q?fix:=20=E5=88=9B=E5=BB=BA=E6=9C=9F?=
+ =?UTF-8?q?=E7=AA=97=E5=8F=A3=E5=9B=BE=E6=A0=87=E7=BB=9F=E4=B8=80=E4=B8=8B?=
+ =?UTF-8?q?=E5=8F=91=E5=B9=B6=E4=BF=AE=E6=AD=A3=E5=AE=A1=E6=9F=A5=E5=8F=91?=
+ =?UTF-8?q?=E7=8E=B0=E7=9A=84=E6=96=87=E6=A1=A3=E8=A1=A8=E8=BF=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- tao seed_creation_attrs 将 window_icon 派发移出 id==0 分支，spawned UIAbility 创建期经共享 plan 下发，SubWindow 跳过并告警
+- 新增设备 UT ut_seed_creation_window_icon_skips_sub_window / ut_seed_creation_window_icon_handles_spawned_uiability（真机 5 passed）
+- 更新 runner webview 测试模块文档（delete_cookie 返回显式错误）、examples/ohos/README.md 脚本位置表述
+- 更新 patches r4 p3 记录：审查修复 companion commit 13cda3c0、设备 UT 与覆盖率行数
+
+测试情况:
+- tao host 36 passed / wry host 41 passed；runner 30 passed；clippy 与 OHOS check 通过；host-check PASS
+- 设备 UT（HAD-W32/API 26）：tao 5 passed、wry 2 passed
+
+关联:
+- Change: ohos-adaptation-fixes-r4-p3
+- Tasks: 1.5, 2.4, 4.3, 5.2, 5.3
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ examples/ohos/README.md                                | 4 ++--
+ examples/ohos/example-ohos-runner/src/tests/webview.rs | 6 +++---
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/examples/ohos/README.md b/examples/ohos/README.md
+index 81da28a2cdcfc5035951619d5b3e5ea050fc0908..d8888f58709536c22987ea2a9b914254933192b1 100644
+--- a/examples/ohos/README.md
++++ b/examples/ohos/README.md
+@@ -49,8 +49,8 @@ and uncommitted.
+ 
+ ## Build prerequisites
+ 
+-- Source the OHOS SDK/NDK environment first (the workspace `scripts/env.ps1`
+-  sets the compiler, linker and sysroot variables).
++- Source the OHOS SDK/NDK environment first (the out-of-repo workspace
++  `scripts/env.ps1` sets the compiler, linker and sysroot variables).
+ - `DIOXUS_OHOS_ABILITY_SRC` must point at the `openharmony-ability` directory
+   of the same `deps-tauri3` checkout; `dx build --platform ohos` uses it to
+   stage the ArkTS/HAR sources.
+diff --git a/examples/ohos/example-ohos-runner/src/tests/webview.rs b/examples/ohos/example-ohos-runner/src/tests/webview.rs
+index 47614e4c531eeec99990975391242dd314b86dd2..783e542f1d0fd320cd4eb7e3d365761c0d57cf52 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/webview.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/webview.rs
+@@ -1,9 +1,9 @@
+ //! WebView capability cases: cookie round trip and PDF export (OHOS only),
+ //! plus manual devtools/print verification placeholders.
+ //!
+-//! On OHOS `WebView::delete_cookie` is a no-op (the platform cookie store has
+-//! no per-cookie deletion); `set_cookie` + `cookies_for_url` is the covered
+-//! round trip.
++//! On OHOS `WebView::delete_cookie` returns an explicit
++//! `OpenHarmonyWebviewError` (the platform cookie store has no per-cookie
++//! deletion); `set_cookie` + `cookies_for_url` is the covered round trip.
+ 
+ use crate::harness::{TestFuture, TestOutcome};
+ 

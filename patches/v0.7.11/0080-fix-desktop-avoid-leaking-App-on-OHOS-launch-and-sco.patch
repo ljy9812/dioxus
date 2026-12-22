@@ -1,7 +1,7 @@
 From cc3b637ec5e55a531c741239a0a01dacbe30534c Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:35:37 +0800
-Subject: [PATCH 80/96] fix(desktop): avoid leaking App on OHOS launch and
+Subject: [PATCH 080/103] fix(desktop): avoid leaking App on OHOS launch and
  scope Shutdown/signal-hook to non-OHOS
 
 ---

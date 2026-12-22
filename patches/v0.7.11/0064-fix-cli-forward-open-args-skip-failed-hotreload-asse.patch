@@ -1,7 +1,7 @@
 From bcfc52858bef6d5413e16a1aa18a78b9285dcffc Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 12:12:29 +0800
-Subject: [PATCH 64/96] fix(cli): forward open args, skip failed hotreload
+Subject: [PATCH 064/103] fix(cli): forward open args, skip failed hotreload
  assets, monitor lldb-server
 
 ---
