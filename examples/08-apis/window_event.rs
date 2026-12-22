@@ -9,20 +9,22 @@
 //!
 //! The entire featuresuite of wry and tao is available to you
 
-use dioxus::desktop::{Config, WindowBuilder, window};
-use dioxus::prelude::*;
+#[cfg(feature = "desktop")]
+mod desktop_app {
+    use dioxus::desktop::{Config, WindowBuilder, window};
+    use dioxus::prelude::*;
 
-fn main() {
-    dioxus::LaunchBuilder::desktop()
-        .with_cfg(
-            Config::new().with_window(
-                WindowBuilder::new()
-                    .with_title("Borderless Window")
-                    .with_decorations(false),
-            ),
-        )
-        .launch(app)
-}
+    pub(super) fn run() {
+        dioxus::LaunchBuilder::desktop()
+            .with_cfg(
+                Config::new().with_window(
+                    WindowBuilder::new()
+                        .with_title("Borderless Window")
+                        .with_decorations(false),
+                ),
+            )
+            .launch(app)
+    }
 
 fn app() -> Element {
     rsx!(
@@ -133,4 +135,17 @@ fn SetTitle() -> Element {
             }
         }
     }
+}
+}
+
+#[cfg(feature = "desktop")]
+fn main() {
+    desktop_app::run();
+}
+
+#[cfg(not(feature = "desktop"))]
+fn main() {
+    eprintln!(
+        "window_event example requires the `desktop` feature (cargo run --example window_event --features desktop)"
+    );
 }

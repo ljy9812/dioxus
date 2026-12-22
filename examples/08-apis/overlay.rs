@@ -5,16 +5,18 @@
 //!
 //! We also add a global shortcut to toggle the overlay on and off, so you could build a raycast-type app with this.
 
-use dioxus::desktop::{
-    HotKeyState, LogicalSize, WindowBuilder, tao::dpi::PhysicalPosition, use_global_shortcut,
-};
-use dioxus::prelude::*;
+#[cfg(feature = "desktop")]
+mod desktop_app {
+    use dioxus::desktop::{
+        HotKeyState, LogicalSize, WindowBuilder, tao::dpi::PhysicalPosition, use_global_shortcut,
+    };
+    use dioxus::prelude::*;
 
-fn main() {
-    dioxus::LaunchBuilder::desktop()
-        .with_cfg(make_config())
-        .launch(app);
-}
+    pub(super) fn run() {
+        dioxus::LaunchBuilder::desktop()
+            .with_cfg(make_config())
+            .launch(app);
+    }
 
 fn app() -> Element {
     let mut show_overlay = use_signal(|| true);
@@ -59,4 +61,17 @@ fn make_window() -> WindowBuilder {
         .with_always_on_top(true)
         .with_position(PhysicalPosition::new(0, 0))
         .with_max_inner_size(LogicalSize::new(100000, 50))
+}
+}
+
+#[cfg(feature = "desktop")]
+fn main() {
+    desktop_app::run();
+}
+
+#[cfg(not(feature = "desktop"))]
+fn main() {
+    eprintln!(
+        "overlay example requires the `desktop` feature (cargo run --example overlay --features desktop)"
+    );
 }

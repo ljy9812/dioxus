@@ -953,25 +953,21 @@ doc-scrape-examples = true
 
 [[example]]
 name = "window_popup"
-required-features = ["desktop"]
 path = "examples/08-apis/window_popup.rs"
 doc-scrape-examples = true
 
 [[example]]
 name = "custom_html"
-required-features = ["desktop"]
 path = "examples/08-apis/custom_html.rs"
 doc-scrape-examples = true
 
 [[example]]
 name = "multiwindow_with_tray_icon"
-required-features = ["desktop"]
 path = "examples/08-apis/multiwindow_with_tray_icon.rs"
 doc-scrape-examples = true
 
 [[example]]
 name = "window_event"
-required-features = ["desktop"]
 path = "examples/08-apis/window_event.rs"
 doc-scrape-examples = true
 
@@ -987,7 +983,6 @@ doc-scrape-examples = true
 
 [[example]]
 name = "overlay"
-required-features = ["desktop"]
 path = "examples/08-apis/overlay.rs"
 doc-scrape-examples = true
 
@@ -998,7 +993,6 @@ doc-scrape-examples = true
 
 [[example]]
 name = "video_stream"
-required-features = ["desktop"]
 path = "examples/08-apis/video_stream.rs"
 doc-scrape-examples = true
 
@@ -1014,7 +1008,6 @@ doc-scrape-examples = true
 
 [[example]]
 name = "window_focus"
-required-features = ["desktop"]
 path = "examples/08-apis/window_focus.rs"
 doc-scrape-examples = true
 
@@ -1025,13 +1018,11 @@ doc-scrape-examples = true
 
 [[example]]
 name = "notification"
-required-features = ["desktop"]
 path = "examples/08-apis/notification.rs"
 doc-scrape-examples = true
 
 [[example]]
 name = "shortcut"
-required-features = ["desktop"]
 path = "examples/08-apis/shortcut.rs"
 doc-scrape-examples = true
 
@@ -1048,24 +1039,20 @@ doc-scrape-examples = true
 [[example]]
 name = "wgpu_child_window"
 path = "examples/08-apis/wgpu_child_window.rs"
-required-features = ["gpu", "desktop"]
 doc-scrape-examples = true
 
 [[example]]
 name = "multiwindow"
-required-features = ["desktop"]
 path = "examples/08-apis/multiwindow.rs"
 doc-scrape-examples = true
 
 [[example]]
 name = "window_zoom"
-required-features = ["desktop"]
 path = "examples/08-apis/window_zoom.rs"
 doc-scrape-examples = true
 
 [[example]]
 name = "custom_menu"
-required-features = ["desktop"]
 path = "examples/08-apis/custom_menu.rs"
 doc-scrape-examples = true
 

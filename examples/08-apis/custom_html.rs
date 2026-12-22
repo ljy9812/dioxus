@@ -1,13 +1,15 @@
 //! This example shows how to use a custom index.html and custom <HEAD> extensions
 //! to add things like stylesheets, scripts, and third-party JS libraries.
 
-use dioxus::prelude::*;
+#[cfg(feature = "desktop")]
+mod desktop_app {
+    use dioxus::prelude::*;
 
-fn main() {
-    dioxus::LaunchBuilder::new()
-        .with_cfg(
-            dioxus::desktop::Config::new().with_custom_index(
-                r#"
+    pub(super) fn run() {
+        dioxus::LaunchBuilder::new()
+            .with_cfg(
+                dioxus::desktop::Config::new().with_custom_index(
+                    r#"
 <!DOCTYPE html>
 <html>
   <head>
@@ -21,14 +23,27 @@ fn main() {
   </body>
 </html>
         "#
-                .into(),
-            ),
-        )
-        .launch(app);
-}
+                    .into(),
+                ),
+            )
+            .launch(app);
+    }
 
 fn app() -> Element {
     rsx! {
         h1 { "Custom HTML!" }
     }
+}
+}
+
+#[cfg(feature = "desktop")]
+fn main() {
+    desktop_app::run();
+}
+
+#[cfg(not(feature = "desktop"))]
+fn main() {
+    eprintln!(
+        "custom_html example requires the `desktop` feature (cargo run --example custom_html --features desktop)"
+    );
 }

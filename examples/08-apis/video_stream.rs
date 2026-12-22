@@ -2,22 +2,24 @@
 //!
 //! You could load in any file type, but this example uses a video file.
 
-use dioxus::desktop::wry::http;
-use dioxus::desktop::wry::http::Response;
-use dioxus::desktop::{AssetRequest, use_asset_handler};
-use dioxus::prelude::*;
-use http::{header::*, response::Builder as ResponseBuilder, status::StatusCode};
-use std::{io::SeekFrom, path::PathBuf};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+#[cfg(feature = "desktop")]
+mod desktop_app {
+    use dioxus::desktop::wry::http;
+    use dioxus::desktop::wry::http::Response;
+    use dioxus::desktop::{AssetRequest, use_asset_handler};
+    use dioxus::prelude::*;
+    use http::{header::*, response::Builder as ResponseBuilder, status::StatusCode};
+    use std::{io::SeekFrom, path::PathBuf};
+    use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
-const VIDEO_PATH: &str = "./examples/assets/test_video.mp4";
+    const VIDEO_PATH: &str = "./examples/assets/test_video.mp4";
 
-fn main() {
-    // For the sake of this example, we will download the video file if it doesn't exist
-    ensure_video_is_loaded();
+    pub(super) fn run() {
+        // For the sake of this example, we will download the video file if it doesn't exist
+        ensure_video_is_loaded();
 
-    dioxus::launch(app);
-}
+        dioxus::launch(app);
+    }
 
 fn app() -> Element {
     // Any request to /videos will be handled by this handler
@@ -194,4 +196,17 @@ fn ensure_video_is_loaded() {
                 }
             });
     }
+}
+}
+
+#[cfg(feature = "desktop")]
+fn main() {
+    desktop_app::run();
+}
+
+#[cfg(not(feature = "desktop"))]
+fn main() {
+    eprintln!(
+        "video_stream example requires the `desktop` feature (cargo run --example video_stream --features desktop)"
+    );
 }

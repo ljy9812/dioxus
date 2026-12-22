@@ -5,38 +5,40 @@
 //!
 //! To use this feature set `with_as_child_window()` on your desktop config which will then let you
 
-use dioxus::prelude::*;
-use dioxus::{
-    desktop::tao::{event::Event as WryEvent, window::Window},
-    desktop::{Config, tao::window::WindowBuilder, use_wry_event_handler, window},
-};
-use std::sync::Arc;
+#[cfg(all(feature = "desktop", feature = "gpu"))]
+mod desktop_app {
+    use dioxus::prelude::*;
+    use dioxus::{
+        desktop::tao::{event::Event as WryEvent, window::Window},
+        desktop::{Config, tao::window::WindowBuilder, use_wry_event_handler, window},
+    };
+    use std::sync::Arc;
 
-fn main() {
-    let config = Config::new()
-        .with_window(WindowBuilder::new().with_transparent(true))
-        .with_on_window(|window, dom| {
-            let resources = Arc::new(pollster::block_on(async {
-                let resource = GraphicsContextAsyncBuilder {
-                    desktop: window,
-                    resources_builder: |ctx| Box::pin(GraphicsResources::new(ctx.clone())),
-                }
-                .build()
-                .await;
+    pub(super) fn run() {
+        let config = Config::new()
+            .with_window(WindowBuilder::new().with_transparent(true))
+            .with_on_window(|window, dom| {
+                let resources = Arc::new(pollster::block_on(async {
+                    let resource = GraphicsContextAsyncBuilder {
+                        desktop: window,
+                        resources_builder: |ctx| Box::pin(GraphicsResources::new(ctx.clone())),
+                    }
+                    .build()
+                    .await;
 
-                resource.with_resources(|resources| resources.render());
+                    resource.with_resources(|resources| resources.render());
 
-                resource
-            }));
+                    resource
+                }));
 
-            dom.provide_root_context(resources);
-        })
-        .with_as_child_window();
+                dom.provide_root_context(resources);
+            })
+            .with_as_child_window();
 
-    dioxus::LaunchBuilder::desktop()
-        .with_cfg(config)
-        .launch(app);
-}
+        dioxus::LaunchBuilder::desktop()
+            .with_cfg(config)
+            .launch(app);
+    }
 
 fn app() -> Element {
     let graphics_resources = consume_context::<Arc<GraphicsContext>>();
@@ -244,4 +246,17 @@ fn fs_main() -> @location(0) vec4<f32> {
         queue.submit(Some(encoder.finish()));
         frame.present();
     }
+}
+}
+
+#[cfg(all(feature = "desktop", feature = "gpu"))]
+fn main() {
+    desktop_app::run();
+}
+
+#[cfg(not(all(feature = "desktop", feature = "gpu")))]
+fn main() {
+    eprintln!(
+        "wgpu_child_window example requires the `desktop` feature and the `gpu` feature (cargo run --example wgpu_child_window --features desktop,gpu)"
+    );
 }

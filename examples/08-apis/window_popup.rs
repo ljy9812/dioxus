@@ -1,12 +1,14 @@
 //! This example shows how to create a popup window and send data back to the parent window.
 //! Currently Dioxus doesn't support nested renderers, hence the need to create popups as separate windows.
 
-use dioxus::prelude::*;
-use std::rc::Rc;
+#[cfg(feature = "desktop")]
+mod desktop_app {
+    use dioxus::prelude::*;
+    use std::rc::Rc;
 
-fn main() {
-    dioxus::LaunchBuilder::desktop().launch(app);
-}
+    pub(super) fn run() {
+        dioxus::LaunchBuilder::desktop().launch(app);
+    }
 
 fn app() -> Element {
     let mut emails_sent = use_signal(|| Vec::new() as Vec<String>);
@@ -67,4 +69,17 @@ fn popup(send: Rc<dyn Fn(String)>) -> Element {
             input { oninput: move |e| user_input.set(e.value()), value: "{user_input}" }
         }
     }
+}
+}
+
+#[cfg(feature = "desktop")]
+fn main() {
+    desktop_app::run();
+}
+
+#[cfg(not(feature = "desktop"))]
+fn main() {
+    eprintln!(
+        "window_popup example requires the `desktop` feature (cargo run --example window_popup --features desktop)"
+    );
 }

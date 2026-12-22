@@ -2,11 +2,13 @@
 //!
 //! This example shows how to adjust the zoom of a desktop app using the webview.zoom method.
 
-use dioxus::prelude::*;
+#[cfg(feature = "desktop")]
+mod desktop_app {
+    use dioxus::prelude::*;
 
-fn main() {
-    dioxus::LaunchBuilder::desktop().launch(app);
-}
+    pub(super) fn run() {
+        dioxus::LaunchBuilder::desktop().launch(app);
+    }
 
 fn app() -> Element {
     let mut level = use_signal(|| 1.0);
@@ -25,4 +27,17 @@ fn app() -> Element {
             }
         }
     }
+}
+}
+
+#[cfg(feature = "desktop")]
+fn main() {
+    desktop_app::run();
+}
+
+#[cfg(not(feature = "desktop"))]
+fn main() {
+    eprintln!(
+        "window_zoom example requires the `desktop` feature (cargo run --example window_zoom --features desktop)"
+    );
 }

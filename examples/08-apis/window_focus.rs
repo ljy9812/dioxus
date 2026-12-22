@@ -5,14 +5,16 @@
 //!
 //! This lets you do things like backgrounding tasks, pausing animations, or changing the UI when the window is focused or not.
 
-use dioxus::desktop::tao::event::Event as WryEvent;
-use dioxus::desktop::tao::event::WindowEvent;
-use dioxus::desktop::use_wry_event_handler;
-use dioxus::prelude::*;
+#[cfg(feature = "desktop")]
+mod desktop_app {
+    use dioxus::desktop::tao::event::Event as WryEvent;
+    use dioxus::desktop::tao::event::WindowEvent;
+    use dioxus::desktop::use_wry_event_handler;
+    use dioxus::prelude::*;
 
-fn main() {
-    dioxus::launch(app);
-}
+    pub(super) fn run() {
+        dioxus::launch(app);
+    }
 
 fn app() -> Element {
     let mut focused = use_signal(|| true);
@@ -36,4 +38,17 @@ fn app() -> Element {
             }
         }
     }
+}
+}
+
+#[cfg(feature = "desktop")]
+fn main() {
+    desktop_app::run();
+}
+
+#[cfg(not(feature = "desktop"))]
+fn main() {
+    eprintln!(
+        "window_focus example requires the `desktop` feature (cargo run --example window_focus --features desktop)"
+    );
 }
