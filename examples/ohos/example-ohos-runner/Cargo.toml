@@ -29,6 +29,10 @@ serde_json = { workspace = true }
 # Used by `08-apis/eval.rs`, which is mounted with `#[path]`.
 async-std = "1.13.1"
 
+# The `../../../../deps-tauri3/...` paths expect a `deps-tauri3` checkout that
+# is a sibling of the `dioxus` repository root (four levels up from this crate).
+# Do not replace them with personal absolute paths; see `examples/ohos/README.md`
+# for overriding the layout with a `[patch]`/path override.
 [target.'cfg(target_env = "ohos")'.dependencies]
 openharmony-ability = { path = "../../../../deps-tauri3/openharmony-ability/crates/ability" }
 openharmony-ability-derive = { path = "../../../../deps-tauri3/openharmony-ability/crates/derive" }
