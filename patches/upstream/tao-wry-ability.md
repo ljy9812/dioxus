@@ -1,7 +1,7 @@
 # Upstreaming audit: `target_env = "ohos"` in the Tauri 3 stack
 
 Scope: this document audits the read-only sibling snapshot `../deps-tauri3`
-(tao `ff4bd4ea` / wry `22b3af7` / openharmony-ability `d723ff89`) for
+(tao `f667d9d3` / wry `2abf093` / openharmony-ability `2a74f81d`) for
 upstreaming the Dioxus OHOS delta. **Do not modify `../deps-tauri3` from this
 repository**; all changes listed below are proposals for the upstream repos.
 
@@ -235,3 +235,79 @@ plugin-accessibility 15 / plugin-resource 4 / plugin-autostart 6 全绿（共 34
 `PASS: host check matrix`；`bot-gate` clippy/test 全通过，metric 仅报既有基线债务
 （无本 phase 新增规则，按既有基线豁免记录）；增量覆盖率宿主可插桩 429/601
 （71.4%），扣除 169 行平台/桥接不可达后 429/432（99.3%）。
+
+## r4 p3（`ohos-adaptation-fixes-r4-p3`）pin 与修复记录
+
+本轮以路径依赖方式使用 `../deps-tauri3`（tao / wry / openharmony-ability 三个快照目录，
+非 git 仓），已在同步上游 ohdev 之后以新 pin 为基线：
+
+- tao `f667d9d3` / wry `2abf093` / openharmony-ability `2a74f81d`（含 round3 本地补丁）。
+- 相对基线快照 `target/deps-tauri3-baseline-r4` 的 p3 改动共 8 个源码文件
+  （tao 5：`src/ohos_pure.rs`、`src/platform_impl/ohos/{mod.rs,window.rs,event_loop.rs}`、
+  `src/window.rs`；wry 3：`src/lib.rs`、`src/ohos/mod.rs`、`src/ohos_pure.rs`），已通过
+  GitHub API 推送到 companion 仓 `ljy9812/dioxus-ohos-deps` main：初始同步 commit
+  `5790802a2aa4420a0fd5c54e5c08b1833457c4ea`（父 `4e10b501f729c50c6c74e46da140a44b376ce567`，
+  7 文件），`cargo fmt` 后格式化增量 commit
+  `11ea0debc3c55fd8106ab725e49f214380a8c0a7`（父 `5790802a2aa4420a0fd5c54e5c08b1833457c4ea`，
+  3 文件：`tao/src/ohos_pure.rs`、`tao/src/platform_impl/ohos/{window.rs,event_loop.rs}`，
+  仅格式化），均不改写历史、不 force push；排除 `Cargo.lock`、`target/`、`.botgate-gate/`，
+  未推送任何构建产物或签名材料。
+
+关键修复摘要（#16/#17/#18/#25）：
+
+- **#16（tao `drag_window`）**：`platform_impl/ohos/window.rs::drag_window` 记录说明性
+  `debug!` 后返回 `ohos_pure::drag_window_result()`（`ExternalError::NotSupported`，
+  Display 为 `the requested operation is not supported by Tao`）；`tao/src/window.rs`
+  文档标注 OpenHarmony 始终返回 `NotSupported`（`startMoving` 只能从 ArkTS 触摸回调调用）。
+- **#18（tao `set_window_icon` / `with_window_icon`）**：`PlatformIcon` 改为 `RgbaIcon`；
+  `ohos_pure::window_icon_plan` 判定 API 22+、PC/2in1、UIAbility 窗口、正方形 RGBA 且
+  ≤1024，满足时经 `spawn_or_queue_deferred("set_window_icon", ...)` 调用
+  `client.set_window_icon(WindowIconRequest { window_id, rgba, size })`（ArkTS
+  `setMissionWindowIcon`）；`None` 以 `size: 0` 恢复打包 Ability 图标；SubWindow、旧 API、
+  非桌面形态、非正方形/超限/缺 window_id 跳过并 warn；`seed_creation_attrs` 对创建期
+  `window_icon` 走同一路径。
+- **#25（tao `set_always_on_top`）**：`ohos_pure::always_on_top_plan` 区分
+  UIAbility（记录意图位并派发 `setWindowTopmost`，API 14+、需
+  `ohos.permission.WINDOW_TOPMOST`，仅 freeform 生效）与 SubWindow（记 `error!` 并跳过，
+  不写意图位、不派发）；`tao/src/window.rs` 文档同步。
+- **#17（wry `delete_cookie` / `focus_parent`）**：新增 `ohos_pure` 稳定消息
+  `delete_cookie_unsupported_message` / `focus_parent_unsupported_message`；
+  `wry/src/ohos/mod.rs` 经共享 `unsupported_webview_error` 记录 `warn!` 后返回
+  `Err(Error::OpenHarmonyWebviewError(msg.to_owned()))`（`focus_parent` 不再派发
+  `Focus`）；`wry/src/lib.rs` 文档改为返回 `OpenHarmonyWebviewError`，删除 no-op 表述
+  （`delete_cookie` 仍说明不做 bulk clear 回退）。
+- **#54（已由上游解决，仅记录）**：新 pin 的 wry 已在
+  `WebViewBuilderExtOhos::drag_drop_overlay` / `WebViewAttributes::drag_drop_overlay`
+  透传（`wry/src/lib.rs`、`wry/src/ohos/mod.rs`），ArkTS
+  `openharmony-ability/plugins/webview/src/main/ets/WebviewBuilder.ets` 实现 overlay 与
+  拖拽事件桥接；本轮不再修改。
+
+验证命令（串行执行；OHOS target 命令前
+`. D:\xuqiu\dioxus-ohos\scripts\env.ps1`，并设
+`$env:DIOXUS_OHOS_ABILITY_SRC` 指向 `deps-tauri3/openharmony-ability`；deps host 测试前
+注入 `$env:LIB` 指向 `p3-host-stubs/target/host-stub-libs`，按 crate 分别执行）：
+
+```powershell
+# deps host 单测与 clippy（在各自 crate 目录）
+cargo test -p tao --lib
+cargo test -p wry --lib
+cargo clippy -p tao --all-targets -- -D warnings
+cargo clippy -p wry --all-targets -- -D warnings
+# OHOS target 编译检查（从主仓目录带 manifest-path 以复用本地 .cargo 配置）
+cargo check --manifest-path ../deps-tauri3/tao/Cargo.toml -p tao --lib --tests --target aarch64-unknown-linux-ohos
+cargo check --manifest-path ../deps-tauri3/wry/Cargo.toml -p wry --lib --tests --target aarch64-unknown-linux-ohos
+# 主仓 host 检查与 runner 测试
+D:\xuqiu\dioxus-ohos\scripts\host-check.ps1
+cargo test -p example-ohos-runner --lib
+```
+
+本轮实测（2026-12-22）：宿主单测 tao 36 passed / wry 41 passed（0 failed）；tao 与 wry
+clippy `-D warnings` 清洁；OHOS-target `cargo check --lib --tests`（tao 与 wry）通过；
+`host-check.ps1` 输出 `PASS: host check matrix`；`example-ohos-runner --lib` 30 passed；
+增量覆盖率（基线 `target/deps-tauri3-baseline-r4`，排除 `#[cfg(test)]` 模块与测试文件）
+宿主可插桩新增/修改生产行 60/60 = 100.0%（tao `ohos_pure.rs` 54/54，wry `ohos_pure.rs`
+6/6）；平台不可达行列明：`tao/src/platform_impl/ohos/mod.rs` 1 行、
+`tao/src/platform_impl/ohos/window.rs` 89 行、`tao/src/platform_impl/ohos/event_loop.rs` 4 行、
+`wry/src/ohos/mod.rs` 20 行，另
+`tao/src/window.rs` 17 行与 `wry/src/lib.rs` 8 行为文档注释（0 插桩行）。真机/ArkTS 项
+见 `../notes/manual-tests-ohos.md` 第十九章（均标注「待真机验证」）。
