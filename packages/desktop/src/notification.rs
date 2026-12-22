@@ -6,14 +6,38 @@
 //! the event loop starts. The payload rules mirror the bridge plugin's own
 //! validation so bad input fails on the caller side with a clear error.
 
-/// Maximum icon size accepted by the notification bridge (16 MiB).
+/// Maximum image, avatar or icon size accepted by the notification bridge (16 MiB).
 const MAX_ICON_BYTES: usize = 16 * 1024 * 1024;
+
+/// Notification slot classification accepted by the bridge.
+const SLOT_DEFAULT: &str = "default";
+/// Social communication slot classification accepted by the bridge.
+const SLOT_SOCIAL: &str = "social";
+
+/// A notification action button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotificationAction {
+    /// Stable action identifier reported back in the response URI.
+    pub id: String,
+    /// User-visible action label.
+    pub label: String,
+}
+
+impl NotificationAction {
+    /// Creates a notification action with the given id and label.
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+        }
+    }
+}
 
 /// A notification request accepted by the OHOS notification bridge.
 ///
-/// Build one with [`Notification::new`], optionally attach an icon, then
-/// [`Notification::show`] it (on OHOS; awaiting it from a coroutine is the
-/// normal way to post one).
+/// Build one with [`Notification::new`], optionally attach presentation fields
+/// and actions, then [`Notification::show`] it (on OHOS; awaiting it from a
+/// coroutine is the normal way to post one).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notification {
     /// Stable tag identifying this notification; also used to dismiss it.
@@ -23,7 +47,23 @@ pub struct Notification {
     /// Notification body text.
     pub body: String,
     /// Optional small icon (PNG bytes, at most 16 MiB).
+    ///
+    /// Legacy alias for [`Self::avatar`]; when both are set, `avatar` wins.
     pub icon: Option<Vec<u8>>,
+    /// Action buttons (at most three).
+    pub actions: Vec<NotificationAction>,
+    /// Whether sound and vibration are disabled (API 23+).
+    pub silent: Option<bool>,
+    /// Notification group identifier.
+    pub group: Option<String>,
+    /// Sender display name.
+    pub sender_name: Option<String>,
+    /// Optional large image bytes (at most 16 MiB).
+    pub image: Option<Vec<u8>>,
+    /// Optional avatar bytes mapped to the notification small icon (at most 16 MiB).
+    pub avatar: Option<Vec<u8>>,
+    /// Optional slot classification (`"default"` or `"social"`).
+    pub slot: Option<String>,
 }
 
 impl Notification {
@@ -34,6 +74,13 @@ impl Notification {
             title: title.into(),
             body: body.into(),
             icon: None,
+            actions: Vec::new(),
+            silent: None,
+            group: None,
+            sender_name: None,
+            image: None,
+            avatar: None,
+            slot: None,
         }
     }
 
@@ -44,20 +91,87 @@ impl Notification {
         self
     }
 
+    /// Attaches action buttons (at most three).
+    pub fn with_actions(mut self, actions: Vec<NotificationAction>) -> Self {
+        self.actions = actions;
+        self
+    }
+
+    /// Sets whether the notification is silent.
+    pub fn with_silent(mut self, silent: bool) -> Self {
+        self.silent = Some(silent);
+        self
+    }
+
+    /// Sets the notification group identifier.
+    pub fn with_group(mut self, group: impl Into<String>) -> Self {
+        self.group = Some(group.into());
+        self
+    }
+
+    /// Sets the sender display name.
+    pub fn with_sender_name(mut self, sender_name: impl Into<String>) -> Self {
+        self.sender_name = Some(sender_name.into());
+        self
+    }
+
+    /// Attaches a large image (at most 16 MiB).
+    pub fn with_image(mut self, image: Vec<u8>) -> Self {
+        self.image = Some(image);
+        self
+    }
+
+    /// Attaches an avatar mapped to the notification small icon (at most 16 MiB).
+    pub fn with_avatar(mut self, avatar: Vec<u8>) -> Self {
+        self.avatar = Some(avatar);
+        self
+    }
+
+    /// Sets the notification slot (`"default"` or `"social"`).
+    pub fn with_slot(mut self, slot: impl Into<String>) -> Self {
+        self.slot = Some(slot.into());
+        self
+    }
+
+    /// Selects the social or default notification slot.
+    pub fn with_social(mut self, social: bool) -> Self {
+        self.slot = Some(if social { SLOT_SOCIAL } else { SLOT_DEFAULT }.to_string());
+        self
+    }
+
     /// Checks the fields against the notification bridge's contract.
     ///
-    /// Returns a human readable reason when the payload would be rejected.
+    /// Returns a human readable reason when the payload would be rejected. The
+    /// validation order and messages match the bridge plugin.
     pub fn validate(&self) -> Result<(), String> {
-        if self.tag.trim().is_empty() || self.title.trim().is_empty() || self.body.trim().is_empty()
-        {
-            return Err("notification tag, title and body must not be empty".into());
+        if self.actions.len() > 3 {
+            return Err("Notification supports at most 3 actions".into());
         }
-        if self
-            .icon
-            .as_ref()
-            .is_some_and(|icon| icon.len() > MAX_ICON_BYTES)
+        if self.tag.trim().is_empty()
+            || self.title.trim().is_empty()
+            || self.body.trim().is_empty()
+            || self
+                .actions
+                .iter()
+                .any(|action| action.id.trim().is_empty() || action.label.trim().is_empty())
         {
-            return Err("notification icon exceeds 16 MiB".into());
+            return Err("Invalid notification tag, title, body or action".into());
+        }
+        if [
+            self.image.as_ref(),
+            self.avatar.as_ref(),
+            self.icon.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|bytes| bytes.len() > MAX_ICON_BYTES)
+        {
+            return Err("Notification image exceeds 16 MiB".into());
+        }
+        if let Some(slot) = self.slot.as_deref() {
+            if slot != SLOT_DEFAULT && slot != SLOT_SOCIAL {
+                return Err(format!("Unsupported notification slot '{slot}'"));
+            }
         }
         Ok(())
     }
@@ -71,7 +185,9 @@ mod imp {
     use super::{Notification, MAX_ICON_BYTES};
     use crate::util::{init_into_slot, RefreshableSlot};
     use openharmony_ability::OpenHarmonyApp;
-    use openharmony_ability_plugin_notification::{NotificationClient, ShowNotificationRequest};
+    use openharmony_ability_plugin_notification::{
+        NotificationAction as PluginNotificationAction, NotificationClient, ShowNotificationRequest,
+    };
     use std::sync::Arc;
 
     static CLIENT: RefreshableSlot<Arc<NotificationClient>> = RefreshableSlot::new();
@@ -80,11 +196,10 @@ mod imp {
     /// setup, after the ability app exists and the plugin is registered.
     ///
     /// Repeated calls replace the previous client; a failed initialization
-    /// leaves the slot empty.
-    pub(crate) fn init(app: &OpenHarmonyApp) {
-        if let Err(err) = init_into_slot(&CLIENT, NotificationClient::new(app).map(Arc::new)) {
-            tracing::error!("failed to create the OHOS notification client: {err}");
-        }
+    /// leaves the slot empty and returns a prefixed error so startup can abort.
+    pub(crate) fn init(app: &OpenHarmonyApp) -> Result<(), String> {
+        init_into_slot(&CLIENT, NotificationClient::new(app).map(Arc::new))
+            .map_err(crate::ohos_boot::notification_client_init_error)
     }
 
     fn client() -> Result<Arc<NotificationClient>, String> {
@@ -109,9 +224,42 @@ mod imp {
         pub async fn show(&self) -> anyhow::Result<bool> {
             self.validate().map_err(anyhow::Error::msg)?;
             let mut request = ShowNotificationRequest::new(&self.tag, &self.title, &self.body);
-            if let Some(icon) = &self.icon {
-                debug_assert!(icon.len() <= MAX_ICON_BYTES);
-                request = request.avatar(icon.clone());
+            if !self.actions.is_empty() {
+                request = request.actions(
+                    self.actions
+                        .iter()
+                        .map(|action| PluginNotificationAction {
+                            id: action.id.clone(),
+                            label: action.label.clone(),
+                        })
+                        .collect(),
+                );
+            }
+            if let Some(silent) = self.silent {
+                request = request.silent(silent);
+            }
+            if let Some(group) = &self.group {
+                request = request.group(group.clone());
+            }
+            if let Some(sender_name) = &self.sender_name {
+                request = request.sender_name(sender_name.clone());
+            }
+            if let Some(image) = &self.image {
+                debug_assert!(image.len() <= MAX_ICON_BYTES);
+                request = request.image(image.clone());
+            }
+            if let Some(avatar) = self.avatar.as_ref().or(self.icon.as_ref()) {
+                debug_assert!(avatar.len() <= MAX_ICON_BYTES);
+                request = request.avatar(avatar.clone());
+            }
+            if let Some(slot) = self.slot.as_deref() {
+                match slot {
+                    super::SLOT_SOCIAL => request = request.social(true),
+                    super::SLOT_DEFAULT => request = request.social(false),
+                    other => {
+                        return Err(anyhow::anyhow!("Unsupported notification slot '{other}'"));
+                    }
+                }
             }
             Ok(client().map_err(anyhow::Error::msg)?.show(request).await?)
         }
@@ -155,39 +303,124 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
-    use super::Notification;
+    use super::*;
 
+    /// UT for a fully populated notification payload.
+    /// # Brief: every field within limits passes validation.
     #[test]
-    fn valid_payload_passes() {
-        let notification = Notification::new("tag", "Title", "Body");
+    fn ut_notification_valid_full_payload_passes() {
+        let notification = Notification::new("tag", "Title", "Body")
+            .with_icon(vec![1, 2, 3])
+            .with_actions(vec![
+                NotificationAction::new("a", "Open"),
+                NotificationAction::new("b", "Dismiss"),
+                NotificationAction::new("c", "Later"),
+            ])
+            .with_silent(true)
+            .with_group("group")
+            .with_sender_name("Sender")
+            .with_image(vec![4, 5])
+            .with_avatar(vec![6, 7])
+            .with_slot("default");
         assert_eq!(notification.validate(), Ok(()));
+    }
+
+    /// UT for the default slot value.
+    /// # Brief: slot = "default" is accepted.
+    #[test]
+    fn ut_notification_default_slot_passes() {
+        let notification = Notification::new("tag", "Title", "Body").with_slot("default");
+        assert_eq!(notification.slot.as_deref(), Some("default"));
+        assert_eq!(notification.validate(), Ok(()));
+    }
+
+    /// UT for the action count limit.
+    /// # Brief: four actions are rejected with the plugin message.
+    #[test]
+    fn ut_notification_rejects_more_than_three_actions() {
+        let actions = (0..4)
+            .map(|i| NotificationAction::new(format!("a{i}"), "Label"))
+            .collect();
+        let notification = Notification::new("tag", "Title", "Body").with_actions(actions);
         assert_eq!(
-            Notification::new("tag", "Title", "Body")
-                .with_icon(vec![1, 2, 3])
-                .validate(),
-            Ok(())
+            notification.validate(),
+            Err("Notification supports at most 3 actions".to_string())
         );
     }
 
+    /// UT for empty required fields.
+    /// # Brief: empty text fields or action fields share the plugin message.
     #[test]
-    fn empty_text_fields_are_rejected() {
+    fn ut_notification_rejects_empty_action() {
         for (tag, title, body) in [
             ("", "Title", "Body"),
             ("tag", "  ", "Body"),
             ("tag", "Title", ""),
         ] {
             let notification = Notification::new(tag, title, body);
-            assert!(notification.validate().is_err(), "{notification:?}");
+            assert_eq!(
+                notification.validate(),
+                Err("Invalid notification tag, title, body or action".to_string()),
+                "{notification:?}"
+            );
         }
+        let empty_id = Notification::new("tag", "Title", "Body")
+            .with_actions(vec![NotificationAction::new(" ", "Label")]);
+        assert_eq!(
+            empty_id.validate(),
+            Err("Invalid notification tag, title, body or action".to_string())
+        );
+        let empty_label = Notification::new("tag", "Title", "Body")
+            .with_actions(vec![NotificationAction::new("id", "")]);
+        assert_eq!(
+            empty_label.validate(),
+            Err("Invalid notification tag, title, body or action".to_string())
+        );
     }
 
+    /// UT for oversized image and avatar payloads.
+    /// # Brief: image, avatar and legacy icon over 16 MiB are rejected.
     #[test]
-    fn oversized_icon_is_rejected() {
-        let icon = vec![0u8; 16 * 1024 * 1024 + 1];
-        let notification = Notification::new("tag", "Title", "Body").with_icon(icon);
+    fn ut_notification_rejects_oversized_image_and_avatar() {
+        let oversized = vec![0u8; MAX_ICON_BYTES + 1];
+        let notification = Notification::new("tag", "Title", "Body").with_image(oversized.clone());
         assert_eq!(
             notification.validate(),
-            Err("notification icon exceeds 16 MiB".to_string())
+            Err("Notification image exceeds 16 MiB".to_string())
         );
+        let notification = Notification::new("tag", "Title", "Body").with_avatar(oversized.clone());
+        assert_eq!(
+            notification.validate(),
+            Err("Notification image exceeds 16 MiB".to_string())
+        );
+        let notification = Notification::new("tag", "Title", "Body").with_icon(oversized);
+        assert_eq!(
+            notification.validate(),
+            Err("Notification image exceeds 16 MiB".to_string())
+        );
+    }
+
+    /// UT for slot validation.
+    /// # Brief: only "default" and "social" slots are accepted.
+    #[test]
+    fn ut_notification_rejects_unknown_slot() {
+        let notification = Notification::new("tag", "Title", "Body").with_slot("urgent");
+        assert_eq!(
+            notification.validate(),
+            Err("Unsupported notification slot 'urgent'".to_string())
+        );
+    }
+
+    /// UT for the social slot builder.
+    /// # Brief: with_social toggles between social and default slots.
+    #[test]
+    fn ut_notification_social_sets_slot() {
+        let social = Notification::new("tag", "Title", "Body").with_social(true);
+        assert_eq!(social.slot.as_deref(), Some("social"));
+        assert_eq!(social.validate(), Ok(()));
+
+        let default = Notification::new("tag", "Title", "Body").with_social(false);
+        assert_eq!(default.slot.as_deref(), Some("default"));
+        assert_eq!(default.validate(), Ok(()));
     }
 }

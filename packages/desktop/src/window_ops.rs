@@ -413,8 +413,10 @@ mod tests {
         assert_eq!(WindowKind::SubWindow.as_str(), "SubWindow");
     }
 
+    /// UT for `WindowOpError` display messages.
+    /// # Brief: unsupported operations, unsupported titles and main-window close format stable messages.
     #[test]
-    fn window_op_error_display_is_stable() {
+    fn ut_window_op_error_display() {
         let unsupported = WindowOpError::Unsupported {
             op: WindowOp::Hide,
             kind: WindowKind::UiAbility,
@@ -483,8 +485,10 @@ mod tests {
         );
     }
 
+    /// UT for `operation_support`.
+    /// # Brief: only hiding the main UIAbility window is rejected with the fixed reason message.
     #[test]
-    fn operation_support_matrix_is_exact() {
+    fn ut_operation_support_rejects_main_hide() {
         let ops = [
             WindowOp::Minimize,
             WindowOp::Maximize,
@@ -514,21 +518,29 @@ mod tests {
                 "UiAbility op={op:?}"
             );
         }
-    }
-
-    #[test]
-    fn title_support_requires_decorations() {
-        assert_eq!(title_support(true), WindowOpSupport::Supported);
         assert_eq!(
-            title_support(false),
-            WindowOpSupport::Unsupported(
-                "window title is not displayed when decorations are disabled"
-            )
+            operation_support(WindowKind::UiAbility, WindowOp::Hide),
+            WindowOpSupport::Unsupported("the main UIAbility window has no window-level hide API")
         );
     }
 
+    /// UT for `title_support` and title error display.
+    /// # Brief: decorated windows support titles while undecorated windows return the fixed unsupported message.
     #[test]
-    fn feature_support_marks_noop_apis_unsupported() {
+    fn ut_title_support_and_error_display() {
+        assert_eq!(title_support(true), WindowOpSupport::Supported);
+        let expected = "window title is not displayed when decorations are disabled";
+        assert_eq!(title_support(false), WindowOpSupport::Unsupported(expected));
+        assert_eq!(
+            WindowOpError::UnsupportedTitle(expected).to_string(),
+            format!("window title operation is unsupported: {expected}")
+        );
+    }
+
+    /// UT for `feature_support`.
+    /// # Brief: each unsupported OHOS window feature reports its fixed message.
+    #[test]
+    fn ut_feature_support_messages() {
         assert_eq!(
             feature_support(WindowFeature::AlwaysOnBottom),
             FeatureSupport::Unsupported("always_on_bottom is a no-op on OHOS")
@@ -540,6 +552,33 @@ mod tests {
         assert_eq!(
             feature_support(WindowFeature::StatePersistence),
             FeatureSupport::Unsupported("window state persistence is disabled on OHOS")
+        );
+    }
+
+    /// UT for `map_child_window_config` validation ordering and messages.
+    /// # Brief: scale factor is checked first, then window name, then dimensions, each with its exact message.
+    #[test]
+    fn ut_map_child_window_config_validation_order_and_messages() {
+        let attrs = WindowBuilder::new()
+            .with_title("   ")
+            .with_inner_size(LogicalSize::new(0.0, 0.0))
+            .window;
+        assert_eq!(
+            map_child_window_config(&attrs, 0.0, Some("   ")).unwrap_err(),
+            "scale factor must be positive and finite"
+        );
+        assert_eq!(
+            map_child_window_config(&attrs, 1.0, Some("   ")).unwrap_err(),
+            "window name must not be empty"
+        );
+
+        let attrs = WindowBuilder::new()
+            .with_title("ok")
+            .with_inner_size(LogicalSize::new(0.0, 10.0))
+            .window;
+        assert_eq!(
+            map_child_window_config(&attrs, 1.0, Some("ok")).unwrap_err(),
+            "window width and height must be positive"
         );
     }
 

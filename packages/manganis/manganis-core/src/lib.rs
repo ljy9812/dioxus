@@ -1,3 +1,29 @@
+/// Applies the shared derives and `const_serialize` configuration used by
+/// manganis asset option types.
+macro_rules! asset_options_derives {
+    (
+        $(#[$meta:meta])*
+        $vis:vis $kind:ident $name:ident $body:tt
+    ) => {
+        #[derive(
+            Debug,
+            Eq,
+            PartialEq,
+            PartialOrd,
+            Clone,
+            Copy,
+            Hash,
+            SerializeConst,
+            const_serialize::SerializeConst,
+            serde::Serialize,
+            serde::Deserialize,
+        )]
+        #[const_serialize(crate = const_serialize_08)]
+        $(#[$meta])*
+        $vis $kind $name $body
+    };
+}
+
 mod folder;
 pub use folder::*;
 

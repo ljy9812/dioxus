@@ -92,6 +92,8 @@ fullstack = [
   "dioxus-web?/mounted",
   "dioxus-web?/document"
 ]
+# `desktop` is only for non-OHOS desktop targets; OHOS apps use the `mobile`
+# feature, which pulls dioxus-desktop without the tokio runtime.
 desktop = ["dep:dioxus-desktop", "dioxus-desktop/transparent", "dioxus-desktop/devtools", "dioxus-config-macro/desktop"]
 mobile = ["dep:dioxus-desktop", "dioxus-config-macro/mobile"]
 web = [

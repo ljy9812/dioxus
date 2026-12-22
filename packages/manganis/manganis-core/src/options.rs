@@ -5,27 +5,15 @@ use crate::{
     CssAssetOptions, CssModuleAssetOptions, FolderAssetOptions, ImageAssetOptions, JsAssetOptions,
 };
 
-/// Settings for a generic asset
-#[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    PartialOrd,
-    Clone,
-    Copy,
-    Hash,
-    SerializeConst,
-    const_serialize::SerializeConst,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[const_serialize(crate = const_serialize_08)]
-#[non_exhaustive]
-pub struct AssetOptions {
-    /// If a hash should be added to the asset path
-    pub(crate) add_hash: bool,
-    /// The variant of the asset
-    pub(crate) variant: AssetVariant,
+asset_options_derives! {
+    /// Settings for a generic asset
+    #[non_exhaustive]
+    pub struct AssetOptions {
+        /// If a hash should be added to the asset path
+        pub(crate) add_hash: bool,
+        /// The variant of the asset
+        pub(crate) variant: AssetVariant,
+    }
 }
 
 impl AssetOptions {
@@ -146,34 +134,22 @@ impl<T> AssetOptionsBuilder<T> {
     }
 }
 
-/// Settings for a specific type of asset
-#[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    PartialOrd,
-    Clone,
-    Copy,
-    Hash,
-    SerializeConst,
-    const_serialize::SerializeConst,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[const_serialize(crate = const_serialize_08)]
-#[repr(C, u8)]
-#[non_exhaustive]
-pub enum AssetVariant {
-    /// An image asset
-    Image(ImageAssetOptions),
-    /// A folder asset
-    Folder(FolderAssetOptions),
-    /// A css asset
-    Css(CssAssetOptions),
-    /// A css module asset
-    CssModule(CssModuleAssetOptions),
-    /// A javascript asset
-    Js(JsAssetOptions),
-    /// An unknown asset
-    Unknown,
+asset_options_derives! {
+    /// Settings for a specific type of asset
+    #[repr(C, u8)]
+    #[non_exhaustive]
+    pub enum AssetVariant {
+        /// An image asset
+        Image(ImageAssetOptions),
+        /// A folder asset
+        Folder(FolderAssetOptions),
+        /// A css asset
+        Css(CssAssetOptions),
+        /// A css module asset
+        CssModule(CssModuleAssetOptions),
+        /// A javascript asset
+        Js(JsAssetOptions),
+        /// An unknown asset
+        Unknown,
+    }
 }

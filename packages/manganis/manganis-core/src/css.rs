@@ -2,25 +2,13 @@ use crate::{AssetOptions, AssetOptionsBuilder, AssetVariant};
 use const_serialize_07 as const_serialize;
 use const_serialize_08::SerializeConst;
 
-/// Options for a css asset
-#[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    PartialOrd,
-    Clone,
-    Copy,
-    Hash,
-    SerializeConst,
-    const_serialize::SerializeConst,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[const_serialize(crate = const_serialize_08)]
-pub struct CssAssetOptions {
-    minify: bool,
-    preload: bool,
-    static_head: bool,
+asset_options_derives! {
+    /// Options for a css asset
+    pub struct CssAssetOptions {
+        minify: bool,
+        preload: bool,
+        static_head: bool,
+    }
 }
 
 impl Default for CssAssetOptions {

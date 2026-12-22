@@ -10,6 +10,11 @@ pub use tray_icon::*;
 #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 pub type DioxusTrayMenu = tray_icon::menu::Menu;
 /// Tray menu type for iOS/Android/OHOS where the desktop tray menu is unavailable.
+///
+/// Placeholder kept only for API name compatibility with desktop builds. On
+/// OHOS use `TrayItem`/`TrayIconImage` with `add`/`remove`/`update_*` instead;
+/// `init_tray_icon` and `default_tray_icon` are compiled only for desktop
+/// non-OHOS targets.
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub type DioxusTrayMenu = ();
 
@@ -17,6 +22,9 @@ pub type DioxusTrayMenu = ();
 #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 pub type DioxusTrayIcon = tray_icon::Icon;
 /// Tray icon type for iOS/Android/OHOS where desktop tray icons are unavailable.
+///
+/// Placeholder kept only for API name compatibility with desktop builds. On
+/// OHOS use `TrayIconImage`/`TrayItem` instead.
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub type DioxusTrayIcon = ();
 
@@ -24,6 +32,10 @@ pub type DioxusTrayIcon = ();
 #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 pub type DioxusTray = tray_icon::TrayIcon;
 /// Tray handle type for iOS/Android/OHOS where the desktop tray is unavailable.
+///
+/// Placeholder kept only for API name compatibility with desktop builds. On
+/// OHOS the status bar item is managed through the `TrayItem` model and
+/// `add`/`remove`/`update_*` functions instead.
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub type DioxusTray = ();
 
@@ -418,12 +430,14 @@ mod ohos_model {
     }
 
     /// Icon click event delivered by the status bar.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum TrayIconEvent {
         /// Left click on the tray icon.
         LeftClick,
         /// Right click on the tray icon.
         RightClick,
+        /// An unknown click type reported by the status bar (preserved verbatim).
+        Unknown(String),
     }
 
     /// Built-in tray click actions supplied by the runtime.
@@ -444,7 +458,9 @@ mod ohos_model {
     ) -> Option<TrayClickAction> {
         match event {
             TrayIconEvent::LeftClick if show_on_click => Some(TrayClickAction::ShowAll),
-            TrayIconEvent::LeftClick | TrayIconEvent::RightClick => None,
+            TrayIconEvent::LeftClick | TrayIconEvent::RightClick | TrayIconEvent::Unknown(_) => {
+                None
+            }
         }
     }
 
@@ -535,12 +551,15 @@ mod ohos_model {
         TrayError::Plugin(message.to_string())
     }
 
-    /// Maps a status bar `click_type` into a [`TrayIconEvent`], discarding unknown types.
-    pub fn tray_icon_event_from_click_type(click_type: &str) -> Option<TrayIconEvent> {
+    /// Maps a status bar `click_type` into a [`TrayIconEvent`].
+    ///
+    /// Unknown click types are preserved as [`TrayIconEvent::Unknown`] so event
+    /// handlers can observe them instead of losing the event.
+    pub fn tray_icon_event_from_click_type(click_type: &str) -> TrayIconEvent {
         match click_type {
-            "leftClick" => Some(TrayIconEvent::LeftClick),
-            "rightClick" => Some(TrayIconEvent::RightClick),
-            _ => None,
+            "leftClick" => TrayIconEvent::LeftClick,
+            "rightClick" => TrayIconEvent::RightClick,
+            other => TrayIconEvent::Unknown(other.to_string()),
         }
     }
 
@@ -905,18 +924,39 @@ mod ohos_model {
         }
 
         /// UT for statusbar event thread icon click mapping.
-        /// # Brief: left/right click map and unknown click types are discarded.
+        /// # Brief: left/right click map and unknown click types are preserved.
         #[test]
-        fn ut_statusbar_event_thread_maps_icon_click() {
+        fn ut_tray_icon_event_from_click_type_known_and_unknown() {
             assert_eq!(
                 tray_icon_event_from_click_type("leftClick"),
-                Some(TrayIconEvent::LeftClick)
+                TrayIconEvent::LeftClick
             );
             assert_eq!(
                 tray_icon_event_from_click_type("rightClick"),
-                Some(TrayIconEvent::RightClick)
+                TrayIconEvent::RightClick
             );
-            assert_eq!(tray_icon_event_from_click_type("middleClick"), None);
+            assert_eq!(
+                tray_icon_event_from_click_type("middleClick"),
+                TrayIconEvent::Unknown("middleClick".to_string())
+            );
+            assert_eq!(
+                tray_icon_event_from_click_type(""),
+                TrayIconEvent::Unknown(String::new())
+            );
+        }
+
+        /// UT for built-in tray click action ignoring unknown click types.
+        /// # Brief: Unknown click types never trigger a built-in action.
+        #[test]
+        fn ut_builtin_tray_click_action_ignores_unknown() {
+            assert_eq!(
+                builtin_tray_click_action(TrayIconEvent::Unknown("middleClick".to_string()), true),
+                None
+            );
+            assert_eq!(
+                builtin_tray_click_action(TrayIconEvent::Unknown(String::new()), false),
+                None
+            );
         }
 
         /// UT for menu click mapping.
@@ -1008,22 +1048,17 @@ mod ohos_platforms {
         *ITEM.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    pub(crate) fn init(app: &OpenHarmonyApp, proxy: EventLoopProxy<UserWindowEvent>) {
+    pub(crate) fn init(
+        app: &OpenHarmonyApp,
+        proxy: EventLoopProxy<UserWindowEvent>,
+    ) -> Result<(), String> {
         reset_state();
-        let client = match StatusBarClient::new(app) {
-            Ok(client) => client,
-            Err(err) => {
-                tracing::error!("failed to create the OHOS status bar client: {err}");
-                return;
-            }
-        };
-        let rx = match client.subscribe_events() {
-            Ok(rx) => rx,
-            Err(err) => {
-                tracing::error!("failed to subscribe to OHOS status bar events: {err}");
-                return;
-            }
-        };
+        let client =
+            StatusBarClient::new(app).map_err(crate::ohos_boot::statusbar_client_init_error)?;
+        let rx = client.subscribe_events().map_err(|err| {
+            reset_state();
+            crate::ohos_boot::statusbar_subscribe_error(err)
+        })?;
         let (stop_tx, stop_rx) = crossbeam_channel::unbounded::<()>();
         let spawn_result = std::thread::Builder::new()
             .name("dioxus-statusbar-events".to_string())
@@ -1037,12 +1072,7 @@ mod ohos_platforms {
                 };
                 let user_event = match event {
                     StatusBarClickEvent::IconClick { click_type } => {
-                        let Some(icon_event) = tray_icon_event_from_click_type(&click_type) else {
-                            tracing::warn!(
-                                "ignoring unknown OHOS status bar click type: {click_type}"
-                            );
-                            continue;
-                        };
+                        let icon_event = tray_icon_event_from_click_type(&click_type);
                         UserWindowEvent::OhosTrayIconEvent(icon_event)
                     }
                     StatusBarClickEvent::MenuClick { menu_code } => {
@@ -1054,12 +1084,12 @@ mod ohos_platforms {
                 }
             });
         if let Err(err) = spawn_result {
-            tracing::error!("failed to spawn the OHOS status bar event thread: {err}");
             reset_state();
-            return;
+            return Err(crate::ohos_boot::statusbar_thread_spawn_error(err));
         }
         *SHUTDOWN.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop_tx);
         CLIENT.replace(Arc::new(client));
+        Ok(())
     }
 
     fn client() -> Result<Arc<StatusBarClient>, TrayError> {

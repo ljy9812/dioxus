@@ -40,6 +40,11 @@ impl Document for DesktopDocument {
         Eval::new(DesktopEvaluator::create(desktop_context, js))
     }
 
+    /// Sets the window title, logging a warning when the platform rejects it.
+    ///
+    /// On OHOS the title update goes through `window_ops::set_title`, which
+    /// rejects undecorated windows; the rejection is logged as a warning
+    /// instead of being silently ignored.
     fn set_title(&self, title: String) {
         if let Some(ctx) = self.desktop_ctx.upgrade() {
             #[cfg(target_env = "ohos")]

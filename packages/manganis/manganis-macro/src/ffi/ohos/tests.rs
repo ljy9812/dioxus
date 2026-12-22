@@ -64,8 +64,8 @@ fn ohos_ffi_macro_no_host_code_tokens() {
         }
     });
     let mod_start = output
-        .find("mod __ffi_ohos")
-        .expect("expected __ffi_ohos module");
+        .find("mod __ffi_ohos_")
+        .expect("expected __ffi_ohos_ module");
     let before_mod = &output[..mod_start];
     assert!(!before_mod.contains("invoke_plugin_method"));
     assert!(!before_mod.contains("ensure_available"));
@@ -343,6 +343,80 @@ fn ut_ohos_ffi_rejects_nested_and_unsupported_types() {
         nested_result_err.contains("Unsupported ArkTS return type"),
         "unexpected error: {nested_result_err}"
     );
+}
+
+#[test]
+fn ohos_ffi_module_name_is_unique_per_plugin() {
+    let echo = generated(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo, message: &str) -> String;
+        }
+    });
+    let ping = generated(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Ping;
+            pub fn ping() -> String;
+        }
+    });
+    let other_path = generated(quote! {
+        #[manganis::ffi("/src/other")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo, message: &str) -> String;
+        }
+    });
+    let echo_again = generated(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo, message: &str) -> String;
+        }
+    });
+    let module_name = |output: &str| -> String {
+        let start = output
+            .find("mod __ffi_ohos_")
+            .expect("expected __ffi_ohos_ module");
+        output[start + 4..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect()
+    };
+    let echo_mod = module_name(&echo);
+    let ping_mod = module_name(&ping);
+    let other_path_mod = module_name(&other_path);
+    assert!(echo_mod.starts_with("__ffi_ohos_"));
+    assert_eq!(echo_mod, module_name(&echo_again));
+    assert_ne!(echo_mod, ping_mod);
+    assert_ne!(echo_mod, other_path_mod);
+    assert_ne!(ping_mod, other_path_mod);
+}
+
+#[test]
+fn ut_ffi_module_ident_uses_same_hash_as_metadata() {
+    let output = generated(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo, message: &str) -> String;
+        }
+    });
+    let mod_start = output
+        .find("mod __ffi_ohos_")
+        .expect("expected __ffi_ohos_ module");
+    let module_name: String = output[mod_start + 4..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    let module_hash = module_name
+        .strip_prefix("__ffi_ohos_")
+        .expect("module prefix");
+    let marker = "__ASSETS__";
+    let start = output.find(marker).expect("expected __ASSETS__ symbol");
+    let metadata_hash: String = output[start + marker.len()..].chars().take(16).collect();
+    assert_eq!(module_hash, metadata_hash);
 }
 
 #[test]

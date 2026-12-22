@@ -3,22 +3,10 @@ use const_serialize_08::SerializeConst;
 
 use crate::{AssetOptions, AssetOptionsBuilder};
 
-/// The builder for a folder asset.
-#[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    PartialOrd,
-    Clone,
-    Copy,
-    Hash,
-    SerializeConst,
-    const_serialize::SerializeConst,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[const_serialize(crate = const_serialize_08)]
-pub struct FolderAssetOptions {}
+asset_options_derives! {
+    /// The builder for a folder asset.
+    pub struct FolderAssetOptions {}
+}
 
 impl Default for FolderAssetOptions {
     fn default() -> Self {

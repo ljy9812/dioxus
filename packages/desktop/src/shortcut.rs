@@ -42,6 +42,7 @@ pub mod ohos_model {
         modifiers: AcceleratorModifiers,
         key: AcceleratorKey,
         invalid: Option<String>,
+        repeat: bool,
     }
 
     impl HotKey {
@@ -57,6 +58,7 @@ pub mod ohos_model {
                 modifiers,
                 key,
                 invalid: None,
+                repeat: false,
             }
         }
 
@@ -66,7 +68,19 @@ pub mod ohos_model {
                 modifiers: AcceleratorModifiers::default(),
                 key: AcceleratorKey::A,
                 invalid: Some(message.into()),
+                repeat: false,
             }
+        }
+
+        /// Enables or disables repeated press delivery while the key is held.
+        pub fn with_repeat(mut self, repeat: bool) -> Self {
+            self.repeat = repeat;
+            self
+        }
+
+        /// Returns whether repeated presses are delivered.
+        pub fn repeat(&self) -> bool {
+            self.repeat
         }
 
         /// Parses a shortcut string enforcing 1-2 modifiers.
@@ -87,32 +101,44 @@ pub mod ohos_model {
             self.key
         }
 
-        /// Validates the hotkey: rejects invalid carriers and enforces 1-2 modifiers.
+        /// Validates the hotkey: rejects invalid carriers, enforces 1-2 modifiers
+        /// and rejects keys without an OHOS keycode (such as `Clear`).
         pub fn validate(&self) -> Result<(), HotkeyError> {
             if let Some(message) = &self.invalid {
                 return Err(HotkeyError::HotKeyParseError(message.clone()));
             }
             match self.modifiers.count() {
-                0 => Err(hotkey_parse_error(
-                    &AcceleratorError::ShortcutTooFewModifiers,
-                )),
-                1 | 2 => Ok(()),
-                _ => Err(hotkey_parse_error(
-                    &AcceleratorError::ShortcutTooManyModifiers,
-                )),
+                0 => {
+                    return Err(hotkey_parse_error(
+                        &AcceleratorError::ShortcutTooFewModifiers,
+                    ))
+                }
+                1 | 2 => {}
+                _ => {
+                    return Err(hotkey_parse_error(
+                        &AcceleratorError::ShortcutTooManyModifiers,
+                    ))
+                }
             }
+            if self
+                .accelerator()
+                .and_then(|accelerator| accelerator.try_hotkey_id())
+                .is_none()
+            {
+                return Err(HotkeyError::Unsupported(
+                    "the Clear key is not supported on OpenHarmony: no distinct keycode is available (Numpad5 is 2108)"
+                        .to_string(),
+                ));
+            }
+            Ok(())
         }
 
-        /// Returns the stable hotkey id, or 0 for invalid carriers.
+        /// Returns the stable hotkey id, or 0 for invalid carriers and
+        /// unmappable keys.
         pub fn id(&self) -> u32 {
-            if self.invalid.is_some() {
-                return 0;
-            }
-            Accelerator {
-                modifiers: self.modifiers,
-                key: self.key,
-            }
-            .hotkey_id()
+            self.accelerator()
+                .and_then(|accelerator| accelerator.try_hotkey_id())
+                .unwrap_or(0)
         }
 
         /// Returns the accelerator for valid hotkeys.
@@ -124,6 +150,15 @@ pub mod ohos_model {
                 modifiers: self.modifiers,
                 key: self.key,
             })
+        }
+    }
+
+    /// Parses a shortcut string, keeping the parse error in an invalid carrier
+    /// when parsing fails.
+    pub fn parse_or_invalid(input: &str) -> HotKey {
+        match input.parse::<HotKey>() {
+            Ok(hotkey) => hotkey,
+            Err(err) => HotKey::invalid(err.to_string()),
         }
     }
 
@@ -157,6 +192,14 @@ pub mod ohos_model {
         Pressed,
         /// The hotkey is released (never emitted by the OHOS backend).
         Released,
+    }
+
+    /// Returns whether the OHOS backend can report hotkey release events.
+    ///
+    /// InputKit only delivers trigger callbacks, so this is always `false`;
+    /// [`HotKeyState::Released`] is never synthesized.
+    pub fn supports_key_release() -> bool {
+        false
     }
 
     /// Errors returned by OHOS global shortcut operations.
@@ -275,6 +318,16 @@ pub mod ohos_model {
             (K::Pause, AcceleratorKey::Pause),
             (K::CapsLock, AcceleratorKey::CapsLock),
             (K::Clear, AcceleratorKey::Clear),
+            (K::Shift, AcceleratorKey::Shift),
+            (K::Ctrl, AcceleratorKey::Control),
+            (K::Alt, AcceleratorKey::Alt),
+            (K::NumLock, AcceleratorKey::NumLock),
+            (K::ScrollLock, AcceleratorKey::ScrollLock),
+            (K::Multiply, AcceleratorKey::NumpadMultiply),
+            (K::Add, AcceleratorKey::NumpadAdd),
+            (K::DecimalPoint, AcceleratorKey::NumpadDecimal),
+            (K::Divide, AcceleratorKey::NumpadDivide),
+            (K::Subtract, AcceleratorKey::NumpadSubtract),
             (K::F1, AcceleratorKey::F1),
             (K::F2, AcceleratorKey::F2),
             (K::F3, AcceleratorKey::F3),
@@ -302,7 +355,6 @@ pub mod ohos_model {
             (K::Home, AcceleratorKey::Home),
             (K::End, AcceleratorKey::End),
             (K::Insert, AcceleratorKey::Insert),
-            (K::Subtract, AcceleratorKey::Minus),
             (K::EqualSign, AcceleratorKey::Equal),
             (K::OpenBracket, AcceleratorKey::LeftBracket),
             (K::CloseBracket, AcceleratorKey::RightBracket),
@@ -521,7 +573,6 @@ mod ohos_impls {
     use super::IntoAccelerator;
     use crate::accelerator::{AcceleratorModifiers, Code};
     use dioxus_html::input_data::keyboard_types::Modifiers;
-    use std::str::FromStr;
     use tao::keyboard::ModifiersState;
 
     fn modifiers_from_state(state: ModifiersState) -> AcceleratorModifiers {
@@ -580,7 +631,7 @@ mod ohos_impls {
 
     impl IntoAccelerator for &str {
         fn accelerator(&self) -> HotKey {
-            HotKey::from_str(self).unwrap_or_else(|_| HotKey::invalid(*self))
+            super::ohos_model::parse_or_invalid(self)
         }
     }
 }
@@ -617,7 +668,10 @@ mod ohos_runtime {
             let accelerator = hotkey
                 .accelerator()
                 .ok_or_else(|| HotkeyError::Invalid("invalid shortcut".to_string()))?;
-            let data = HotkeySpecData::from_accelerator(&accelerator);
+            let data = HotkeySpecData::from_accelerator_with_repeat(&accelerator, hotkey.repeat())
+                .ok_or_else(|| {
+                    HotkeyError::Unsupported("the shortcut key has no OHOS keycode".to_string())
+                })?;
             let spec = HotkeySpec::new(data.pre_keys, data.final_key).with_repeat(data.repeat);
             let monitor = register_monitor(id, &spec)?;
             self.monitors.insert(
@@ -648,12 +702,12 @@ mod ohos_runtime {
 
     impl GlobalHotKeyManager {
         /// Creates an empty manager.
-        pub fn new() -> Result<Self, HotkeyError> {
-            Ok(Self {
+        pub fn new() -> Self {
+            Self {
                 table: Mutex::new(HotkeyTable::new(MonitorBackend {
                     monitors: HashMap::new(),
                 })),
-            })
+            }
         }
 
         /// Registers a global hotkey and emits `Pressed` events for its id.
@@ -825,6 +879,9 @@ fn remove_all_shortcut_entries<T, E: std::fmt::Display>(
 impl ShortcutRegistry {
     pub fn new() -> Self {
         Self {
+            #[cfg(target_env = "ohos")]
+            manager: GlobalHotKeyManager::new(),
+            #[cfg(not(target_env = "ohos"))]
             manager: GlobalHotKeyManager::new().unwrap(),
             shortcuts: RefCell::new(HashMap::new()),
         }
@@ -1536,28 +1593,63 @@ mod tests {
     #[test]
     fn ut_key_from_dioxus_maps_numpad_and_named_keys() {
         use dioxus_html::KeyCode as K;
-        let pairs: [(K, AcceleratorKey, i32); 13] = [
-            (K::Numpad0, AcceleratorKey::Numpad0, 2103),
-            (K::Numpad1, AcceleratorKey::Numpad1, 2104),
-            (K::Numpad2, AcceleratorKey::Numpad2, 2105),
-            (K::Numpad3, AcceleratorKey::Numpad3, 2106),
-            (K::Numpad4, AcceleratorKey::Numpad4, 2107),
-            (K::Numpad5, AcceleratorKey::Numpad5, 2108),
-            (K::Numpad6, AcceleratorKey::Numpad6, 2109),
-            (K::Numpad7, AcceleratorKey::Numpad7, 2110),
-            (K::Numpad8, AcceleratorKey::Numpad8, 2111),
-            (K::Numpad9, AcceleratorKey::Numpad9, 2112),
-            (K::Pause, AcceleratorKey::Pause, 2080),
-            (K::CapsLock, AcceleratorKey::CapsLock, 2074),
-            (K::Clear, AcceleratorKey::Clear, 2108),
+        let pairs: [(K, AcceleratorKey, Option<i32>); 13] = [
+            (K::Numpad0, AcceleratorKey::Numpad0, Some(2103)),
+            (K::Numpad1, AcceleratorKey::Numpad1, Some(2104)),
+            (K::Numpad2, AcceleratorKey::Numpad2, Some(2105)),
+            (K::Numpad3, AcceleratorKey::Numpad3, Some(2106)),
+            (K::Numpad4, AcceleratorKey::Numpad4, Some(2107)),
+            (K::Numpad5, AcceleratorKey::Numpad5, Some(2108)),
+            (K::Numpad6, AcceleratorKey::Numpad6, Some(2109)),
+            (K::Numpad7, AcceleratorKey::Numpad7, Some(2110)),
+            (K::Numpad8, AcceleratorKey::Numpad8, Some(2111)),
+            (K::Numpad9, AcceleratorKey::Numpad9, Some(2112)),
+            (K::Pause, AcceleratorKey::Pause, Some(2080)),
+            (K::CapsLock, AcceleratorKey::CapsLock, Some(2074)),
+            (K::Clear, AcceleratorKey::Clear, None),
         ];
         for (code, expected, keycode) in pairs {
             let mapped = key_from_dioxus(code);
             assert_eq!(mapped, Some(expected));
-            assert_eq!(mapped.map(ohos_keycode), Some(keycode));
+            assert_eq!(mapped.and_then(ohos_keycode), keycode);
         }
         assert_eq!(key_from_dioxus(K::Num0), Some(AcceleratorKey::Digit0));
         assert_eq!(key_from_dioxus(K::A), Some(AcceleratorKey::A));
+    }
+
+    /// UT for numpad operator and modifier key mappings.
+    /// # Brief: Shift/Control/Alt/NumLock/ScrollLock and numpad operators map to their OHOS keycodes.
+    #[test]
+    fn ut_key_from_dioxus_covers_numpad_and_modifier_keys() {
+        use dioxus_html::KeyCode as K;
+        let pairs: [(K, AcceleratorKey, i32); 10] = [
+            (K::Shift, AcceleratorKey::Shift, 2047),
+            (K::Ctrl, AcceleratorKey::Control, 2072),
+            (K::Alt, AcceleratorKey::Alt, 2045),
+            (K::NumLock, AcceleratorKey::NumLock, 2102),
+            (K::ScrollLock, AcceleratorKey::ScrollLock, 2075),
+            (K::Multiply, AcceleratorKey::NumpadMultiply, 2114),
+            (K::Add, AcceleratorKey::NumpadAdd, 2116),
+            (K::DecimalPoint, AcceleratorKey::NumpadDecimal, 2117),
+            (K::Divide, AcceleratorKey::NumpadDivide, 2113),
+            (K::Subtract, AcceleratorKey::NumpadSubtract, 2115),
+        ];
+        for (code, expected, keycode) in pairs {
+            let mapped = key_from_dioxus(code);
+            assert_eq!(mapped, Some(expected), "{code:?}");
+            assert_eq!(mapped.and_then(ohos_keycode), Some(keycode), "{code:?}");
+        }
+    }
+
+    /// UT for the numpad subtract mapping.
+    /// # Brief: Subtract maps to NumpadSubtract (2115), never to Minus (2057).
+    #[test]
+    fn ut_subtract_is_not_minus() {
+        let mapped = key_from_dioxus(dioxus_html::KeyCode::Subtract);
+        assert_eq!(mapped, Some(AcceleratorKey::NumpadSubtract));
+        assert_ne!(mapped, Some(AcceleratorKey::Minus));
+        assert_eq!(mapped.and_then(ohos_keycode), Some(2115));
+        assert_eq!(ohos_keycode(AcceleratorKey::Minus), Some(2057));
     }
 
     /// UT for rejecting empty shortcut segments such as `ctrl++`.
@@ -1777,5 +1869,112 @@ mod tests {
         assert_eq!(invalid.id(), 0);
         let valid = "ctrl+s".accelerator();
         assert!(valid.validate().is_ok());
+    }
+
+    /// UT for the OHOS HotKey repeat flag.
+    /// # Brief: repeat defaults to false and `with_repeat` round-trips both values.
+    #[test]
+    fn ut_hotkey_repeat_defaults_false_and_roundtrips() {
+        let parsed = HotKey::from_str("ctrl+a").unwrap();
+        assert!(!parsed.repeat());
+        let built = HotKey::new(None, AcceleratorKey::A);
+        assert!(!built.repeat());
+        let invalid = HotKey::invalid("bad");
+        assert!(!invalid.repeat());
+        let repeated = parsed.with_repeat(true);
+        assert!(repeated.repeat());
+        assert!(repeated.validate().is_ok());
+        assert!(!repeated.with_repeat(false).repeat());
+    }
+
+    /// UT for HotkeySpec repeat passthrough.
+    /// # Brief: HotkeySpecData carries the HotKey repeat flag into the InputKit spec data.
+    #[test]
+    fn ut_hotkey_spec_repeat_passthrough() {
+        use crate::accelerator::HotkeySpecData;
+        let hotkey = HotKey::from_str("ctrl+shift+s").unwrap().with_repeat(true);
+        let accelerator = hotkey.accelerator().expect("valid accelerator");
+        let data = HotkeySpecData::from_accelerator_with_repeat(&accelerator, hotkey.repeat())
+            .expect("mapped key");
+        assert!(data.repeat);
+        assert_eq!(data.repeat, hotkey.repeat());
+        assert_eq!(data.final_key, 2035);
+        let default = HotKey::from_str("ctrl+shift+s").unwrap();
+        let accelerator = default.accelerator().expect("valid accelerator");
+        let data = HotkeySpecData::from_accelerator_with_repeat(&accelerator, default.repeat())
+            .expect("mapped key");
+        assert!(!data.repeat);
+    }
+
+    /// UT for dispatching a manually constructed Released event.
+    /// # Brief: the installed handler receives the Released state with the dispatched id.
+    #[test]
+    fn ut_released_event_dispatch_reaches_handler() {
+        let received: Arc<Mutex<Vec<(u32, HotKeyState)>>> = Arc::new(Mutex::new(Vec::new()));
+        let captured = received.clone();
+        GlobalHotKeyEvent::set_event_handler(Some(Box::new(move |event| {
+            captured
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((event.id, event.state));
+        })));
+        GlobalHotKeyEvent::dispatch(GlobalHotKeyEvent {
+            id: 42,
+            state: HotKeyState::Released,
+        });
+        GlobalHotKeyEvent::set_event_handler(None);
+        let received = received.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(received.as_slice(), &[(42, HotKeyState::Released)]);
+    }
+
+    /// UT for the key release capability query.
+    /// # Brief: OHOS InputKit only reports presses, so `supports_key_release` is false.
+    #[test]
+    fn ut_supports_key_release_is_false() {
+        assert!(!super::ohos_model::supports_key_release());
+    }
+
+    /// UT for preserving parse errors in invalid HotKey carriers.
+    /// # Brief: invalid shortcut strings keep the accelerator parse message and report id 0.
+    #[test]
+    fn ut_from_str_invalid_carrier_keeps_parse_error() {
+        let bad_key = super::ohos_model::parse_or_invalid("ctrl+notakey");
+        assert_eq!(bad_key.id(), 0);
+        assert_eq!(
+            bad_key.validate(),
+            Err(HotkeyError::HotKeyParseError(
+                "unsupported key 'notakey'".to_string()
+            ))
+        );
+        assert_eq!(
+            bad_key.validate().unwrap_err().to_string(),
+            "unsupported key 'notakey'"
+        );
+
+        let too_many = super::ohos_model::parse_or_invalid("ctrl+shift+alt+a");
+        assert_eq!(too_many.id(), 0);
+        assert_eq!(
+            too_many.validate(),
+            Err(HotkeyError::HotKeyParseError(
+                "shortcut supports at most 2 modifiers".to_string()
+            ))
+        );
+        assert_eq!(
+            too_many.validate().unwrap_err().to_string(),
+            "shortcut supports at most 2 modifiers"
+        );
+
+        let valid = super::ohos_model::parse_or_invalid("ctrl+a");
+        assert_ne!(valid.id(), 0);
+        assert!(valid.validate().is_ok());
+    }
+
+    /// UT for the OHOS global hotkey manager constructor.
+    /// # Brief: constructing the OHOS manager is infallible and requires no error handling.
+    #[cfg(target_env = "ohos")]
+    #[test]
+    fn ut_global_hotkey_manager_new_is_infallible() {
+        let manager = super::GlobalHotKeyManager::new();
+        assert!(!manager.contains(0));
     }
 }

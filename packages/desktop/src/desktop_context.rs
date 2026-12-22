@@ -47,6 +47,9 @@ pub type WeakDesktopContext = Weak<DesktopService>;
 ///
 /// To get a handle to the current window, use the [`window`] function.
 ///
+/// On OpenHarmony, `Window::set_always_on_top` failures for the main window
+/// are reported by tao; callers should not assume the call succeeded.
+///
 ///
 /// # Example
 ///
@@ -56,11 +59,11 @@ pub type WeakDesktopContext = Weak<DesktopService>;
 ///     let desktop = cx.consume_context::<DesktopContext>().unwrap();
 /// ```
 pub struct DesktopService {
-    /// The wry/tao proxy to the current window
+    /// The wry/tao proxy to the current window.
     ///
-    /// On OHOS, `WebView::delete_cookie` is a documented no-op: the underlying
-    /// OpenHarmony cookie store exposes no per-cookie deletion, so removing a
-    /// cookie requires clearing the store or overwriting it with a new value.
+    /// On OpenHarmony, `WebView::delete_cookie` and `WebView::focus_parent`
+    /// return an explicit `Err` from wry; callers that invoke them through this
+    /// public field handle the `Result` directly.
     pub webview: WebView,
 
     /// The tao window itself
@@ -122,8 +125,9 @@ impl DesktopService {
     /// `new_window` default to `SubWindow`; explicitly creating a `UIAbility`
     /// child window requires a desktop form device, a non-empty label/title and
     /// the app's `module_name`. Invalid configuration or window/webview build
-    /// failure does not crash the app: `PendingDesktopContext::resolve()`
-    /// and `IntoFuture` return `Err(Canceled)`.
+    /// failure does not crash the app: `PendingDesktopContext::resolve()` and
+    /// `IntoFuture` return `Err(PendingWindowError::Failed(message))`; a closed
+    /// creation event channel returns `Err(PendingWindowError::Canceled)`.
     /// On OpenHarmony window state persistence is disabled, the main window
     /// cannot be hidden at the window level, and undecorated windows do not
     /// display a title.
@@ -181,9 +185,19 @@ impl DesktopService {
     /// onmousedown: move |_| { desktop.drag_window(); }
     /// ```
     pub fn drag(&self) {
-        if self.window.fullscreen().is_none() {
-            handle_drag_result(self.window.drag_window());
+        if let Err(err) = self.try_drag() {
+            tracing::warn!("{err}");
         }
+    }
+
+    /// Attempts to start an interactive window drag.
+    ///
+    /// Returns `Ok(())` without doing anything when the window is fullscreen,
+    /// and an error prefixed with `"failed to drag window: "` otherwise.
+    pub fn try_drag(&self) -> Result<(), String> {
+        drag_outcome(self.window.fullscreen().is_some(), || {
+            self.window.drag_window().map_err(|e| e.to_string())
+        })
     }
 
     /// Toggle whether the window is maximized or not
@@ -244,16 +258,30 @@ impl DesktopService {
 
     /// launch print modal
     pub fn print(&self) {
-        if let Err(e) = self.webview.print() {
-            tracing::warn!("Open print modal failed: {e}");
+        if let Err(err) = self.try_print() {
+            tracing::warn!("{err}");
         }
+    }
+
+    /// Attempts to open the print modal.
+    ///
+    /// Errors are formatted as `"Open print modal failed: {err}"`.
+    pub fn try_print(&self) -> Result<(), String> {
+        self.webview.print().map_err(print_error_message)
     }
 
     /// Set the zoom level of the webview
     pub fn set_zoom_level(&self, level: f64) {
-        if let Err(e) = self.webview.zoom(level) {
-            tracing::warn!("Set webview zoom failed: {e}");
+        if let Err(err) = self.try_set_zoom_level(level) {
+            tracing::warn!("{err}");
         }
+    }
+
+    /// Attempts to set the webview zoom level.
+    ///
+    /// Errors are formatted as `"Set webview zoom failed: {err}"`.
+    pub fn try_set_zoom_level(&self, level: f64) -> Result<(), String> {
+        self.webview.zoom(level).map_err(zoom_error_message)
     }
 
     /// opens DevTool window
@@ -394,20 +422,47 @@ fn is_main_thread() -> bool {
 /// # }
 /// ```
 pub struct PendingDesktopContext {
-    pub(crate) receiver: futures_channel::oneshot::Receiver<DesktopContext>,
+    pub(crate) receiver: futures_channel::oneshot::Receiver<Result<DesktopContext, String>>,
 }
+
+/// Error returned when a pending window could not be created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingWindowError {
+    /// The window creation request was canceled before completion.
+    Canceled,
+    /// The window failed to build with the given reason.
+    Failed(String),
+}
+
+impl std::fmt::Display for PendingWindowError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PendingWindowError::Canceled => f.write_str("window creation was canceled"),
+            PendingWindowError::Failed(message) => {
+                write!(f, "window creation failed: {message}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PendingWindowError {}
 
 impl PendingDesktopContext {
     /// Resolves the pending context into a [`DesktopContext`].
     ///
-    /// Returns `Err(Canceled)` when the window creation was canceled.
-    pub async fn resolve(self) -> Result<DesktopContext, futures_channel::oneshot::Canceled> {
-        self.receiver.await
+    /// Returns `Err(PendingWindowError::Failed(_))` when the window failed to
+    /// build and `Err(PendingWindowError::Canceled)` when creation was canceled.
+    pub async fn resolve(self) -> Result<DesktopContext, PendingWindowError> {
+        match self.receiver.await {
+            Ok(Ok(context)) => Ok(context),
+            Ok(Err(message)) => Err(PendingWindowError::Failed(message)),
+            Err(_) => Err(PendingWindowError::Canceled),
+        }
     }
 }
 
 impl IntoFuture for PendingDesktopContext {
-    type Output = Result<DesktopContext, futures_channel::oneshot::Canceled>;
+    type Output = Result<DesktopContext, PendingWindowError>;
 
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
 
@@ -416,10 +471,28 @@ impl IntoFuture for PendingDesktopContext {
     }
 }
 
-/// Logs a window drag error without failing the caller.
-fn handle_drag_result(result: Result<(), impl std::fmt::Display>) {
-    if let Err(err) = result {
-        tracing::debug!("failed to drag window: {err}");
+/// Formats the error for opening the print modal.
+fn print_error_message(err: impl std::fmt::Display) -> String {
+    format!("Open print modal failed: {err}")
+}
+
+/// Formats the error for changing the webview zoom level.
+fn zoom_error_message(err: impl std::fmt::Display) -> String {
+    format!("Set webview zoom failed: {err}")
+}
+
+/// Returns the outcome of starting an interactive window drag.
+///
+/// A fullscreen window cannot be dragged, so the operation succeeds without
+/// invoking `result`.
+fn drag_outcome(
+    fullscreen: bool,
+    result: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if fullscreen {
+        Ok(())
+    } else {
+        result().map_err(|e| format!("failed to drag window: {e}"))
     }
 }
 
@@ -468,26 +541,92 @@ mod tests {
     /// # Brief: canceled window creation resolves to `Err(Canceled)` without panic.
     #[test]
     fn ut_pending_desktop_context_resolve_returns_err_when_canceled() {
-        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
+        let (sender, receiver) =
+            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
         drop(sender);
         let pending = PendingDesktopContext { receiver };
-        assert!(matches!(poll_once(pending.resolve()), Poll::Ready(Err(_))));
+        assert!(matches!(
+            poll_once(pending.resolve()),
+            Poll::Ready(Err(PendingWindowError::Canceled))
+        ));
 
-        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
+        let (sender, receiver) =
+            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
         drop(sender);
         let pending = PendingDesktopContext { receiver };
         assert!(matches!(
             poll_once(pending.into_future()),
-            Poll::Ready(Err(_))
+            Poll::Ready(Err(PendingWindowError::Canceled))
         ));
     }
 
-    /// UT for the drag error logging helper.
-    /// # Brief: both success and error results are handled without panicking.
+    /// UT for `PendingDesktopContext::resolve` with a failed creation message.
+    /// # Brief: a failed build resolves to `Err(Failed(message))` preserving the message.
     #[test]
-    fn ut_drag_error_log_does_not_panic() {
-        handle_drag_result(Ok::<(), &str>(()));
-        handle_drag_result(Err::<(), &str>("drag failed"));
+    fn ut_pending_desktop_context_resolve_returns_failed_with_message() {
+        let (sender, receiver) =
+            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
+        assert!(sender.send(Err("boom".to_string())).is_ok());
+        let pending = PendingDesktopContext { receiver };
+        assert!(matches!(
+            poll_once(pending.resolve()),
+            Poll::Ready(Err(PendingWindowError::Failed(message))) if message == "boom"
+        ));
+
+        let (sender, receiver) =
+            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
+        assert!(sender.send(Err("boom".to_string())).is_ok());
+        let pending = PendingDesktopContext { receiver };
+        assert!(matches!(
+            poll_once(pending.into_future()),
+            Poll::Ready(Err(PendingWindowError::Failed(message))) if message == "boom"
+        ));
+    }
+
+    /// UT for `PendingWindowError` display strings.
+    /// # Brief: canceled and failed variants format with the documented prefixes.
+    #[test]
+    fn ut_pending_window_error_display() {
+        assert_eq!(
+            PendingWindowError::Canceled.to_string(),
+            "window creation was canceled"
+        );
+        assert_eq!(
+            PendingWindowError::Failed("boom".to_string()).to_string(),
+            "window creation failed: boom"
+        );
+    }
+
+    /// UT for `drag_outcome` on a fullscreen window.
+    /// # Brief: a fullscreen window succeeds without invoking the drag closure.
+    #[test]
+    fn ut_drag_outcome_fullscreen_is_noop() {
+        let mut called = false;
+        let result = drag_outcome(true, || {
+            called = true;
+            Err("should not run".to_string())
+        });
+        assert_eq!(result, Ok(()));
+        assert!(!called);
+    }
+
+    /// UT for `drag_outcome` error propagation.
+    /// # Brief: drag errors are prefixed and success passes through.
+    #[test]
+    fn ut_drag_outcome_propagates_error_with_prefix() {
+        assert_eq!(
+            drag_outcome(false, || Err("denied".to_string())),
+            Err("failed to drag window: denied".to_string())
+        );
+        assert_eq!(drag_outcome(false, || Ok(())), Ok(()));
+    }
+
+    /// UT for the print error message helper.
+    /// # Brief: the print modal error is prefixed exactly once.
+    #[test]
+    fn ut_try_print_error_message() {
+        assert_eq!(print_error_message("x"), "Open print modal failed: x");
+        assert_eq!(zoom_error_message("y"), "Set webview zoom failed: y");
     }
 
     /// UT for `report_send_event`.
@@ -531,6 +670,9 @@ mod tests {
         });
         assert!(!sent);
         assert!(pushed.is_empty());
-        assert!(matches!(poll_once(pending.resolve()), Poll::Ready(Err(_))));
+        assert!(matches!(
+            poll_once(pending.resolve()),
+            Poll::Ready(Err(PendingWindowError::Canceled))
+        ));
     }
 }

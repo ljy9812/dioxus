@@ -188,6 +188,9 @@ impl App {
 
     #[cfg(target_env = "ohos")]
     pub fn handle_ohos_tray_icon_event(&mut self, event: crate::trayicon::TrayIconEvent) {
+        if let crate::trayicon::TrayIconEvent::Unknown(click_type) = &event {
+            tracing::debug!("ignoring unknown OHOS status bar click type: {click_type}");
+        }
         if let Some(crate::trayicon::TrayClickAction::ShowAll) =
             crate::trayicon::builtin_tray_click_action(event, self.tray_icon_show_window_on_click)
         {
@@ -403,8 +406,18 @@ impl App {
         let explicit_window_size = cfg.window.window.inner_size;
         let explicit_window_position = cfg.window.window.position;
 
-        #[cfg_attr(not(target_env = "ohos"), allow(unused_mut))]
-        let mut webview = WebviewInstance::new(cfg, virtual_dom, self.shared.clone());
+        #[cfg(not(target_env = "ohos"))]
+        let webview = WebviewInstance::new(cfg, virtual_dom, self.shared.clone());
+
+        #[cfg(target_env = "ohos")]
+        let mut webview =
+            match WebviewInstance::try_new(cfg, virtual_dom, self.shared.clone(), true) {
+                Ok(webview) => webview,
+                Err(err) => {
+                    tracing::error!("{}", root_window_error_message(&err));
+                    return;
+                }
+            };
 
         // The root window is created hidden and made visible once the WebView
         // reports initialization, matching `is_visible_before_start`.
@@ -418,6 +431,27 @@ impl App {
 
         let id = webview.desktop_context.window.id();
         self.webviews.insert(id, webview);
+
+        // Deliver a startup deep-link event through the event loop so window
+        // event handlers registered during the first render can observe it.
+        #[cfg(target_env = "ohos")]
+        if let Some(event) = crate::deep_link::take_pending_event() {
+            self.handle_ohos_deep_link(event);
+        }
+    }
+
+    /// Forwards an OHOS deep-link event to the event loop for delivery to
+    /// window event handlers.
+    #[cfg(target_env = "ohos")]
+    pub fn handle_ohos_deep_link(&mut self, event: crate::deep_link::DeepLinkEvent) {
+        if self
+            .shared
+            .proxy
+            .send_event(UserWindowEvent::OhosDeepLink(event))
+            .is_err()
+        {
+            tracing::warn!("failed to deliver OHOS deep link event");
+        }
     }
 
     pub fn handle_browser_open(&mut self, msg: IpcMessage) {
@@ -671,10 +705,13 @@ impl App {
     /// closing. This way, when the app is restarted, it can attempt to restore the window to the same
     /// position and size it was in before, making a better DX.
     ///
-    /// Disabled on OpenHarmony (window state persistence is not supported there).
+    /// Disabled on OpenHarmony (window state persistence is not supported there;
+    /// see [`persist_window_state_enabled`]).
     #[cfg(all(debug_assertions, not(target_env = "ohos")))]
     pub(crate) fn handle_loop_destroyed(&self) {
-        self.persist_window_state();
+        if persist_window_state_enabled(false, cfg!(debug_assertions)) {
+            self.persist_window_state();
+        }
     }
 
     #[cfg(all(debug_assertions, not(target_env = "ohos")))]
@@ -842,8 +879,48 @@ struct PreservedWindowState {
     monitor: String,
 }
 
+/// Formats the error logged when the OHOS root window cannot be created.
+#[cfg(any(target_env = "ohos", test))]
+fn root_window_error_message(err: &str) -> String {
+    format!("failed to create the root window: {err}")
+}
+
+/// Returns whether window state persistence is enabled for the given target.
+///
+/// Persistence is a debug-only desktop feature; OpenHarmony has no window
+/// state restore path, so it is disabled there even in debug builds.
+#[cfg_attr(not(test), allow(dead_code))]
+fn persist_window_state_enabled(target_ohos: bool, debug: bool) -> bool {
+    debug && !target_ohos
+}
+
 /// Return the location of a tempfile with our window state in it such that we can restore it later
 fn restore_file() -> std::path::PathBuf {
     let dir = dioxus_cli_config::session_cache_dir().unwrap_or_else(std::env::temp_dir);
     dir.join("window-state.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT for `root_window_error_message`.
+    /// # Brief: the root window failure message prefixes the underlying error.
+    #[test]
+    fn ut_root_window_error_message() {
+        assert_eq!(
+            root_window_error_message("boom"),
+            "failed to create the root window: boom"
+        );
+    }
+
+    /// UT for `persist_window_state_enabled` truth table.
+    /// # Brief: persistence is enabled only for debug non-OHOS targets.
+    #[test]
+    fn ut_persist_window_state_enabled_matrix() {
+        assert!(!persist_window_state_enabled(true, true));
+        assert!(!persist_window_state_enabled(true, false));
+        assert!(!persist_window_state_enabled(false, false));
+        assert!(persist_window_state_enabled(false, true));
+    }
 }

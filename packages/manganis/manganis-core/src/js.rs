@@ -3,26 +3,14 @@ use const_serialize_08::SerializeConst;
 
 use crate::{AssetOptions, AssetOptionsBuilder, AssetVariant};
 
-/// Options for a javascript asset
-#[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    PartialOrd,
-    Clone,
-    Copy,
-    Hash,
-    SerializeConst,
-    const_serialize::SerializeConst,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[const_serialize(crate = const_serialize_08)]
-pub struct JsAssetOptions {
-    minify: bool,
-    preload: bool,
-    static_head: bool,
-    module: bool,
+asset_options_derives! {
+    /// Options for a javascript asset
+    pub struct JsAssetOptions {
+        minify: bool,
+        preload: bool,
+        static_head: bool,
+        module: bool,
+    }
 }
 
 impl Default for JsAssetOptions {

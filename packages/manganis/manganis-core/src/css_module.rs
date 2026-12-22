@@ -8,26 +8,14 @@ use crate::{AssetOptions, AssetOptionsBuilder, AssetVariant};
 use const_serialize_07 as const_serialize;
 use const_serialize_08::SerializeConst;
 
-/// Options for a css module asset
-#[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    PartialOrd,
-    Clone,
-    Copy,
-    Hash,
-    SerializeConst,
-    const_serialize::SerializeConst,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[const_serialize(crate = const_serialize_08)]
-#[non_exhaustive]
-#[doc(hidden)]
-pub struct CssModuleAssetOptions {
-    minify: bool,
-    preload: bool,
+asset_options_derives! {
+    /// Options for a css module asset
+    #[non_exhaustive]
+    #[doc(hidden)]
+    pub struct CssModuleAssetOptions {
+        minify: bool,
+        preload: bool,
+    }
 }
 
 impl Default for CssModuleAssetOptions {

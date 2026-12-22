@@ -53,7 +53,7 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 pub const CLI_ENABLED_ENV: &str = "DIOXUS_CLI_ENABLED";
@@ -75,6 +75,10 @@ pub const BUILD_ID: &str = "DIOXUS_BUILD_ID";
 pub const OHOS_SESSION_CACHE_DIR: &str = "/data/local/tmp/dx/";
 /// Device-side sandbox directory where OpenHarmony debug builds can read asset overrides.
 pub const OHOS_ASSET_OVERRIDE_DIR: &str = "/data/storage/el2/base/files/dx/";
+/// Environment variable overriding the OpenHarmony session cache directory.
+pub const OHOS_SESSION_CACHE_DIR_ENV: &str = "DIOXUS_OHOS_SESSION_CACHE_DIR";
+/// Environment variable overriding the OpenHarmony asset override directory.
+pub const OHOS_ASSET_OVERRIDE_DIR_ENV: &str = "DIOXUS_OHOS_ASSET_OVERRIDE_DIR";
 
 /// Reads an environment variable at runtime in debug mode or at compile time in
 /// release mode. When bundling in release mode, we will not be running under the
@@ -324,18 +328,60 @@ pub fn android_session_cache_dir() -> PathBuf {
 
 /// The session cache directory for OpenHarmony.
 ///
-/// This is a device-side temporary path (`/data/local/tmp/dx/`) where the CLI
-/// stages debug artifacts before the app sandbox copies them. Write permissions
-/// depend on the device image and must be verified on real hardware; the manual
-/// verification notes live outside this workspace (`notes/manual-tests-ohos.md`,
-/// relative to the workspace root; not distributed with the repository).
+/// Resolves [`OHOS_SESSION_CACHE_DIR_ENV`] first, then probes the default
+/// device-side temporary path (`/data/local/tmp/dx/`) for writability, falling
+/// back to the app sandbox override directory when the temporary path is not
+/// writable.
 pub fn ohos_session_cache_dir() -> PathBuf {
-    PathBuf::from(OHOS_SESSION_CACHE_DIR)
+    resolve_ohos_session_cache_dir(
+        std::env::var(OHOS_SESSION_CACHE_DIR_ENV).ok().as_deref(),
+        probe_writable_dir,
+    )
+}
+
+/// Resolves the OpenHarmony session cache directory.
+///
+/// A non-blank `env_value` wins; otherwise `probe` decides between the default
+/// temporary path and the sandbox fallback.
+pub fn resolve_ohos_session_cache_dir(
+    env_value: Option<&str>,
+    probe: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    if let Some(value) = env_value.map(str::trim).filter(|value| !value.is_empty()) {
+        return PathBuf::from(value);
+    }
+    if probe(Path::new(OHOS_SESSION_CACHE_DIR)) {
+        PathBuf::from(OHOS_SESSION_CACHE_DIR)
+    } else {
+        PathBuf::from(OHOS_ASSET_OVERRIDE_DIR)
+    }
 }
 
 /// The OpenHarmony runtime asset override directory that the app process can read in debug mode.
 pub fn ohos_asset_override_dir() -> PathBuf {
-    PathBuf::from(OHOS_ASSET_OVERRIDE_DIR)
+    resolve_ohos_asset_override_dir(std::env::var(OHOS_ASSET_OVERRIDE_DIR_ENV).ok().as_deref())
+}
+
+/// Resolves the OpenHarmony asset override directory.
+///
+/// A non-blank `env_value` wins over the sandbox default.
+pub fn resolve_ohos_asset_override_dir(env_value: Option<&str>) -> PathBuf {
+    match env_value.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => PathBuf::from(value),
+        None => PathBuf::from(OHOS_ASSET_OVERRIDE_DIR),
+    }
+}
+
+/// Returns `true` when `dir` can be created and a probe file can be written and
+/// removed inside it.
+pub fn probe_writable_dir(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".dioxus_write_probe_{}", std::process::id()));
+    let written = std::fs::write(&probe, b"probe").is_ok();
+    let removed = std::fs::remove_file(&probe).is_ok();
+    written && removed
 }
 
 /// The unique build id for this application, used to disambiguate between different builds of the same
@@ -369,14 +415,102 @@ mod tests {
     fn ohos_dirs_return_documented_constants() {
         assert_eq!(OHOS_SESSION_CACHE_DIR, "/data/local/tmp/dx/");
         assert_eq!(OHOS_ASSET_OVERRIDE_DIR, "/data/storage/el2/base/files/dx/");
+        assert_eq!(OHOS_SESSION_CACHE_DIR_ENV, "DIOXUS_OHOS_SESSION_CACHE_DIR");
         assert_eq!(
-            ohos_session_cache_dir(),
+            OHOS_ASSET_OVERRIDE_DIR_ENV,
+            "DIOXUS_OHOS_ASSET_OVERRIDE_DIR"
+        );
+        let resolved = ohos_session_cache_dir();
+        assert!(
+            resolved.as_path() == Path::new(OHOS_SESSION_CACHE_DIR)
+                || resolved.as_path() == Path::new(OHOS_ASSET_OVERRIDE_DIR),
+            "unexpected session cache dir: {resolved:?}"
+        );
+        let override_dir = ohos_asset_override_dir();
+        assert_eq!(override_dir, PathBuf::from(OHOS_ASSET_OVERRIDE_DIR));
+    }
+
+    /// UT for `resolve_ohos_session_cache_dir` with a custom environment value.
+    /// # Brief: non-blank env value wins regardless of the probe; blank values are ignored.
+    #[test]
+    fn ut_resolve_ohos_session_cache_dir_prefers_env() {
+        assert_eq!(
+            resolve_ohos_session_cache_dir(Some("/tmp/custom"), |_| false),
+            PathBuf::from("/tmp/custom")
+        );
+        assert_eq!(
+            resolve_ohos_session_cache_dir(Some("  /tmp/custom  "), |_| false),
+            PathBuf::from("/tmp/custom")
+        );
+        assert_eq!(
+            resolve_ohos_session_cache_dir(Some("   "), |_| true),
             PathBuf::from(OHOS_SESSION_CACHE_DIR)
         );
+    }
+
+    /// UT for `resolve_ohos_session_cache_dir` when the default path is writable.
+    /// # Brief: probe true selects the documented default path.
+    #[test]
+    fn ut_resolve_ohos_session_cache_dir_uses_default_when_probe_true() {
         assert_eq!(
-            ohos_asset_override_dir(),
+            resolve_ohos_session_cache_dir(None, |dir| dir == Path::new(OHOS_SESSION_CACHE_DIR)),
+            PathBuf::from(OHOS_SESSION_CACHE_DIR)
+        );
+    }
+
+    /// UT for `resolve_ohos_session_cache_dir` when the default path is not writable.
+    /// # Brief: probe false falls back to the sandbox override directory.
+    #[test]
+    fn ut_resolve_ohos_session_cache_dir_falls_back_to_sandbox_when_probe_false() {
+        assert_eq!(
+            resolve_ohos_session_cache_dir(None, |_| false),
             PathBuf::from(OHOS_ASSET_OVERRIDE_DIR)
         );
+    }
+
+    /// UT for `resolve_ohos_asset_override_dir`.
+    /// # Brief: env override wins, blank env is ignored and None returns the sandbox default.
+    #[test]
+    fn ut_resolve_ohos_asset_override_dir_env_override() {
+        assert_eq!(
+            resolve_ohos_asset_override_dir(Some("/tmp/assets")),
+            PathBuf::from("/tmp/assets")
+        );
+        assert_eq!(
+            resolve_ohos_asset_override_dir(Some("  ")),
+            PathBuf::from(OHOS_ASSET_OVERRIDE_DIR)
+        );
+        assert_eq!(
+            resolve_ohos_asset_override_dir(None),
+            PathBuf::from(OHOS_ASSET_OVERRIDE_DIR)
+        );
+    }
+
+    /// UT for `probe_writable_dir`.
+    /// # Brief: a fresh temp directory is writable and leaves no probe file behind.
+    #[test]
+    fn ut_probe_writable_dir_temp_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "dioxus_cli_config_probe_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        assert!(probe_writable_dir(&dir));
+        let probe_leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| {
+                        entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(".dioxus_write_probe_")
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(probe_leftovers.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// UT: Android keeps its own session cache path after the doc fix.

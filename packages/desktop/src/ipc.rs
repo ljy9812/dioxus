@@ -47,6 +47,10 @@ pub enum UserWindowEvent {
     #[cfg(target_env = "ohos")]
     OhosHotKey(crate::shortcut::GlobalHotKeyEvent),
 
+    /// An OHOS deep-link startup or runtime event.
+    #[cfg(target_env = "ohos")]
+    OhosDeepLink(crate::deep_link::DeepLinkEvent),
+
     /// Poll the virtualdom
     Poll(WindowId),
 
@@ -71,8 +75,10 @@ pub enum UserWindowEvent {
     /// Close a given window (could be any window!)
     CloseWindow(WindowId),
 
-    /// Gracefully shutdown the entire app
-    #[cfg(not(target_env = "ohos"))]
+    /// Gracefully shutdown the entire app.
+    ///
+    /// OHOS does not emit this event today, but the variant exists on all
+    /// targets so event matches do not drift behind cfg gates.
     Shutdown,
 }
 
@@ -115,11 +121,10 @@ impl IpcMessage {
 mod tests {
     use super::*;
 
-    /// UT for `UserWindowEvent::Shutdown` on host builds.
-    /// # Brief: non-OHOS targets still expose and can construct the Shutdown variant.
-    #[cfg(not(target_env = "ohos"))]
+    /// UT for `UserWindowEvent::Shutdown` on all targets.
+    /// # Brief: the Shutdown variant exists and can be matched on every target.
     #[test]
-    fn ut_non_ohos_shutdown_variant_exists() {
+    fn ut_shutdown_variant_exists() {
         let event = UserWindowEvent::Shutdown;
         assert!(matches!(event, UserWindowEvent::Shutdown));
     }

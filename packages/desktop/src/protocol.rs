@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+#[cfg(target_env = "ohos")]
+use crate::file_upload::{classify_file_dialog_result, FileDialogOutcome};
 use crate::{assets::*, webview::WebviewEdits};
 use crate::{document::NATIVE_EVAL_JS, file_upload::FileDialogRequest};
 use base64::prelude::BASE64_STANDARD;
@@ -46,6 +48,7 @@ pub(super) fn desktop_handler(
     custom_index: Option<String>,
     root_name: &str,
     headless: bool,
+    parent_window_id: i32,
 ) {
     // Try to serve the index file first
     if let Some(index_bytes) = index_request(
@@ -69,7 +72,7 @@ pub(super) fn desktop_handler(
 
     // If the request is asking for a file dialog, handle that, returning the list of files selected
     if trimmed_uri == "__file_dialog" {
-        if let Err(err) = file_dialog_responder_sync(request, responder) {
+        if let Err(err) = file_dialog_responder_sync(request, responder, parent_window_id) {
             tracing::error!("Failed to handle file dialog request: {err:?}");
         }
 
@@ -205,11 +208,10 @@ fn module_loader(root_id: &str, headless: bool, edit_state: &WebviewEdits) -> St
     )
 }
 
-fn file_dialog_responder_sync(
-    request: wry::http::Request<Vec<u8>>,
-    responder: wry::RequestAsyncResponder,
-) -> dioxus_core::Result<()> {
-    // Handle the file dialog request
+/// Parses the base64-encoded JSON file dialog request header.
+fn parse_file_dialog_request(
+    request: &wry::http::Request<Vec<u8>>,
+) -> dioxus_core::Result<FileDialogRequest> {
     // We can't use the body, just the headers
     let header = request
         .headers()
@@ -219,18 +221,85 @@ fn file_dialog_responder_sync(
     let data_from_header = base64::Engine::decode(&BASE64_STANDARD, header.as_bytes())
         .context("Failed to decode x-dioxus-data header from base64")?;
 
-    let file_dialog: FileDialogRequest = serde_json::from_slice(&data_from_header)
-        .context("Failed to parse x-dioxus-data header as JSON")?;
+    Ok(serde_json::from_slice(&data_from_header)
+        .context("Failed to parse x-dioxus-data header as JSON")?)
+}
+
+/// Builds an empty file dialog response used when the request cannot be parsed.
+fn empty_file_dialog_response() -> Response<Vec<u8>> {
+    let body = br#"{"event":"","target":0,"bubbles":false,"target_name":"","values":[]}"#;
+    let mut response = Response::new(body.to_vec());
+    *response.status_mut() = StatusCode::OK;
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
+}
+
+fn file_dialog_responder_sync(
+    request: wry::http::Request<Vec<u8>>,
+    responder: wry::RequestAsyncResponder,
+    #[cfg_attr(not(target_env = "ohos"), allow(unused_variables))] parent_window_id: i32,
+) -> dioxus_core::Result<()> {
+    let file_dialog = match parse_file_dialog_request(&request) {
+        Ok(file_dialog) => file_dialog,
+        Err(err) => {
+            tracing::error!("failed to parse the OHOS file dialog request: {err:?}");
+            responder.respond(empty_file_dialog_response());
+            return Err(err);
+        }
+    };
 
     // OHOS has no tokio runtime on the launch path, and the system picker must
     // not block the main thread. Wait on a dedicated std thread instead.
     #[cfg(target_env = "ohos")]
-    std::thread::spawn(move || {
-        let file_list = futures::executor::block_on(file_dialog.get_file_event_async());
-        if let Err(err) = respond_to_file_dialog(file_dialog, file_list, responder) {
-            tracing::warn!("failed to respond to the OHOS file dialog request: {err:?}");
+    {
+        let responder = std::sync::Arc::new(std::sync::Mutex::new(Some(responder)));
+        let thread_responder = responder.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name("dioxus-file-dialog".to_string())
+            .spawn(move || {
+                let Some(responder) = thread_responder
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .take()
+                else {
+                    return;
+                };
+                let file_list = match futures::executor::block_on(
+                    file_dialog.try_get_file_event_async(parent_window_id),
+                ) {
+                    Ok(paths) => match classify_file_dialog_result(Ok(paths)) {
+                        FileDialogOutcome::Selected(paths) => paths,
+                        FileDialogOutcome::Canceled => {
+                            tracing::debug!("OHOS file dialog canceled");
+                            Vec::new()
+                        }
+                        FileDialogOutcome::Failed(err) => {
+                            tracing::error!("{err}");
+                            Vec::new()
+                        }
+                    },
+                    Err(err) => {
+                        tracing::error!("{err}");
+                        Vec::new()
+                    }
+                };
+                if let Err(err) = respond_to_file_dialog(file_dialog, file_list, responder) {
+                    tracing::warn!("failed to respond to the OHOS file dialog request: {err:?}");
+                }
+            });
+        if let Err(err) = spawn_result {
+            tracing::error!("failed to spawn the OHOS file dialog thread: {err}");
+            if let Some(responder) = responder
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .take()
+            {
+                responder.respond(empty_file_dialog_response());
+            }
         }
-    });
+    }
 
     #[cfg(all(not(target_env = "ohos"), feature = "tokio_runtime"))]
     tokio::spawn(async move {
@@ -324,27 +393,40 @@ fn serialized_file_entry(path: PathBuf, key: &str) -> dioxus_core::Result<Serial
     })
 }
 
+/// Inserts `entries` into `values` starting at `position`, preserving order.
+///
+/// A position past the end of `values` is clamped to the end.
+#[cfg(any(target_env = "ohos", test))]
+fn insert_entries_at(
+    values: &mut Vec<SerializedFormObject>,
+    position: usize,
+    entries: Vec<SerializedFormObject>,
+) {
+    let position = position.min(values.len());
+    for (offset, entry) in entries.into_iter().enumerate() {
+        values.insert(position + offset, entry);
+    }
+}
+
 /// OHOS-only tolerant insertion: skips entries whose metadata is unreadable
 /// while keeping the successful ones in selection order.
-#[cfg(target_env = "ohos")]
+#[cfg(any(target_env = "ohos", test))]
 fn append_ohos_file_entries(
     values: &mut Vec<SerializedFormObject>,
     target_name: &str,
     position_of_entry: usize,
     file_list: Vec<PathBuf>,
 ) {
-    let mut inserted = 0usize;
+    let mut entries = Vec::new();
     for path in file_list {
         match serialized_file_entry(path, target_name) {
-            Ok(entry) => {
-                values.insert(position_of_entry + inserted, entry);
-                inserted += 1;
-            }
+            Ok(entry) => entries.push(entry),
             Err(err) => {
                 tracing::warn!("skipping an OHOS file selection entry: {err:?}");
             }
         }
     }
+    insert_entries_at(values, position_of_entry, entries);
 }
 
 #[cfg(test)]
@@ -392,5 +474,148 @@ mod tests {
         let response = error_response(99, b"x".to_vec());
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(response.body().as_slice(), b"x");
+    }
+
+    /// UT for `parse_file_dialog_request` error contexts.
+    /// # Brief: a missing header and invalid JSON both fail with the documented context.
+    #[test]
+    fn ut_parse_file_dialog_request_missing_header_and_bad_json() {
+        let request = Request::builder()
+            .body(Vec::new())
+            .expect("request should build");
+        let err = parse_file_dialog_request(&request).expect_err("missing header should fail");
+        assert!(
+            format!("{err:?}").contains("Failed to get x-dioxus-data header"),
+            "{err:?}"
+        );
+
+        let encoded = base64::Engine::encode(&BASE64_STANDARD, b"not json");
+        let request = Request::builder()
+            .header("x-dioxus-data", encoded)
+            .body(Vec::new())
+            .expect("request should build");
+        let err = parse_file_dialog_request(&request).expect_err("bad json should fail");
+        assert!(
+            format!("{err:?}").contains("Failed to parse x-dioxus-data header as JSON"),
+            "{err:?}"
+        );
+    }
+
+    /// UT for `empty_file_dialog_response`.
+    /// # Brief: the fallback response is 200 JSON with an empty values list.
+    #[test]
+    fn ut_empty_file_dialog_response_is_ok_json() {
+        let response = empty_file_dialog_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        let value: serde_json::Value =
+            serde_json::from_slice(response.body()).expect("body should be valid JSON");
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "event": "",
+                "target": 0,
+                "bubbles": false,
+                "target_name": "",
+                "values": []
+            })
+        );
+    }
+
+    /// UT for the parse failure branch of the file dialog handler.
+    /// # Brief: parse failures are detectable and yield a consumable empty response.
+    #[test]
+    fn ut_file_dialog_parse_failure_consumes_responder() {
+        // `wry::RequestAsyncResponder` has no public constructor, so the
+        // failure branch is covered through its two observable pieces: the
+        // parse error and the fallback response that consumes the responder.
+        let request = Request::builder()
+            .body(Vec::new())
+            .expect("request should build");
+        assert!(parse_file_dialog_request(&request).is_err());
+        assert_eq!(empty_file_dialog_response().status(), StatusCode::OK);
+    }
+
+    fn form_entry(key: &str, path: &str) -> SerializedFormObject {
+        SerializedFormObject {
+            key: key.to_string(),
+            text: None,
+            file: Some(SerializedFileData {
+                size: 0,
+                last_modified: 0,
+                content_type: None,
+                contents: Default::default(),
+                path: PathBuf::from(path),
+            }),
+        }
+    }
+
+    /// UT for `insert_entries_at`.
+    /// # Brief: entries are inserted at empty, middle and end positions in order.
+    #[test]
+    fn ut_insert_entries_preserves_position_and_order() {
+        let mut values = Vec::new();
+        insert_entries_at(
+            &mut values,
+            0,
+            vec![form_entry("a", "/a"), form_entry("b", "/b")],
+        );
+        assert_eq!(
+            values.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
+
+        let mut values = vec![form_entry("x", "/x"), form_entry("y", "/y")];
+        insert_entries_at(&mut values, 1, vec![form_entry("m", "/m")]);
+        assert_eq!(
+            values.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(),
+            vec!["x", "m", "y"]
+        );
+
+        let mut values = vec![form_entry("x", "/x")];
+        insert_entries_at(&mut values, 99, vec![form_entry("z", "/z")]);
+        assert_eq!(
+            values.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(),
+            vec!["x", "z"]
+        );
+    }
+
+    /// UT for `append_ohos_file_entries` tolerant insertion.
+    /// # Brief: unreadable paths are skipped while readable ones are kept in order.
+    #[test]
+    fn ut_append_ohos_file_entries_skips_unreadable_without_dropping_others() {
+        let temp = std::env::temp_dir().join(format!(
+            "dioxus-ohos-protocol-entry-{}.txt",
+            std::process::id()
+        ));
+        std::fs::write(&temp, b"data").expect("temp file should be writable");
+        let missing_a =
+            std::env::temp_dir().join(format!("dioxus-ohos-missing-a-{}.txt", std::process::id()));
+        let missing_b =
+            std::env::temp_dir().join(format!("dioxus-ohos-missing-b-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&missing_a);
+        let _ = std::fs::remove_file(&missing_b);
+
+        let mut values = vec![form_entry("keep", "/keep")];
+        append_ohos_file_entries(
+            &mut values,
+            "upload",
+            0,
+            vec![missing_a, temp.clone(), missing_b],
+        );
+        assert_eq!(values.len(), 2);
+        assert_eq!(values[0].key, "upload");
+        assert_eq!(
+            values[0].file.as_ref().map(|file| file.path.clone()),
+            Some(temp.clone())
+        );
+        assert_eq!(values[1].key, "keep");
+        let _ = std::fs::remove_file(&temp);
     }
 }

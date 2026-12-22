@@ -2,8 +2,8 @@ use tao::window::Window;
 
 #[cfg(target_env = "ohos")]
 pub use crate::menu_model::{
-    default_menu, AboutMetadata, CheckMenuItem, Menu, MenuEntry, MenuError, MenuEvent, MenuItem,
-    MenuItemData, PredefinedMenuItem, PredefinedType, Submenu,
+    default_menu, AboutMetadata, CheckMenuItem, Menu, MenuCommandItem, MenuEntry, MenuError,
+    MenuEvent, MenuItem, MenuItemData, PredefinedMenuItem, PredefinedType, Submenu,
 };
 
 #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
@@ -18,6 +18,10 @@ pub type DioxusMenu = crate::menu_model::Menu;
 #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 pub type DioxusMenuIcon = muda::Icon;
 /// Menu icon type for iOS/Android/OHOS where menu icons are unsupported.
+///
+/// Placeholder kept only for API name compatibility with desktop builds. On
+/// OHOS menu icons are passed through the byte fields of `MenuItemData` via
+/// `MenuItem::with_icon`/`with_native_icon`, not through muda's `Icon` type.
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub type DioxusMenuIcon = ();
 
@@ -155,17 +159,18 @@ mod desktop_platforms {
 
 #[cfg(target_env = "ohos")]
 mod ohos_platforms {
-    use super::{Menu, MenuError, MenuEvent, MenuItemData, PredefinedType};
+    use super::{Menu, MenuCommandItem, MenuError, MenuEvent, MenuItemData, PredefinedType};
     use crate::ipc::UserWindowEvent;
     use crate::menu_model::{
-        classify_menu_error, menu_event_from_click, menu_event_from_open, MenuWindowRegistry,
-        MenuWriteCoordinator, MenuWriteToken,
+        classify_menu_error, menu_event_from_click, menu_event_from_open, validate_command_popup,
+        validate_menubar_popup, MenuWindowRegistry, MenuWriteCoordinator, MenuWriteToken,
     };
     use crate::util::RefreshableSlot;
     use openharmony_ability::OpenHarmonyApp;
     use openharmony_ability_plugin_menu::{
-        MenuClickEvent, MenuClient, MenuOpenEvent, MenuPopupRequest, MenuPredefinedRequest,
-        MenuSetMenubarRequest, MenuSetVisibleRequest,
+        MenuClickEvent, MenuClient, MenuOpenEvent, MenuPopupCommandsRequest,
+        MenuPopupMenubarRequest, MenuPopupRequest, MenuPredefinedRequest, MenuSetMenubarRequest,
+        MenuSetVisibleRequest,
     };
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex, OnceLock};
@@ -180,6 +185,16 @@ mod ohos_platforms {
     static WINDOW_REGISTRY: Mutex<MenuWindowRegistry> = Mutex::new(MenuWindowRegistry::new());
     static WRITE_COORDINATOR: OnceLock<Mutex<MenuWriteCoordinator>> = OnceLock::new();
     static MENU_WRITE_LOCK: OnceLock<futures::lock::Mutex<()>> = OnceLock::new();
+
+    impl From<MenuCommandItem> for openharmony_ability_plugin_menu::MenuCommandItem {
+        fn from(item: MenuCommandItem) -> Self {
+            Self {
+                id: item.id,
+                text: item.text,
+                enabled: item.enabled,
+            }
+        }
+    }
 
     fn coordinator() -> &'static Mutex<MenuWriteCoordinator> {
         WRITE_COORDINATOR.get_or_init(|| Mutex::new(MenuWriteCoordinator::new()))
@@ -216,20 +231,18 @@ mod ohos_platforms {
             .clear();
     }
 
-    pub(crate) fn init(app: &OpenHarmonyApp, proxy: EventLoopProxy<UserWindowEvent>) {
+    pub(crate) fn init(
+        app: &OpenHarmonyApp,
+        proxy: EventLoopProxy<UserWindowEvent>,
+    ) -> Result<(), String> {
         reset_session();
-        let client = match MenuClient::new(app) {
-            Ok(client) => Arc::new(client),
-            Err(err) => {
-                tracing::error!("failed to create the OHOS menu client: {err}");
-                return;
-            }
-        };
-        if let Err(err) = register_menu_event_sender(&client, proxy) {
-            tracing::error!("failed to register the OHOS menu event sender: {err}");
-            return;
-        }
+        let client = MenuClient::new(app)
+            .map(Arc::new)
+            .map_err(crate::ohos_boot::menu_client_init_error)?;
+        register_menu_event_sender(&client, proxy)
+            .map_err(crate::ohos_boot::menu_event_sender_init_error)?;
         CLIENT.replace(client);
+        Ok(())
     }
 
     fn client() -> Result<Arc<MenuClient>, MenuError> {
@@ -369,6 +382,54 @@ mod ohos_platforms {
         client.popup(request).await.map_err(map_plugin_error)
     }
 
+    /// Pops up a command menu at the given coordinates.
+    pub async fn popup_commands(
+        window: &Window,
+        items: Vec<MenuCommandItem>,
+        x: f64,
+        y: f64,
+        restore_focus_id: Option<String>,
+    ) -> Result<(), MenuError> {
+        let key = window_key_for(window)?;
+        validate_command_popup(&key, &items, x, y, restore_focus_id.as_deref())?;
+        let client = client()?;
+        let request = MenuPopupCommandsRequest {
+            window_id: key,
+            items: items.into_iter().map(Into::into).collect(),
+            x,
+            y,
+            restore_focus_id,
+        };
+        client
+            .popup_commands(request)
+            .await
+            .map_err(|e| MenuError::Plugin(e.to_string()))
+    }
+
+    /// Pops up the application menu bar (or a named submenu) at the given coordinates.
+    pub async fn popup_menubar(
+        window: &Window,
+        menu_name: Option<String>,
+        x: f64,
+        y: f64,
+        restore_focus_id: Option<String>,
+    ) -> Result<(), MenuError> {
+        let key = window_key_for(window)?;
+        validate_menubar_popup(&key, x, y, restore_focus_id.as_deref())?;
+        let client = client()?;
+        let request = MenuPopupMenubarRequest {
+            window_id: key,
+            menu_name,
+            x,
+            y,
+            restore_focus_id,
+        };
+        client
+            .popup_menubar(request)
+            .await
+            .map_err(|e| MenuError::Plugin(e.to_string()))
+    }
+
     /// Sets the menu bar visibility for a window.
     pub async fn set_menubar_visible(visible: bool, window: &Window) -> Result<(), MenuError> {
         let key = window_key_for(window)?;
@@ -475,8 +536,8 @@ mod ohos_platforms {
 
 #[cfg(target_env = "ohos")]
 pub use ohos_platforms::{
-    execute_predefined, menubar_visible, popup_menu, register_menu_event_sender, set_menubar,
-    set_menubar_visible,
+    execute_predefined, menubar_visible, popup_commands, popup_menu, popup_menubar,
+    register_menu_event_sender, set_menubar, set_menubar_visible,
 };
 #[cfg(all(feature = "autotest", target_env = "ohos"))]
 pub use ohos_platforms::{query_menu_items, simulate_menu_click};

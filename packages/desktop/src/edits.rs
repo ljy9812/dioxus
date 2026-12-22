@@ -34,7 +34,39 @@ use std::{
     net::IpAddr,
     sync::{Arc, RwLock},
 };
-use tokio::sync::Notify;
+
+/// Minimal multi-waiter notification primitive that does not require a tokio runtime.
+struct ServerLocationNotify {
+    waiters: Mutex<Vec<oneshot::Sender<()>>>,
+}
+
+impl ServerLocationNotify {
+    fn new() -> Self {
+        Self {
+            waiters: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Registers a waiter and returns a future that completes on the next notification.
+    fn notified(&self) -> impl Future<Output = ()> {
+        let (sender, receiver) = oneshot::channel();
+        self.waiters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(sender);
+        async move {
+            let _ = receiver.await;
+        }
+    }
+
+    /// Wakes every waiter registered before this call.
+    fn notify_waiters(&self) {
+        let waiters = std::mem::take(&mut *self.waiters.lock().unwrap_or_else(|e| e.into_inner()));
+        for waiter in waiters {
+            let _ = waiter.send(());
+        }
+    }
+}
 
 /// This handles communication between the requests that the webview makes and the interpreter.
 #[derive(Clone)]
@@ -117,7 +149,7 @@ pub(crate) struct WryQueueInner {
     // If this webview is currently waiting for an edit to be flushed. We don't run the virtual dom while this is true to avoid running effects before the dom has been updated
     edits_in_progress: Option<oneshot::Receiver<()>>,
     // The socket may be killed by the OS while running. If it does, this channel will receive the new server location
-    server_location_changed: Arc<Notify>,
+    server_location_changed: Arc<ServerLocationNotify>,
     server_location_changed_future: Pin<Box<dyn Future<Output = ()>>>,
     mutation_state: MutationState,
 }
@@ -164,14 +196,14 @@ pub(crate) struct EditWebsocket {
     current_location: Arc<Mutex<ServerLocation>>,
     max_webview_id: Arc<AtomicU32>,
     connections: Arc<RwLock<HashMap<u32, WebviewConnectionState>>>,
-    server_location: Arc<Notify>,
+    server_location: Arc<ServerLocationNotify>,
 }
 
 impl EditWebsocket {
     pub(crate) fn start() -> Self {
         let connections = Arc::new(RwLock::new(HashMap::new()));
 
-        let notify = Arc::new(Notify::new());
+        let notify = Arc::new(ServerLocationNotify::new());
         let (location, server) = start_server();
         let current_location = Arc::new(Mutex::new(location));
 
@@ -195,7 +227,7 @@ impl EditWebsocket {
     /// New sockets are accepted and then put in to a new thread to handle the connection.
     /// This is implemented using traditional sync code to allow us to be independent of the async runtime.
     fn accept_loop(
-        notify: Arc<Notify>,
+        notify: Arc<ServerLocationNotify>,
         mut server: TcpListener,
         current_location: Arc<Mutex<ServerLocation>>,
         connections: Arc<RwLock<HashMap<u32, WebviewConnectionState>>>,
@@ -485,17 +517,58 @@ fn test_key_encoding_length() {
     }
 }
 
-// Take an Arc<Notify> and create a future that waits for the notify to be triggered.
-fn owned_notify_future(notify: Arc<Notify>) -> Pin<Box<dyn Future<Output = ()>>> {
-    let mut notify_owned = Box::pin(async move {
-        let notified = notify.notified();
+// Take an Arc<ServerLocationNotify> and create a future that waits for the notify to be triggered.
+fn owned_notify_future(notify: Arc<ServerLocationNotify>) -> Pin<Box<dyn Future<Output = ()>>> {
+    let fut = notify.notified();
+    Box::pin(async move {
+        fut.await;
+        drop(notify);
+    })
+}
 
-        // The future should be after this statement once it is polled bellow
-        tokio::task::yield_now().await;
-        notified.await;
-    });
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::Poll;
 
-    // Start tracking notify before the output future is polled
-    _ = (&mut notify_owned).now_or_never();
-    notify_owned
+    fn poll_once<F: Future + ?Sized>(future: &mut Pin<Box<F>>) -> Poll<F::Output> {
+        let waker = futures_util::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        future.as_mut().poll(&mut cx)
+    }
+
+    /// UT for `ServerLocationNotify::notified`.
+    /// # Brief: a notification sent before polling still completes the waiter.
+    #[test]
+    fn ut_server_location_notify_completes_when_notified_before_poll() {
+        let notify = ServerLocationNotify::new();
+        let mut fut = Box::pin(notify.notified());
+        notify.notify_waiters();
+        assert!(matches!(poll_once(&mut fut), Poll::Ready(())));
+    }
+
+    /// UT for `ServerLocationNotify::notify_waiters`.
+    /// # Brief: a single notification wakes all waiters registered before it.
+    #[test]
+    fn ut_server_location_notify_wakes_multiple_waiters() {
+        let notify = ServerLocationNotify::new();
+        let mut first = Box::pin(notify.notified());
+        let mut second = Box::pin(notify.notified());
+        assert!(matches!(poll_once(&mut first), Poll::Pending));
+        assert!(matches!(poll_once(&mut second), Poll::Pending));
+        notify.notify_waiters();
+        assert!(matches!(poll_once(&mut first), Poll::Ready(())));
+        assert!(matches!(poll_once(&mut second), Poll::Ready(())));
+    }
+
+    /// UT for `owned_notify_future`.
+    /// # Brief: the owned future stays pending until notified, then completes.
+    #[test]
+    fn ut_owned_notify_future_completes_after_notify() {
+        let notify = Arc::new(ServerLocationNotify::new());
+        let mut fut = owned_notify_future(notify.clone());
+        assert!(matches!(poll_once(&mut fut), Poll::Pending));
+        notify.notify_waiters();
+        assert!(matches!(poll_once(&mut fut), Poll::Ready(())));
+    }
 }

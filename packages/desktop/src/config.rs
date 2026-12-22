@@ -94,6 +94,19 @@ pub struct Config {
 
 impl LaunchConfig for Config {}
 
+/// Decides whether to enable `always_on_top` for a new window in debug mode.
+///
+/// OpenHarmony maps `always_on_top` to `set_window_topmost`, which requires
+/// `WINDOW_TOPMOST` and fails for sub-windows, so it is disabled there.
+#[cfg_attr(not(test), allow(dead_code))]
+fn debug_always_on_top(target_ohos: bool, env_value: Option<bool>, debug: bool) -> Option<bool> {
+    if target_ohos || !debug {
+        None
+    } else {
+        Some(env_value.unwrap_or(true))
+    }
+}
+
 pub(crate) type WryProtocol = (
     String,
     Box<dyn Fn(WebViewId, HttpRequest<Vec<u8>>) -> HttpResponse<Cow<'static, [u8]>> + 'static>,
@@ -115,12 +128,14 @@ impl Config {
         // During development we want the window to be on top so we can see it while we work.
         // On OHOS `always_on_top` maps to `set_window_topmost`, which needs
         // `WINDOW_TOPMOST` and fails for sub-windows, so debug builds do not
-        // enable it by default there.
+        // enable it by default there. See [`debug_always_on_top`].
         #[cfg(not(target_env = "ohos"))]
         {
-            let always_on_top = dioxus_cli_config::always_on_top().unwrap_or(true);
-
-            if cfg!(debug_assertions) {
+            if let Some(always_on_top) = debug_always_on_top(
+                false,
+                dioxus_cli_config::always_on_top(),
+                cfg!(debug_assertions),
+            ) {
                 window = window.with_always_on_top(always_on_top);
             }
         }
@@ -164,7 +179,7 @@ impl Config {
     /// non-empty label/title, and the app's `module_name`. A label that is
     /// empty or whitespace-only is rejected and makes
     /// `PendingDesktopContext::resolve().await` (and awaiting the pending
-    /// context directly) return `Err(Canceled)`.
+    /// context directly) return `Err(PendingWindowError::Failed(message))`.
     #[cfg(target_env = "ohos")]
     pub fn with_ohos_window_label(mut self, label: impl Into<String>) -> Self {
         self.ohos_window_label = Some(label.into());
@@ -450,3 +465,20 @@ impl Default for Config {
 //     file.write_all(icon.as_bytes()).unwrap();
 //     println!("({}, {})", icon.width(), icon.height())
 // }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT for `debug_always_on_top` truth table.
+    /// # Brief: always-on-top is only enabled for debug non-OHOS builds and defaults to true.
+    #[test]
+    fn ut_debug_always_on_top_matrix() {
+        assert_eq!(debug_always_on_top(true, Some(true), true), None);
+        assert_eq!(debug_always_on_top(true, None, true), None);
+        assert_eq!(debug_always_on_top(false, Some(true), false), None);
+        assert_eq!(debug_always_on_top(false, Some(false), true), Some(false));
+        assert_eq!(debug_always_on_top(false, Some(true), true), Some(true));
+        assert_eq!(debug_always_on_top(false, None, true), Some(true));
+    }
+}

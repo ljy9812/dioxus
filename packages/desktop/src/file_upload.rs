@@ -1,10 +1,3 @@
-#![allow(unused)]
-
-use std::{any::Any, collections::HashMap};
-
-#[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
-use tokio::{fs::File, io::AsyncReadExt};
-
 use dioxus_html::{
     geometry::{ClientPoint, Coordinates, ElementPoint, PagePoint, ScreenPoint},
     input_data::{MouseButton, MouseButtonSet},
@@ -12,18 +5,11 @@ use dioxus_html::{
         InteractionElementOffset, InteractionLocation, ModifiersInteraction, PointerInteraction,
     },
     FileData, FormValue, HasDataTransferData, HasDragData, HasFileData, HasFormData, HasMouseData,
-    NativeFileData, SerializedDataTransfer, SerializedFormData, SerializedFormObject,
-    SerializedMouseData, SerializedPointInteraction,
+    NativeFileData, SerializedDataTransfer, SerializedFormObject, SerializedPointInteraction,
 };
 
 use serde::{Deserialize, Serialize};
-use std::{
-    cell::{Cell, RefCell},
-    path::PathBuf,
-    rc::Rc,
-    str::FromStr,
-    sync::Arc,
-};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, str::FromStr};
 use wry::DragDropEvent;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -237,14 +223,42 @@ impl FileDialogRequest {
     }
 }
 
+/// Classified result of an OHOS file dialog request.
+#[cfg(any(target_env = "ohos", test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FileDialogOutcome {
+    /// The user selected at least one file.
+    Selected(Vec<PathBuf>),
+    /// The user dismissed the picker without selecting anything.
+    Canceled,
+    /// The dialog failed before or during the picker call.
+    Failed(String),
+}
+
+/// Classifies a raw file dialog result into selected, canceled or failed.
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn classify_file_dialog_result(
+    result: Result<Vec<PathBuf>, String>,
+) -> FileDialogOutcome {
+    match result {
+        Ok(paths) if paths.is_empty() => FileDialogOutcome::Canceled,
+        Ok(paths) => FileDialogOutcome::Selected(paths),
+        Err(message) => FileDialogOutcome::Failed(message),
+    }
+}
+
 #[cfg(target_env = "ohos")]
 impl FileDialogRequest {
     /// Runs the OHOS system picker and returns the selected filesystem paths.
     ///
-    /// URIs that cannot map to a path are dropped with a warning. Open-folder
-    /// with `allow_many` is forwarded to the picker; save-file with
-    /// `allow_many` is rejected before the picker opens.
-    pub(crate) async fn get_file_event_async(&self) -> Vec<PathBuf> {
+    /// Option validation failures and picker failures are returned as errors
+    /// prefixed with `"invalid OHOS file dialog options: "` and
+    /// `"OHOS file dialog failed: "` respectively. URIs that cannot map to a
+    /// path are dropped with a warning.
+    pub(crate) async fn try_get_file_event_async(
+        &self,
+        parent_window_id: i32,
+    ) -> Result<Vec<PathBuf>, String> {
         use crate::file_dialog::{
             accept_to_filters, file_uri_to_path, show, FileDialogOptions, FileDialogType,
         };
@@ -254,25 +268,20 @@ impl FileDialogRequest {
         } else {
             FileDialogType::OpenFile
         };
-        // HTML `<input type=file>` has no tao window context here, so there is
-        // no parent window to forward; keep the explicit 0 default (and no
-        // suggested name/default location) without changing rejection
-        // semantics.
         let options = FileDialogOptions {
             dialog_type,
             allow_many: self.multiple,
             suggested_name: None,
             default_location: None,
             filters: accept_to_filters(self.accept.as_deref()),
-            parent_window_id: 0,
+            parent_window_id,
         };
-        if let Err(error) = options.validate() {
-            tracing::warn!("rejecting OHOS file dialog request: {error}");
-            return Vec::new();
-        }
+        options
+            .validate()
+            .map_err(|error| format!("invalid OHOS file dialog options: {error}"))?;
 
         match show(options).await {
-            Ok(selection) => selection
+            Ok(selection) => Ok(selection
                 .files
                 .iter()
                 .filter_map(|uri| match file_uri_to_path(uri) {
@@ -282,9 +291,21 @@ impl FileDialogRequest {
                         None
                     }
                 })
-                .collect(),
-            Err(error) => {
-                tracing::warn!("OHOS file dialog failed: {error}");
+                .collect()),
+            Err(error) => Err(format!("OHOS file dialog failed: {error}")),
+        }
+    }
+
+    /// Compatibility wrapper returning an empty selection on failure.
+    ///
+    /// The protocol path uses [`Self::try_get_file_event_async`] to keep
+    /// failures distinct from user cancellation.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) async fn get_file_event_async(&self, parent_window_id: i32) -> Vec<PathBuf> {
+        match self.try_get_file_event_async(parent_window_id).await {
+            Ok(paths) => paths,
+            Err(err) => {
+                tracing::warn!("{err}");
                 Vec::new()
             }
         }
@@ -421,21 +442,15 @@ impl HasFormData for DesktopFormData {
 
 #[derive(Default, Clone)]
 pub struct NativeFileHover {
-    event: Rc<RefCell<Option<DragDropEvent>>>,
     paths: Rc<RefCell<Vec<PathBuf>>>,
 }
 impl NativeFileHover {
     pub fn set(&self, event: DragDropEvent) {
         match event {
-            DragDropEvent::Enter { ref paths, .. } => self.paths.borrow_mut().clone_from(paths),
-            DragDropEvent::Drop { ref paths, .. } => self.paths.borrow_mut().clone_from(paths),
+            DragDropEvent::Enter { paths, .. } => self.paths.borrow_mut().clone_from(&paths),
+            DragDropEvent::Drop { paths, .. } => self.paths.borrow_mut().clone_from(&paths),
             _ => {}
         }
-        self.event.borrow_mut().replace(event);
-    }
-
-    pub fn current(&self) -> Option<DragDropEvent> {
-        self.event.borrow_mut().clone()
     }
 
     pub fn current_paths(&self) -> Vec<PathBuf> {
@@ -518,8 +533,66 @@ impl PointerInteraction for DesktopFileDragEvent {
     }
 }
 
+/// Reads a file's byte length, logging a warning and returning `0` when
+/// metadata cannot be read.
+fn file_size_or_zero(path: &std::path::Path) -> u64 {
+    match std::fs::metadata(path) {
+        Ok(metadata) => metadata.len(),
+        Err(err) => {
+            tracing::warn!("failed to read file metadata for {}: {err}", path.display());
+            0
+        }
+    }
+}
+
+/// Runs blocking file I/O on a dedicated OS thread.
+///
+/// Returns `Err` when the thread cannot be spawned or when its result channel
+/// is canceled. The work closure's own result is wrapped in `Ok`.
+#[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
+fn spawn_blocking_io<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> impl std::future::Future<Output = Result<T, String>> {
+    let (sender, receiver) = futures_channel::oneshot::channel();
+    let spawn_result = std::thread::Builder::new()
+        .name("dioxus-file-io".to_string())
+        .spawn(move || {
+            let _ = sender.send(work());
+        });
+    async move {
+        match spawn_result {
+            Ok(_handle) => match receiver.await {
+                Ok(value) => Ok(value),
+                Err(_) => Err("file IO thread was canceled".to_string()),
+            },
+            Err(err) => Err(format!("failed to spawn file IO thread: {err}")),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DesktopFileData(pub(crate) PathBuf);
+
+/// Reads file bytes asynchronously using the platform-appropriate strategy.
+async fn read_bytes_inner(path: PathBuf) -> Result<bytes::Bytes, dioxus_core::CapturedError> {
+    #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+    {
+        let bytes = tokio::fs::read(&path)
+            .await
+            .map_err(dioxus_core::CapturedError::from)?;
+        Ok(bytes::Bytes::from(bytes))
+    }
+    #[cfg(not(all(feature = "tokio_runtime", not(target_env = "ohos"))))]
+    {
+        match spawn_blocking_io(move || std::fs::read(&path)).await {
+            Ok(Ok(bytes)) => Ok(bytes::Bytes::from(bytes)),
+            Ok(Err(err)) => Err(dioxus_core::CapturedError::from(err)),
+            Err(message) => Err(dioxus_core::CapturedError::from(std::io::Error::other(
+                message,
+            ))),
+        }
+    }
+}
 
 impl NativeFileData for DesktopFileData {
     fn name(&self) -> String {
@@ -530,7 +603,7 @@ impl NativeFileData for DesktopFileData {
     }
 
     fn size(&self) -> u64 {
-        std::fs::metadata(&self.0).map(|m| m.len()).unwrap_or(0)
+        file_size_or_zero(&self.0)
     }
 
     fn last_modified(&self) -> u64 {
@@ -550,17 +623,39 @@ impl NativeFileData for DesktopFileData {
                 + 'static,
         >,
     > {
-        let path = self.0.clone();
-        Box::pin(async move { Ok(bytes::Bytes::from(std::fs::read(&path)?)) })
+        Box::pin(read_bytes_inner(self.0.clone()))
     }
 
+    #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
     fn read_string(
         &self,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<String, dioxus_core::CapturedError>> + 'static>,
     > {
         let path = self.0.clone();
-        Box::pin(async move { Ok(std::fs::read_to_string(&path)?) })
+        Box::pin(async move {
+            tokio::fs::read_to_string(&path)
+                .await
+                .map_err(dioxus_core::CapturedError::from)
+        })
+    }
+
+    #[cfg(not(all(feature = "tokio_runtime", not(target_env = "ohos"))))]
+    fn read_string(
+        &self,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<String, dioxus_core::CapturedError>> + 'static>,
+    > {
+        let path = self.0.clone();
+        Box::pin(async move {
+            match spawn_blocking_io(move || std::fs::read_to_string(&path)).await {
+                Ok(Ok(text)) => Ok(text),
+                Ok(Err(err)) => Err(dioxus_core::CapturedError::from(err)),
+                Err(message) => Err(dioxus_core::CapturedError::from(std::io::Error::other(
+                    message,
+                ))),
+            }
+        })
     }
 
     fn inner(&self) -> &dyn std::any::Any {
@@ -580,10 +675,7 @@ impl NativeFileData for DesktopFileData {
                 + Send,
         >,
     > {
-        let path = self.0.clone();
-        Box::pin(futures_util::stream::once(async move {
-            Ok(bytes::Bytes::from(std::fs::read(&path)?))
-        }))
+        Box::pin(futures_util::stream::once(read_bytes_inner(self.0.clone())))
     }
 
     fn content_type(&self) -> Option<String> {
@@ -665,5 +757,123 @@ mod tests {
     fn ut_mime_to_extensions_unknown_is_empty() {
         assert_eq!(mime_to_extensions("application/x-unknown"), &[] as &[&str]);
         assert_eq!(mime_to_extensions(""), &[] as &[&str]);
+    }
+
+    #[cfg(not(all(feature = "tokio_runtime", not(target_env = "ohos"))))]
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        use std::task::{Context, Poll, Wake, Waker};
+        struct NoopWaker;
+        impl Wake for NoopWaker {
+            fn wake(self: std::sync::Arc<Self>) {}
+        }
+        let waker = Waker::from(std::sync::Arc::new(NoopWaker));
+        let mut context = Context::from_waker(&waker);
+        let mut future = Box::pin(future);
+        loop {
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(output) => return output,
+                Poll::Pending => std::thread::yield_now(),
+            }
+        }
+    }
+
+    fn run_io_future<F: std::future::Future>(future: F) -> F::Output {
+        #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+        {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("test runtime should build")
+                .block_on(future)
+        }
+        #[cfg(not(all(feature = "tokio_runtime", not(target_env = "ohos"))))]
+        {
+            block_on(future)
+        }
+    }
+
+    fn unique_temp_path(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "dioxus-ohos-upload-{label}-{}.txt",
+            std::process::id()
+        ))
+    }
+
+    /// UT for `classify_file_dialog_result`.
+    /// # Brief: empty selections are canceled, non-empty are selected and errors are failed.
+    #[test]
+    fn ut_classify_file_dialog_result() {
+        assert_eq!(
+            classify_file_dialog_result(Ok(vec![])),
+            FileDialogOutcome::Canceled
+        );
+        assert_eq!(
+            classify_file_dialog_result(Ok(vec![PathBuf::from("/a")])),
+            FileDialogOutcome::Selected(vec![PathBuf::from("/a")])
+        );
+        assert_eq!(
+            classify_file_dialog_result(Err("boom".to_string())),
+            FileDialogOutcome::Failed("boom".to_string())
+        );
+    }
+
+    /// UT for `file_size_or_zero` on a missing file.
+    /// # Brief: missing metadata yields zero instead of panicking.
+    #[test]
+    fn ut_file_size_or_zero_missing_file_returns_zero() {
+        let missing = unique_temp_path("missing-size");
+        let _ = std::fs::remove_file(&missing);
+        assert_eq!(file_size_or_zero(&missing), 0);
+    }
+
+    /// UT for `DesktopFileData` async reads on an existing file.
+    /// # Brief: read_bytes and read_string return the file contents off the main thread.
+    #[test]
+    fn ut_desktop_file_data_reads_existing_file_async() {
+        let path = unique_temp_path("existing");
+        std::fs::write(&path, b"hello").expect("temp file should be writable");
+        let data = DesktopFileData(path.clone());
+        assert_eq!(data.size(), 5);
+        let bytes = run_io_future(data.read_bytes()).expect("read_bytes should succeed");
+        assert_eq!(bytes.as_ref(), b"hello");
+        let text = run_io_future(data.read_string()).expect("read_string should succeed");
+        assert_eq!(text, "hello");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// UT for `DesktopFileData::size` on a missing file.
+    /// # Brief: missing metadata yields zero.
+    #[test]
+    fn ut_desktop_file_data_size_missing_returns_zero() {
+        let missing = unique_temp_path("missing-data");
+        let _ = std::fs::remove_file(&missing);
+        assert_eq!(DesktopFileData(missing).size(), 0);
+    }
+
+    /// UT for `DesktopFileData::read_bytes` on a missing file.
+    /// # Brief: reading a missing file returns an error.
+    #[test]
+    fn ut_desktop_file_data_read_bytes_missing_returns_err() {
+        let missing = unique_temp_path("missing-read");
+        let _ = std::fs::remove_file(&missing);
+        let data = DesktopFileData(missing);
+        assert!(run_io_future(data.read_bytes()).is_err());
+    }
+
+    /// UT for `spawn_blocking_io` success path.
+    /// # Brief: work runs on a worker thread and its value is returned.
+    #[test]
+    fn ut_spawn_blocking_io_returns_work_result() {
+        assert_eq!(run_io_future(spawn_blocking_io(|| 42)), Ok(42));
+    }
+
+    /// UT for `spawn_blocking_io` preserving a work error value.
+    /// # Brief: a work result of Err is wrapped in Ok without being flattened.
+    #[test]
+    fn ut_spawn_blocking_io_preserves_error_value() {
+        assert_eq!(
+            run_io_future(spawn_blocking_io(|| Err::<(), String>("x".to_string()))),
+            Ok(Err("x".to_string()))
+        );
     }
 }

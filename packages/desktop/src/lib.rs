@@ -11,15 +11,19 @@ mod accelerator;
 mod android_sync_lock;
 mod app;
 mod assets;
-/// OHOS autostart settings (OHOS-only).
-#[cfg(target_env = "ohos")]
+/// OHOS autostart settings.
+#[cfg(any(target_env = "ohos", test))]
 pub mod autostart;
 /// System clipboard read/write, clear and graceful permission degradation.
+#[cfg(any(target_env = "ohos", test))]
 pub mod clipboard;
 mod config;
-/// OHOS deep-link URIs (OHOS-only).
-#[cfg(target_env = "ohos")]
+/// OHOS deep-link URIs and startup want parameters.
+#[cfg(any(target_env = "ohos", test))]
 pub mod deep_link;
+/// Pure OHOS deep-link model types.
+#[cfg(any(target_env = "ohos", test))]
+mod deep_link_model;
 mod default_icon;
 mod desktop_context;
 mod document;
@@ -44,8 +48,14 @@ pub mod menubar;
 #[cfg(not(target_env = "ohos"))]
 mod menubar;
 mod mobile;
+/// OHOS notification model, validation and runtime (compiled for OHOS and host tests).
+#[cfg(any(target_env = "ohos", test))]
 pub mod notification;
-/// Runtime permission requests.
+/// OHOS startup boot helpers (plugin messages, `.env` parsing, want args).
+#[cfg(any(target_env = "ohos", test))]
+mod ohos_boot;
+/// OHOS runtime permission requests (compiled for OHOS and host tests).
+#[cfg(any(target_env = "ohos", test))]
 pub mod permission;
 mod protocol;
 mod query;
@@ -55,7 +65,8 @@ pub mod url;
 mod util;
 mod waker;
 mod webview;
-/// OHOS window operation mapping and window state conversion.
+/// OHOS window operation mapping and window state conversion (compiled for OHOS and host tests).
+#[cfg(any(target_env = "ohos", test))]
 pub mod window_ops;
 
 // mobile shortcut is only supported on mobile platforms
@@ -97,7 +108,8 @@ pub use assets::AssetRequest;
 pub use config::{Config, WindowCloseBehaviour};
 pub use default_icon::{default_icon, icon_from_memory, icon_from_path};
 pub use desktop_context::{
-    window, DesktopContext, DesktopService, PendingDesktopContext, WeakDesktopContext,
+    window, DesktopContext, DesktopService, PendingDesktopContext, PendingWindowError,
+    WeakDesktopContext,
 };
 pub use event_handlers::WryEventHandler;
 pub use hooks::*;
@@ -112,7 +124,10 @@ pub use accelerator::{
 };
 /// OHOS global shortcut types.
 #[cfg(target_env = "ohos")]
-pub use shortcut::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKey, HotkeyError};
+pub use shortcut::{
+    supports_key_release, GlobalHotKeyEvent, GlobalHotKeyManager, HotKey, HotkeyError,
+};
+#[cfg(any(target_env = "ohos", test))]
 pub use window_ops::{
     background_color_argb, feature_support, operation_support, restore_action, state_from_flags,
     title_support, FeatureSupport, RestoreAction, WindowFeature, WindowKind, WindowOp,

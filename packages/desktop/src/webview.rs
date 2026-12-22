@@ -36,6 +36,88 @@ fn resolve_webview_context(desktop_context: Option<&WeakDesktopContext>) -> Opti
     desktop_context?.upgrade()
 }
 
+/// Applies the default window icon unless the caller configured one explicitly.
+///
+/// Returns the loader result unchanged when no explicit icon was configured.
+fn apply_default_window_icon(
+    has_explicit_icon: bool,
+    load: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if has_explicit_icon {
+        Ok(())
+    } else {
+        load()
+    }
+}
+
+/// Resolves the visibility of an OHOS window after creation.
+///
+/// A window requested as hidden must be hidden explicitly; a failing hide call
+/// is propagated instead of leaving the window visible.
+#[cfg(any(target_env = "ohos", test))]
+fn ohos_initial_visibility(
+    desired_visible: bool,
+    hide_result: Result<(), String>,
+) -> Result<bool, String> {
+    if desired_visible {
+        return Ok(true);
+    }
+    hide_result
+        .map(|()| false)
+        .map_err(|err| format!("could not hide OHOS sub-window at creation: {err}"))
+}
+
+/// Requires an assigned OHOS window id before building the WebView.
+#[cfg(any(target_env = "ohos", test))]
+fn ohos_window_id(window_id: Option<i64>) -> Result<i64, String> {
+    window_id.ok_or_else(|| "OHOS window has no window id assigned".to_string())
+}
+
+/// Builds the drag-and-drop handler installed on the WebView.
+fn build_file_drop_handler(
+    file_hover: NativeFileHover,
+    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))] shared: &Rc<SharedContext>,
+    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+    window_id: tao::window::WindowId,
+) -> impl Fn(DragDropEvent) -> bool {
+    #[cfg(target_os = "windows")]
+    let (proxy, window_id) = (shared.proxy.to_owned(), window_id);
+    move |evt: DragDropEvent| {
+        #[cfg(target_os = "windows")]
+        {
+            // Windows webview blocks HTML-native events when the drop handler is provided.
+            // The problem is that the HTML-native events don't provide the file, so we need this.
+            // Solution: this glue code to mimic drag drop events.
+            file_hover.set(evt.clone());
+            match evt {
+                wry::DragDropEvent::Drop {
+                    paths: _,
+                    position: _,
+                } => {
+                    _ = proxy.send_event(UserWindowEvent::WindowsDragDrop(window_id));
+                }
+                wry::DragDropEvent::Over { position } => {
+                    _ = proxy.send_event(UserWindowEvent::WindowsDragOver(
+                        window_id, position.0, position.1,
+                    ));
+                }
+                wry::DragDropEvent::Leave => {
+                    _ = proxy.send_event(UserWindowEvent::WindowsDragLeave(window_id));
+                }
+                _ => {}
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            // Update the most recent file drop event - when the event comes in from the webview we can use the
+            // most recent event to build a new event with the files in it.
+            file_hover.set(evt);
+        }
+
+        false
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct WebviewEdits {
     runtime: Rc<Runtime>,
@@ -275,6 +357,7 @@ fn normalize_ohos_child_config(cfg: &mut Config, shared: &SharedContext) -> Resu
 }
 
 impl WebviewInstance {
+    #[cfg(not(target_env = "ohos"))]
     pub(crate) fn new(cfg: Config, dom: VirtualDom, shared: Rc<SharedContext>) -> WebviewInstance {
         Self::try_new(cfg, dom, shared, true)
             // PANIC-SAFETY: the root window creation path keeps the original
@@ -282,7 +365,7 @@ impl WebviewInstance {
             .unwrap_or_else(|err| panic!("{err}"))
     }
 
-    fn try_new(
+    pub(crate) fn try_new(
         mut cfg: Config,
         mut dom: VirtualDom,
         shared: Rc<SharedContext>,
@@ -292,7 +375,7 @@ impl WebviewInstance {
         // before building; the root window keeps tao's UIAbility defaults and
         // its creation-time visibility.
         #[cfg(target_env = "ohos")]
-        let visibility_after_init = if is_root {
+        let mut visibility_after_init = if is_root {
             cfg.window.window.visible
         } else {
             normalize_ohos_child_config(&mut cfg, &shared)?
@@ -312,8 +395,15 @@ impl WebviewInstance {
         }
 
         // We assume that if the icon is None in cfg, then the user just didnt set it
-        if cfg.window.window.window_icon.is_none() {
-            window = window.with_window_icon(crate::default_icon().ok());
+        let window_slot = &mut window;
+        if let Err(err) = apply_default_window_icon(cfg.window.window.window_icon.is_none(), || {
+            crate::default_icon()
+                .map(|icon| {
+                    *window_slot = (*window_slot).clone().with_window_icon(Some(icon));
+                })
+                .map_err(|e| e.to_string())
+        }) {
+            tracing::warn!("failed to load the default window icon: {err}");
         }
 
         let window = Arc::new(
@@ -324,14 +414,18 @@ impl WebviewInstance {
 
         // tao ignores the creation-time `visible` attribute on OHOS. A
         // non-root sub-window requested as hidden must be explicitly hidden
-        // right after build so WebView initialization cannot reveal it.
+        // right after build so WebView initialization cannot reveal it. A
+        // failing hide call fails the whole creation instead of silently
+        // leaving the window visible.
         #[cfg(target_env = "ohos")]
-        if !is_root && !visibility_after_init {
-            if let Err(error) =
+        if !is_root {
+            let hide_result = if visibility_after_init {
+                Ok(())
+            } else {
                 crate::window_ops::perform(&window, crate::window_ops::WindowOp::Hide)
-            {
-                tracing::debug!("could not hide OHOS sub-window at creation: {error}");
-            }
+                    .map_err(|error| error.to_string())
+            };
+            visibility_after_init = ohos_initial_visibility(visibility_after_init, hide_result)?;
         }
 
         if let Some(on_build) = cfg.on_window.as_mut() {
@@ -371,6 +465,13 @@ impl WebviewInstance {
         let edits = WebviewEdits::new(dom.runtime(), edit_queue.clone());
         let file_hover = NativeFileHover::default();
         let headless = !cfg.window.window.visible;
+        #[cfg(target_env = "ohos")]
+        let dialog_parent_window_id = {
+            use tao::platform::ohos::WindowExtOpenHarmony as _;
+            crate::file_dialog::dialog_parent_window_id(window.window_id())
+        };
+        #[cfg(not(target_env = "ohos"))]
+        let dialog_parent_window_id = 0i32;
 
         let request_handler = {
             to_owned![
@@ -397,6 +498,7 @@ impl WebviewInstance {
                     custom_index.clone(),
                     &root_name,
                     headless,
+                    dialog_parent_window_id,
                 )
             }
         };
@@ -413,45 +515,7 @@ impl WebviewInstance {
             }
         };
 
-        let file_drop_handler = {
-            to_owned![file_hover];
-            #[cfg(target_os = "windows")]
-            let (proxy, window_id) = (shared.proxy.to_owned(), window.id());
-            move |evt: DragDropEvent| {
-                #[cfg(target_os = "windows")]
-                {
-                    // Windows webview blocks HTML-native events when the drop handler is provided.
-                    // The problem is that the HTML-native events don't provide the file, so we need this.
-                    // Solution: this glue code to mimic drag drop events.
-                    file_hover.set(evt.clone());
-                    match evt {
-                        wry::DragDropEvent::Drop {
-                            paths: _,
-                            position: _,
-                        } => {
-                            _ = proxy.send_event(UserWindowEvent::WindowsDragDrop(window_id));
-                        }
-                        wry::DragDropEvent::Over { position } => {
-                            _ = proxy.send_event(UserWindowEvent::WindowsDragOver(
-                                window_id, position.0, position.1,
-                            ));
-                        }
-                        wry::DragDropEvent::Leave => {
-                            _ = proxy.send_event(UserWindowEvent::WindowsDragLeave(window_id));
-                        }
-                        _ => {}
-                    }
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    // Update the most recent file drop event - when the event comes in from the webview we can use the
-                    // most recent event to build a new event with the files in it.
-                    file_hover.set(evt);
-                }
-
-                false
-            }
-        };
+        let file_drop_handler = build_file_drop_handler(file_hover.clone(), &shared, window.id());
 
         let navigation_handler = cfg.navigation_handler.take();
         let page_loaded = AtomicBool::new(false);
@@ -510,8 +574,9 @@ impl WebviewInstance {
             use tao::platform::ohos::WindowExtOpenHarmony as _;
             use wry::WebViewBuilderExtOhos as _;
 
+            let window_id = ohos_window_id(window.window_id())?;
             webview = webview
-                .with_window_id(window.window_id().unwrap_or(0))
+                .with_window_id(window_id)
                 .with_bridge_runtime(window.bridge_runtime());
         }
 
@@ -768,7 +833,7 @@ impl SynchronousEventResponse {
 pub(crate) struct PendingWebview {
     dom: VirtualDom,
     cfg: Config,
-    sender: futures_channel::oneshot::Sender<DesktopContext>,
+    sender: futures_channel::oneshot::Sender<Result<DesktopContext, String>>,
 }
 
 impl PendingWebview {
@@ -786,7 +851,7 @@ impl PendingWebview {
         let cx = window
             .dom
             .in_scope(ScopeId::ROOT, consume_context::<Rc<DesktopService>>);
-        _ = self.sender.send(cx);
+        _ = self.sender.send(Ok(cx));
 
         window
     }
@@ -800,7 +865,7 @@ impl PendingWebview {
         let window = match WebviewInstance::try_new(cfg, dom, shared.clone(), false) {
             Ok(window) => window,
             Err(error) => {
-                drop(sender);
+                _ = sender.send(Err(error.clone()));
                 return Err(error);
             }
         };
@@ -808,7 +873,7 @@ impl PendingWebview {
         let cx = window
             .dom
             .in_scope(ScopeId::ROOT, consume_context::<Rc<DesktopService>>);
-        _ = sender.send(cx);
+        _ = sender.send(Ok(cx));
 
         Ok(window)
     }
@@ -834,6 +899,63 @@ mod tests {
         ));
         assert_eq!(err.status(), wry::http::StatusCode::INTERNAL_SERVER_ERROR);
         assert!(err.body().is_empty());
+    }
+
+    /// UT for `ohos_initial_visibility` hiding error propagation.
+    /// # Brief: a hidden window whose hide call fails surfaces the prefixed error.
+    #[test]
+    fn ut_ohos_initial_visibility_propagates_hide_error() {
+        assert_eq!(
+            ohos_initial_visibility(false, Err("denied".to_string())),
+            Err("could not hide OHOS sub-window at creation: denied".to_string())
+        );
+        assert_eq!(ohos_initial_visibility(false, Ok(())), Ok(false));
+    }
+
+    /// UT for `ohos_initial_visibility` on visible windows.
+    /// # Brief: windows requested as visible stay visible even if hide fails.
+    #[test]
+    fn ut_ohos_initial_visibility_keeps_visible_windows() {
+        assert_eq!(
+            ohos_initial_visibility(true, Err("ignored".to_string())),
+            Ok(true)
+        );
+        assert_eq!(ohos_initial_visibility(true, Ok(())), Ok(true));
+    }
+
+    /// UT for `apply_default_window_icon` with an explicit icon.
+    /// # Brief: an explicit icon skips loading the default icon entirely.
+    #[test]
+    fn ut_apply_default_window_icon_skips_explicit_icon() {
+        let mut called = false;
+        let result = apply_default_window_icon(true, || {
+            called = true;
+            Err("should not run".to_string())
+        });
+        assert_eq!(result, Ok(()));
+        assert!(!called);
+    }
+
+    /// UT for `apply_default_window_icon` error propagation.
+    /// # Brief: loader errors are returned unchanged and success is passed through.
+    #[test]
+    fn ut_apply_default_window_icon_propagates_error() {
+        assert_eq!(
+            apply_default_window_icon(false, || Err("x".to_string())),
+            Err("x".to_string())
+        );
+        assert_eq!(apply_default_window_icon(false, || Ok(())), Ok(()));
+    }
+
+    /// UT for `ohos_window_id`.
+    /// # Brief: an assigned id is returned and a missing id yields the exact error.
+    #[test]
+    fn ut_ohos_window_id_requires_assigned_id() {
+        assert_eq!(ohos_window_id(Some(3)), Ok(3));
+        assert_eq!(
+            ohos_window_id(None),
+            Err("OHOS window has no window id assigned".to_string())
+        );
     }
 
     /// UT for `handle_html_event` with a dropped desktop context.

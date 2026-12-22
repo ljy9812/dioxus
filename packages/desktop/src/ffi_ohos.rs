@@ -21,6 +21,7 @@ pub(crate) fn ffi_bridge_action(plugin: &str, method: &str) -> String {
 
 /// Build an async invoker from a testable `(action, args_json)` callback.
 #[cfg(any(target_env = "ohos", test))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn build_ohos_ffi_invoker<F, Fut>(call: F) -> Arc<FfiInvoker>
 where
     F: Fn(String, String) -> Fut + Send + Sync + 'static,
@@ -36,6 +37,7 @@ where
 
 /// Install an async invoker built from `(action, args_json)` callback.
 #[cfg(any(target_env = "ohos", test))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn install_ffi_invoker_with<F, Fut>(call: F)
 where
     F: Fn(String, String) -> Fut + Send + Sync + 'static,
@@ -94,9 +96,7 @@ mod imp {
 }
 
 #[cfg(target_env = "ohos")]
-pub(crate) use imp::{
-    install_ohos_ffi_invoker, ManganisFfiBridgePlugin, OHOS_FFI_BRIDGE_PLUGIN_ID,
-};
+pub(crate) use imp::{install_ohos_ffi_invoker, ManganisFfiBridgePlugin};
 
 #[cfg(test)]
 mod tests {

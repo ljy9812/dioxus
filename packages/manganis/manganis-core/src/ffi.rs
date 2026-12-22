@@ -37,7 +37,6 @@ pub enum Platform {
     Android,
     Ios,
     Macos,
-    Ohos,
 }
 
 /// Bit flags for supported platforms
@@ -67,11 +66,11 @@ impl PlatformFlags {
     }
 
     pub const fn all() -> Self {
-        Self(0b001111) // Android + iOS + macOS + OHOS
+        Self(0b000111) // Android + iOS + macOS
     }
 
     pub const fn mobile() -> Self {
-        Self(0b001011) // Android + iOS + OHOS
+        Self(0b000011) // Android + iOS
     }
 }
 
@@ -81,7 +80,6 @@ pub struct PlatformIdentifiers {
     pub android: Option<ConstStr>,
     pub ios: Option<ConstStr>,
     pub macos: Option<ConstStr>,
-    pub ohos: Option<ConstStr>,
 }
 
 /// Metadata describing an Android plugin artifact (.aar) that must be copied into the host Gradle project.
@@ -149,16 +147,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ohos_platform_flags_and_mobile_set() {
-        assert_eq!(PlatformFlags::all().0, 0b001111);
-        assert_eq!(PlatformFlags::mobile().0, 0b001011);
-        assert!(PlatformFlags::mobile().supports(Platform::Ohos));
+    fn platform_flags_masks_match_platform_variants() {
+        assert_eq!(PlatformFlags::all().0, 0b000111);
+        assert_eq!(PlatformFlags::mobile().0, 0b000011);
+        assert!(PlatformFlags::all().supports(Platform::Android));
+        assert!(PlatformFlags::all().supports(Platform::Ios));
+        assert!(PlatformFlags::all().supports(Platform::Macos));
+        assert!(PlatformFlags::mobile().supports(Platform::Android));
+        assert!(PlatformFlags::mobile().supports(Platform::Ios));
         assert!(!PlatformFlags::mobile().supports(Platform::Macos));
         let flags = PlatformFlags::new()
             .with_platform(Platform::Macos)
-            .with_platform(Platform::Ohos);
+            .with_platform(Platform::Android);
         assert!(flags.supports(Platform::Macos));
-        assert!(flags.supports(Platform::Ohos));
+        assert!(flags.supports(Platform::Android));
+        assert!(!flags.supports(Platform::Ios));
     }
 
     #[test]

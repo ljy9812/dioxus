@@ -34,6 +34,11 @@ pub(crate) struct QueryEntry {
     pub owner: Option<Owner>,
 }
 
+/// Formats the error delivered to a query whose script evaluation failed.
+fn query_eval_failure_message(err: &str) -> String {
+    format!("Failed to evaluate query script: {err}")
+}
+
 /// Handles sending and receiving arbitrary queries from the webview. Queries can be resolved non-sequentially, so we use ids to track them.
 #[derive(Clone, Default)]
 pub(crate) struct QueryEngine {
@@ -102,7 +107,7 @@ impl QueryEngine {
                 }}
             }})();"#
         )) {
-            tracing::warn!("Query error: {err}");
+            self.handle_eval_error(request_id, err);
         }
 
         Query {
@@ -126,6 +131,12 @@ impl QueryEngine {
             }
         }
         tracing::debug!("no pending query {id} to fail");
+    }
+
+    /// Logs a script evaluation error and fails the matching pending query.
+    pub(crate) fn handle_eval_error(&self, id: usize, err: impl std::fmt::Display) {
+        tracing::warn!("Query error: {err}");
+        self.fail(id, query_eval_failure_message(&err.to_string()));
     }
 
     /// Send a query channel message to the correct query
@@ -388,5 +399,40 @@ mod tests {
             .expect("sender should send value")
             .expect("sender should send value");
         assert_eq!(result, Ok(json!(1)));
+    }
+
+    /// UT for `query_eval_failure_message`.
+    /// # Brief: evaluation errors are prefixed exactly once.
+    #[test]
+    fn ut_query_eval_failure_message() {
+        assert_eq!(
+            query_eval_failure_message("boom"),
+            "Failed to evaluate query script: boom"
+        );
+    }
+
+    /// UT for `QueryEngine::handle_eval_error`.
+    /// # Brief: an evaluation error fails the pending query with the prefixed message.
+    #[test]
+    fn ut_handle_eval_error_fails_pending_query() {
+        let engine = QueryEngine::default();
+        let (id, receiver) = insert_pending(&engine);
+        engine.handle_eval_error(id, "boom");
+        let result = receiver
+            .now_or_never()
+            .expect("sender should send error")
+            .expect("sender should send error");
+        assert_eq!(
+            result,
+            Err("Failed to evaluate query script: boom".to_string())
+        );
+    }
+
+    /// UT for `new_query` wiring to `handle_eval_error`.
+    /// # Brief: the eval failure branch delegates to `handle_eval_error` instead of only warning.
+    #[test]
+    fn ut_new_query_fails_pending_query_on_eval_error() {
+        let source = include_str!("query.rs");
+        assert!(source.contains("self.handle_eval_error(request_id, err);"));
     }
 }

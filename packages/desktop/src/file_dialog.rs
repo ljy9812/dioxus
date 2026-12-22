@@ -77,6 +77,15 @@ pub(crate) fn plugin_parent_window_id(options: &FileDialogOptions) -> i64 {
     i64::from(options.parent_window_id)
 }
 
+/// Maps a tao window id into the plugin-facing parent window id.
+///
+/// `0` is the plugin's sentinel for "no parent window"; missing or
+/// out-of-range ids fall back to it instead of panicking.
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+pub(crate) fn dialog_parent_window_id(window_id: Option<i64>) -> i32 {
+    window_id.and_then(|id| i32::try_from(id).ok()).unwrap_or(0)
+}
+
 impl FileDialogOptions {
     /// Validates the option combination before any bridge call.
     ///
@@ -410,6 +419,16 @@ mod tests {
         assert_eq!(plugin_parent_window_id(&opts), 42);
         opts.parent_window_id = -1;
         assert_eq!(plugin_parent_window_id(&opts), -1);
+    }
+
+    /// UT for `dialog_parent_window_id`.
+    /// # Brief: valid ids map directly while missing or out-of-range ids use the 0 sentinel.
+    #[test]
+    fn ut_dialog_parent_window_id_maps_valid_and_invalid() {
+        assert_eq!(dialog_parent_window_id(Some(7)), 7);
+        assert_eq!(dialog_parent_window_id(Some(0)), 0);
+        assert_eq!(dialog_parent_window_id(None), 0);
+        assert_eq!(dialog_parent_window_id(Some(i64::MAX)), 0);
     }
 
     #[test]

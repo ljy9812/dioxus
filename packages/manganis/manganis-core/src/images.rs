@@ -3,83 +3,47 @@ use const_serialize_08::SerializeConst;
 
 use crate::{AssetOptions, AssetOptionsBuilder, AssetVariant};
 
-/// The type of an image. You can read more about the tradeoffs between image formats [here](https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Image_types)
-#[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    PartialOrd,
-    Clone,
-    Copy,
-    Hash,
-    SerializeConst,
-    const_serialize::SerializeConst,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[const_serialize(crate = const_serialize_08)]
-#[repr(u8)]
-pub enum ImageFormat {
-    /// A png image. Png images cannot contain transparency and tend to compress worse than other formats
-    Png,
-    /// A jpg image. Jpg images can contain transparency and tend to compress better than png images
-    Jpg,
-    /// A webp image. Webp images can contain transparency and tend to compress better than jpg images
-    Webp,
-    /// An avif image. Avif images can compress slightly better than webp images but are not supported by all browsers
-    Avif,
-    /// An unknown image type
-    Unknown,
+asset_options_derives! {
+    /// The type of an image. You can read more about the tradeoffs between image formats [here](https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Image_types)
+    #[repr(u8)]
+    pub enum ImageFormat {
+        /// A png image. Png images cannot contain transparency and tend to compress worse than other formats
+        Png,
+        /// A jpg image. Jpg images can contain transparency and tend to compress better than png images
+        Jpg,
+        /// A webp image. Webp images can contain transparency and tend to compress better than jpg images
+        Webp,
+        /// An avif image. Avif images can compress slightly better than webp images but are not supported by all browsers
+        Avif,
+        /// An unknown image type
+        Unknown,
+    }
 }
 
-/// The size of an image asset
-#[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    PartialOrd,
-    Clone,
-    Copy,
-    Hash,
-    SerializeConst,
-    const_serialize::SerializeConst,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[const_serialize(crate = const_serialize_08)]
-#[repr(C, u8)]
-pub enum ImageSize {
-    /// A manual size in pixels
-    Manual {
-        /// The width of the image in pixels
-        width: u32,
-        /// The height of the image in pixels
-        height: u32,
-    },
-    /// The size will be automatically determined from the image source
-    Automatic,
+asset_options_derives! {
+    /// The size of an image asset
+    #[repr(C, u8)]
+    pub enum ImageSize {
+        /// A manual size in pixels
+        Manual {
+            /// The width of the image in pixels
+            width: u32,
+            /// The height of the image in pixels
+            height: u32,
+        },
+        /// The size will be automatically determined from the image source
+        Automatic,
+    }
 }
 
-/// Options for an image asset
-#[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    PartialOrd,
-    Clone,
-    Copy,
-    Hash,
-    SerializeConst,
-    const_serialize::SerializeConst,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[const_serialize(crate = const_serialize_08)]
-pub struct ImageAssetOptions {
-    ty: ImageFormat,
-    low_quality_preview: bool,
-    size: ImageSize,
-    preload: bool,
+asset_options_derives! {
+    /// Options for an image asset
+    pub struct ImageAssetOptions {
+        ty: ImageFormat,
+        low_quality_preview: bool,
+        size: ImageSize,
+        preload: bool,
+    }
 }
 
 impl Default for ImageAssetOptions {

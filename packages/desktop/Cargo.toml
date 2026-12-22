@@ -29,15 +29,6 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 wry = { workspace = true, default-features = false, features = ["os-webview", "protocol"] }
 futures-channel = { workspace = true }
-tokio = { workspace = true, features = [
-  "sync",
-  "rt-multi-thread",
-  "rt",
-  "time",
-  "macros",
-  "fs",
-  "io-util",
-] }
 infer = { workspace = true }
 dunce = { workspace = true }
 slab = { workspace = true }
@@ -58,14 +49,32 @@ webbrowser = { workspace = true }
 [target.'cfg(all(unix, not(target_env = "ohos")))'.dependencies]
 signal-hook = "0.3.18"
 
+# Tokio is only used by desktop hosts (the event-loop runtime, file uploads and
+# hot reload); OHOS has no tokio runtime on the launch path.
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+tokio = { workspace = true, optional = true, features = [
+  "sync",
+  "rt-multi-thread",
+  "rt",
+  "time",
+  "macros",
+  "fs",
+  "io-util",
+] }
+
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 wry = { workspace = true, features = ["os-webview", "protocol", "linux-body"] }
 
+# Sibling path layout: `deps-tauri3/openharmony-ability/crates/*` is referenced
+# through `../../../deps-tauri3/openharmony-ability/crates/<crate>`, which only
+# works in the local workspace layout. CI and external releases pin the same
+# crates via the companion repository `ljy9812/dioxus-ohos-deps` and
+# `patches/upstream/tao-wry-ability.md`; examples-side path layout belongs to p3.
 [target.'cfg(target_env = "ohos")'.dependencies]
 openharmony-ability = { path = "../../../deps-tauri3/openharmony-ability/crates/ability" }
 openharmony-ability-plugin-app-control = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-app-control" }
 openharmony-ability-plugin-autostart = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-autostart" }
-openharmony-ability-plugin-clipboard = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-clipboard" }
+openharmony-ability-plugin-clipboard = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-clipboard", features = ["api-18"] }
 openharmony-ability-plugin-deep-link = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-deep-link" }
 openharmony-ability-plugin-files = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-files" }
 openharmony-ability-plugin-notification = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-notification" }
@@ -120,7 +129,7 @@ lazy-js-bundle = { workspace = true }
 
 [features]
 default = ["tokio_runtime", "transparent", "devtools"]
-tokio_runtime = []
+tokio_runtime = ["dep:tokio"]
 fullscreen = ["wry/fullscreen"]
 devtools = ["wry/devtools", "dep:dioxus-devtools", "dioxus-signals"]
 transparent = ["wry/transparent"]

@@ -47,7 +47,8 @@ pub(crate) fn resolve_native_asset_path(path: &str) -> Result<PathBuf, AssetPath
 
 /// Normalizes a URI path into an OpenHarmony rawfile path.
 ///
-/// Returns `None` when the decoded path is empty, a directory, or not valid UTF-8.
+/// Returns `None` when the decoded path is empty, a directory, not valid UTF-8,
+/// or contains a `..` path component (parent traversal).
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn normalize_ohos_asset_path(filepath: &str) -> Option<String> {
     let normalized = percent_encoding::percent_decode_str(filepath)
@@ -59,6 +60,9 @@ pub(crate) fn normalize_ohos_asset_path(filepath: &str) -> Option<String> {
         .trim_start_matches("/assets/")
         .trim_start_matches('/');
     if normalized.is_empty() || normalized.ends_with('/') {
+        return None;
+    }
+    if normalized.split('/').any(|component| component == "..") {
         return None;
     }
     Some(normalized.to_string())
@@ -378,7 +382,10 @@ pub fn set_ohos_resource_manager_provider(provider: ohos_resource::ResourceManag
 
 #[cfg(target_env = "ohos")]
 fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
-    let normalized = normalize_ohos_asset_path(filepath)?;
+    let Some(normalized) = normalize_ohos_asset_path(filepath) else {
+        tracing::warn!("rejecting invalid OHOS asset path: {filepath}");
+        return None;
+    };
 
     #[cfg(debug_assertions)]
     {
@@ -398,6 +405,7 @@ fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
 #[cfg(target_env = "ohos")]
 fn to_ohos_load_asset_exists(filepath: &str) -> bool {
     let Some(normalized) = normalize_ohos_asset_path(filepath) else {
+        tracing::warn!("rejecting invalid OHOS asset path: {filepath}");
         return false;
     };
 
@@ -452,6 +460,31 @@ mod tests {
         for input in [" ", "/", "dir/", "%FF"] {
             assert_eq!(normalize_ohos_asset_path(input), None, "input {input:?}");
         }
+    }
+
+    /// UT for `normalize_ohos_asset_path` rejecting parent-directory traversal.
+    /// # Brief: any `..` component after percent-decoding and backslash normalization returns None.
+    #[test]
+    fn ut_normalize_ohos_asset_path_rejects_parent_traversal() {
+        for input in [
+            "../secret",
+            "/assets/../secret",
+            "a/../b",
+            "..\\secret",
+            "%2e%2e/secret",
+            "/assets/%2E%2E/x",
+            "assets/../",
+        ] {
+            assert_eq!(normalize_ohos_asset_path(input), None, "input {input:?}");
+        }
+        assert_eq!(
+            normalize_ohos_asset_path("a/b.txt").as_deref(),
+            Some("a/b.txt")
+        );
+        assert_eq!(
+            normalize_ohos_asset_path("/assets/a/b.txt").as_deref(),
+            Some("a/b.txt")
+        );
     }
 
     /// UT for `find_rawfile_candidate`.

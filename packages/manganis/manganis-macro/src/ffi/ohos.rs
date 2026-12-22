@@ -180,10 +180,7 @@ fn generate_metadata(parser: &FfiBridgeParser, plugin_name: &str) -> TokenStream
     let source_path_lit = syn::LitStr::new(&parser.source_path, Span::call_site());
     let plugin_name_lit = syn::LitStr::new(plugin_name, Span::call_site());
 
-    let mut hash = DefaultHasher::new();
-    parser.source_path.hash(&mut hash);
-    plugin_name.hash(&mut hash);
-    let plugin_hash = format!("{:016x}", hash.finish());
+    let plugin_hash = plugin_hash(parser, plugin_name);
 
     let link_section = crate::linker::generate_link_section_inner(
         quote! { __OHOS_PLUGIN_METADATA },
@@ -203,6 +200,24 @@ fn generate_metadata(parser: &FfiBridgeParser, plugin_name: &str) -> TokenStream
 
         #link_section
     }
+}
+
+/// Stable 16-char lowercase hex hash for a plugin declaration.
+pub(crate) fn plugin_hash(parser: &FfiBridgeParser, plugin_name: &str) -> String {
+    let mut hash = DefaultHasher::new();
+    parser.source_path.hash(&mut hash);
+    plugin_name.hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
+/// Builds a module identifier unique to this plugin declaration and source path.
+pub(crate) fn module_ident(
+    prefix: &str,
+    parser: &FfiBridgeParser,
+    plugin_name: &str,
+) -> syn::Ident {
+    let hash = plugin_hash(parser, plugin_name);
+    syn::Ident::new(&format!("{prefix}_{hash}"), Span::call_site())
 }
 
 /// Validate an ArkTS parser result and generate the OHOS-gated code.
@@ -256,14 +271,15 @@ pub(crate) fn generate_ohos(parser: &FfiBridgeParser) -> syn::Result<TokenStream
         #metadata
     };
 
+    let module = module_ident("__ffi_ohos", parser, &plugin_name);
     Ok(quote! {
         #[cfg(target_env = "ohos")]
-        mod __ffi_ohos {
+        mod #module {
             #module_body
         }
 
         #[cfg(target_env = "ohos")]
-        pub use __ffi_ohos::*;
+        pub use #module::*;
     })
 }
 

@@ -5,7 +5,6 @@
 
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use syn::{
     parse::{Parse, ParseStream},
     spanned::Spanned,
@@ -471,15 +470,24 @@ impl FfiBridgeParser {
         output.extend(metadata);
 
         // Wrap in cfg
+        let plugin_name = self.android_plugin_name();
+        let module = ohos::module_ident("__ffi_android", self, &plugin_name);
         quote! {
             #[cfg(target_os = "android")]
-            mod __ffi_android {
+            mod #module {
                 #output
             }
 
             #[cfg(target_os = "android")]
-            pub use __ffi_android::*;
+            pub use #module::*;
         }
+    }
+
+    fn android_plugin_name(&self) -> String {
+        self.types
+            .first()
+            .map(|t| t.name.to_string().to_lowercase())
+            .unwrap_or_else(|| "plugin".to_string())
     }
 
     fn generate_android_function(&self, func: &ForeignFunctionDecl) -> TokenStream2 {
@@ -692,19 +700,12 @@ impl FfiBridgeParser {
 
     fn generate_android_metadata(&self) -> TokenStream2 {
         // Get the first type name or use "plugin" as default
-        let plugin_name = self
-            .types
-            .first()
-            .map(|t| t.name.to_string().to_lowercase())
-            .unwrap_or_else(|| "plugin".to_string());
+        let plugin_name = self.android_plugin_name();
 
         let source_path_lit = syn::LitStr::new(&self.source_path, proc_macro2::Span::call_site());
         let plugin_name_lit = syn::LitStr::new(&plugin_name, proc_macro2::Span::call_site());
 
-        let mut hash = DefaultHasher::new();
-        self.source_path.hash(&mut hash);
-        plugin_name.hash(&mut hash);
-        let plugin_hash = format!("{:016x}", hash.finish());
+        let plugin_hash = ohos::plugin_hash(self, &plugin_name);
 
         let link_section = crate::linker::generate_link_section_inner(
             quote! { __METADATA },
@@ -870,15 +871,24 @@ impl FfiBridgeParser {
         output.extend(metadata);
 
         // Wrap in cfg
+        let plugin_name = self.ios_plugin_name();
+        let module = ohos::module_ident("__ffi_darwin", self, &plugin_name);
         quote! {
             #[cfg(any(target_os = "ios", target_os = "macos"))]
-            mod __ffi_darwin {
+            mod #module {
                 #output
             }
 
             #[cfg(any(target_os = "ios", target_os = "macos"))]
-            pub use __ffi_darwin::*;
+            pub use #module::*;
         }
+    }
+
+    fn ios_plugin_name(&self) -> String {
+        self.types
+            .first()
+            .map(|t| t.name.to_string())
+            .unwrap_or_else(|| "Plugin".to_string())
     }
 
     fn generate_ios_function(&self, func: &ForeignFunctionDecl) -> TokenStream2 {
@@ -1032,21 +1042,14 @@ impl FfiBridgeParser {
 
     fn generate_ios_metadata(&self) -> TokenStream2 {
         // Get the first type name or use "plugin" as default
-        let plugin_name = self
-            .types
-            .first()
-            .map(|t| t.name.to_string())
-            .unwrap_or_else(|| "Plugin".to_string());
+        let plugin_name = self.ios_plugin_name();
 
         let source_path_lit = syn::LitStr::new(&self.source_path, proc_macro2::Span::call_site());
         let plugin_name_lit =
             syn::LitStr::new(&plugin_name.to_lowercase(), proc_macro2::Span::call_site());
         let product_lit = syn::LitStr::new(&plugin_name, proc_macro2::Span::call_site());
 
-        let mut hash = DefaultHasher::new();
-        self.source_path.hash(&mut hash);
-        plugin_name.hash(&mut hash);
-        let plugin_hash = format!("{:016x}", hash.finish());
+        let plugin_hash = ohos::plugin_hash(self, &plugin_name);
 
         let link_section = crate::linker::generate_link_section_inner(
             quote! { __METADATA },

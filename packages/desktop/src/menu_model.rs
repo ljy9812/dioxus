@@ -2,7 +2,7 @@
 //! and menu events. Compiled for OpenHarmony and host unit tests only.
 
 use crate::accelerator::Accelerator;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// A menu consisting of top-level entries.
@@ -115,6 +115,8 @@ pub struct MenuItem {
     pub enabled: bool,
     /// Optional accelerator chord.
     pub accelerator: Option<Accelerator>,
+    /// Whether the accelerator is display-only.
+    pub accelerator_display_only: Option<bool>,
     /// Optional encoded image bytes.
     pub icon: Option<Vec<u8>>,
     /// Optional native icon identifier.
@@ -123,6 +125,11 @@ pub struct MenuItem {
 
 impl MenuItem {
     /// Creates a menu item with an explicit id.
+    ///
+    /// Unlike muda's `MenuItem::new`, the OHOS menu model requires an explicit
+    /// id through `with_id`. The model is a snapshot without a native handle,
+    /// so mutations must be followed by `set_menubar` or `popup_menu` to take
+    /// effect.
     pub fn with_id(
         id: impl Into<String>,
         text: impl Into<String>,
@@ -134,6 +141,7 @@ impl MenuItem {
             text: text.into(),
             enabled,
             accelerator,
+            accelerator_display_only: None,
             icon: None,
             native_icon: None,
         }
@@ -150,6 +158,32 @@ impl MenuItem {
         self.native_icon = Some(native_icon.into());
         self
     }
+
+    /// Marks the accelerator as display-only.
+    pub fn with_accelerator_display_only(mut self, display_only: bool) -> Self {
+        self.accelerator_display_only = Some(display_only);
+        self
+    }
+
+    /// Updates the visible label.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+    }
+
+    /// Updates whether the item can be activated.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+
+    /// Updates the accelerator chord.
+    pub fn set_accelerator(&mut self, accelerator: Option<Accelerator>) {
+        self.accelerator = accelerator;
+    }
+
+    /// Updates whether the accelerator is display-only.
+    pub fn set_accelerator_display_only(&mut self, display_only: Option<bool>) {
+        self.accelerator_display_only = display_only;
+    }
 }
 
 /// A checkable menu item.
@@ -165,10 +199,15 @@ pub struct CheckMenuItem {
     pub checked: bool,
     /// Optional accelerator chord.
     pub accelerator: Option<Accelerator>,
+    /// Whether the accelerator is display-only.
+    pub accelerator_display_only: Option<bool>,
 }
 
 impl CheckMenuItem {
     /// Creates a checkable menu item with an explicit id.
+    ///
+    /// The model is a snapshot without a native handle; mutations must be
+    /// followed by `set_menubar` or `popup_menu` to take effect.
     pub fn with_id(
         id: impl Into<String>,
         text: impl Into<String>,
@@ -182,7 +221,39 @@ impl CheckMenuItem {
             enabled,
             checked,
             accelerator,
+            accelerator_display_only: None,
         }
+    }
+
+    /// Marks the accelerator as display-only.
+    pub fn with_accelerator_display_only(mut self, display_only: bool) -> Self {
+        self.accelerator_display_only = Some(display_only);
+        self
+    }
+
+    /// Updates the visible label.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+    }
+
+    /// Updates whether the item can be activated.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+
+    /// Updates the checked state.
+    pub fn set_checked(&mut self, checked: bool) {
+        self.checked = checked;
+    }
+
+    /// Updates the accelerator chord.
+    pub fn set_accelerator(&mut self, accelerator: Option<Accelerator>) {
+        self.accelerator = accelerator;
+    }
+
+    /// Updates whether the accelerator is display-only.
+    pub fn set_accelerator_display_only(&mut self, display_only: Option<bool>) {
+        self.accelerator_display_only = display_only;
     }
 }
 
@@ -205,6 +276,19 @@ impl Submenu {
             enabled,
             entries: Vec::new(),
         }
+    }
+
+    /// Updates the visible label.
+    ///
+    /// The model is a snapshot without a native handle; mutations must be
+    /// followed by `set_menubar` or `popup_menu` to take effect.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+    }
+
+    /// Updates whether the submenu can be opened.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
     }
 
     /// Appends a single entry.
@@ -475,7 +559,7 @@ fn convert_entry(entry: &MenuEntry, ordinal: &mut usize) -> MenuItemData {
                 text: Some(item.text.clone()),
                 enabled: Some(item.enabled),
                 accelerator: item.accelerator.as_ref().map(Accelerator::canonical),
-                accelerator_display_only: None,
+                accelerator_display_only: item.accelerator_display_only,
                 predefined_type: None,
                 checked: None,
                 icon: item.icon.clone(),
@@ -490,7 +574,7 @@ fn convert_entry(entry: &MenuEntry, ordinal: &mut usize) -> MenuItemData {
             text: Some(item.text.clone()),
             enabled: Some(item.enabled),
             accelerator: item.accelerator.as_ref().map(Accelerator::canonical),
-            accelerator_display_only: None,
+            accelerator_display_only: item.accelerator_display_only,
             predefined_type: None,
             checked: Some(item.checked),
             icon: None,
@@ -610,6 +694,66 @@ pub fn default_menu(debug: bool) -> Menu {
     menu
 }
 
+/// A command item displayed in a native OHOS command popup menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuCommandItem {
+    /// Stable item id.
+    pub id: String,
+    /// Visible label.
+    pub text: String,
+    /// Whether the item can be activated.
+    pub enabled: bool,
+}
+
+/// Validates a command popup request using the same single message as plugin-menu.
+pub(crate) fn validate_command_popup(
+    window_id: &str,
+    items: &[MenuCommandItem],
+    x: f64,
+    y: f64,
+    restore_focus_id: Option<&str>,
+) -> Result<(), MenuError> {
+    let mut identifiers = HashSet::new();
+    if window_id.is_empty()
+        || !x.is_finite()
+        || !y.is_finite()
+        || x < 0.0
+        || y < 0.0
+        || restore_focus_id.is_some_and(|identifier| identifier.trim().is_empty())
+        || items.is_empty()
+        || items.len() > 128
+        || items.iter().any(|item| {
+            item.id.trim().is_empty()
+                || item.text.trim().is_empty()
+                || !identifiers.insert(item.id.as_str())
+        })
+    {
+        return Err(MenuError::Plugin(
+            "Invalid command menu window, items or position".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Validates an application menubar popup request using the plugin-menu message.
+pub(crate) fn validate_menubar_popup(
+    window_id: &str,
+    x: f64,
+    y: f64,
+    restore_focus_id: Option<&str>,
+) -> Result<(), MenuError> {
+    if window_id.is_empty()
+        || !x.is_finite()
+        || !y.is_finite()
+        || restore_focus_id.is_some_and(|identifier| identifier.trim().is_empty())
+    {
+        return Err(MenuError::Plugin(
+            "Invalid application menu window, position or focus target".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Errors returned by OHOS menu operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuError {
@@ -651,6 +795,8 @@ pub(crate) fn window_key(window_id: Option<i64>) -> Result<String, MenuError> {
 }
 
 /// Exact error message returned when the menu window key was never recorded.
+// Used by OHOS autotest hooks and host unit tests.
+#[cfg_attr(not(any(test, feature = "autotest")), allow(dead_code))]
 pub(crate) const MENU_WINDOW_NOT_INITIALIZED: &str = "menu window is not initialized";
 
 /// Tracks the menu window key derived from the actual runtime window id.
@@ -678,6 +824,8 @@ impl MenuWindowRegistry {
     }
 
     /// Returns the recorded window key, or the exact uninitialized error message.
+    // Used by OHOS autotest hooks and host unit tests.
+    #[cfg_attr(not(any(test, feature = "autotest")), allow(dead_code))]
     pub(crate) fn resolve(&self) -> Result<String, String> {
         self.key
             .clone()
@@ -940,6 +1088,20 @@ mod tests {
         menu.append(MenuItem::with_id("plain", "Plain", false, None));
         menu.append(MenuItem::with_id("icon", "Icon", true, None).with_icon(vec![1, 2, 3]));
         menu.append(MenuItem::with_id("native", "Native", true, None).with_native_icon("folder"));
+        menu.append(
+            MenuItem::with_id("accel-item", "Accel", true, Some(accelerator("ctrl+a")))
+                .with_accelerator_display_only(true),
+        );
+        menu.append(
+            CheckMenuItem::with_id(
+                "check-display",
+                "Check Display",
+                true,
+                false,
+                Some(accelerator("ctrl+b")),
+            )
+            .with_accelerator_display_only(false),
+        );
 
         let data = menu.to_menu_item_data();
         assert_eq!(data[0].item_type, "check");
@@ -952,6 +1114,10 @@ mod tests {
         assert_eq!(data[2].icon, Some(vec![1, 2, 3]));
         assert_eq!(data[3].item_type, "icon");
         assert_eq!(data[3].native_icon.as_deref(), Some("folder"));
+        assert_eq!(data[4].accelerator.as_deref(), Some("ctrl+a"));
+        assert_eq!(data[4].accelerator_display_only, Some(true));
+        assert_eq!(data[5].accelerator.as_deref(), Some("ctrl+b"));
+        assert_eq!(data[5].accelerator_display_only, Some(false));
     }
 
     /// UT for predefined type strings and conversion.
@@ -1272,6 +1438,197 @@ mod tests {
             Some("menu event sender is disconnected")
         );
         assert_eq!(simulate_click_error(true, false), None);
+    }
+
+    /// UT for command popup validation.
+    /// # Brief: valid command popups pass while every invalid edge maps to the single plugin message.
+    #[test]
+    fn ut_validate_command_popup_accepts_valid_and_rejects_edges() {
+        let items = vec![
+            MenuCommandItem {
+                id: "copy".into(),
+                text: "Copy".into(),
+                enabled: true,
+            },
+            MenuCommandItem {
+                id: "paste".into(),
+                text: "Paste".into(),
+                enabled: false,
+            },
+        ];
+        assert_eq!(
+            validate_command_popup("main", &items, 0.0, 0.0, None),
+            Ok(())
+        );
+        assert_eq!(
+            validate_command_popup("7", &items, 1.5, 2.5, Some("focus-1")),
+            Ok(())
+        );
+
+        let many: Vec<_> = (0..128)
+            .map(|i| MenuCommandItem {
+                id: format!("item-{i}"),
+                text: format!("Item {i}"),
+                enabled: true,
+            })
+            .collect();
+        assert_eq!(
+            validate_command_popup("main", &many, 0.0, 0.0, None),
+            Ok(())
+        );
+        let too_many: Vec<_> = (0..129)
+            .map(|i| MenuCommandItem {
+                id: format!("item-{i}"),
+                text: format!("Item {i}"),
+                enabled: true,
+            })
+            .collect();
+
+        let expected = MenuError::Plugin("Invalid command menu window, items or position".into());
+        let reject = |window_id: &str, items: &[MenuCommandItem], x: f64, y: f64, restore| {
+            assert_eq!(
+                validate_command_popup(window_id, items, x, y, restore),
+                Err(expected.clone())
+            );
+        };
+        reject("", &items, 0.0, 0.0, None);
+        reject("main", &[], 0.0, 0.0, None);
+        reject("main", &too_many, 0.0, 0.0, None);
+        reject("main", &items, f64::NAN, 0.0, None);
+        reject("main", &items, 0.0, f64::INFINITY, None);
+        reject("main", &items, -1.0, 0.0, None);
+        reject("main", &items, 0.0, -1.0, None);
+        reject("main", &items, 0.0, 0.0, Some("   "));
+        let duplicate = vec![
+            MenuCommandItem {
+                id: "dup".into(),
+                text: "A".into(),
+                enabled: true,
+            },
+            MenuCommandItem {
+                id: "dup".into(),
+                text: "B".into(),
+                enabled: true,
+            },
+        ];
+        reject("main", &duplicate, 0.0, 0.0, None);
+        let empty_id = vec![MenuCommandItem {
+            id: "  ".into(),
+            text: "A".into(),
+            enabled: true,
+        }];
+        reject("main", &empty_id, 0.0, 0.0, None);
+        let empty_text = vec![MenuCommandItem {
+            id: "a".into(),
+            text: "  ".into(),
+            enabled: true,
+        }];
+        reject("main", &empty_text, 0.0, 0.0, None);
+    }
+
+    /// UT for menubar popup validation.
+    /// # Brief: valid menubar popups pass while invalid window, position or focus target map to the plugin message.
+    #[test]
+    fn ut_validate_menubar_popup_accepts_and_rejects() {
+        assert_eq!(validate_menubar_popup("main", 0.0, 0.0, None), Ok(()));
+        assert_eq!(
+            validate_menubar_popup("7", 10.0, 20.0, Some("focus")),
+            Ok(())
+        );
+
+        let expected =
+            MenuError::Plugin("Invalid application menu window, position or focus target".into());
+        for (window_id, x, y, restore) in [
+            ("", 0.0, 0.0, None),
+            ("main", f64::NAN, 0.0, None),
+            ("main", 0.0, f64::INFINITY, None),
+            ("main", 0.0, 0.0, Some("  ")),
+        ] {
+            assert_eq!(
+                validate_menubar_popup(window_id, x, y, restore),
+                Err(expected.clone())
+            );
+        }
+    }
+
+    /// UT for accelerator_display_only defaults and propagation.
+    /// # Brief: item/check default to None, builders roundtrip Some values and submenu/predefined stay None.
+    #[test]
+    fn ut_accelerator_display_only_defaults_none_and_roundtrips() {
+        let item = MenuItem::with_id("item", "Item", true, Some(accelerator("ctrl+a")));
+        assert_eq!(item.accelerator_display_only, None);
+        let item_true = item.clone().with_accelerator_display_only(true);
+        assert_eq!(item_true.accelerator_display_only, Some(true));
+        let item_false = item_true.with_accelerator_display_only(false);
+        assert_eq!(item_false.accelerator_display_only, Some(false));
+
+        let check = CheckMenuItem::with_id("check", "Check", true, true, None);
+        assert_eq!(check.accelerator_display_only, None);
+        assert_eq!(
+            check
+                .clone()
+                .with_accelerator_display_only(true)
+                .accelerator_display_only,
+            Some(true)
+        );
+
+        let mut menu = Menu::new();
+        menu.append(Submenu::new("Sub", true));
+        menu.append(PredefinedMenuItem::copy());
+        let data = menu.to_menu_item_data();
+        assert_eq!(data[0].accelerator_display_only, None);
+        assert_eq!(data[1].accelerator_display_only, None);
+    }
+
+    /// UT for MenuItem setters.
+    /// # Brief: each setter updates the corresponding field.
+    #[test]
+    fn ut_menu_item_setters_update_fields() {
+        let mut item = MenuItem::with_id("id", "Old", true, None);
+        item.set_text("New");
+        item.set_enabled(false);
+        item.set_accelerator(Some(accelerator("ctrl+s")));
+        item.set_accelerator_display_only(Some(true));
+        assert_eq!(item.text, "New");
+        assert!(!item.enabled);
+        assert_eq!(item.accelerator, Some(accelerator("ctrl+s")));
+        assert_eq!(item.accelerator_display_only, Some(true));
+        item.set_accelerator(None);
+        item.set_accelerator_display_only(None);
+        assert_eq!(item.accelerator, None);
+        assert_eq!(item.accelerator_display_only, None);
+    }
+
+    /// UT for CheckMenuItem setters.
+    /// # Brief: each setter updates the corresponding field.
+    #[test]
+    fn ut_check_item_setters_update_fields() {
+        let mut item = CheckMenuItem::with_id("id", "Old", true, false, None);
+        item.set_text("New");
+        item.set_enabled(false);
+        item.set_checked(true);
+        item.set_accelerator(Some(accelerator("ctrl+c")));
+        item.set_accelerator_display_only(Some(false));
+        assert_eq!(item.text, "New");
+        assert!(!item.enabled);
+        assert!(item.checked);
+        assert_eq!(item.accelerator, Some(accelerator("ctrl+c")));
+        assert_eq!(item.accelerator_display_only, Some(false));
+        item.set_accelerator(None);
+        item.set_accelerator_display_only(None);
+        assert_eq!(item.accelerator, None);
+        assert_eq!(item.accelerator_display_only, None);
+    }
+
+    /// UT for Submenu setters.
+    /// # Brief: each setter updates the corresponding field.
+    #[test]
+    fn ut_submenu_setters_update_fields() {
+        let mut submenu = Submenu::new("Old", true);
+        submenu.set_text("New");
+        submenu.set_enabled(false);
+        assert_eq!(submenu.text, "New");
+        assert!(!submenu.enabled);
     }
 
     /// UT for menu event trait bounds and open/click conversions.

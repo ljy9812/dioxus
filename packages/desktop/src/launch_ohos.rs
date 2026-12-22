@@ -1,18 +1,34 @@
+use crate::ohos_boot::{
+    parse_env_file, probe_failure_message, register_failure_message, runtime_init_failure_message,
+};
 use crate::util::{classify_plugin_probe, PluginProbe, RefreshableSlot};
 use crate::Config;
 use crate::{
     app::App,
     ipc::{IpcMethod, UserWindowEvent},
 };
-use dioxus_core::*;
+use dioxus_core::{Element, VirtualDom};
 use openharmony_ability::OpenHarmonyApp;
 use std::any::Any;
+use std::sync::Mutex;
 use tao::event::{Event, StartCause, WindowEvent};
 
 /// Shared ability handle, refreshed by every [`setup_ohos_runtime`] call.
 /// Capability modules (files, clipboard, url, deep-link, autostart, permission)
 /// use it to reach the registered bridge plugins.
 static OHOS_APP: RefreshableSlot<OpenHarmonyApp> = RefreshableSlot::new();
+
+/// Command line arguments decoded from the startup `dioxus.args` want
+/// parameter, captured before the root window is created.
+static WANT_ARGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Returns a copy of the command line arguments captured at startup.
+pub fn want_args() -> Vec<String> {
+    WANT_ARGS
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .clone()
+}
 
 /// Returns a clone of the current ability handle after [`setup_ohos_runtime`]
 /// has run.
@@ -30,40 +46,45 @@ fn load_debug_env_file() {
     };
 
     let env_file = session_dir.join(".env");
-    let env_contents = match std::fs::read_to_string(env_file) {
+    let env_contents = match std::fs::read_to_string(&env_file) {
         std::result::Result::Ok(contents) => contents,
-        Err(_) => return,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+        Err(err) => {
+            tracing::warn!("failed to read the debug .env file: {err}");
+            return;
+        }
     };
 
-    for entry in env_contents.lines() {
-        if let Some((key, value)) = entry.trim().split_once('=') {
-            unsafe { std::env::set_var(key, value) };
+    let entries = match parse_env_file(&env_contents) {
+        Ok(entries) => entries,
+        Err(err) => {
+            tracing::warn!("failed to parse the debug .env file: {err}");
+            return;
         }
+    };
+
+    for (key, value) in entries {
+        unsafe { std::env::set_var(key, value) };
     }
 }
 
 /// Registers a bridge plugin unless the app already has it registered.
+///
+/// Returns `Err` with a plugin-labelled message when registration or probing
+/// fails, so [`setup_ohos_runtime`] can abort startup before any window exists.
 macro_rules! ensure_bridge_plugin {
     ($app:expr, $plugin_ty:ty, $factory:expr, $label:expr) => {{
         let probe = $app.registered_plugin::<$plugin_ty>();
         let probe_error = probe.as_ref().err().map(|err| err.to_string());
         match classify_plugin_probe(probe) {
-            PluginProbe::Registered => {}
-            PluginProbe::Unregistered => {
-                if let Err(err) = $app.register_plugin($factory) {
-                    tracing::error!(
-                        "failed to register the OHOS {} bridge plugin: {err}",
-                        $label
-                    );
-                }
-            }
-            PluginProbe::ProbeFailed => {
-                let detail = probe_error.unwrap_or_default();
-                tracing::error!(
-                    "failed to probe the OHOS {} bridge plugin: {detail}",
-                    $label
-                );
-            }
+            PluginProbe::Registered => Ok(()),
+            PluginProbe::Unregistered => $app
+                .register_plugin($factory)
+                .map_err(|err| register_failure_message($label, err)),
+            PluginProbe::ProbeFailed => Err(probe_failure_message(
+                $label,
+                &probe_error.unwrap_or_default(),
+            )),
         }
     }};
 }
@@ -75,8 +96,12 @@ macro_rules! ensure_bridge_plugin {
 /// Ability session (see [`crate::util::RefreshableSlot`]) and stored back into
 /// `desktop_config` so the launch path uses it. Repeated calls refresh the
 /// process-global handles instead of keeping stale ones.
+///
+/// Any plugin registration, client initialization or event-thread failure is
+/// returned as a plugin-labelled error so the launch path can stop before
+/// creating a root window.
 #[cfg(target_env = "ohos")]
-fn setup_ohos_runtime(desktop_config: &mut Config) {
+fn setup_ohos_runtime(desktop_config: &mut Config) -> Result<(), String> {
     use openharmony_ability_plugin_resource::{ResourceBridgePlugin, ResourceExt};
     use tao::event_loop::EventLoopBuilder;
     use tao::platform::ohos::EventLoopExtOpenHarmony;
@@ -102,7 +127,7 @@ fn setup_ohos_runtime(desktop_config: &mut Config) {
         wry::WebviewBridgePlugin,
         wry::WebviewBridgePlugin::new(),
         "webview"
-    );
+    )?;
 
     // tao routes OHOS window operations through this plugin; the ArkTS
     // counterpart (`WindowPlugin`) is in the EntryAbility template.
@@ -111,7 +136,7 @@ fn setup_ohos_runtime(desktop_config: &mut Config) {
         openharmony_ability_plugin_window::WindowBridgePlugin,
         openharmony_ability_plugin_window::WindowBridgePlugin,
         "window"
-    );
+    )?;
 
     // tao's exit chain and lifecycle events route through this plugin.
     ensure_bridge_plugin!(
@@ -119,7 +144,7 @@ fn setup_ohos_runtime(desktop_config: &mut Config) {
         openharmony_ability_plugin_app_control::AppControlBridgePlugin,
         openharmony_ability_plugin_app_control::AppControlBridgePlugin::new(),
         "app-control"
-    );
+    )?;
 
     // Serves bundled rawfile assets (`rawfile/assets/...`) at runtime.
     ensure_bridge_plugin!(
@@ -127,7 +152,7 @@ fn setup_ohos_runtime(desktop_config: &mut Config) {
         ResourceBridgePlugin,
         ResourceBridgePlugin::new(),
         "resource"
-    );
+    )?;
 
     // System notifications (`crate::notification`); the ArkTS counterpart
     // (`NotificationPlugin`) is in the EntryAbility template.
@@ -136,7 +161,7 @@ fn setup_ohos_runtime(desktop_config: &mut Config) {
         openharmony_ability_plugin_notification::NotificationBridgePlugin,
         openharmony_ability_plugin_notification::NotificationBridgePlugin,
         "notification"
-    );
+    )?;
 
     // P4 capability plugins. Each ArkTS factory lives in the EntryAbility
     // template; the Rust bridge must be present for the corresponding module
@@ -146,42 +171,42 @@ fn setup_ohos_runtime(desktop_config: &mut Config) {
         openharmony_ability_plugin_files::FilesBridgePlugin,
         openharmony_ability_plugin_files::FilesBridgePlugin,
         "files"
-    );
+    )?;
 
     ensure_bridge_plugin!(
         ohos_app,
         openharmony_ability_plugin_clipboard::ClipboardBridgePlugin,
         openharmony_ability_plugin_clipboard::ClipboardBridgePlugin,
         "clipboard"
-    );
+    )?;
 
     ensure_bridge_plugin!(
         ohos_app,
         openharmony_ability_plugin_url::UrlBridgePlugin,
         openharmony_ability_plugin_url::UrlBridgePlugin,
         "url"
-    );
+    )?;
 
     ensure_bridge_plugin!(
         ohos_app,
         openharmony_ability_plugin_deep_link::DeepLinkBridgePlugin,
         openharmony_ability_plugin_deep_link::DeepLinkBridgePlugin,
         "deep-link"
-    );
+    )?;
 
     ensure_bridge_plugin!(
         ohos_app,
         openharmony_ability_plugin_autostart::AutostartBridgePlugin,
         openharmony_ability_plugin_autostart::AutostartBridgePlugin,
         "autostart"
-    );
+    )?;
 
     ensure_bridge_plugin!(
         ohos_app,
         openharmony_ability_plugin_permission::PermissionBridgePlugin,
         openharmony_ability_plugin_permission::PermissionBridgePlugin,
         "permission"
-    );
+    )?;
 
     // P5 capability plugins. The menu bridge is registered before the status
     // bar bridge; both ArkTS factories live in the EntryAbility template.
@@ -190,14 +215,14 @@ fn setup_ohos_runtime(desktop_config: &mut Config) {
         openharmony_ability_plugin_menu::MenuBridgePlugin,
         openharmony_ability_plugin_menu::MenuBridgePlugin::new(),
         "menu"
-    );
+    )?;
 
     ensure_bridge_plugin!(
         ohos_app,
         openharmony_ability_plugin_statusbar::StatusBarBridgePlugin,
         openharmony_ability_plugin_statusbar::StatusBarBridgePlugin::new(),
         "status-bar"
-    );
+    )?;
 
     // `#[manganis::ffi]` ArkTS plugin calls route through `ohos.ffi`.
     ensure_bridge_plugin!(
@@ -205,24 +230,25 @@ fn setup_ohos_runtime(desktop_config: &mut Config) {
         crate::ffi_ohos::ManganisFfiBridgePlugin,
         crate::ffi_ohos::ManganisFfiBridgePlugin,
         "ffi"
-    );
+    )?;
 
     // Refresh the global FFI invoker whenever a new Ability session runs.
     crate::ffi_ohos::install_ohos_ffi_invoker(ohos_app.clone());
 
     // Menu and status bar clients resolve the shared bridge plugins above and
-    // forward native events to the event loop. Failures are logged so the app
-    // still starts.
+    // forward native events to the event loop. Failures abort startup before
+    // the root window is created.
     let proxy = event_loop.create_proxy();
-    crate::menubar::init(&ohos_app, proxy.clone());
-    crate::trayicon::init(&ohos_app, proxy);
+    crate::menubar::init(&ohos_app, proxy.clone())?;
+    crate::trayicon::init(&ohos_app, proxy)?;
 
-    crate::notification::init(&ohos_app);
+    crate::notification::init(&ohos_app)?;
     dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(|| {
         crate::launch::ohos_app().and_then(|app| app.resource_manager())
     }));
 
     desktop_config.event_loop = Some(event_loop);
+    Ok(())
 }
 
 /// Launch the WebView and run the event loop, with configuration and root props.
@@ -233,13 +259,25 @@ fn setup_ohos_runtime(desktop_config: &mut Config) {
 /// # OpenHarmony
 ///
 /// OHOS's tao `EventLoop::run` registers a platform callback and returns
-/// immediately, so this entry point returns `()` instead of `!` (see design
-/// D10). The Ability lifecycle is driven by the NAPI callback channel.
-pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) -> () {
+/// immediately, so this entry point returns unit instead of `!` (see design
+/// D12). The Ability lifecycle is driven by the NAPI callback channel.
+pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) {
     load_debug_env_file();
 
     #[cfg(target_env = "ohos")]
-    setup_ohos_runtime(&mut desktop_config);
+    if let Err(err) = setup_ohos_runtime(&mut desktop_config) {
+        tracing::error!("{}", runtime_init_failure_message(&err));
+        return;
+    }
+
+    #[cfg(target_env = "ohos")]
+    match crate::deep_link::capture_startup_event() {
+        Ok(Some(args)) => {
+            *WANT_ARGS.lock().unwrap_or_else(|err| err.into_inner()) = args;
+        }
+        Ok(None) => {}
+        Err(err) => tracing::warn!("ignoring invalid dioxus.args want parameter: {err}"),
+    }
 
     let mut custom_event_handler = desktop_config.custom_event_handler.take();
     let (event_loop, mut app) = App::new(desktop_config, virtual_dom);
@@ -280,6 +318,9 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                 #[cfg(target_env = "ohos")]
                 UserWindowEvent::OhosHotKey(evnt) => app.handle_ohos_hotkey(evnt),
 
+                #[cfg(target_env = "ohos")]
+                UserWindowEvent::OhosDeepLink(_) => {}
+
                 #[cfg(all(feature = "devtools", debug_assertions))]
                 UserWindowEvent::HotReloadEvent(msg) => app.handle_hot_reload_msg(msg),
 
@@ -290,6 +331,10 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                     IpcMethod::BrowserOpen => app.handle_browser_open(msg),
                     IpcMethod::Other(_) => {}
                 },
+
+                // OHOS does not emit this event today; the variant exists on all
+                // targets to avoid cfg drift.
+                UserWindowEvent::Shutdown => {}
             },
             _ => {}
         }
@@ -299,18 +344,24 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
 }
 
 /// Launches the WebView and runs the event loop, with configuration and root props.
-pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) -> () {
+///
+/// OHOS's `EventLoop::run` registers a platform callback and returns
+/// immediately, so this entry point returns unit.
+pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) {
     {
         launch_virtual_dom_blocking(virtual_dom, desktop_config);
     }
 }
 
 /// Launches the WebView and runs the event loop, with configuration and root props.
+///
+/// OHOS's `EventLoop::run` registers a platform callback and returns
+/// immediately, so this entry point returns unit.
 pub fn launch(
     root: fn() -> Element,
     contexts: Vec<Box<dyn Fn() -> Box<dyn Any> + Send + Sync>>,
     platform_config: Vec<Box<dyn Any>>,
-) -> () {
+) {
     let mut virtual_dom = VirtualDom::new(root);
 
     for context in contexts {

@@ -133,9 +133,29 @@ pub enum AcceleratorKey {
     Pause,
     /// Caps Lock key (`KEYCODE_CAPS_LOCK` = 2074).
     CapsLock,
-    /// Clear key. OHOS has no dedicated keycode; maps to `KEYCODE_NUMPAD_5`
-    /// (2108), which is Clear when NumLock is off (approximation).
+    /// Clear key. OHOS InputKit has no dedicated Clear keycode; it is rejected
+    /// at registration time instead of borrowing `KEYCODE_NUMPAD_5` (2108).
     Clear,
+    /// Left/right Shift key (`KEYCODE_SHIFT_LEFT` = 2047).
+    Shift,
+    /// Left/right Control key (`KEYCODE_CTRL_LEFT` = 2072).
+    Control,
+    /// Left/right Alt key (`KEYCODE_ALT_LEFT` = 2045).
+    Alt,
+    /// Num Lock key (`KEYCODE_NUM_LOCK` = 2102).
+    NumLock,
+    /// Scroll Lock key (`KEYCODE_SCROLL_LOCK` = 2075).
+    ScrollLock,
+    /// Numeric keypad multiply (`KEYCODE_NUMPAD_MULTIPLY` = 2114).
+    NumpadMultiply,
+    /// Numeric keypad add (`KEYCODE_NUMPAD_ADD` = 2116).
+    NumpadAdd,
+    /// Numeric keypad decimal point (`KEYCODE_NUMPAD_DOT` = 2117).
+    NumpadDecimal,
+    /// Numeric keypad divide (`KEYCODE_NUMPAD_DIVIDE` = 2113).
+    NumpadDivide,
+    /// Numeric keypad subtract (`KEYCODE_NUMPAD_SUBTRACT` = 2115).
+    NumpadSubtract,
     /// Function key `F1`.
     F1,
     /// Function key `F2`.
@@ -218,99 +238,112 @@ pub enum AcceleratorKey {
 pub type Code = AcceleratorKey;
 
 /// Metadata table for accelerator keys: canonical wire name and OHOS keycode.
-const ACCELERATOR_KEY_INFO: &[(AcceleratorKey, &str, i32)] = &[
-    (AcceleratorKey::A, "a", 2017),
-    (AcceleratorKey::B, "b", 2018),
-    (AcceleratorKey::C, "c", 2019),
-    (AcceleratorKey::D, "d", 2020),
-    (AcceleratorKey::E, "e", 2021),
-    (AcceleratorKey::F, "f", 2022),
-    (AcceleratorKey::G, "g", 2023),
-    (AcceleratorKey::H, "h", 2024),
-    (AcceleratorKey::I, "i", 2025),
-    (AcceleratorKey::J, "j", 2026),
-    (AcceleratorKey::K, "k", 2027),
-    (AcceleratorKey::L, "l", 2028),
-    (AcceleratorKey::M, "m", 2029),
-    (AcceleratorKey::N, "n", 2030),
-    (AcceleratorKey::O, "o", 2031),
-    (AcceleratorKey::P, "p", 2032),
-    (AcceleratorKey::Q, "q", 2033),
-    (AcceleratorKey::R, "r", 2034),
-    (AcceleratorKey::S, "s", 2035),
-    (AcceleratorKey::T, "t", 2036),
-    (AcceleratorKey::U, "u", 2037),
-    (AcceleratorKey::V, "v", 2038),
-    (AcceleratorKey::W, "w", 2039),
-    (AcceleratorKey::X, "x", 2040),
-    (AcceleratorKey::Y, "y", 2041),
-    (AcceleratorKey::Z, "z", 2042),
-    (AcceleratorKey::Digit0, "0", 2000),
-    (AcceleratorKey::Digit1, "1", 2001),
-    (AcceleratorKey::Digit2, "2", 2002),
-    (AcceleratorKey::Digit3, "3", 2003),
-    (AcceleratorKey::Digit4, "4", 2004),
-    (AcceleratorKey::Digit5, "5", 2005),
-    (AcceleratorKey::Digit6, "6", 2006),
-    (AcceleratorKey::Digit7, "7", 2007),
-    (AcceleratorKey::Digit8, "8", 2008),
-    (AcceleratorKey::Digit9, "9", 2009),
+///
+/// `None` means the key has no distinct InputKit keycode on OHOS.
+const ACCELERATOR_KEY_INFO: &[(AcceleratorKey, &str, Option<i32>)] = &[
+    (AcceleratorKey::A, "a", Some(2017)),
+    (AcceleratorKey::B, "b", Some(2018)),
+    (AcceleratorKey::C, "c", Some(2019)),
+    (AcceleratorKey::D, "d", Some(2020)),
+    (AcceleratorKey::E, "e", Some(2021)),
+    (AcceleratorKey::F, "f", Some(2022)),
+    (AcceleratorKey::G, "g", Some(2023)),
+    (AcceleratorKey::H, "h", Some(2024)),
+    (AcceleratorKey::I, "i", Some(2025)),
+    (AcceleratorKey::J, "j", Some(2026)),
+    (AcceleratorKey::K, "k", Some(2027)),
+    (AcceleratorKey::L, "l", Some(2028)),
+    (AcceleratorKey::M, "m", Some(2029)),
+    (AcceleratorKey::N, "n", Some(2030)),
+    (AcceleratorKey::O, "o", Some(2031)),
+    (AcceleratorKey::P, "p", Some(2032)),
+    (AcceleratorKey::Q, "q", Some(2033)),
+    (AcceleratorKey::R, "r", Some(2034)),
+    (AcceleratorKey::S, "s", Some(2035)),
+    (AcceleratorKey::T, "t", Some(2036)),
+    (AcceleratorKey::U, "u", Some(2037)),
+    (AcceleratorKey::V, "v", Some(2038)),
+    (AcceleratorKey::W, "w", Some(2039)),
+    (AcceleratorKey::X, "x", Some(2040)),
+    (AcceleratorKey::Y, "y", Some(2041)),
+    (AcceleratorKey::Z, "z", Some(2042)),
+    (AcceleratorKey::Digit0, "0", Some(2000)),
+    (AcceleratorKey::Digit1, "1", Some(2001)),
+    (AcceleratorKey::Digit2, "2", Some(2002)),
+    (AcceleratorKey::Digit3, "3", Some(2003)),
+    (AcceleratorKey::Digit4, "4", Some(2004)),
+    (AcceleratorKey::Digit5, "5", Some(2005)),
+    (AcceleratorKey::Digit6, "6", Some(2006)),
+    (AcceleratorKey::Digit7, "7", Some(2007)),
+    (AcceleratorKey::Digit8, "8", Some(2008)),
+    (AcceleratorKey::Digit9, "9", Some(2009)),
     // OHOS KeyCode constants from `@ohos.multimodalInput.keyCode.d.ts`:
     // KEYCODE_NUMPAD_0..9 = 2103..2112, KEYCODE_BREAK = 2080,
     // KEYCODE_CAPS_LOCK = 2074.
-    (AcceleratorKey::Numpad0, "numpad0", 2103),
-    (AcceleratorKey::Numpad1, "numpad1", 2104),
-    (AcceleratorKey::Numpad2, "numpad2", 2105),
-    (AcceleratorKey::Numpad3, "numpad3", 2106),
-    (AcceleratorKey::Numpad4, "numpad4", 2107),
-    (AcceleratorKey::Numpad5, "numpad5", 2108),
-    (AcceleratorKey::Numpad6, "numpad6", 2109),
-    (AcceleratorKey::Numpad7, "numpad7", 2110),
-    (AcceleratorKey::Numpad8, "numpad8", 2111),
-    (AcceleratorKey::Numpad9, "numpad9", 2112),
-    (AcceleratorKey::Pause, "pause", 2080),
-    (AcceleratorKey::CapsLock, "capslock", 2074),
-    // Approximation: OHOS has no dedicated Clear keycode; KEYCODE_NUMPAD_5
-    // (2108) is Clear when NumLock is off.
-    (AcceleratorKey::Clear, "clear", 2108),
-    (AcceleratorKey::F1, "f1", 2090),
-    (AcceleratorKey::F2, "f2", 2091),
-    (AcceleratorKey::F3, "f3", 2092),
-    (AcceleratorKey::F4, "f4", 2093),
-    (AcceleratorKey::F5, "f5", 2094),
-    (AcceleratorKey::F6, "f6", 2095),
-    (AcceleratorKey::F7, "f7", 2096),
-    (AcceleratorKey::F8, "f8", 2097),
-    (AcceleratorKey::F9, "f9", 2098),
-    (AcceleratorKey::F10, "f10", 2099),
-    (AcceleratorKey::F11, "f11", 2100),
-    (AcceleratorKey::F12, "f12", 2101),
-    (AcceleratorKey::Left, "left", 2014),
-    (AcceleratorKey::Right, "right", 2015),
-    (AcceleratorKey::Up, "up", 2012),
-    (AcceleratorKey::Down, "down", 2013),
-    (AcceleratorKey::PageUp, "pageup", 2068),
-    (AcceleratorKey::PageDown, "pagedown", 2069),
-    (AcceleratorKey::Tab, "tab", 2049),
-    (AcceleratorKey::Esc, "esc", 2070),
-    (AcceleratorKey::Del, "del", 2071),
-    (AcceleratorKey::Backspace, "backspace", 2055),
-    (AcceleratorKey::Enter, "enter", 2054),
-    (AcceleratorKey::Space, "space", 2050),
-    (AcceleratorKey::Home, "home", 2081),
-    (AcceleratorKey::End, "end", 2082),
-    (AcceleratorKey::Insert, "ins", 2083),
-    (AcceleratorKey::Minus, "-", 2057),
-    (AcceleratorKey::Equal, "=", 2058),
-    (AcceleratorKey::LeftBracket, "[", 2059),
-    (AcceleratorKey::RightBracket, "]", 2060),
-    (AcceleratorKey::Slash, "/", 2064),
-    (AcceleratorKey::Backslash, "\\", 2061),
-    (AcceleratorKey::Semicolon, ";", 2062),
-    (AcceleratorKey::Apostrophe, "'", 2063),
-    (AcceleratorKey::Comma, ",", 2043),
-    (AcceleratorKey::Period, ".", 2044),
-    (AcceleratorKey::Backquote, "`", 2056),
+    (AcceleratorKey::Numpad0, "numpad0", Some(2103)),
+    (AcceleratorKey::Numpad1, "numpad1", Some(2104)),
+    (AcceleratorKey::Numpad2, "numpad2", Some(2105)),
+    (AcceleratorKey::Numpad3, "numpad3", Some(2106)),
+    (AcceleratorKey::Numpad4, "numpad4", Some(2107)),
+    (AcceleratorKey::Numpad5, "numpad5", Some(2108)),
+    (AcceleratorKey::Numpad6, "numpad6", Some(2109)),
+    (AcceleratorKey::Numpad7, "numpad7", Some(2110)),
+    (AcceleratorKey::Numpad8, "numpad8", Some(2111)),
+    (AcceleratorKey::Numpad9, "numpad9", Some(2112)),
+    (AcceleratorKey::Pause, "pause", Some(2080)),
+    (AcceleratorKey::CapsLock, "capslock", Some(2074)),
+    // OHOS has no dedicated Clear keycode; KEYCODE_NUMPAD_5 (2108) belongs to
+    // Numpad5, so Clear has no mapping and is rejected at registration.
+    (AcceleratorKey::Clear, "clear", None),
+    // Modifier and numpad operator keycodes from `keycode.d.ts`.
+    (AcceleratorKey::Shift, "shift", Some(2047)),
+    (AcceleratorKey::Control, "ctrl", Some(2072)),
+    (AcceleratorKey::Alt, "alt", Some(2045)),
+    (AcceleratorKey::NumLock, "numlock", Some(2102)),
+    (AcceleratorKey::ScrollLock, "scrolllock", Some(2075)),
+    (AcceleratorKey::NumpadMultiply, "numpadmultiply", Some(2114)),
+    (AcceleratorKey::NumpadAdd, "numpadadd", Some(2116)),
+    (AcceleratorKey::NumpadDecimal, "numpaddecimal", Some(2117)),
+    (AcceleratorKey::NumpadDivide, "numpaddivide", Some(2113)),
+    (AcceleratorKey::NumpadSubtract, "numpadsubtract", Some(2115)),
+    (AcceleratorKey::F1, "f1", Some(2090)),
+    (AcceleratorKey::F2, "f2", Some(2091)),
+    (AcceleratorKey::F3, "f3", Some(2092)),
+    (AcceleratorKey::F4, "f4", Some(2093)),
+    (AcceleratorKey::F5, "f5", Some(2094)),
+    (AcceleratorKey::F6, "f6", Some(2095)),
+    (AcceleratorKey::F7, "f7", Some(2096)),
+    (AcceleratorKey::F8, "f8", Some(2097)),
+    (AcceleratorKey::F9, "f9", Some(2098)),
+    (AcceleratorKey::F10, "f10", Some(2099)),
+    (AcceleratorKey::F11, "f11", Some(2100)),
+    (AcceleratorKey::F12, "f12", Some(2101)),
+    (AcceleratorKey::Left, "left", Some(2014)),
+    (AcceleratorKey::Right, "right", Some(2015)),
+    (AcceleratorKey::Up, "up", Some(2012)),
+    (AcceleratorKey::Down, "down", Some(2013)),
+    (AcceleratorKey::PageUp, "pageup", Some(2068)),
+    (AcceleratorKey::PageDown, "pagedown", Some(2069)),
+    (AcceleratorKey::Tab, "tab", Some(2049)),
+    (AcceleratorKey::Esc, "esc", Some(2070)),
+    (AcceleratorKey::Del, "del", Some(2071)),
+    (AcceleratorKey::Backspace, "backspace", Some(2055)),
+    (AcceleratorKey::Enter, "enter", Some(2054)),
+    (AcceleratorKey::Space, "space", Some(2050)),
+    (AcceleratorKey::Home, "home", Some(2081)),
+    (AcceleratorKey::End, "end", Some(2082)),
+    (AcceleratorKey::Insert, "ins", Some(2083)),
+    (AcceleratorKey::Minus, "-", Some(2057)),
+    (AcceleratorKey::Equal, "=", Some(2058)),
+    (AcceleratorKey::LeftBracket, "[", Some(2059)),
+    (AcceleratorKey::RightBracket, "]", Some(2060)),
+    (AcceleratorKey::Slash, "/", Some(2064)),
+    (AcceleratorKey::Backslash, "\\", Some(2061)),
+    (AcceleratorKey::Semicolon, ";", Some(2062)),
+    (AcceleratorKey::Apostrophe, "'", Some(2063)),
+    (AcceleratorKey::Comma, ",", Some(2043)),
+    (AcceleratorKey::Period, ".", Some(2044)),
+    (AcceleratorKey::Backquote, "`", Some(2056)),
 ];
 
 /// Accepted non-canonical token aliases for [`AcceleratorKey::parse_token`].
@@ -488,9 +521,17 @@ impl Accelerator {
         out
     }
 
-    /// Returns the stable HotKey id for this chord.
+    /// Returns the stable HotKey id for this chord, or `0` when the key has no
+    /// OHOS keycode (for example `Clear`).
     pub fn hotkey_id(&self) -> u32 {
-        hotkey_id(ohos_keycode(self.key), self.modifiers)
+        self.try_hotkey_id().unwrap_or_default()
+    }
+
+    /// Returns the stable HotKey id, or `None` when the key has no OHOS keycode.
+    pub fn try_hotkey_id(&self) -> Option<u32> {
+        let final_key = ohos_keycode(self.key)?;
+        let bits = u32::try_from(final_key).ok()?;
+        Some(bits | (self.modifiers.bits() << 16))
     }
 }
 
@@ -520,12 +561,13 @@ fn apply_modifier(
 }
 
 /// Maps an [`AcceleratorKey`] to its OpenHarmony InputKit keycode.
-pub fn ohos_keycode(key: AcceleratorKey) -> i32 {
+///
+/// Returns `None` when OHOS has no distinct keycode for the key (`Clear`).
+pub(crate) fn ohos_keycode(key: AcceleratorKey) -> Option<i32> {
     ACCELERATOR_KEY_INFO
         .iter()
         .find(|(candidate, _, _)| *candidate == key)
-        .map(|(_, _, keycode)| *keycode)
-        .unwrap_or(0)
+        .and_then(|(_, _, keycode)| *keycode)
 }
 
 /// Converts modifiers into the ordered InputKit pre-keys list.
@@ -546,12 +588,6 @@ pub fn modifiers_to_pre_keys(modifiers: AcceleratorModifiers) -> Vec<i32> {
     keys
 }
 
-/// Returns the HotKey id formula result: `final_key as u32 | (mod_bits << 16)`.
-pub fn hotkey_id(final_key: i32, modifiers: AcceleratorModifiers) -> u32 {
-    let final_bits = u32::try_from(final_key).unwrap_or(0);
-    final_bits | (modifiers.bits() << 16)
-}
-
 /// Pure data equivalent of an InputKit `HotkeySpec`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HotkeySpecData {
@@ -564,13 +600,23 @@ pub struct HotkeySpecData {
 }
 
 impl HotkeySpecData {
-    /// Builds the spec data from a parsed accelerator.
-    pub fn from_accelerator(accelerator: &Accelerator) -> Self {
-        Self {
+    /// Builds the spec data from a parsed accelerator with repeat disabled.
+    ///
+    /// Returns `None` when the accelerator key has no OHOS keycode.
+    pub fn from_accelerator(accelerator: &Accelerator) -> Option<Self> {
+        Self::from_accelerator_with_repeat(accelerator, false)
+    }
+
+    /// Builds the spec data from a parsed accelerator and repeat setting.
+    ///
+    /// Returns `None` when the accelerator key has no OHOS keycode.
+    pub fn from_accelerator_with_repeat(accelerator: &Accelerator, repeat: bool) -> Option<Self> {
+        let final_key = ohos_keycode(accelerator.key)?;
+        Some(Self {
             pre_keys: modifiers_to_pre_keys(accelerator.modifiers),
-            final_key: ohos_keycode(accelerator.key),
-            repeat: false,
-        }
+            final_key,
+            repeat,
+        })
     }
 }
 
@@ -796,30 +842,30 @@ mod tests {
     /// # Brief: keycodes match InputKit constants and Del/Backspace are distinct.
     #[test]
     fn ut_ohos_keycodes_match_inputkit() {
-        assert_eq!(ohos_keycode(AcceleratorKey::A), 2017);
-        assert_eq!(ohos_keycode(AcceleratorKey::Z), 2042);
-        assert_eq!(ohos_keycode(AcceleratorKey::Digit0), 2000);
-        assert_eq!(ohos_keycode(AcceleratorKey::Digit9), 2009);
-        assert_eq!(ohos_keycode(AcceleratorKey::F12), 2101);
-        assert_eq!(ohos_keycode(AcceleratorKey::Esc), 2070);
-        assert_eq!(ohos_keycode(AcceleratorKey::PageUp), 2068);
-        assert_eq!(ohos_keycode(AcceleratorKey::Backspace), 2055);
-        assert_eq!(ohos_keycode(AcceleratorKey::Del), 2071);
-        assert_eq!(ohos_keycode(AcceleratorKey::Left), 2014);
-        assert_eq!(ohos_keycode(AcceleratorKey::Backquote), 2056);
-        assert_eq!(ohos_keycode(AcceleratorKey::Comma), 2043);
-        assert_eq!(ohos_keycode(AcceleratorKey::Slash), 2064);
-        assert_eq!(ohos_keycode(AcceleratorKey::Insert), 2083);
-        assert_eq!(ohos_keycode(AcceleratorKey::F1), 2090);
+        assert_eq!(ohos_keycode(AcceleratorKey::A), Some(2017));
+        assert_eq!(ohos_keycode(AcceleratorKey::Z), Some(2042));
+        assert_eq!(ohos_keycode(AcceleratorKey::Digit0), Some(2000));
+        assert_eq!(ohos_keycode(AcceleratorKey::Digit9), Some(2009));
+        assert_eq!(ohos_keycode(AcceleratorKey::F12), Some(2101));
+        assert_eq!(ohos_keycode(AcceleratorKey::Esc), Some(2070));
+        assert_eq!(ohos_keycode(AcceleratorKey::PageUp), Some(2068));
+        assert_eq!(ohos_keycode(AcceleratorKey::Backspace), Some(2055));
+        assert_eq!(ohos_keycode(AcceleratorKey::Del), Some(2071));
+        assert_eq!(ohos_keycode(AcceleratorKey::Left), Some(2014));
+        assert_eq!(ohos_keycode(AcceleratorKey::Backquote), Some(2056));
+        assert_eq!(ohos_keycode(AcceleratorKey::Comma), Some(2043));
+        assert_eq!(ohos_keycode(AcceleratorKey::Slash), Some(2064));
+        assert_eq!(ohos_keycode(AcceleratorKey::Insert), Some(2083));
+        assert_eq!(ohos_keycode(AcceleratorKey::F1), Some(2090));
 
         let chord = Accelerator::parse("ctrl+shift+f12").unwrap();
-        let spec = HotkeySpecData::from_accelerator(&chord);
+        let spec = HotkeySpecData::from_accelerator(&chord).expect("mapped chord");
         assert_eq!(spec.pre_keys, vec![2072, 2047]);
         assert_eq!(spec.final_key, 2101);
         assert!(!spec.repeat);
 
         let super_a = Accelerator::parse("super+a").unwrap();
-        let spec = HotkeySpecData::from_accelerator(&super_a);
+        let spec = HotkeySpecData::from_accelerator(&super_a).expect("mapped chord");
         assert_eq!(spec.pre_keys, vec![2076]);
         assert_eq!(spec.final_key, 2017);
 
@@ -850,7 +896,7 @@ mod tests {
         assert_eq!(del.hotkey_id(), 2071 | (1u32 << 16));
         // keycodes stay below 65536 so they cannot collide with modifier bits.
         for key in [AcceleratorKey::A, AcceleratorKey::F12, AcceleratorKey::Del] {
-            assert!(ohos_keycode(key) < 65536);
+            assert!(ohos_keycode(key).is_some_and(|code| code < 65536));
         }
     }
 
@@ -918,7 +964,7 @@ mod tests {
     }
 
     /// UT for the accelerator key metadata table completeness.
-    /// # Brief: every key has a unique round-trippable wire name and positive keycode.
+    /// # Brief: every key has a unique round-trippable wire name; mapped keycodes are unique and positive; `Clear` has no keycode.
     #[test]
     fn ut_accelerator_key_info_covers_every_key() {
         use AcceleratorKey::*;
@@ -972,6 +1018,16 @@ mod tests {
             Pause,
             CapsLock,
             Clear,
+            Shift,
+            Control,
+            Alt,
+            NumLock,
+            ScrollLock,
+            NumpadMultiply,
+            NumpadAdd,
+            NumpadDecimal,
+            NumpadDivide,
+            NumpadSubtract,
             F1,
             F2,
             F3,
@@ -1016,45 +1072,115 @@ mod tests {
         wire_names.sort_unstable();
         wire_names.dedup();
         assert_eq!(wire_names.len(), all.len());
-        let mut keycodes: Vec<i32> = all.iter().map(|key| ohos_keycode(*key)).collect();
+        let mut keycodes: Vec<i32> = all.iter().filter_map(|key| ohos_keycode(*key)).collect();
+        assert_eq!(keycodes.len(), all.len() - 1);
         keycodes.sort_unstable();
         let unique_keycodes = keycodes
             .windows(2)
             .filter(|pair| pair[0] == pair[1])
             .count();
-        // `Clear` intentionally borrows `KEYCODE_NUMPAD_5` (2108) when NumLock is off.
-        assert_eq!(unique_keycodes, 1);
-        assert_eq!(ohos_keycode(Clear), ohos_keycode(Numpad5));
+        assert_eq!(unique_keycodes, 0);
+        assert_eq!(ohos_keycode(Clear), None);
+        assert_eq!(ohos_keycode(Numpad5), Some(2108));
         for key in all {
             assert_eq!(AcceleratorKey::parse_token(key.wire_name()), Some(key));
-            assert!(ohos_keycode(key) > 0);
-            assert!(ohos_keycode(key) < 65536);
+            if let Some(code) = ohos_keycode(key) {
+                assert!(code > 0);
+                assert!(code < 65536);
+            }
         }
     }
 
     /// UT for the newly added accelerator keys and their exact OHOS keycodes.
-    /// # Brief: numpad0..9, pause, capslock and clear map to the documented constants.
+    /// # Brief: numpad, modifier, pause, capslock and clear map to the documented constants or `None`.
     #[test]
     fn ut_new_accelerator_keys_match_ohos_constants() {
-        let expected: &[(AcceleratorKey, &str, i32)] = &[
-            (AcceleratorKey::Numpad0, "numpad0", 2103),
-            (AcceleratorKey::Numpad1, "numpad1", 2104),
-            (AcceleratorKey::Numpad2, "numpad2", 2105),
-            (AcceleratorKey::Numpad3, "numpad3", 2106),
-            (AcceleratorKey::Numpad4, "numpad4", 2107),
-            (AcceleratorKey::Numpad5, "numpad5", 2108),
-            (AcceleratorKey::Numpad6, "numpad6", 2109),
-            (AcceleratorKey::Numpad7, "numpad7", 2110),
-            (AcceleratorKey::Numpad8, "numpad8", 2111),
-            (AcceleratorKey::Numpad9, "numpad9", 2112),
-            (AcceleratorKey::Pause, "pause", 2080),
-            (AcceleratorKey::CapsLock, "capslock", 2074),
-            (AcceleratorKey::Clear, "clear", 2108),
+        let expected: &[(AcceleratorKey, &str, Option<i32>)] = &[
+            (AcceleratorKey::Numpad0, "numpad0", Some(2103)),
+            (AcceleratorKey::Numpad1, "numpad1", Some(2104)),
+            (AcceleratorKey::Numpad2, "numpad2", Some(2105)),
+            (AcceleratorKey::Numpad3, "numpad3", Some(2106)),
+            (AcceleratorKey::Numpad4, "numpad4", Some(2107)),
+            (AcceleratorKey::Numpad5, "numpad5", Some(2108)),
+            (AcceleratorKey::Numpad6, "numpad6", Some(2109)),
+            (AcceleratorKey::Numpad7, "numpad7", Some(2110)),
+            (AcceleratorKey::Numpad8, "numpad8", Some(2111)),
+            (AcceleratorKey::Numpad9, "numpad9", Some(2112)),
+            (AcceleratorKey::Pause, "pause", Some(2080)),
+            (AcceleratorKey::CapsLock, "capslock", Some(2074)),
+            (AcceleratorKey::Clear, "clear", None),
+            (AcceleratorKey::Shift, "shift", Some(2047)),
+            (AcceleratorKey::Control, "ctrl", Some(2072)),
+            (AcceleratorKey::Alt, "alt", Some(2045)),
+            (AcceleratorKey::NumLock, "numlock", Some(2102)),
+            (AcceleratorKey::ScrollLock, "scrolllock", Some(2075)),
+            (AcceleratorKey::NumpadMultiply, "numpadmultiply", Some(2114)),
+            (AcceleratorKey::NumpadAdd, "numpadadd", Some(2116)),
+            (AcceleratorKey::NumpadDecimal, "numpaddecimal", Some(2117)),
+            (AcceleratorKey::NumpadDivide, "numpaddivide", Some(2113)),
+            (AcceleratorKey::NumpadSubtract, "numpadsubtract", Some(2115)),
         ];
         for (key, wire, code) in expected {
             assert_eq!(key.wire_name(), *wire);
             assert_eq!(AcceleratorKey::parse_token(wire), Some(*key));
             assert_eq!(ohos_keycode(*key), *code);
         }
+    }
+
+    /// UT for rejecting the Clear key on OHOS.
+    /// # Brief: Clear parses, but validation returns Unsupported mentioning Clear and 2108; its id is 0.
+    #[test]
+    fn ut_clear_key_is_rejected_on_ohos() {
+        use crate::shortcut::ohos_model::{HotKey, HotkeyError};
+        use std::str::FromStr;
+        assert_eq!(
+            Accelerator::parse("ctrl+clear").map(|accelerator| accelerator.key),
+            Ok(AcceleratorKey::Clear)
+        );
+        let hotkey = HotKey::from_str("ctrl+clear").expect("clear parses");
+        assert_eq!(hotkey.key(), AcceleratorKey::Clear);
+        assert_eq!(hotkey.id(), 0);
+        match hotkey.validate() {
+            Err(HotkeyError::Unsupported(message)) => {
+                assert!(message.contains("Clear"), "unexpected: {message}");
+                assert!(message.contains("2108"), "unexpected: {message}");
+            }
+            other => panic!("expected Unsupported, got {other:?}"),
+        }
+    }
+
+    /// UT for Clear and Numpad5 hotkey id separation.
+    /// # Brief: Numpad5 maps to 2108 while Clear has no id; the two never share a hotkey id.
+    #[test]
+    fn ut_clear_and_numpad5_do_not_share_hotkey_id() {
+        let numpad5 = Accelerator::parse("ctrl+numpad5").unwrap();
+        let clear = Accelerator::parse("ctrl+clear").unwrap();
+        assert_eq!(numpad5.try_hotkey_id(), Some(2108 | (1u32 << 16)));
+        assert_eq!(numpad5.hotkey_id(), 2108 | (1u32 << 16));
+        assert_eq!(clear.try_hotkey_id(), None);
+        assert_eq!(clear.hotkey_id(), 0);
+        assert_ne!(numpad5.hotkey_id(), clear.hotkey_id());
+        assert_eq!(ohos_keycode(AcceleratorKey::Clear), None);
+        assert_eq!(ohos_keycode(AcceleratorKey::Numpad5), Some(2108));
+    }
+
+    /// UT for `HotkeySpecData` construction with an unmapped key.
+    /// # Brief: Clear yields None; Numpad5 yields Some with final_key 2108 and carries repeat.
+    #[test]
+    fn ut_hotkey_spec_data_rejects_unmapped_key() {
+        let clear = Accelerator::parse("ctrl+clear").unwrap();
+        assert_eq!(HotkeySpecData::from_accelerator(&clear), None);
+        assert_eq!(
+            HotkeySpecData::from_accelerator_with_repeat(&clear, true),
+            None
+        );
+        let numpad5 = Accelerator::parse("ctrl+numpad5").unwrap();
+        let spec = HotkeySpecData::from_accelerator(&numpad5).expect("mapped");
+        assert_eq!(spec.final_key, 2108);
+        assert!(!spec.repeat);
+        let repeated =
+            HotkeySpecData::from_accelerator_with_repeat(&numpad5, true).expect("mapped");
+        assert_eq!(repeated.final_key, 2108);
+        assert!(repeated.repeat);
     }
 }

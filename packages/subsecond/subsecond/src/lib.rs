@@ -491,6 +491,7 @@ pub const OHOS_ANCHOR_SYMBOL: &str = "__dioxus_subsecond_anchor";
 pub extern "C" fn __dioxus_subsecond_anchor() {}
 
 /// Return the anchor symbol bytes used for the current platform.
+#[cfg(any(unix, windows))]
 pub(crate) fn anchor_symbol_for(is_ohos: bool) -> &'static [u8] {
     if is_ohos {
         OHOS_ANCHOR_SYMBOL.as_bytes()
@@ -502,7 +503,7 @@ pub(crate) fn anchor_symbol_for(is_ohos: bool) -> &'static [u8] {
 /// Lazily select the runtime ASLR reference address for the current platform.
 ///
 /// Only the selected provider is invoked.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg(any(unix, windows))]
 pub(crate) fn aslr_reference_with<A, M>(is_ohos: bool, anchor: A, main: M) -> usize
 where
     A: FnOnce() -> usize,
@@ -516,6 +517,7 @@ where
 }
 
 /// Compute the runtime-minus-link-time anchor offset, rejecting invalid anchors.
+#[cfg(any(unix, windows))]
 pub(crate) fn anchor_offset(runtime: usize, link_time: usize) -> Result<usize, PatchError> {
     if link_time == 0 || runtime < link_time {
         return Err(PatchError::InvalidAnchor { runtime, link_time });
@@ -526,6 +528,7 @@ pub(crate) fn anchor_offset(runtime: usize, link_time: usize) -> Result<usize, P
 }
 
 /// Resolve an anchor symbol through `lookup`, mapping failures to [`PatchError::AnchorLookup`].
+#[cfg(any(unix, windows))]
 pub(crate) fn resolve_anchor_with<F>(
     symbol: &[u8],
     lookup: F,
@@ -792,7 +795,7 @@ pub fn aslr_reference() -> usize {
 
 #[cfg(all(not(target_family = "wasm"), target_env = "ohos"))]
 fn runtime_anchor_address() -> usize {
-    __dioxus_subsecond_anchor as usize
+    __dioxus_subsecond_anchor as *const () as usize
 }
 
 #[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
@@ -1115,6 +1118,41 @@ mod tests {
         let resolved = resolve_anchor_with(b"__dioxus_subsecond_anchor", || Ok(pointer))
             .expect("lookup should succeed");
         assert_eq!(resolved, pointer);
+    }
+
+    /// UT for `anchor_offset` rejecting zero and regressed anchors.
+    /// # Brief: zero link-time and runtime < link-time map to InvalidAnchor; valid offsets succeed.
+    #[test]
+    fn ut_anchor_offset_rejects_zero_and_regressed_anchor() {
+        assert!(matches!(
+            anchor_offset(0, 0),
+            Err(PatchError::InvalidAnchor {
+                runtime: 0,
+                link_time: 0
+            })
+        ));
+        assert!(matches!(
+            anchor_offset(1, 2),
+            Err(PatchError::InvalidAnchor {
+                runtime: 1,
+                link_time: 2
+            })
+        ));
+        assert_eq!(anchor_offset(10, 4), Ok(6));
+    }
+
+    /// UT for `resolve_anchor_with` mapping lookup failures to AnchorLookup.
+    /// # Brief: lookup error reason and symbol are preserved in the PatchError.
+    #[test]
+    fn ut_resolve_anchor_with_maps_lookup_error() {
+        let err = resolve_anchor_with(b"main", || Err("missing".to_string())).unwrap_err();
+        assert_eq!(
+            err,
+            PatchError::AnchorLookup {
+                symbol: "main".to_string(),
+                reason: "missing".to_string(),
+            }
+        );
     }
 
     #[test]
