@@ -45,9 +45,9 @@
 
 | Phase | 名称 | change | 状态 | 依赖 | 验证方式 | Wave |
 |-------|------|--------|------|------|---------|------|
-| p1 | 主仓 CLI 构建/部署/脚手架/模板修复 | ohos-adaptation-fixes-r4-p1 | ✓ 设计完成 | — | cargo test -p dioxus-cli + clippy -D warnings + 脚本 SelfTest + llvm-cov 增量覆盖率 | W1 |
-| p2 | 主仓桌面/运行时能力与卫生修复 | ohos-adaptation-fixes-r4-p2 | ✓ 设计完成 | — | cargo test（desktop/asset-resolver/manganis/subsecond/cli-config）+ clippy + llvm-cov | W1 |
-| p3 | deps-tauri3 剩余修复 + 示例 + companion 同步 | ohos-adaptation-fixes-r4-p3 | ✓ 设计完成 | — | deps 各 crate cargo test/clippy + 主仓 host-check + 示例 cargo check + companion 同步 + llvm-cov | W1 |
+| p1 | 主仓 CLI 构建/部署/脚手架/模板修复 | ohos-adaptation-fixes-r4-p1 | 📦 已归档 | — | cargo test -p dioxus-cli + clippy -D warnings + 脚本 SelfTest + llvm-cov 增量覆盖率 | W1 |
+| p2 | 主仓桌面/运行时能力与卫生修复 | ohos-adaptation-fixes-r4-p2 | 📦 已归档 | — | cargo test（desktop/asset-resolver/manganis/subsecond/cli-config）+ clippy + llvm-cov | W1 |
+| p3 | deps-tauri3 剩余修复 + 示例 + companion 同步 | ohos-adaptation-fixes-r4-p3 | 📦 已归档 | — | deps 各 crate cargo test/clippy + 主仓 host-check + 示例 cargo check + companion 同步 + llvm-cov | W1 |
 
 ### Phase 1: 主仓 CLI 构建/部署/脚手架/模板修复
 
