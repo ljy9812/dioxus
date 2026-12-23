@@ -31,10 +31,10 @@
 
 ## 6. 文件对话框协议错误响应与容错
 
-- [ ] 6.1 Write tests for 500 JSON error response (incl. escaping/Unicode), parse failure error response/consumption, append entries Result cases, worker branching/spawn failure source, and keep empty response test — anchor: packages/desktop/src/protocol.rs::ut_file_dialog_error_response_is_500_json,::ut_file_dialog_parse_failure_consumes_responder,::ut_empty_file_dialog_response_is_ok_json,::ut_append_ohos_file_entries_skips_unreadable_without_dropping_others,::ut_append_ohos_file_entries_empty_is_ok,::ut_append_ohos_file_entries_all_unreadable_errors,::ut_file_dialog_protocol_branching_source
-- [ ] 6.2 Add `file_dialog_error_response`; change parse failure log to cross-platform message and respond with error response while consuming responder — anchor: packages/desktop/src/protocol.rs::file_dialog_error_response,::file_dialog_responder_sync,::parse_file_dialog_request
-- [ ] 6.3 Branch OHOS worker on `FileDialogOutcome` (Selected/Canceled/Failed), handle spawn failure with 500 error response, make `respond_to_file_dialog` respond error response on append/serialization/build failure — anchor: packages/desktop/src/protocol.rs::file_dialog_responder_sync,::respond_to_file_dialog
-- [ ] 6.4 Change `append_ohos_file_entries` to `Result<(), String>` with empty Ok, partial skip+Ok, all-unreadable Err and docs — anchor: packages/desktop/src/protocol.rs::append_ohos_file_entries,::serialized_file_entry,::insert_entries_at
+- [x] 6.1 Write tests for 500 JSON error response (incl. escaping/Unicode), parse failure error response/consumption, append entries Result cases, worker branching/spawn failure source, and keep empty response test — anchor: packages/desktop/src/protocol.rs::ut_file_dialog_error_response_is_500_json,::ut_file_dialog_parse_failure_consumes_responder,::ut_empty_file_dialog_response_is_ok_json,::ut_append_ohos_file_entries_skips_unreadable_without_dropping_others,::ut_append_ohos_file_entries_empty_is_ok,::ut_append_ohos_file_entries_all_unreadable_errors,::ut_file_dialog_protocol_branching_source
+- [x] 6.2 Add `file_dialog_error_response`; change parse failure log to cross-platform message and respond with error response while consuming responder — anchor: packages/desktop/src/protocol.rs::file_dialog_error_response,::file_dialog_responder_sync,::parse_file_dialog_request
+- [x] 6.3 Branch OHOS worker on `FileDialogOutcome` (Selected/Canceled/Failed), handle spawn failure with 500 error response, make `respond_to_file_dialog` respond error response on append/serialization/build failure — anchor: packages/desktop/src/protocol.rs::file_dialog_responder_sync,::respond_to_file_dialog
+- [x] 6.4 Change `append_ohos_file_entries` to `Result<(), String>` with empty Ok, partial skip+Ok, all-unreadable Err and docs — anchor: packages/desktop/src/protocol.rs::append_ohos_file_entries,::serialized_file_entry,::insert_entries_at
 
 ## 7. 快捷键 id 哨兵与校验先于注册
 

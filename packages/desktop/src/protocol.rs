@@ -225,11 +225,27 @@ fn parse_file_dialog_request(
         .context("Failed to parse x-dioxus-data header as JSON")?)
 }
 
-/// Builds an empty file dialog response used when the request cannot be parsed.
-fn empty_file_dialog_response() -> Response<Vec<u8>> {
-    let body = br#"{"event":"","target":0,"bubbles":false,"target_name":"","values":[]}"#;
-    let mut response = Response::new(body.to_vec());
-    *response.status_mut() = StatusCode::OK;
+/// Builds a 500 JSON error response for a failed file dialog request.
+///
+/// The body keeps the success-response field layout (`event`, `target`,
+/// `bubbles`, `target_name`, `values`) plus an `error` message so the frontend
+/// can read `resp.values` without a `TypeError`. Serialization failure falls
+/// back to a fixed JSON payload instead of panicking.
+fn file_dialog_error_response(message: &str) -> Response<Vec<u8>> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "event": "",
+        "target": 0,
+        "bubbles": false,
+        "target_name": "",
+        "values": [],
+        "error": message,
+    }))
+    .unwrap_or_else(|_| {
+        br#"{"event":"","target":0,"bubbles":false,"target_name":"","values":[],"error":"file dialog request failed"}"#
+            .to_vec()
+    });
+    let mut response = Response::new(body);
+    *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
     response
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -244,8 +260,9 @@ fn file_dialog_responder_sync(
     let file_dialog = match parse_file_dialog_request(&request) {
         Ok(file_dialog) => file_dialog,
         Err(err) => {
-            tracing::error!("failed to parse the OHOS file dialog request: {err:?}");
-            responder.respond(empty_file_dialog_response());
+            let message = format!("failed to parse the file dialog request: {err:?}");
+            tracing::error!("{message}");
+            responder.respond(file_dialog_error_response(&message));
             return Err(err);
         }
     };
@@ -266,26 +283,24 @@ fn file_dialog_responder_sync(
                 else {
                     return;
                 };
-                let file_list = match futures::executor::block_on(
+                let outcome = classify_file_dialog_result(futures::executor::block_on(
                     file_dialog.try_get_file_event_async(parent_window_id),
-                ) {
-                    Ok(paths) => match classify_file_dialog_result(Ok(paths)) {
-                        FileDialogOutcome::Selected(paths) => paths,
-                        FileDialogOutcome::Canceled => {
-                            tracing::debug!("OHOS file dialog canceled");
-                            Vec::new()
-                        }
-                        FileDialogOutcome::Failed(err) => {
-                            tracing::error!("{err}");
-                            Vec::new()
-                        }
-                    },
-                    Err(err) => {
+                ));
+                let result = match outcome {
+                    FileDialogOutcome::Selected(paths) => {
+                        respond_to_file_dialog(file_dialog, paths, responder)
+                    }
+                    FileDialogOutcome::Canceled => {
+                        tracing::debug!("OHOS file dialog canceled");
+                        respond_to_file_dialog(file_dialog, Vec::new(), responder)
+                    }
+                    FileDialogOutcome::Failed(err) => {
                         tracing::error!("{err}");
-                        Vec::new()
+                        responder.respond(file_dialog_error_response(&err));
+                        Ok(())
                     }
                 };
-                if let Err(err) = respond_to_file_dialog(file_dialog, file_list, responder) {
+                if let Err(err) = result {
                     tracing::warn!("failed to respond to the OHOS file dialog request: {err:?}");
                 }
             });
@@ -296,7 +311,9 @@ fn file_dialog_responder_sync(
                 .unwrap_or_else(|err| err.into_inner())
                 .take()
             {
-                responder.respond(empty_file_dialog_response());
+                responder.respond(file_dialog_error_response(&format!(
+                    "failed to spawn the OHOS file dialog thread: {err}"
+                )));
             }
         }
     }
@@ -338,12 +355,15 @@ fn respond_to_file_dialog(
     // metadata is not readable (`file://docs` grants URI access, not fs
     // access); each bad entry is skipped instead of discarding the form.
     #[cfg(target_env = "ohos")]
-    append_ohos_file_entries(
+    if let Err(err) = append_ohos_file_entries(
         &mut file_dialog.values,
         &file_dialog.target_name,
         position_of_entry,
         file_list,
-    );
+    ) {
+        responder.respond(file_dialog_error_response(&err));
+        return Err(dioxus_core::CapturedError::msg(err));
+    }
 
     #[cfg(not(target_env = "ohos"))]
     for path in file_list {
@@ -352,16 +372,29 @@ fn respond_to_file_dialog(
     }
 
     // And then respond with the updated file dialog
-    let response_data = serde_json::to_vec(&file_dialog)
-        .context("Failed to serialize FileDialogRequest to JSON")?;
+    let response_data = match serde_json::to_vec(&file_dialog) {
+        Ok(data) => data,
+        Err(err) => {
+            let message = format!("failed to serialize the file dialog response: {err}");
+            tracing::error!("{message}");
+            responder.respond(file_dialog_error_response(&message));
+            return Err(dioxus_core::CapturedError::msg(message));
+        }
+    };
 
-    responder.respond(
-        Response::builder()
-            .status(StatusCode::OK)
-            .header("Content-Type", "application/json")
-            .body(response_data)
-            .context("Failed to build response")?,
-    );
+    match Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "application/json")
+        .body(response_data)
+    {
+        Ok(response) => responder.respond(response),
+        Err(err) => {
+            let message = format!("failed to build the file dialog response: {err}");
+            tracing::error!("{message}");
+            responder.respond(file_dialog_error_response(&message));
+            return Err(dioxus_core::CapturedError::msg(message));
+        }
+    }
 
     Ok(())
 }
@@ -410,23 +443,43 @@ fn insert_entries_at(
 
 /// OHOS-only tolerant insertion: skips entries whose metadata is unreadable
 /// while keeping the successful ones in selection order.
+///
+/// A `file://docs` URI grant does not imply filesystem read access, so a
+/// selection may contain unreadable entries. Unreadable entries are skipped
+/// with a warning; if the selection is non-empty and every entry is
+/// unreadable, the whole request fails with an error (distinct from a user
+/// cancel, which arrives as an empty selection and returns `Ok(())`).
 #[cfg(any(target_env = "ohos", test))]
 fn append_ohos_file_entries(
     values: &mut Vec<SerializedFormObject>,
     target_name: &str,
     position_of_entry: usize,
     file_list: Vec<PathBuf>,
-) {
+) -> Result<(), String> {
+    if file_list.is_empty() {
+        return Ok(());
+    }
     let mut entries = Vec::new();
+    let mut first_error: Option<String> = None;
     for path in file_list {
         match serialized_file_entry(path, target_name) {
             Ok(entry) => entries.push(entry),
             Err(err) => {
                 tracing::warn!("skipping an OHOS file selection entry: {err:?}");
+                if first_error.is_none() {
+                    first_error = Some(format!("{err:?}"));
+                }
             }
         }
     }
+    if entries.is_empty() {
+        let first_error = first_error.unwrap_or_else(|| "unknown error".to_string());
+        return Err(format!(
+            "failed to read any OHOS file selection entry: {first_error}"
+        ));
+    }
     insert_entries_at(values, position_of_entry, entries);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -501,6 +554,20 @@ mod tests {
         );
     }
 
+    /// Builds an empty 200 file dialog response pinning the empty-payload contract.
+    ///
+    /// Parse failures now respond with [`file_dialog_error_response`]; this
+    /// helper remains for tests that assert the 200/empty-JSON payload shape.
+    fn empty_file_dialog_response() -> Response<Vec<u8>> {
+        let body = br#"{"event":"","target":0,"bubbles":false,"target_name":"","values":[]}"#;
+        let mut response = Response::new(body.to_vec());
+        *response.status_mut() = StatusCode::OK;
+        response
+            .headers_mut()
+            .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        response
+    }
+
     /// UT for `empty_file_dialog_response`.
     /// # Brief: the fallback response is 200 JSON with an empty values list.
     #[test]
@@ -529,17 +596,76 @@ mod tests {
     }
 
     /// UT for the parse failure branch of the file dialog handler.
-    /// # Brief: parse failures are detectable and yield a consumable empty response.
+    /// # Brief: parse failures return Err, log a cross-platform message and respond
+    /// with a 500 error response while consuming the responder.
     #[test]
     fn ut_file_dialog_parse_failure_consumes_responder() {
         // `wry::RequestAsyncResponder` has no public constructor, so the
-        // failure branch is covered through its two observable pieces: the
-        // parse error and the fallback response that consumes the responder.
+        // failure branch is covered through its observable pieces: the parse
+        // error, the error response and the source of the failure branch.
         let request = Request::builder()
             .body(Vec::new())
             .expect("request should build");
         assert!(parse_file_dialog_request(&request).is_err());
-        assert_eq!(empty_file_dialog_response().status(), StatusCode::OK);
+        assert_eq!(
+            file_dialog_error_response("x").status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+
+        let production = include_str!("protocol.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let start = production
+            .find("let file_dialog = match parse_file_dialog_request(&request)")
+            .unwrap();
+        let end = production[start..]
+            .find("// OHOS has no tokio runtime")
+            .unwrap()
+            + start;
+        let branch = &production[start..end];
+        assert!(
+            branch.contains("failed to parse the file dialog request"),
+            "branch: {branch}"
+        );
+        assert!(
+            branch.contains("responder.respond(file_dialog_error_response"),
+            "branch: {branch}"
+        );
+        assert!(branch.contains("return Err(err)"), "branch: {branch}");
+        assert!(!production.contains("failed to parse the OHOS file dialog request"));
+    }
+
+    /// UT for `file_dialog_error_response`.
+    /// # Brief: errors return 500 JSON with empty values and the message preserved
+    /// (including quotes, backslashes and Unicode).
+    #[test]
+    fn ut_file_dialog_error_response_is_500_json() {
+        let response = file_dialog_error_response("OHOS file dialog failed: boom");
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        let value: serde_json::Value =
+            serde_json::from_slice(response.body()).expect("body should be valid JSON");
+        assert_eq!(value["event"], "");
+        assert_eq!(value["target"], 0);
+        assert_eq!(value["bubbles"], false);
+        assert_eq!(value["target_name"], "");
+        assert_eq!(value["values"], serde_json::json!([]));
+        assert_eq!(value["error"], "OHOS file dialog failed: boom");
+
+        let tricky = "quote \" and backslash \\ and unicode 你好";
+        let response = file_dialog_error_response(tricky);
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let value: serde_json::Value =
+            serde_json::from_slice(response.body()).expect("escaped body should parse");
+        assert_eq!(value["error"], tricky);
+        assert_eq!(value["values"], serde_json::json!([]));
     }
 
     fn form_entry(key: &str, path: &str) -> SerializedFormObject {
@@ -603,11 +729,14 @@ mod tests {
         let _ = std::fs::remove_file(&missing_b);
 
         let mut values = vec![form_entry("keep", "/keep")];
-        append_ohos_file_entries(
-            &mut values,
-            "upload",
-            0,
-            vec![missing_a, temp.clone(), missing_b],
+        assert_eq!(
+            append_ohos_file_entries(
+                &mut values,
+                "upload",
+                0,
+                vec![missing_a, temp.clone(), missing_b],
+            ),
+            Ok(())
         );
         assert_eq!(values.len(), 2);
         assert_eq!(values[0].key, "upload");
@@ -617,5 +746,126 @@ mod tests {
         );
         assert_eq!(values[1].key, "keep");
         let _ = std::fs::remove_file(&temp);
+    }
+
+    /// UT for `append_ohos_file_entries` with an empty selection.
+    /// # Brief: an empty selection is a cancel and leaves values untouched.
+    #[test]
+    fn ut_append_ohos_file_entries_empty_is_ok() {
+        let mut values = vec![form_entry("keep", "/keep")];
+        assert_eq!(
+            append_ohos_file_entries(&mut values, "upload", 0, vec![]),
+            Ok(())
+        );
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].key, "keep");
+    }
+
+    /// UT for `append_ohos_file_entries` when every entry is unreadable.
+    /// # Brief: all-unreadable selections return an error and leave values untouched;
+    /// `respond_to_file_dialog` responds with an error response before returning Err.
+    #[test]
+    fn ut_append_ohos_file_entries_all_unreadable_errors() {
+        let missing_a =
+            std::env::temp_dir().join(format!("dioxus-ohos-missing-c-{}.txt", std::process::id()));
+        let missing_b =
+            std::env::temp_dir().join(format!("dioxus-ohos-missing-d-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&missing_a);
+        let _ = std::fs::remove_file(&missing_b);
+
+        let mut values = vec![form_entry("keep", "/keep")];
+        let err = append_ohos_file_entries(
+            &mut values,
+            "upload",
+            0,
+            vec![missing_a, missing_b],
+        )
+        .expect_err("all unreadable entries should fail");
+        assert!(
+            err.starts_with("failed to read any OHOS file selection entry: "),
+            "err: {err}"
+        );
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].key, "keep");
+
+        let production = include_str!("protocol.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let start = production.find("fn respond_to_file_dialog(").unwrap();
+        let end = production[start..]
+            .find("fn serialized_file_entry(")
+            .unwrap()
+            + start;
+        let body = &production[start..end];
+        assert!(
+            body.contains("responder.respond(file_dialog_error_response(&err))"),
+            "body: {body}"
+        );
+        assert!(body.contains("return Err"), "body: {body}");
+    }
+
+    /// Source assertion for the OHOS file dialog worker and error fallbacks.
+    /// # Brief: the worker branches on `FileDialogOutcome`, spawn failure responds with
+    /// a 500 error response, and `respond_to_file_dialog` responds with an error
+    /// response on append, serialization or response-build failure.
+    #[test]
+    fn ut_file_dialog_protocol_branching_source() {
+        let production = include_str!("protocol.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let ohos_start = production.find("// OHOS has no tokio runtime").unwrap();
+        let ohos_end = production[ohos_start..]
+            .find("#[cfg(all(not(target_env = \"ohos\"), feature = \"tokio_runtime\"))]")
+            .unwrap()
+            + ohos_start;
+        let ohos = &production[ohos_start..ohos_end];
+        assert!(ohos.contains("classify_file_dialog_result"), "ohos: {ohos}");
+        assert!(
+            ohos.contains("respond_to_file_dialog(file_dialog, paths, responder)"),
+            "ohos: {ohos}"
+        );
+        assert!(
+            ohos.contains("tracing::debug!(\"OHOS file dialog canceled\")"),
+            "ohos: {ohos}"
+        );
+        assert!(
+            ohos.contains("respond_to_file_dialog(file_dialog, Vec::new(), responder)"),
+            "ohos: {ohos}"
+        );
+        assert!(ohos.contains("tracing::error!(\"{err}\")"), "ohos: {ohos}");
+        assert!(
+            ohos.contains("responder.respond(file_dialog_error_response(&err))"),
+            "ohos: {ohos}"
+        );
+        assert!(
+            ohos.contains("tracing::error!(\"failed to spawn the OHOS file dialog thread: {err}\")"),
+            "ohos: {ohos}"
+        );
+        assert!(
+            ohos.contains("responder.respond(file_dialog_error_response("),
+            "ohos: {ohos}"
+        );
+        assert!(!ohos.contains("empty_file_dialog_response"), "ohos: {ohos}");
+
+        let respond_start = production.find("fn respond_to_file_dialog(").unwrap();
+        let respond_end = production[respond_start..]
+            .find("fn serialized_file_entry(")
+            .unwrap()
+            + respond_start;
+        let respond = &production[respond_start..respond_end];
+        assert!(
+            respond.contains("responder.respond(file_dialog_error_response(&message))"),
+            "respond: {respond}"
+        );
+        assert!(
+            respond.contains("failed to serialize the file dialog response"),
+            "respond: {respond}"
+        );
+        assert!(
+            respond.contains("failed to build the file dialog response"),
+            "respond: {respond}"
+        );
     }
 }
