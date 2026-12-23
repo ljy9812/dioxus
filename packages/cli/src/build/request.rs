@@ -428,7 +428,7 @@ fn linux_rpath_link_args(is_ohos: bool) -> Vec<String> {
 ///
 /// Only architectures with a published OHOS target are accepted; unsupported
 /// hosts return an error instead of silently falling back to the host triple.
-fn host_ohos_triple(arch: Architecture) -> Result<Triple> {
+pub(crate) fn host_ohos_triple(arch: Architecture) -> Result<Triple> {
     let target = super::ohos::ohos_host_target(arch)
         .ok_or_else(|| anyhow::anyhow!("Unsupported OpenHarmony host architecture: {arch:?}"))?;
     target

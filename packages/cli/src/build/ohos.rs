@@ -858,7 +858,7 @@ pub(crate) fn parse_ohos_hdc_targets(output: &str) -> Option<String> {
 }
 
 /// The DevEco Studio installation directory, if it can be found.
-fn deveco_home() -> Option<PathBuf> {
+pub(crate) fn deveco_home() -> Option<PathBuf> {
     deveco_home_with(var_or_debug, |path| path.exists())
 }
 
@@ -925,7 +925,7 @@ fn deveco_tool_candidate(relative_dir: &[&str], names: &[&str]) -> PathBuf {
 /// DevEco's bundled tools live at `<home>/<relative_dir>/<name>` (checked with
 /// `is_file`). When none is present, the first non-`.bat` name is looked up on
 /// `PATH` through `which`.
-fn deveco_tool_in(
+pub(crate) fn deveco_tool_in(
     deveco_home: Option<&Path>,
     relative_dir: &[&str],
     names: &[&str],

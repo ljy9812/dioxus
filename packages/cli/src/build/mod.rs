@@ -32,8 +32,8 @@ pub(crate) use assets::*;
 pub(crate) use builder::*;
 pub(crate) use context::*;
 pub(crate) use ohos::{
-    choose_ohos_triple, get_ohos_tools, ohos_harness_skip_reason, ohos_lib_dir, OhosTools,
-    OHOS_ABILITY_SRC_ENV,
+    choose_ohos_triple, deveco_home, deveco_tool_in, get_ohos_tools, ohos_harness_skip_reason,
+    ohos_lib_dir, OhosTools, OHOS_ABILITY_SRC_ENV,
 };
 pub(crate) use ohos_manifest::ohos_deep_link_skills;
 pub(crate) use patch::*;
