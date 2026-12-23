@@ -503,4 +503,52 @@ mod tests {
             );
         }
     }
+
+    fn temp_env_path(label: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "dioxus-ohos-boot-{}-{label}.env",
+            std::process::id()
+        ))
+    }
+
+    /// UT for `read_env_file` missing and content cases.
+    /// # Brief: a missing file returns Ok(None) and an existing file returns its contents.
+    #[test]
+    fn ut_read_env_file_missing_and_content() {
+        let missing = temp_env_path("missing");
+        let _ = std::fs::remove_file(&missing);
+        assert_eq!(read_env_file(&missing), Ok(None));
+
+        let existing = temp_env_path("content");
+        std::fs::write(&existing, "A=1\n").expect("write temp env");
+        let result = read_env_file(&existing);
+        let _ = std::fs::remove_file(&existing);
+        assert_eq!(result, Ok(Some("A=1\n".to_string())));
+    }
+
+    /// UT for `read_env_file` read failures.
+    /// # Brief: a non-NotFound read error includes the file path and reason.
+    #[test]
+    fn ut_read_env_file_error_includes_path() {
+        let invalid_utf8 = temp_env_path("invalid-utf8");
+        std::fs::write(&invalid_utf8, [0xff, 0xfe]).expect("write invalid utf8");
+        let result = read_env_file(&invalid_utf8);
+        let _ = std::fs::remove_file(&invalid_utf8);
+        let message = result.expect_err("invalid UTF-8 should fail");
+        let path = invalid_utf8.display().to_string();
+        assert!(
+            message.starts_with(&format!("failed to read the debug .env file '{path}': ")),
+            "unexpected: {message}"
+        );
+    }
+
+    /// UT for `parse_env_file_error`.
+    /// # Brief: the formatted error includes the path and underlying parse reason.
+    #[test]
+    fn ut_parse_env_file_error_includes_path() {
+        assert_eq!(
+            parse_env_file_error(std::path::Path::new("/tmp/.env"), "bad"),
+            "failed to parse the debug .env file '/tmp/.env': bad"
+        );
+    }
 }

@@ -50,9 +50,9 @@
 
 ## 9. `.env` 可观测性与读取 helper
 
-- [ ] 9.1 Write tests for `read_env_file` missing/content/error path, `parse_env_file_error` path, `load_debug_env_file` helper usage and log semantics, keeping existing parse tests — anchor: packages/desktop/src/ohos_boot.rs::ut_read_env_file_missing_and_content,::ut_read_env_file_error_includes_path,::ut_parse_env_file_error_includes_path,::ut_parse_env_file_unescapes_values,::ut_parse_env_file_skips_comments_and_empty,::ut_parse_env_file_rejects_missing_equals_and_bad_key,::ut_parse_env_file_rejects_invalid_escape, packages/desktop/src/launch_ohos.rs::ut_load_debug_env_file_uses_helpers_source
-- [ ] 9.2 Add `read_env_file` and `parse_env_file_error` helpers to `ohos_boot.rs` — anchor: packages/desktop/src/ohos_boot.rs::read_env_file,::parse_env_file_error,::parse_env_file
-- [ ] 9.3 Update `load_debug_env_file` to use helpers, log debug for unavailable session dir, warn with path/reason without values — anchor: packages/desktop/src/launch_ohos.rs::load_debug_env_file
+- [x] 9.1 Write tests for `read_env_file` missing/content/error path, `parse_env_file_error` path, `load_debug_env_file` helper usage and log semantics, keeping existing parse tests — anchor: packages/desktop/src/ohos_boot.rs::ut_read_env_file_missing_and_content,::ut_read_env_file_error_includes_path,::ut_parse_env_file_error_includes_path,::ut_parse_env_file_unescapes_values,::ut_parse_env_file_skips_comments_and_empty,::ut_parse_env_file_rejects_missing_equals_and_bad_key,::ut_parse_env_file_rejects_invalid_escape, packages/desktop/src/launch_ohos.rs::ut_load_debug_env_file_uses_helpers_source
+- [x] 9.2 Add `read_env_file` and `parse_env_file_error` helpers to `ohos_boot.rs` — anchor: packages/desktop/src/ohos_boot.rs::read_env_file,::parse_env_file_error,::parse_env_file
+- [x] 9.3 Update `load_debug_env_file` to use helpers, log debug for unavailable session dir, warn with path/reason without values — anchor: packages/desktop/src/launch_ohos.rs::load_debug_env_file
 
 ## 10. 桌面卫生、占位类型与注释一致性审查
 
