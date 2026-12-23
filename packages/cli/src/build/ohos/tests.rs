@@ -266,7 +266,7 @@ fn resolve_native_root_uses_autodetect_when_env_invalid() {
 
 /// UT: Linux SDK candidates are generated from the standard install paths.
 #[test]
-fn autodetect_candidates_include_linux_sdk_paths() {
+fn autodetect_candidates_include_linux_sdk_roots() {
     let home = PathBuf::from("/home/ohos-user");
     let list_versions = |dir: &Path| -> Vec<String> {
         if dir == home.join("OpenHarmony").join("Sdk")
@@ -278,21 +278,19 @@ fn autodetect_candidates_include_linux_sdk_paths() {
             Vec::new()
         }
     };
-    let list_entries = |dir: &Path| -> Vec<String> {
-        if dir == home.join(".meat").join("sdk") {
-            vec!["s1".to_string()]
-        } else {
-            Vec::new()
-        }
-    };
 
-    let candidates =
-        ohos_autodetect_candidate_roots(Some(&home), None, list_versions, list_entries);
+    let candidates = ohos_autodetect_candidate_roots(
+        Some(&home),
+        None,
+        None,
+        None,
+        list_versions,
+        |_| Vec::new(),
+    );
     let expected = [
         home.join("OpenHarmony/Sdk/12/native"),
         PathBuf::from("/opt/OpenHarmony/Sdk/12/native"),
         PathBuf::from("/opt/Huawei/Sdk/12/native"),
-        home.join(".meat/sdk/s1/default/openharmony/native"),
     ];
     let positions: Vec<usize> = expected
         .iter()
@@ -311,22 +309,31 @@ fn autodetect_candidates_include_linux_sdk_paths() {
 
 /// UT: Windows SDK versions under `%LOCALAPPDATA%` are listed as candidates.
 #[test]
-fn autodetect_candidates_include_windows_sdk_paths() {
+fn autodetect_candidates_include_windows_sdk_versions() {
     let local_appdata = PathBuf::from("C:/Users/ohos/AppData/Local");
     let sdk_dir = local_appdata.join("OpenHarmony").join("Sdk");
     let list_versions = |dir: &Path| -> Vec<String> {
         if dir == sdk_dir {
-            vec!["12".to_string()]
+            vec!["12".to_string(), "26.0.0".to_string()]
         } else {
             Vec::new()
         }
     };
-    let list_entries = |_: &Path| -> Vec<String> { Vec::new() };
 
-    let candidates =
-        ohos_autodetect_candidate_roots(None, Some(&local_appdata), list_versions, list_entries);
+    let candidates = ohos_autodetect_candidate_roots(
+        None,
+        Some(&local_appdata),
+        None,
+        None,
+        list_versions,
+        |_| Vec::new(),
+    );
     assert!(
         candidates.contains(&sdk_dir.join("12").join("native")),
+        "missing Windows candidate: {candidates:?}"
+    );
+    assert!(
+        candidates.contains(&sdk_dir.join("26.0.0").join("native")),
         "missing Windows candidate: {candidates:?}"
     );
 }
@@ -345,15 +352,14 @@ fn autodetect_finds_each_candidate_kind() {
             Vec::new()
         }
     };
-    let list_entries = |dir: &Path| -> Vec<String> {
-        if dir == home.join(".meat").join("sdk") {
-            vec!["s1".to_string()]
-        } else {
-            Vec::new()
-        }
-    };
-    let candidates =
-        ohos_autodetect_candidate_roots(Some(&home), None, list_versions, list_entries);
+    let candidates = ohos_autodetect_candidate_roots(
+        Some(&home),
+        None,
+        None,
+        None,
+        list_versions,
+        |_| Vec::new(),
+    );
     for candidate in &candidates {
         let selected = first_existing_native_root(&candidates, |path| path == candidate);
         assert_eq!(selected.as_ref(), Some(candidate));
@@ -362,6 +368,158 @@ fn autodetect_finds_each_candidate_kind() {
     let opt_oh = PathBuf::from("/opt/OpenHarmony/Sdk/12/native");
     let selected = first_existing_native_root(&candidates, |path| path == opt_oh.as_path());
     assert_eq!(selected, Some(opt_oh));
+}
+
+/// UT: DevEco Studio's bundled SDK is the first autodetect candidate.
+#[test]
+fn autodetect_candidates_include_deveco_builtin_sdk() {
+    let deveco = PathBuf::from("/deveco/studio");
+    let expected = deveco
+        .join("sdk")
+        .join("default")
+        .join("openharmony")
+        .join("native");
+    let candidates = ohos_autodetect_candidate_roots(
+        None,
+        None,
+        Some(&deveco),
+        None,
+        |_| Vec::new(),
+        |_| Vec::new(),
+    );
+    assert_eq!(candidates.first(), Some(&expected), "{candidates:?}");
+}
+
+/// UT: the `.meat` layout is only probed when explicitly opted in.
+#[test]
+fn meat_sdk_candidates_only_when_env_set() {
+    let meat = PathBuf::from("/home/ohos-user/.meat/sdk");
+    let list_entries = |dir: &Path| -> Vec<String> {
+        if dir == meat {
+            vec!["s1".to_string()]
+        } else {
+            Vec::new()
+        }
+    };
+
+    let without = ohos_autodetect_candidate_roots(
+        Some(Path::new("/home/ohos-user")),
+        None,
+        None,
+        None,
+        |_| Vec::new(),
+        list_entries,
+    );
+    assert!(
+        without
+            .iter()
+            .all(|candidate| !candidate.to_string_lossy().contains(".meat")),
+        "unexpected implicit .meat candidate: {without:?}"
+    );
+
+    let with = ohos_autodetect_candidate_roots(
+        Some(Path::new("/home/ohos-user")),
+        None,
+        None,
+        Some(&meat),
+        |_| Vec::new(),
+        list_entries,
+    );
+    assert!(
+        with.contains(&meat.join("s1").join("default/openharmony/native")),
+        "missing explicit meat candidate: {with:?}"
+    );
+}
+
+/// UT: `$HOME` prefers HOME, falls back to USERPROFILE, and ignores blanks.
+#[test]
+fn ohos_home_dir_prefers_home_then_userprofile() {
+    use std::ffi::OsString;
+    let env_with = |pairs: Vec<(&'static str, &'static str)>| {
+        move |name: &str| -> Option<OsString> {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(*value))
+        }
+    };
+
+    assert_eq!(
+        ohos_home_dir_with(&env_with(vec![
+            ("HOME", "/home/a"),
+            ("USERPROFILE", "/profile/b")
+        ])),
+        Some(PathBuf::from("/home/a"))
+    );
+    assert_eq!(
+        ohos_home_dir_with(&env_with(vec![
+            ("HOME", "  "),
+            ("USERPROFILE", "/profile/b")
+        ])),
+        Some(PathBuf::from("/profile/b"))
+    );
+    assert_eq!(
+        ohos_home_dir_with(&env_with(vec![
+            ("HOME", ""),
+            ("USERPROFILE", "  /profile/b  ")
+        ])),
+        Some(PathBuf::from("/profile/b"))
+    );
+    assert_eq!(
+        ohos_home_dir_with(&env_with(vec![
+            ("HOME", "   "),
+            ("USERPROFILE", "")
+        ])),
+        None
+    );
+    assert_eq!(ohos_home_dir_with(&env_with(Vec::new())), None);
+}
+
+/// UT: a Windows layout resolves `$HOME` from USERPROFILE and finds the SDK.
+#[test]
+fn autodetect_ohos_native_root_uses_userprofile_on_windows_layout() {
+    use std::ffi::OsString;
+    let profile = PathBuf::from("C:/Users/ohos");
+    let env = |name: &str| -> Option<OsString> {
+        (name == "USERPROFILE").then(|| profile.clone().into_os_string())
+    };
+    let home = ohos_home_dir_with(&env).expect("USERPROFILE fallback");
+    assert_eq!(home, profile);
+
+    let sdk_dir = home.join("OpenHarmony").join("Sdk");
+    let list_versions = |dir: &Path| -> Vec<String> {
+        if dir == sdk_dir {
+            vec!["12".to_string()]
+        } else {
+            Vec::new()
+        }
+    };
+    let candidates = ohos_autodetect_candidate_roots(
+        Some(&home),
+        None,
+        None,
+        None,
+        list_versions,
+        |_| Vec::new(),
+    );
+    let expected = sdk_dir.join("12").join("native");
+    assert!(candidates.contains(&expected), "{candidates:?}");
+    let detected = first_existing_native_root(&candidates, |path| path == expected);
+    assert_eq!(detected, Some(expected));
+}
+
+/// UT: explicit SDK env vars win over any autodetected candidate.
+#[test]
+fn autodetect_prefers_env_over_candidates() {
+    let temp = tempfile::tempdir().unwrap();
+    let env_root = create_native(&temp.path().join("env-native"));
+    let candidate = create_native(&temp.path().join("candidate-native"));
+
+    let resolved = resolve_ohos_native_root_with(
+        |name| (name == "OHOS_SDK_NATIVE").then(|| env_root.clone()),
+        || Some(candidate.clone()),
+    );
+    assert_eq!(resolved, Some(env_root));
 }
 
 /// UT: known OHOS architectures keep their sysroot target and ABI dir mapping.

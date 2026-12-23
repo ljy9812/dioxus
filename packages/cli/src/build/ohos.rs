@@ -39,8 +39,12 @@ pub(crate) fn resolve_ohos_native_root_with(
     autodetect()
 }
 
-/// Compatibility SDK directory kept in sync with local `.meat` tooling.
-const MEAT_SDK_DIR: &str = ".meat";
+/// Explicit opt-in pointing at a legacy `.meat/sdk` directory.
+///
+/// The historical `~/.meat/sdk` layout is non-standard and probing it
+/// implicitly could pick up unrelated user directories, so it is only
+/// considered when this environment variable is set.
+pub(crate) const DIOXUS_OHOS_MEAT_SDK_DIR: &str = "DIOXUS_OHOS_MEAT_SDK_DIR";
 
 /// Device-side `lldb-server` executable name.
 pub(crate) const LLDB_SERVER_FILE: &str = "lldb-server";
@@ -486,28 +490,75 @@ fn resolve_ohos_native_root(path: &Path) -> Option<PathBuf> {
 }
 
 fn autodetect_ohos_native_root() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = ohos_home_dir_with(&|name| std::env::var_os(name));
     let local_appdata = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let deveco = deveco_home();
+    let meat_sdk = std::env::var_os(DIOXUS_OHOS_MEAT_SDK_DIR).map(PathBuf::from);
     let candidates = ohos_autodetect_candidate_roots(
         home.as_deref(),
         local_appdata.as_deref(),
+        deveco.as_deref(),
+        meat_sdk.as_deref(),
         list_versions_desc,
         list_entries_desc,
     );
     first_existing_native_root(&candidates, |path| path.join("llvm").join("bin").exists())
 }
 
+/// Resolve the user's home directory from `HOME`, falling back to the Windows
+/// `USERPROFILE` variable.
+///
+/// Blank values are ignored; `None` is returned when neither variable yields a
+/// non-empty path.
+fn ohos_home_dir_with(get: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    for name in ["HOME", "USERPROFILE"] {
+        if let Some(value) = get(name) {
+            let text = value.to_string_lossy();
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                return Some(PathBuf::from(trimmed));
+            }
+        }
+    }
+    None
+}
+
 /// Build the ordered list of candidate native roots for autodetection.
+///
+/// Order: DevEco Studio's bundled SDK, macOS DevEco installs, Windows
+/// `%LOCALAPPDATA%\\OpenHarmony\\Sdk\\<version>`, Linux `$HOME`/`/opt` SDKs,
+/// and finally the explicit `meat_sdk` opt-in. Duplicates keep their first
+/// position.
 fn ohos_autodetect_candidate_roots(
     home: Option<&Path>,
     local_appdata: Option<&Path>,
+    deveco_home: Option<&Path>,
+    meat_sdk: Option<&Path>,
     list_versions: impl Fn(&Path) -> Vec<String>,
     list_entries: impl Fn(&Path) -> Vec<String>,
 ) -> Vec<PathBuf> {
-    let mut candidates = vec![PathBuf::from(
-        "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/native",
-    )];
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |path: PathBuf| {
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    };
 
+    // 1. DevEco Studio's bundled SDK (`<deveco>/sdk/default/openharmony/native`).
+    if let Some(deveco_home) = deveco_home {
+        push_unique(
+            deveco_home
+                .join("sdk")
+                .join("default")
+                .join("openharmony")
+                .join("native"),
+        );
+    }
+
+    // 2. macOS DevEco Studio installs.
+    push_unique(PathBuf::from(
+        "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/native",
+    ));
     if let Ok(applications) = std::fs::read_dir("/Applications") {
         for entry in applications.flatten() {
             let path = entry.path();
@@ -515,7 +566,7 @@ fn ohos_autodetect_candidate_roots(
                 continue;
             };
             if name.starts_with("DevEco") && name.ends_with(".app") {
-                candidates.push(
+                push_unique(
                     path.join("Contents")
                         .join("sdk")
                         .join("default")
@@ -526,16 +577,16 @@ fn ohos_autodetect_candidate_roots(
         }
     }
 
-    // Windows: DevEco Studio installs the OpenHarmony SDK under
+    // 3. Windows: DevEco Studio installs the OpenHarmony SDK under
     // `%LOCALAPPDATA%\OpenHarmony\Sdk\<version>\native`.
     if let Some(local_appdata) = local_appdata {
         let sdk_dir = local_appdata.join("OpenHarmony").join("Sdk");
         for version in list_versions(&sdk_dir) {
-            candidates.push(sdk_dir.join(version).join("native"));
+            push_unique(sdk_dir.join(version).join("native"));
         }
     }
 
-    // Linux: standard OpenHarmony and Huawei SDK locations.
+    // 4. Linux: standard OpenHarmony and Huawei SDK locations.
     for sdk_dir in [
         home.map(|home| home.join("OpenHarmony").join("Sdk")),
         Some(PathBuf::from("/opt").join("OpenHarmony").join("Sdk")),
@@ -545,15 +596,14 @@ fn ohos_autodetect_candidate_roots(
     .flatten()
     {
         for version in list_versions(&sdk_dir) {
-            candidates.push(sdk_dir.join(version).join("native"));
+            push_unique(sdk_dir.join(version).join("native"));
         }
     }
 
-    // Compatibility with the `.meat` HS toolchain layout.
-    if let Some(home) = home {
-        let meat_sdk = home.join(MEAT_SDK_DIR).join("sdk");
-        for entry in list_entries(&meat_sdk) {
-            candidates.push(
+    // 5. Explicit opt-in for the legacy `.meat/sdk` layout.
+    if let Some(meat_sdk) = meat_sdk {
+        for entry in list_entries(meat_sdk) {
+            push_unique(
                 meat_sdk
                     .join(entry)
                     .join("default")
@@ -638,7 +688,8 @@ fn deveco_home_with(
         candidates.push(local_appdata.join("Programs").join("DevEco Studio"));
     }
     candidates.push(PathBuf::from("/Applications/DevEco-Studio.app/Contents"));
-    if let Some(home) = env("HOME").or_else(|| env("USERPROFILE")) {
+    let home = ohos_home_dir_with(&|name| env(name).map(Into::into));
+    if let Some(home) = home {
         candidates.push(home.join("deveco-studio"));
     }
     candidates.push(PathBuf::from("/opt/deveco-studio"));
