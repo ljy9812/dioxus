@@ -270,17 +270,32 @@ pub fn css_module(input: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// - The plugin name is derived from the first `pub type` declaration, lowercased, and must match
 ///   `[a-z][a-z0-9_]*` (defaults to `plugin` when no type is declared).
-/// - Methods with `this: &TypeName` become `async fn` methods on the generated type; functions
-///   without a receiver become top-level `async fn`s.
-/// - Arguments accept `String` and `&str`; return types accept `String` and `()`.
+/// - `this: &TypeName` must reference a `pub type` declared in the same block. Methods become
+///   `async fn` methods on the generated type; functions without a receiver become top-level
+///   `async fn`s.
+/// - Arguments accept scalar types (`bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`,
+///   `f32`, `f64`), `String`, `&str`, and `Option<T>` where `T` is one of those scalars or
+///   `String`.
+/// - Return types accept `()`, the scalar types listed above, `String`, `Option<T>` where `T` is a
+///   scalar or `String`, and `Result<Ok, String>` where `Ok` is any supported return value
+///   (including `()` and `Option<T>`).
+/// - Other types are rejected at compile time: unsupported arguments report
+///   `Unsupported ArkTS argument type: ...`, unsupported returns report
+///   `Unsupported ArkTS return type: ...`, an undeclared receiver reports
+///   `Unknown receiver type: ...`, and an invalid plugin name reports
+///   `Invalid ArkTS plugin name: ...`. Rejected forms include `Option<&str>`, nested
+///   `Option`/`Result`, `&str` returns, `Result` with a non-`String` error type, opaque references
+///   used as ordinary arguments, and `Option<T>` with `T` other than a scalar or `String`.
 /// - Generated ArkTS methods are `async` and MUST be `.await`ed. Do not synchronously wait for them
 ///   on the N-API main thread, because the OpenHarmony bridge callback runs on that thread.
-/// - Generated code is gated by `#[cfg(target_env = "ohos")]`; on other targets it is a no-op.
+/// - Generated code is gated by `#[cfg(target_env = "ohos")]`; on other targets no items are generated (not a no-op). Code that references generated types or functions must be gated with `#[cfg(target_env = "ohos")]` itself, otherwise it fails to compile on non-OpenHarmony targets.
 ///
 /// # Type Declarations
 ///
-/// Use `type Name;` to declare opaque foreign types. These become Rust structs wrapping
-/// the native object handle (GlobalRef for JNI, raw pointer for ObjC).
+/// Use `type Name;` to declare opaque foreign types. For Swift and Kotlin these become Rust
+/// structs wrapping the native object handle (GlobalRef for JNI, raw pointer for ObjC). For ArkTS
+/// they become unit structs with `new() -> Result<Self, String>` (which checks that the OHOS FFI
+/// invoker is installed) plus the declared methods.
 ///
 /// # Function Declarations
 ///
@@ -290,10 +305,17 @@ pub fn css_module(input: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// # Supported Types
 ///
-/// - Primitives: `bool`, `i8`-`i64`, `u8`-`u64`, `f32`, `f64`
-/// - Strings: `String`, `&str`
-/// - Options: `Option<T>` where T is supported
-/// - Opaque refs: `&TypeName` for foreign type references
+/// ArkTS arguments:
+/// - `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`
+/// - `String`, `&str`
+/// - `Option<T>` where `T` is one of the scalars above or `String`
+///
+/// ArkTS return types:
+/// - `()`
+/// - `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`
+/// - `String`
+/// - `Option<T>` where `T` is one of the scalars above or `String`
+/// - `Result<Ok, String>` where `Ok` is any supported return value above
 #[proc_macro_attribute]
 pub fn ffi(attr: TokenStream, item: TokenStream) -> TokenStream {
     use ffi::{FfiAttribute, FfiBridgeParser};

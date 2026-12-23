@@ -419,6 +419,232 @@ fn ut_ffi_module_ident_uses_same_hash_as_metadata() {
     assert_eq!(module_hash, metadata_hash);
 }
 
+/// UT for the `#[manganis::ffi]` macro documentation guard.
+/// # Brief: the ArkTS docs in `lib.rs` describe the supported types and non-OHOS behavior.
+#[test]
+fn ohos_ffi_doc_matches_arkts_implementation() {
+    let source = include_str!("../../lib.rs");
+    let production = source
+        .split("#[cfg(test)]")
+        .next()
+        .expect("production segment");
+    for needle in [
+        "Arguments accept scalar types",
+        "Result<Ok, String>",
+        "on other targets no items are generated",
+        "unit structs with `new() -> Result<Self, String>`",
+    ] {
+        assert!(
+            production.contains(needle),
+            "missing documented phrase: {needle}"
+        );
+    }
+    for stale in [
+        "Arguments accept `String` and `&str`",
+        "on other targets it is a no-op",
+        "`Option<T>` where T is supported",
+    ] {
+        assert!(
+            !production.contains(stale),
+            "stale documented phrase present: {stale}"
+        );
+    }
+}
+
+/// UT for every ArkTS type listed in the macro documentation.
+/// # Brief: all 16 documented argument types and 12 documented return types generate async wrappers.
+#[test]
+fn ohos_ffi_documented_types_generate() {
+    let output = generated(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn all_args(
+                this: &Echo,
+                a_bool: bool,
+                a_i8: i8,
+                a_i16: i16,
+                a_i32: i32,
+                a_i64: i64,
+                a_u8: u8,
+                a_u16: u16,
+                a_u32: u32,
+                a_u64: u64,
+                a_f32: f32,
+                a_f64: f64,
+                a_string: String,
+                a_str: &str,
+                a_opt_bool: Option<bool>,
+                a_opt_i32: Option<i32>,
+                a_opt_string: Option<String>,
+            ) -> String;
+            pub fn ret_unit() -> ();
+            pub fn ret_bool() -> bool;
+            pub fn ret_i32() -> i32;
+            pub fn ret_u64() -> u64;
+            pub fn ret_f64() -> f64;
+            pub fn ret_string() -> String;
+            pub fn ret_opt_i32() -> Option<i32>;
+            pub fn ret_opt_string() -> Option<String>;
+            pub fn ret_res_i32() -> Result<i32, String>;
+            pub fn ret_res_unit() -> Result<(), String>;
+            pub fn ret_res_opt_string() -> Result<Option<String>, String>;
+            pub fn ret_res_string() -> Result<String, String>;
+        }
+    });
+    assert!(output.contains("pub async fn all_args"));
+    assert!(output.contains("Result < String , String >"));
+    assert!(output.contains("manganis :: ohos :: OhosFfiEncode :: encode_ohos_ffi"));
+    assert!(output.contains("manganis :: ohos :: OhosFfiDecode :: decode_ohos_ffi"));
+    for expected in [
+        "pub async fn ret_unit () -> Result < () , String >",
+        "pub async fn ret_bool () -> Result < bool , String >",
+        "pub async fn ret_i32 () -> Result < i32 , String >",
+        "pub async fn ret_u64 () -> Result < u64 , String >",
+        "pub async fn ret_f64 () -> Result < f64 , String >",
+        "pub async fn ret_string () -> Result < String , String >",
+        "pub async fn ret_opt_i32 () -> Result < Option < i32 > , String >",
+        "pub async fn ret_opt_string () -> Result < Option < String > , String >",
+        "pub async fn ret_res_i32 () -> Result < i32 , String >",
+        "pub async fn ret_res_unit () -> Result < () , String >",
+        "pub async fn ret_res_opt_string () -> Result < Option < String > , String >",
+        "pub async fn ret_res_string () -> Result < String , String >",
+    ] {
+        assert!(output.contains(expected), "missing signature: {expected}");
+    }
+}
+
+/// UT for every ArkTS type rejected by the macro documentation.
+/// # Brief: unsupported arguments, returns, receivers and plugin names produce the documented errors.
+#[test]
+fn ohos_ffi_documented_rejections() {
+    for (tokens, expected) in [
+        (
+            quote! {
+                #[manganis::ffi("/src/ohos")]
+                extern "ArkTS" {
+                    pub type Echo;
+                    pub fn echo(this: &Echo, value: Option<&str>) -> String;
+                }
+            },
+            "Unsupported ArkTS argument type",
+        ),
+        (
+            quote! {
+                #[manganis::ffi("/src/ohos")]
+                extern "ArkTS" {
+                    pub type Echo;
+                    pub fn echo(this: &Echo, value: Option<Option<i32>>) -> String;
+                }
+            },
+            "Unsupported ArkTS argument type",
+        ),
+        (
+            quote! {
+                #[manganis::ffi("/src/ohos")]
+                extern "ArkTS" {
+                    pub type Echo;
+                    pub fn echo(this: &Echo, other: &Echo) -> String;
+                }
+            },
+            "Unsupported ArkTS argument type",
+        ),
+        (
+            quote! {
+                #[manganis::ffi("/src/ohos")]
+                extern "ArkTS" {
+                    pub type Echo;
+                    pub fn echo(this: &Echo) -> &str;
+                }
+            },
+            "Unsupported ArkTS return type",
+        ),
+        (
+            quote! {
+                #[manganis::ffi("/src/ohos")]
+                extern "ArkTS" {
+                    pub type Echo;
+                    pub fn echo(this: &Echo) -> Result<i32, i64>;
+                }
+            },
+            "Unsupported ArkTS return type",
+        ),
+        (
+            quote! {
+                #[manganis::ffi("/src/ohos")]
+                extern "ArkTS" {
+                    pub type Echo;
+                    pub fn echo(this: &Echo) -> Result<i32, &str>;
+                }
+            },
+            "Unsupported ArkTS return type",
+        ),
+        (
+            quote! {
+                #[manganis::ffi("/src/ohos")]
+                extern "ArkTS" {
+                    pub type Echo;
+                    pub fn echo(this: &Echo) -> Result<Result<i32, String>, String>;
+                }
+            },
+            "Unsupported ArkTS return type",
+        ),
+        (
+            quote! {
+                #[manganis::ffi("/src/ohos")]
+                extern "ArkTS" {
+                    pub type Echo;
+                    pub fn echo(this: &Unknown) -> String;
+                }
+            },
+            "Unknown receiver type: Unknown",
+        ),
+        (
+            quote! {
+                #[manganis::ffi("/src/ohos")]
+                extern "ArkTS" {
+                    pub type _Foo;
+                }
+            },
+            "Invalid ArkTS plugin name: _foo",
+        ),
+    ] {
+        let err = error_text(tokens);
+        assert!(err.contains(expected), "expected {expected:?}, got: {err}");
+    }
+}
+
+/// UT for non-OHOS targets of the ArkTS macro.
+/// # Brief: generated items are only the two OHOS-gated module and re-export items.
+#[test]
+fn ohos_ffi_non_ohos_generates_no_items() {
+    let output = generated(quote! {
+        #[manganis::ffi("/src/ohos")]
+        extern "ArkTS" {
+            pub type Echo;
+            pub fn echo(this: &Echo, message: &str) -> String;
+        }
+    });
+    let trimmed = output.trim_start();
+    assert!(
+        trimmed.starts_with("# [cfg (target_env = \"ohos\")] mod __ffi_ohos_"),
+        "unexpected leading tokens: {output}"
+    );
+    assert_eq!(output.matches("cfg (target_env = \"ohos\")").count(), 2);
+    let mod_start = output
+        .find("mod __ffi_ohos_")
+        .expect("expected __ffi_ohos_ module");
+    let before_mod = &output[..mod_start];
+    assert!(!before_mod.contains("pub struct"));
+    assert!(!before_mod.contains("pub async fn"));
+    assert!(!before_mod.contains("invoke_plugin_method"));
+    assert!(!before_mod.contains("ensure_available"));
+    let pub_use = output
+        .find("pub use __ffi_ohos_")
+        .expect("expected pub use re-export");
+    assert!(output[..pub_use].ends_with("# [cfg (target_env = \"ohos\")] "));
+}
+
 #[test]
 fn arkts_abi_dispatches_to_ohos_generator() {
     use super::{FfiAttribute, FfiBridgeParser, ForeignAbi};
