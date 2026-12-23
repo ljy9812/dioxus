@@ -22,7 +22,7 @@ OHOS debug 构建的资产读取 SHALL 在覆盖目录存在可读覆盖文件�
 - **THEN** 调用 `read_ohos_debug_override` 并以 `tracing::warn!` 作为告警回调，失败后调用 `ohos_resource::read_rawfile`
 
 ### Requirement: RefreshableSlot 无测试专用方法且无 allow(dead_code)
-`RefreshableSlot` SHALL 仅保留 `new`、`replace`、`with` 三个方法，MUST NOT 提供仅测试使用的 `clear` 或 `get_cloned`；`util` 模块 SHALL 仅在 `all(feature = "native", any(target_env = "ohos", test))` 下编译；asset-resolver 源码 MUST NOT 使用 `allow(dead_code)`，OHOS 专用 helper SHALL 以 `cfg(any(target_env = "ohos", test))` 门控。
+`RefreshableSlot` SHALL 仅保留 `new`、`replace`、`with` 三个方法，MUST NOT 提供仅测试使用的 `clear` 或 `get_cloned`；`util` 模块 SHALL 仅在 `all(feature = "native", any(target_env = "ohos", test))` 下编译；asset-resolver 源码 MUST NOT 使用 `allow(dead_code)`，OHOS 专用 helper SHALL 以 `cfg(any(target_env = "ohos", test))` 门控（仅调试调用的 `read_ohos_debug_override` SHALL 以 `cfg(any(all(target_env = "ohos", debug_assertions), test))` 门控，避免 OHOS release 死代码）。
 
 #### Scenario: slot 仅保留生产方法语义
 - **WHEN** 新建 `RefreshableSlot`，依次 `replace(1)`、`replace(2)` 并通过 `with` 读取，再以非 Clone provider 验证第二次 `replace` 后 `with` 调用新 provider
@@ -30,7 +30,7 @@ OHOS debug 构建的资产读取 SHALL 在覆盖目录存在可读覆盖文件�
 
 #### Scenario: 模块按 cfg 门控且无 allow(dead_code)
 - **WHEN** 检查 `packages/asset-resolver/src/{lib.rs,util.rs,native.rs}` 源码并执行 `cargo test -p dioxus-asset-resolver --features native` 与 `cargo check -p dioxus-asset-resolver --features native`
-- **THEN** `lib.rs` 的 `mod util` 为 `#[cfg(all(feature = "native", any(target_env = "ohos", test)))]`，三文件均不含 `allow(dead_code)`，`normalize_ohos_asset_path` 与 `find_rawfile_candidate` 使用 `#[cfg(any(target_env = "ohos", test))]`，测试通过且无 dead_code 警告
+- **THEN** `lib.rs` 的 `mod util` 为 `#[cfg(all(feature = "native", any(target_env = "ohos", test)))]`，三文件均不含 `allow(dead_code)`，`normalize_ohos_asset_path` 与 `find_rawfile_candidate` 使用 `#[cfg(any(target_env = "ohos", test))]`，`read_ohos_debug_override` 使用 `#[cfg(any(all(target_env = "ohos", debug_assertions), test))]`，测试通过且无 dead_code 警告
 
 #### Scenario: OHOS provider 刷新仍可用
 - **WHEN** 以 OHOS 目标编译 `example-ohos-runner`（编译 `ohos_resource` 的 `PROVIDER.replace`/`with` 分支）并执行既有 provider 替换设备用例

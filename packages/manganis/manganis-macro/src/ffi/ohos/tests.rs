@@ -681,17 +681,24 @@ fn ohos_plugin_hash_length_prefix_unambiguous() {
 /// # Brief: `ffi/ohos.rs` no longer uses DefaultHasher and documents the deterministic FNV-1a hash.
 #[test]
 fn ohos_plugin_hash_doc_and_no_default_hasher() {
-    let source = include_str!("../ohos.rs");
+    // `ohos.rs` uses `#[cfg(test)]` on conditional imports/test helpers instead of a trailing
+    // `mod tests`, so `split("#[cfg(test)]").next()` would stop at the imports and drop the
+    // production hash implementation. Stop at the test-only helper block instead.
+    let source = include_str!("../ohos.rs").replace("\r\n", "\n");
+    let production = source
+        .split("#[cfg(test)]\nstruct ArktsInput")
+        .next()
+        .expect("production segment");
     assert!(
-        !source.contains("DefaultHasher"),
+        !production.contains("DefaultHasher"),
         "DefaultHasher still present"
     );
     assert!(
-        !source.contains("std::hash::Hash"),
+        !production.contains("std::hash::Hash"),
         "std::hash::Hash still present"
     );
     for needle in ["FNV-1a", "deterministic", "not cryptographic"] {
-        assert!(source.contains(needle), "missing doc phrase: {needle}");
+        assert!(production.contains(needle), "missing doc phrase: {needle}");
     }
 }
 

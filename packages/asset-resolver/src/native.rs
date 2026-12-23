@@ -382,9 +382,12 @@ pub fn set_ohos_resource_manager_provider(provider: ohos_resource::ResourceManag
 
 /// Reads a debug asset override from the OHOS asset override directory.
 ///
+/// Only compiled for OHOS debug builds and tests, matching its sole caller in
+/// `to_ohos_load_asset`'s `#[cfg(debug_assertions)]` block so release builds have no
+/// dead function.
 /// Returns `None` when no override file exists. A read failure is reported through
 /// `warn` and also returns `None` so the caller can fall back to rawfile lookup.
-#[cfg(any(target_env = "ohos", test))]
+#[cfg(any(all(target_env = "ohos", debug_assertions), test))]
 pub(crate) fn read_ohos_debug_override(
     override_root: &Path,
     normalized: &str,
@@ -645,7 +648,8 @@ mod tests {
 
     /// UT source guard for dead-code allowances and OHOS cfg gating.
     /// # Brief: lib/util/native production segments contain no `allow(dead_code)`, `mod util` is cfg-gated,
-    /// and both OHOS helpers use `#[cfg(any(target_env = "ohos", test))]`.
+    /// both OHOS helpers use `#[cfg(any(target_env = "ohos", test))]`, and the debug-only override
+    /// helper is additionally gated on `debug_assertions` to avoid OHOS release dead code.
     #[test]
     fn ut_asset_resolver_has_no_dead_code_allow() {
         fn production_source(source: &'static str) -> String {
@@ -679,6 +683,13 @@ mod tests {
                 format!("#[cfg(any(target_env = \"ohos\", test))]\npub(crate) fn {helper}(");
             assert!(native.contains(&needle), "native.rs {helper} cfg missing");
         }
+
+        assert!(
+            native.contains(
+                "#[cfg(any(all(target_env = \"ohos\", debug_assertions), test))]\npub(crate) fn read_ohos_debug_override("
+            ),
+            "native.rs read_ohos_debug_override cfg missing debug_assertions gate"
+        );
     }
 }
 

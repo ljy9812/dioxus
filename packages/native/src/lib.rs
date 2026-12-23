@@ -170,6 +170,24 @@ pub fn launch_cfg_with_props<P: Clone + 'static, M: 'static>(
 
 #[cfg(test)]
 mod tests {
+    fn cfg_attribute_at(source: &str, attr_start: usize) -> &str {
+        let bytes = source.as_bytes();
+        let mut depth = 0usize;
+        for (offset, &byte) in bytes[attr_start..].iter().enumerate() {
+            match byte {
+                b'[' => depth += 1,
+                b']' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return &source[attr_start..=attr_start + offset];
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("unterminated cfg attribute at {attr_start}");
+    }
+
     fn assert_hot_reload_cfgs_exclude_ohos(name: &str, source: &str, expected: usize) {
         let production = source
             .split("#[cfg(test)]")
@@ -188,11 +206,11 @@ mod tests {
             let attr_start = production[..index]
                 .rfind("#[cfg")
                 .unwrap_or_else(|| panic!("{name} missing #[cfg before hot-reload at {index}"));
-            let attr_end = production[index..]
-                .find("))]")
-                .map(|offset| index + offset + 3)
-                .unwrap_or_else(|| panic!("{name} missing cfg end after hot-reload at {index}"));
-            let attr = &production[attr_start..attr_end];
+            let attr = cfg_attribute_at(production, attr_start);
+            assert!(
+                attr.contains("feature = \"hot-reload\""),
+                "{name} cfg at {index} does not contain hot-reload: {attr}"
+            );
             assert!(
                 attr.contains("not(target_env = \"ohos\")"),
                 "{name} cfg at {index} missing OHOS exclusion: {attr}"
@@ -248,7 +266,7 @@ mod tests {
     }
 
     /// UT source guard for the native backend documentation.
-    /// # Brief: lib.rs production docs state that OpenHarmony has no native backend and name the cfg.
+    /// # Brief: lib.rs production `//!` docs state that OpenHarmony has no native backend and name the cfg.
     #[test]
     fn docs_describe_missing_ohos_native_backend() {
         let source = include_str!("lib.rs");
@@ -256,13 +274,15 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .expect("production segment");
+        let doc_line = production
+            .lines()
+            .find(|line| {
+                line.trim_start().starts_with("//!") && line.contains("no OpenHarmony backend")
+            })
+            .expect("missing //! doc line stating no OpenHarmony backend");
         assert!(
-            production.contains("no OpenHarmony backend"),
-            "missing no OpenHarmony backend doc"
-        );
-        assert!(
-            production.contains("target_env = \"ohos\""),
-            "missing target_env = \"ohos\" doc"
+            doc_line.contains("target_env = \"ohos\""),
+            "doc line missing target_env = \"ohos\": {doc_line}"
         );
     }
 }

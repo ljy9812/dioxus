@@ -212,7 +212,7 @@
 ### D6 asset-resolver debug 覆盖读取失败告警并回落 rawfile（对应 roadmap p3 asset-resolver 第 1 项）
 - **决策**：在 `packages/asset-resolver/src/native.rs` 新增可 host 测试的 helper：
   ```rust
-  #[cfg(any(target_env = "ohos", test))]
+  #[cfg(any(all(target_env = "ohos", debug_assertions), test))]
   pub(crate) fn read_ohos_debug_override(
       override_root: &Path,
       normalized: &str,
@@ -237,6 +237,8 @@
   `to_ohos_load_asset` 的 `#[cfg(debug_assertions)]` 块改为调用该 helper，告警回调为
   `|msg| tracing::warn!("{msg}")`，返回 `Some` 直接返回、`None` 继续
   `ohos_resource::read_rawfile(&normalized)`；`to_ohos_load_asset_exists` 保持 `is_file()` 不读内容。
+  helper 的 cfg 必须包含 `debug_assertions`（`any(all(target_env = "ohos", debug_assertions), test)`），
+  与唯一非测试调用点对齐，避免 OHOS release 构建出现无调用方的 dead_code 警告。
 - **测试**（`native.rs` tests，使用 `std::env::temp_dir()` + 进程/时间唯一子目录，测试后清理）：
   - `ut_read_ohos_debug_override_reads_existing_file`：写入 `hello.txt = b"hi"` → `Some(b"hi")`，
     warn 未调用。
@@ -268,7 +270,8 @@
     `lib.rs`/`util.rs`/`native.rs` 三份 `include_str!` 各自的 `split("#[cfg(test)]").next()` 生产段）
     断言不含 `allow(dead_code)`、`mod util` 声明为
     `#[cfg(all(feature = "native", any(target_env = "ohos", test)))]`、两 helper 使用
-    `#[cfg(any(target_env = "ohos", test))]`。
+    `#[cfg(any(target_env = "ohos", test))]`、`read_ohos_debug_override` 使用
+    `#[cfg(any(all(target_env = "ohos", debug_assertions), test))]`。
 - **理由**：`clear`/`get_cloned` 仅测试使用，且 `allow(dead_code)` 是为让 host 编译不告警而加的兜底；
   按 cfg 精确门控后模块在 host 非测试构建不参与编译，无需 allow。
 - **验证**：`cargo test -p dioxus-asset-resolver --features native`（覆盖 util/native tests）与
