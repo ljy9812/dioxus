@@ -96,9 +96,11 @@ impl LaunchConfig for Config {}
 
 /// Decides whether to enable `always_on_top` for a new window in debug mode.
 ///
-/// OpenHarmony maps `always_on_top` to `set_window_topmost`, which requires
-/// `WINDOW_TOPMOST` and fails for sub-windows, so it is disabled there.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Only compiled for non-OHOS targets: OpenHarmony maps `always_on_top` to
+/// `set_window_topmost`, which requires `WINDOW_TOPMOST` and fails for
+/// sub-windows, so debug builds do not enable it there and the call site is
+/// gated with `#[cfg(not(target_env = "ohos"))]`.
+#[cfg(not(target_env = "ohos"))]
 fn debug_always_on_top(target_ohos: bool, env_value: Option<bool>, debug: bool) -> Option<bool> {
     if target_ohos || !debug {
         None
@@ -470,15 +472,35 @@ impl Default for Config {
 mod tests {
     use super::*;
 
-    /// UT for `debug_always_on_top` truth table.
-    /// # Brief: always-on-top is only enabled for debug non-OHOS builds and defaults to true.
+    /// UT for `debug_always_on_top` truth table and target gating.
+    /// # Brief: always-on-top is only enabled for debug non-OHOS builds and defaults to
+    /// true; the helper is gated to non-OHOS targets without a dead-code allow.
     #[test]
     fn ut_debug_always_on_top_matrix() {
         assert_eq!(debug_always_on_top(true, Some(true), true), None);
         assert_eq!(debug_always_on_top(true, None, true), None);
-        assert_eq!(debug_always_on_top(false, Some(true), false), None);
-        assert_eq!(debug_always_on_top(false, Some(false), true), Some(false));
+        assert_eq!(debug_always_on_top(true, Some(false), true), None);
         assert_eq!(debug_always_on_top(false, Some(true), true), Some(true));
         assert_eq!(debug_always_on_top(false, None, true), Some(true));
+        assert_eq!(debug_always_on_top(false, Some(false), true), Some(false));
+        assert_eq!(debug_always_on_top(false, Some(true), false), None);
+        assert_eq!(debug_always_on_top(false, None, false), None);
+        assert_eq!(debug_always_on_top(false, Some(false), false), None);
+
+        let production = include_str!("config.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let start = production.find("fn debug_always_on_top(").unwrap();
+        let attr_start = production[..start].rfind("/// Decides whether").unwrap();
+        let header = &production[attr_start..start];
+        assert!(
+            header.contains("#[cfg(not(target_env = \"ohos\"))]"),
+            "debug_always_on_top must be gated to non-OHOS targets: {header}"
+        );
+        assert!(
+            !header.contains("allow(dead_code)"),
+            "debug_always_on_top must not carry a dead-code allow: {header}"
+        );
     }
 }

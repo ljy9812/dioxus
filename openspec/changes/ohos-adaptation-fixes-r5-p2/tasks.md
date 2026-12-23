@@ -7,8 +7,8 @@
 
 ## 2. 主窗口持久化/置顶/标题与平台限制注释
 
-- [ ] 2.1 Update/add tests for `debug_always_on_top` matrix and source cfg, `document.rs` warn/doc consistency, and keep existing title/feature/child-window validation tests — anchor: packages/desktop/src/config.rs::ut_debug_always_on_top_matrix, packages/desktop/src/document.rs::ut_document_set_title_warn_doc_matches_impl, packages/desktop/src/window_ops.rs::ut_title_support_and_error_display,::ut_feature_support_messages,::ut_map_child_window_config_validation_order_and_messages
-- [ ] 2.2 Gate `debug_always_on_top` with `#[cfg(not(target_env = "ohos"))]` and remove `allow(dead_code)`; audit platform-limit comments in `document.rs`, `window_ops.rs`, `desktop_context.rs`, `autostart.rs`, `query.rs` against design table — anchor: packages/desktop/src/config.rs::debug_always_on_top, packages/desktop/src/document.rs::set_title, packages/desktop/src/window_ops.rs::feature_support, packages/desktop/src/desktop_context.rs, packages/desktop/src/autostart.rs::supports_programmatic_toggle, packages/desktop/src/query.rs
+- [x] 2.1 Update/add tests for `debug_always_on_top` matrix and source cfg, `document.rs` warn/doc consistency, and keep existing title/feature/child-window validation tests — anchor: packages/desktop/src/config.rs::ut_debug_always_on_top_matrix, packages/desktop/src/document.rs::ut_document_set_title_warn_doc_matches_impl, packages/desktop/src/window_ops.rs::ut_title_support_and_error_display,::ut_feature_support_messages,::ut_map_child_window_config_validation_order_and_messages
+- [x] 2.2 Gate `debug_always_on_top` with `#[cfg(not(target_env = "ohos"))]` and remove `allow(dead_code)`; audit platform-limit comments in `document.rs`, `window_ops.rs`, `desktop_context.rs`, `autostart.rs`, `query.rs` against design table — anchor: packages/desktop/src/config.rs::debug_always_on_top, packages/desktop/src/document.rs::set_title, packages/desktop/src/window_ops.rs::feature_support, packages/desktop/src/desktop_context.rs, packages/desktop/src/autostart.rs::supports_programmatic_toggle, packages/desktop/src/query.rs
 
 ## 3. launch 返回模型、Shutdown 处置与深链注释
 

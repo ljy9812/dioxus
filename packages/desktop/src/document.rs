@@ -43,8 +43,11 @@ impl Document for DesktopDocument {
     /// Sets the window title, logging a warning when the platform rejects it.
     ///
     /// On OHOS the title update goes through `window_ops::set_title`, which
-    /// rejects undecorated windows; the rejection is logged as a warning
-    /// instead of being silently ignored.
+    /// checks `title_support` and rejects undecorated windows; the rejection is
+    /// logged as a warning (`"failed to set window title: {error}"`) instead of
+    /// panicking or being silently ignored. Undecorated windows have no title
+    /// bar to display, which is a platform limitation rather than an error the
+    /// caller can handle.
     fn set_title(&self, title: String) {
         if let Some(ctx) = self.desktop_ctx.upgrade() {
             #[cfg(target_env = "ohos")]
@@ -245,5 +248,31 @@ mod tests {
             }
             other => panic!("expected communication error, got {other:?}"),
         }
+    }
+
+    /// Source assertion for `set_title` warn behavior and documentation.
+    /// # Brief: OHOS uses `window_ops::set_title`, logs a warning on rejection, and
+    /// the docs describe the undecorated `title_support` platform limit.
+    #[test]
+    fn ut_document_set_title_warn_doc_matches_impl() {
+        let production = include_str!("document.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(production.contains("crate::window_ops::set_title"));
+        assert!(production.contains("tracing::warn!(\"failed to set window title: {error}\")"));
+
+        let start = production
+            .find("fn set_title(&self, title: String)")
+            .unwrap();
+        let doc_start = production.find("/// Sets the window title").unwrap();
+        let doc = &production[doc_start..start];
+        assert!(doc.contains("title_support"), "doc: {doc}");
+        assert!(doc.contains("undecorated"), "doc: {doc}");
+
+        let end = production[start..].find("fn create_meta").unwrap() + start;
+        let body = &production[start..end];
+        assert!(!body.contains("panic!"));
+        assert!(!body.contains(".unwrap()"));
     }
 }
