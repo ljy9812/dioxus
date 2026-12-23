@@ -39,9 +39,9 @@
 
 ## 7. 门控验证
 
-- [ ] 7.1 Restore `packages/cli-harnesses/*/Cargo.toml` whitespace noise if tests introduced any — anchor: packages/cli-harnesses/*/Cargo.toml
-- [ ] 7.2 Run `D:/xuqiu/dioxus-ohos/scripts/host-check.ps1` and `cargo test -p dioxus-cli-config` — anchor: D:/xuqiu/dioxus-ohos/scripts/host-check.ps1
-- [ ] 7.3 Run `cargo test -p dioxus-cli --bin dx` — anchor: packages/cli/src/main.rs
-- [ ] 7.4 Run `cargo clippy -p dioxus-cli -p dioxus-cli-config --all-targets -- -D warnings` — anchor: packages/cli/Cargo.toml
-- [ ] 7.5 Run llvm-cov incremental coverage (baseline `9ab671110`, host-instrumentable changed lines ≥80%, exclude test modules/files and list platform-specific branches) — anchor: packages/cli-config/src/lib.rs
-- [ ] 7.6 Perform adversarial review of each fix (counterexamples, boundaries, comment/test/behavior claims, spec-vs-source consistency) and fix findings — anchor: openspec/changes/ohos-adaptation-fixes-r5-p1/design.md
+- [x] 7.1 Restore `packages/cli-harnesses/*/Cargo.toml` whitespace noise if tests introduced any — anchor: packages/cli-harnesses/*/Cargo.toml
+- [x] 7.2 Run `D:/xuqiu/dioxus-ohos/scripts/host-check.ps1` and `cargo test -p dioxus-cli-config` — anchor: D:/xuqiu/dioxus-ohos/scripts/host-check.ps1
+- [x] 7.3 Run `cargo test -p dioxus-cli --bin dx` — anchor: packages/cli/src/main.rs
+- [x] 7.4 Run `cargo clippy -p dioxus-cli -p dioxus-cli-config --all-targets -- -D warnings` — anchor: packages/cli/Cargo.toml
+- [x] 7.5 Run llvm-cov incremental coverage (baseline `9ab671110`, host-instrumentable changed lines ≥80%, exclude test modules/files and list platform-specific branches) — anchor: packages/cli-config/src/lib.rs
+- [x] 7.6 Perform adversarial review of each fix (counterexamples, boundaries, comment/test/behavior claims, spec-vs-source consistency) and fix findings — anchor: openspec/changes/ohos-adaptation-fixes-r5-p1/design.md
