@@ -1,7 +1,9 @@
+use crate::muda;
 use crate::ohos_boot::{
     parse_env_file, parse_env_file_error, probe_failure_message, read_env_file,
     register_failure_message, runtime_init_failure_message,
 };
+use crate::trayicon::tray_icon;
 use crate::util::{classify_plugin_probe, PluginProbe, RefreshableSlot};
 use crate::Config;
 use crate::{
@@ -240,12 +242,18 @@ fn setup_ohos_runtime(desktop_config: &mut Config) -> Result<(), String> {
     // Refresh the global FFI invoker whenever a new Ability session runs.
     crate::ffi_ohos::install_ohos_ffi_invoker(ohos_app.clone());
 
-    // Menu and status bar clients resolve the shared bridge plugins above and
-    // forward native events to the event loop. Failures abort startup before
-    // the root window is created.
+    // Bind the shared ability handle to muda and tray-icon before the menu and
+    // status bar runtimes start; both forks read the shared clients from these
+    // slots. Failures abort startup before the root window is created.
+    muda::set_ohos_app(ohos_app.clone()).map_err(crate::ohos_boot::menu_client_init_error)?;
+    tray_icon::set_ohos_app(ohos_app.clone())
+        .map_err(crate::ohos_boot::statusbar_client_init_error)?;
+
+    // Menu and status bar runtimes forward native events to the event loop
+    // through the shared clients installed above.
     let proxy = event_loop.create_proxy();
-    crate::menubar::init(&ohos_app, proxy.clone())?;
-    crate::trayicon::init(&ohos_app, proxy)?;
+    crate::menubar::init(proxy.clone())?;
+    crate::trayicon::init(proxy)?;
 
     crate::notification::init(&ohos_app)?;
     dioxus_asset_resolver::native::set_ohos_resource_manager_provider(Box::new(|| {

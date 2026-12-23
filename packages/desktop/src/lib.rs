@@ -92,6 +92,9 @@ pub use wry;
 // Reexport muda only if we are on desktop platforms that support menus
 #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
 pub use muda;
+/// OHOS re-exports the fork under the same `muda` name as desktop builds.
+#[cfg(target_env = "ohos")]
+pub use muda_ohos as muda;
 
 // Tray icon
 #[cfg(all(
