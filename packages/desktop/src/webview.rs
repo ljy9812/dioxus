@@ -126,7 +126,7 @@ pub(crate) struct WebviewEdits {
 }
 
 impl WebviewEdits {
-    fn new(runtime: Rc<Runtime>, wry_queue: WryQueue) -> Self {
+    pub(crate) fn new(runtime: Rc<Runtime>, wry_queue: WryQueue) -> Self {
         Self {
             runtime,
             wry_queue,
@@ -745,11 +745,16 @@ impl WebviewInstance {
                 .poll_new_edits_location(&mut cx)
                 .is_ready()
             {
-                _ = self.desktop_context.webview.evaluate_script(&format!(
-                    "window.interpreter.waitForRequest(\"{edits_path}\", \"{expected_key}\");",
-                    edits_path = self.edits.wry_queue.edits_path(),
-                    expected_key = self.edits.wry_queue.required_server_key()
-                ));
+                match self.edits.wry_queue.edits_script() {
+                    Some(script) => {
+                        _ = self.desktop_context.webview.evaluate_script(&script);
+                    }
+                    None => {
+                        tracing::debug!(
+                            "edits disabled; skipping waitForRequest re-injection"
+                        );
+                    }
+                }
             }
 
             // If we're waiting for a render, wait for it to finish before we continue

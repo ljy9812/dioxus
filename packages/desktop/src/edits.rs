@@ -25,15 +25,12 @@ use rand::{RngCore, SeedableRng};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::AtomicU32;
 use std::sync::Mutex;
-use std::{
-    net::IpAddr,
-    sync::{Arc, RwLock},
-};
+use std::sync::{Arc, RwLock};
 
 /// Minimal multi-waiter notification primitive that does not require a tokio runtime.
 struct ServerLocationNotify {
@@ -86,6 +83,13 @@ impl WryQueue {
     /// Send a list of mutations to the webview
     pub(crate) fn send_edits(&self) {
         let mut myself = self.inner.borrow_mut();
+        if !myself.websocket.is_enabled() {
+            // Hot-patch edits are disabled; resolve immediately so the caller does not wait.
+            let (tx, rx) = oneshot::channel();
+            let _ = tx.send(());
+            myself.edits_in_progress = Some(rx);
+            return;
+        }
         let webview_id = myself.location.webview_id;
         let serialized_edits = myself.mutation_state.export_memory();
         let receiver = myself.websocket.send_edits(webview_id, serialized_edits);
@@ -128,7 +132,10 @@ impl WryQueue {
         let WebviewWebsocketLocation {
             webview_id, server, ..
         } = &self.inner.borrow().location;
-        let server = server.lock().unwrap();
+        let server = server.lock().unwrap_or_else(|e| e.into_inner());
+        if server.port == 0 {
+            return String::new();
+        }
         let port = server.port;
         let key = &server.client_key;
         let key_hex = encode_key_string(key);
@@ -138,8 +145,39 @@ impl WryQueue {
     /// Get the key the client should expect from the server when connecting to the websocket.
     pub(crate) fn required_server_key(&self) -> String {
         let server = &self.inner.borrow().location.server;
-        let server = server.lock().unwrap();
+        let server = server.lock().unwrap_or_else(|e| e.into_inner());
+        if server.port == 0 {
+            return String::new();
+        }
         encode_key_string(&server.server_key)
+    }
+
+    /// Whether the edit socket is enabled for this webview.
+    pub(crate) fn is_enabled(&self) -> bool {
+        let inner = self.inner.borrow();
+        let enabled = inner
+            .location
+            .server
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_enabled();
+        enabled
+    }
+
+    /// The initialization script that connects the webview to the edit socket.
+    ///
+    /// Returns `None` when the edit socket is disabled so callers skip injecting
+    /// `waitForRequest`.
+    pub(crate) fn edits_script(&self) -> Option<String> {
+        if !self.is_enabled() {
+            return None;
+        }
+        let edits_path = self.edits_path();
+        let required_server_key = self.required_server_key();
+        Some(format!(
+            "window.interpreter.waitForRequest(\"{}\", \"{}\");",
+            edits_path, required_server_key
+        ))
     }
 }
 
@@ -173,19 +211,50 @@ pub(crate) struct ServerLocation {
     server_key: [u8; KEY_SIZE],
 }
 
+impl ServerLocation {
+    /// The disabled location: port 0 with zeroed keys.
+    const fn disabled() -> Self {
+        Self {
+            port: 0,
+            client_key: [0u8; KEY_SIZE],
+            server_key: [0u8; KEY_SIZE],
+        }
+    }
+
+    /// Whether this location points at a live edit socket.
+    const fn is_enabled(&self) -> bool {
+        self.port != 0
+    }
+}
+
 /// Start a new server on an available port on localhost. Return the server location and the TCP listener that is bound to the port.
-pub(crate) fn start_server() -> (ServerLocation, TcpListener) {
+pub(crate) fn start_server() -> std::io::Result<(ServerLocation, TcpListener)> {
+    start_server_on(SocketAddr::from(([127, 0, 0, 1], 0)))
+}
+
+/// Start a new server bound to `addr`. Return the server location and the bound TCP listener.
+pub(crate) fn start_server_on(
+    addr: SocketAddr,
+) -> std::io::Result<(ServerLocation, TcpListener)> {
     let client_key = create_secure_key();
     let server_key = create_secure_key();
-    let server = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0))
-        .expect("Failed to bind local TCP listener for edit socket");
-    let port = server.local_addr().unwrap().port();
+    let server = TcpListener::bind(addr)?;
+    let port = server.local_addr()?.port();
     let location = ServerLocation {
         port,
         client_key,
         server_key,
     };
-    (location, server)
+    Ok((location, server))
+}
+
+/// Marks the edit socket as disabled and wakes every waiter.
+fn handle_server_restart_failure(
+    current_location: &Mutex<ServerLocation>,
+    notify: &ServerLocationNotify,
+) {
+    *current_location.lock().unwrap_or_else(|e| e.into_inner()) = ServerLocation::disabled();
+    notify.notify_waiters();
 }
 
 /// The websocket listener that the webview will connect to in order to receive edits and send requests. There
@@ -201,25 +270,53 @@ pub(crate) struct EditWebsocket {
 
 impl EditWebsocket {
     pub(crate) fn start() -> Self {
+        Self::start_on(SocketAddr::from(([127, 0, 0, 1], 0)))
+    }
+
+    /// Starts the edit socket bound to `addr`.
+    ///
+    /// If binding fails, logs the error and returns a disabled websocket
+    /// (location port 0, no accept thread) instead of panicking.
+    pub(crate) fn start_on(addr: SocketAddr) -> Self {
         let connections = Arc::new(RwLock::new(HashMap::new()));
-
         let notify = Arc::new(ServerLocationNotify::new());
-        let (location, server) = start_server();
-        let current_location = Arc::new(Mutex::new(location));
 
-        let connections_ = connections.clone();
-        let current_location_ = current_location.clone();
-        let notify_ = notify.clone();
-        std::thread::spawn(move || {
-            Self::accept_loop(notify_, server, current_location_, connections_)
-        });
+        match start_server_on(addr) {
+            Ok((location, server)) => {
+                let current_location = Arc::new(Mutex::new(location));
 
-        Self {
-            connections,
-            max_webview_id: Default::default(),
-            current_location,
-            server_location: notify,
+                let connections_ = connections.clone();
+                let current_location_ = current_location.clone();
+                let notify_ = notify.clone();
+                std::thread::spawn(move || {
+                    Self::accept_loop(notify_, server, current_location_, connections_)
+                });
+
+                Self {
+                    connections,
+                    max_webview_id: Default::default(),
+                    current_location,
+                    server_location: notify,
+                }
+            }
+            Err(err) => {
+                tracing::error!(%err, "failed to bind edit socket; hot-patch edits disabled");
+                Self {
+                    connections,
+                    max_webview_id: Default::default(),
+                    current_location: Arc::new(Mutex::new(ServerLocation::disabled())),
+                    server_location: notify,
+                }
+            }
         }
+    }
+
+    /// Whether the edit socket has a live listener.
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.current_location
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_enabled()
     }
 
     /// Accepts incoming websocket connections and handles them in a loop.
@@ -244,10 +341,21 @@ impl EditWebsocket {
             // For security, it is important that the keys are also regenerated when the server is restarted.
             // The client may try to reconnect to the old port that is now being used by an attacker who steals the client
             // key and uses it to read the edits from the new port.
-            let (location, new_server) = start_server();
-            notify.notify_waiters();
-            *current_location.lock().unwrap() = location;
-            server = new_server;
+            match start_server() {
+                Ok((location, new_server)) => {
+                    *current_location.lock().unwrap_or_else(|e| e.into_inner()) = location;
+                    notify.notify_waiters();
+                    server = new_server;
+                }
+                Err(err) => {
+                    tracing::error!(
+                        %err,
+                        "failed to restart edit socket; hot-patch edits disabled"
+                    );
+                    handle_server_restart_failure(&current_location, &notify);
+                    break;
+                }
+            }
         }
     }
 
@@ -256,12 +364,21 @@ impl EditWebsocket {
         server_location: Arc<Mutex<ServerLocation>>,
         connections: Arc<RwLock<HashMap<u32, WebviewConnectionState>>>,
     ) {
-        use tungstenite::handshake::server::{Request, Response};
+        use tungstenite::handshake::server::Request;
+        use tungstenite::http::StatusCode;
 
-        let current_server_location = { *server_location.lock().unwrap() };
+        let current_server_location = {
+            *server_location.lock().unwrap_or_else(|e| e.into_inner())
+        };
         let hex_encoded_client_key = encode_key_string(&current_server_location.client_key);
         let hex_encoded_server_key = encode_key_string(&current_server_location.server_key);
         let mut location = None;
+
+        let error_response = |status: StatusCode, message: &str| {
+            let mut response = tungstenite::http::Response::new(Some(message.to_string()));
+            *response.status_mut() = status;
+            response
+        };
 
         #[allow(clippy::result_large_err)]
         let on_request = |req: &Request, res| {
@@ -274,16 +391,10 @@ impl EditWebsocket {
                 .next()
                 .and_then(|s| s.parse::<u32>().ok())
                 .ok_or_else(|| {
-                    Response::builder()
-                        .status(400)
-                        .body(Some("Bad Request: Invalid webview ID".to_string()))
-                        .unwrap()
+                    error_response(StatusCode::BAD_REQUEST, "Bad Request: Invalid webview ID")
                 })?;
             let key = segments.next().ok_or_else(|| {
-                Response::builder()
-                    .status(400)
-                    .body(Some("Bad Request: Missing key".to_string()))
-                    .unwrap()
+                error_response(StatusCode::BAD_REQUEST, "Bad Request: Missing key")
             })?;
 
             // Make sure the key matches the expected key.
@@ -293,10 +404,10 @@ impl EditWebsocket {
                 subtle::ConstantTimeEq::ct_eq(hex_encoded_client_key.as_ref(), key.as_bytes())
                     .into();
             if !key_matches {
-                return Err(Response::builder()
-                    .status(403)
-                    .body(Some("Forbidden: Invalid key".to_string()))
-                    .unwrap());
+                return Err(error_response(
+                    StatusCode::FORBIDDEN,
+                    "Forbidden: Invalid key",
+                ));
             }
 
             location = Some(WebviewWebsocketLocation {
@@ -317,9 +428,12 @@ impl EditWebsocket {
         };
 
         // Immediately send the key to authenticate the server
-        websocket
-            .send(tungstenite::Message::Text(hex_encoded_server_key.into()))
-            .unwrap();
+        if let Err(err) =
+            websocket.send(tungstenite::Message::Text(hex_encoded_server_key.into()))
+        {
+            tracing::warn!(%err, "failed to send server key; closing edit connection");
+            return;
+        }
 
         let location = match location {
             Some(loc) => loc,
@@ -361,7 +475,12 @@ impl EditWebsocket {
                     }
                 }
 
-                let msg = queued_message.take().expect("Message should be set here");
+                let Some(msg) = queued_message.take() else {
+                    tracing::warn!(
+                        "edit message missing after acknowledgement; closing edit connection"
+                    );
+                    break 'connection;
+                };
 
                 // Notify that the edits have been applied
                 if msg.response.send(()).is_err() {
@@ -375,11 +494,11 @@ impl EditWebsocket {
             }
             connections_
                 .write()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .insert(location.webview_id, connection);
         });
 
-        let mut connections = connections.write().unwrap();
+        let mut connections = connections.write().unwrap_or_else(|e| e.into_inner());
         match connections.remove(&location.webview_id) {
             // If there are pending edits, send them to the new connection
             Some(WebviewConnectionState::Pending { mut pending }) => {
@@ -426,7 +545,7 @@ impl EditWebsocket {
     }
 
     fn send_edits(&mut self, webview: u32, edits: Vec<u8>) -> oneshot::Receiver<()> {
-        let mut connections_mut = self.connections.write().unwrap();
+        let mut connections_mut = self.connections.write().unwrap_or_else(|e| e.into_inner());
         let connection = connections_mut.entry(webview).or_default();
         connection.add_message(edits)
     }
@@ -529,6 +648,7 @@ fn owned_notify_future(notify: Arc<ServerLocationNotify>) -> Pin<Box<dyn Future<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::IpAddr;
     use std::task::Poll;
 
     fn poll_once<F: Future + ?Sized>(future: &mut Pin<Box<F>>) -> Poll<F::Output> {
@@ -570,5 +690,136 @@ mod tests {
         assert!(matches!(poll_once(&mut fut), Poll::Pending));
         notify.notify_waiters();
         assert!(matches!(poll_once(&mut fut), Poll::Ready(())));
+    }
+
+    fn occupied_addr() -> (TcpListener, SocketAddr) {
+        let listener = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0)).expect("bind holder");
+        let addr = listener.local_addr().expect("holder addr");
+        (listener, addr)
+    }
+
+    /// UT for binding an edit socket on an already-occupied port.
+    /// # Brief: `EditWebsocket::start_on` degrades to the disabled state instead of panicking.
+    #[test]
+    fn ut_start_on_bind_failure_disables() {
+        let (occupied, addr) = occupied_addr();
+        let websocket = EditWebsocket::start_on(addr);
+        assert!(!websocket.is_enabled());
+        let queue = websocket.create_queue();
+        assert!(!queue.is_enabled());
+        assert_eq!(queue.edits_path(), "");
+        assert_eq!(queue.required_server_key(), "");
+        drop(occupied);
+    }
+
+    /// UT for sending edits while the edit socket is disabled.
+    /// # Brief: `send_edits` resolves the pending oneshot immediately so `poll_edits_flushed` is ready.
+    #[test]
+    fn ut_send_edits_disabled_resolves_immediately() {
+        let (occupied, addr) = occupied_addr();
+        let websocket = EditWebsocket::start_on(addr);
+        let queue = websocket.create_queue();
+        queue.send_edits();
+        let waker = futures_util::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        loop {
+            if matches!(queue.poll_edits_flushed(&mut cx), Poll::Ready(())) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "poll_edits_flushed must resolve within 1s when edits are disabled"
+            );
+            std::thread::yield_now();
+        }
+        drop(occupied);
+    }
+
+    /// UT for binding an edit socket on an ephemeral localhost port.
+    /// # Brief: `EditWebsocket::start_on` enables the queue with a non-empty websocket path and key.
+    #[test]
+    fn ut_start_on_success_enables() {
+        let websocket = EditWebsocket::start_on(SocketAddr::from(([127, 0, 0, 1], 0)));
+        assert!(websocket.is_enabled());
+        let queue = websocket.create_queue();
+        assert!(queue.is_enabled());
+        let path = queue.edits_path();
+        let rest = path
+            .strip_prefix("ws://127.0.0.1:")
+            .unwrap_or_else(|| panic!("unexpected edits path: {path}"));
+        let port: u16 = rest
+            .split('/')
+            .next()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("missing port in edits path: {path}"));
+        assert!(port > 0, "port must be non-zero: {path}");
+        assert!(!queue.required_server_key().is_empty());
+    }
+
+    /// UT for the edit socket restart failure path.
+    /// # Brief: an occupied port makes `start_server_on` fail and the degradation helper disables
+    /// the location while waking waiters.
+    #[test]
+    fn ut_accept_restart_failure_disables() {
+        let (occupied, addr) = occupied_addr();
+        assert!(start_server_on(addr).is_err());
+
+        let location = Mutex::new(ServerLocation {
+            port: 4242,
+            client_key: [7u8; KEY_SIZE],
+            server_key: [9u8; KEY_SIZE],
+        });
+        let notify = ServerLocationNotify::new();
+        let mut waiter = Box::pin(notify.notified());
+        assert!(matches!(poll_once(&mut waiter), Poll::Pending));
+
+        handle_server_restart_failure(&location, &notify);
+
+        let degraded = *location.lock().expect("location lock");
+        assert_eq!(degraded.port, 0);
+        assert!(!degraded.is_enabled());
+        assert_eq!(degraded.client_key, [0u8; KEY_SIZE]);
+        assert_eq!(degraded.server_key, [0u8; KEY_SIZE]);
+        assert!(matches!(poll_once(&mut waiter), Poll::Ready(())));
+        drop(occupied);
+    }
+
+    /// UT source guard for panic-free production code in `edits.rs`.
+    /// # Brief: the production segment contains no `.expect(` or `.unwrap()` calls.
+    #[test]
+    fn ut_edits_source_no_panic() {
+        let production = include_str!("edits.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment");
+        assert!(
+            !production.contains(".expect("),
+            "edits.rs production must not call .expect("
+        );
+        assert!(
+            !production.contains(".unwrap()"),
+            "edits.rs production must not call .unwrap()"
+        );
+    }
+
+    /// UT for `WryQueue::edits_script`.
+    /// # Brief: disabled queues return `None`; enabled queues return the waitForRequest script
+    /// containing the websocket path and server key.
+    #[test]
+    fn ut_edits_script_disabled_returns_none() {
+        let (occupied, addr) = occupied_addr();
+        let disabled = EditWebsocket::start_on(addr).create_queue();
+        assert_eq!(disabled.edits_script(), None);
+        drop(occupied);
+
+        let enabled = EditWebsocket::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).create_queue();
+        let script = enabled.edits_script().expect("enabled script");
+        assert!(script.contains("waitForRequest"), "script: {script}");
+        assert!(script.contains(&enabled.edits_path()), "script: {script}");
+        assert!(
+            script.contains(&enabled.required_server_key()),
+            "script: {script}"
+        );
     }
 }

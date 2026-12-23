@@ -89,10 +89,17 @@ pub(super) fn desktop_handler(
 
     match dioxus_asset_resolver::native::serve_asset(request.uri().path()) {
         Ok(res) => responder.respond(res),
-        Err(_e) => responder.respond(error_response(
-            500,
-            String::from("Failed to serve asset").into_bytes(),
-        )),
+        Err(err) => {
+            tracing::warn!(
+                path = request.uri().path(),
+                %err,
+                "failed to serve asset; responding with 500"
+            );
+            responder.respond(error_response(
+                500,
+                String::from("Failed to serve asset").into_bytes(),
+            ))
+        }
     }
 }
 
@@ -171,12 +178,16 @@ fn index_request(
 /// - root_name: the root element (by Id) that we stream edits into
 /// - headless: is this page being loaded but invisible? Important because not all windows are visible and the
 ///   interpreter can't connect until the window is ready.
-/// - port: the port that the websocket server is listening on for edits
-/// - webview_id: the id of the webview that we're loading this into. This is used to differentiate between
-///   multiple webviews in the same application, so that we can send edits to the correct one.
+/// - edit_state: supplies the edit websocket script via `edits_script`; when the edit socket is disabled the
+///   `waitForRequest` call is omitted.
 fn module_loader(root_id: &str, headless: bool, edit_state: &WebviewEdits) -> String {
-    let edits_path = edit_state.wry_queue.edits_path();
-    let expected_key = edit_state.wry_queue.required_server_key();
+    let edits_script = match edit_state.wry_queue.edits_script() {
+        Some(script) => script,
+        None => {
+            tracing::debug!("edits disabled; skipping waitForRequest injection");
+            String::new()
+        }
+    };
 
     format!(
         r#"
@@ -197,7 +208,7 @@ fn module_loader(root_id: &str, headless: bool, edit_state: &WebviewEdits) -> St
             window.interpreter.initialize(root_element);
             window.interpreter.sendIpcMessage("initialize");
         }}
-        window.interpreter.waitForRequest("{edits_path}", "{expected_key}");
+        {edits_script}
     }}
 </script>
 <script type="module">
@@ -416,18 +427,23 @@ fn serialized_file_entry(path: PathBuf, key: &str) -> dioxus_core::Result<Serial
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or_default();
+    let content_type = match path.extension().and_then(|s| s.to_str()) {
+        Some(ext) => dioxus_asset_resolver::native::get_mime_from_ext(Some(ext)),
+        None => {
+            tracing::warn!(
+                path = %path.display(),
+                "unable to infer MIME type from file extension; using default content type"
+            );
+            dioxus_asset_resolver::native::get_mime_from_ext(None)
+        }
+    };
     Ok(SerializedFormObject {
         key: key.to_string(),
         text: None,
         file: Some(SerializedFileData {
             size: file.len(),
             last_modified,
-            content_type: Some(
-                dioxus_asset_resolver::native::get_mime_from_ext(
-                    path.extension().and_then(|s| s.to_str()),
-                )
-                .to_string(),
-            ),
+            content_type: Some(content_type.to_string()),
             contents: Default::default(),
             path,
         }),
@@ -493,6 +509,63 @@ fn append_ohos_file_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edits::EditWebsocket;
+    use std::net::{SocketAddr, TcpListener};
+
+    fn test_edits(websocket: &EditWebsocket) -> WebviewEdits {
+        let dom = dioxus_core::VirtualDom::new(|| Ok(dioxus_core::VNode::placeholder()));
+        WebviewEdits::new(dom.runtime(), websocket.create_queue())
+    }
+
+    /// UT for `module_loader` edit socket script injection.
+    /// # Brief: disabled edits omit the injected `window.interpreter.waitForRequest(` call
+    /// (the bundled interpreter still defines the method); enabled edits inject it.
+    #[test]
+    fn ut_module_loader_skips_wait_for_request_when_disabled() {
+        let occupied = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind holder");
+        let addr = occupied.local_addr().expect("holder addr");
+        let disabled = test_edits(&EditWebsocket::start_on(addr));
+        let html = module_loader("main", false, &disabled);
+        assert!(
+            !html.contains("window.interpreter.waitForRequest("),
+            "disabled edits must skip the waitForRequest injection"
+        );
+        drop(occupied);
+
+        let enabled = test_edits(&EditWebsocket::start_on(SocketAddr::from((
+            [127, 0, 0, 1],
+            0,
+        ))));
+        let html = module_loader("main", false, &enabled);
+        assert!(
+            html.contains("window.interpreter.waitForRequest("),
+            "enabled edits must inject waitForRequest"
+        );
+        assert!(html.contains(&enabled.wry_queue.edits_path()));
+        assert!(html.contains(&enabled.wry_queue.required_server_key()));
+    }
+
+    /// UT source guard for stale unused-variable allows in `protocol.rs`.
+    /// # Brief: production code has no bare `#[allow(unused_variables)]`; `parent_window_id` uses a
+    /// precise non-OHOS cfg_attr.
+    #[test]
+    fn ut_protocol_no_stale_unused_allow() {
+        let production = include_str!("protocol.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment")
+            .replace("\r\n", "\n");
+        assert!(
+            !production.contains("#[allow(unused_variables)]"),
+            "protocol.rs production still has a bare #[allow(unused_variables)]"
+        );
+        assert!(
+            production.contains(
+                "#[cfg_attr(not(target_env = \"ohos\"), allow(unused_variables))] parent_window_id: i32,"
+            ),
+            "parent_window_id allow must stay precisely gated to non-OHOS"
+        );
+    }
 
     /// Task 3.6: the request responder must be movable into `std::thread::spawn`
     /// (the OHOS file dialog worker). `wry` provides `unsafe impl Send`; this
