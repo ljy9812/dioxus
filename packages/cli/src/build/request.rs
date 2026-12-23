@@ -1057,8 +1057,12 @@ impl BuildRequest {
                 // Prefer the connected device's CPU ABI: hosts are usually
                 // x86_64 while OHOS phones are arm64. Fall back to the host
                 // architecture (emulator on x86_64) when no device is attached.
-                let probed = super::get_ohos_tools()
-                    .and_then(|tools| tools.autodetect_device_triple_for(device.as_deref()));
+                let probed = if triple.is_none() {
+                    super::get_ohos_tools()
+                        .and_then(|tools| tools.autodetect_device_triple_for(device.as_deref()))
+                } else {
+                    None
+                };
                 triple = Some(super::choose_ohos_triple(triple, probed, || {
                     host_ohos_triple(Triple::host().architecture)
                 })?);
