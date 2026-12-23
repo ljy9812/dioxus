@@ -400,17 +400,63 @@ fn is_ohos_target_for(bundle: BundleFormat, triple: &Triple) -> bool {
     bundle == BundleFormat::Ohos || triple.to_string().ends_with("-ohos")
 }
 
-/// Derive the effective build platform from `--platform` and `--bundle`.
+/// Resolve the build platform from `--platform`, `--bundle`, and `--target`.
 ///
-/// Only `--bundle ohos` with no explicit platform (`Platform::Unknown`) derives
-/// `Platform::Ohos`, making `--bundle ohos` equivalent to `--platform ohos`. An
-/// explicit `--platform` always wins and other bundle formats never derive a
-/// platform.
-pub(crate) fn effective_platform(platform: Platform, bundle: Option<BundleFormat>) -> Platform {
-    match (platform, bundle) {
-        (Platform::Unknown, Some(BundleFormat::Ohos)) => Platform::Ohos,
-        _ => platform,
+/// `--bundle ohos` or a `*-ohos` target derives `Platform::Ohos` when no
+/// explicit platform is given. Conflicting combinations (for example
+/// `--platform ohos --bundle web`, or a non-OHOS platform with an OHOS target)
+/// are rejected instead of being silently ignored.
+pub(crate) fn resolve_build_platform(
+    platform: Platform,
+    bundle: Option<BundleFormat>,
+    target: Option<&Triple>,
+) -> Result<Platform> {
+    let target_text = target.map(ToString::to_string);
+    let target_ohos = target_text
+        .as_deref()
+        .is_some_and(|target| target.ends_with("-ohos"));
+    let target_other = target_text
+        .as_deref()
+        .is_some_and(|target| !target.ends_with("-ohos"));
+    let target_display = target_text.as_deref().unwrap_or_default();
+
+    if platform == Platform::Ohos {
+        if let Some(bundle) = bundle {
+            if bundle != BundleFormat::Ohos {
+                bail!(
+                    "--platform ohos conflicts with --bundle {bundle}; use --bundle ohos or omit --bundle"
+                );
+            }
+        }
+        if target_other {
+            bail!("--platform ohos conflicts with --target {target_display}; use a *-ohos target");
+        }
     }
+    if platform != Platform::Unknown && platform != Platform::Ohos && target_ohos {
+        bail!(
+            "--target {target_display} is an OpenHarmony target; use --platform ohos or omit --platform"
+        );
+    }
+    if bundle == Some(BundleFormat::Ohos) && target_other {
+        bail!(
+            "--bundle ohos conflicts with --target {target_display}; use a *-ohos target or omit --bundle"
+        );
+    }
+    if platform == Platform::Unknown {
+        if let Some(bundle) = bundle {
+            if bundle != BundleFormat::Ohos && target_ohos {
+                bail!(
+                    "--bundle {bundle} conflicts with --target {target_display}; use --bundle ohos or omit --bundle"
+                );
+            }
+        }
+    }
+    if platform == Platform::Unknown
+        && (bundle == Some(BundleFormat::Ohos) || (bundle.is_none() && target_ohos))
+    {
+        return Ok(Platform::Ohos);
+    }
+    Ok(platform)
 }
 
 fn linux_rpath_link_args(is_ohos: bool) -> Vec<String> {
@@ -707,7 +753,8 @@ impl BuildRequest {
     /// Note: Build requests are typically created only when the CLI is invoked or when significant
     /// changes are detected in the `Cargo.toml` (e.g., features added or removed).
     pub(crate) async fn new(args: &TargetArgs, workspace: Arc<Workspace>) -> Result<Self> {
-        let platform = effective_platform(args.platform, args.bundle);
+        let target_arg = args.target.clone();
+        let platform = resolve_build_platform(args.platform, args.bundle, target_arg.as_ref())?;
         let crate_package = workspace.find_main_package(args.package.clone())?;
 
         let target_kinds = if args.example.is_some() {
@@ -866,7 +913,7 @@ impl BuildRequest {
         let mut features = args.features.clone();
         let no_default_features = args.no_default_features;
         let all_features = args.all_features;
-        let mut triple = args.target.clone();
+        let mut triple = target_arg;
         let mut renderer = args.renderer;
         let mut bundle_format = args.bundle;
         let mut platform_choice = platform;
@@ -5160,34 +5207,53 @@ mod tests {
         assert_eq!(before, after);
     }
 
-    /// UT: `effective_platform` derives `Platform::Ohos` only from `--bundle ohos`
-    /// when `--platform` is unknown; explicit platforms always win.
+    /// UT: `resolve_build_platform` derives OHOS from `--bundle ohos` or a
+    /// `*-ohos` target and rejects conflicting flag combinations.
     #[test]
-    fn effective_platform_derives_ohos_from_bundle_only_when_platform_unknown() {
+    fn resolve_build_platform_matrix() {
+        let ohos_target = "aarch64-unknown-linux-ohos"
+            .parse::<Triple>()
+            .expect("valid OHOS triple");
+        let linux_target = "x86_64-unknown-linux-gnu"
+            .parse::<Triple>()
+            .expect("valid Linux triple");
+
         assert_eq!(
-            effective_platform(Platform::Unknown, Some(BundleFormat::Ohos)),
+            resolve_build_platform(Platform::Unknown, Some(BundleFormat::Ohos), None).unwrap(),
             Platform::Ohos
         );
         assert_eq!(
-            effective_platform(Platform::Unknown, Some(BundleFormat::Android)),
-            Platform::Unknown
+            resolve_build_platform(Platform::Unknown, None, Some(&ohos_target)).unwrap(),
+            Platform::Ohos
         );
         assert_eq!(
-            effective_platform(Platform::Unknown, None),
-            Platform::Unknown
+            resolve_build_platform(Platform::Ohos, Some(BundleFormat::Ohos), Some(&ohos_target))
+                .unwrap(),
+            Platform::Ohos
         );
         assert_eq!(
-            effective_platform(Platform::Android, Some(BundleFormat::Ohos)),
+            resolve_build_platform(Platform::Web, Some(BundleFormat::Ohos), None).unwrap(),
+            Platform::Web
+        );
+        assert_eq!(
+            resolve_build_platform(Platform::Android, Some(BundleFormat::Ohos), None).unwrap(),
             Platform::Android
         );
-        assert_eq!(effective_platform(Platform::Ohos, None), Platform::Ohos);
         assert_eq!(
-            effective_platform(Platform::Ohos, Some(BundleFormat::Web)),
+            resolve_build_platform(Platform::Unknown, Some(BundleFormat::Android), None).unwrap(),
+            Platform::Unknown
+        );
+        assert_eq!(
+            resolve_build_platform(Platform::Unknown, None, None).unwrap(),
+            Platform::Unknown
+        );
+        assert_eq!(
+            resolve_build_platform(Platform::Ohos, None, None).unwrap(),
             Platform::Ohos
         );
         assert_eq!(
-            effective_platform(Platform::Web, Some(BundleFormat::Ohos)),
-            Platform::Web
+            resolve_build_platform(Platform::Ohos, Some(BundleFormat::Ohos), None).unwrap(),
+            Platform::Ohos
         );
         for platform in [
             Platform::MacOS,
@@ -5198,17 +5264,57 @@ mod tests {
             Platform::Liveview,
         ] {
             assert_eq!(
-                effective_platform(platform, Some(BundleFormat::Ohos)),
+                resolve_build_platform(platform, Some(BundleFormat::Ohos), None).unwrap(),
                 platform,
                 "{platform:?}"
             );
         }
+
+        let error =
+            resolve_build_platform(Platform::Ohos, Some(BundleFormat::Web), None).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--platform ohos conflicts with --bundle web"),
+            "{error}"
+        );
+        let error = resolve_build_platform(Platform::Ohos, None, Some(&linux_target)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--platform ohos conflicts with --target"),
+            "{error}"
+        );
+        let error =
+            resolve_build_platform(Platform::Web, None, Some(&ohos_target)).unwrap_err();
+        assert!(
+            error.to_string().contains("is an OpenHarmony target"),
+            "{error}"
+        );
+        let error =
+            resolve_build_platform(Platform::Unknown, Some(BundleFormat::Ohos), Some(&linux_target))
+                .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--bundle ohos conflicts with --target"),
+            "{error}"
+        );
+        let error =
+            resolve_build_platform(Platform::Unknown, Some(BundleFormat::Web), Some(&ohos_target))
+                .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--bundle web conflicts with --target"),
+            "{error}"
+        );
     }
 
-    /// UT (source): `BuildRequest::new` derives the effective platform once and
-    /// reads only the local binding afterwards.
+    /// UT (source): `BuildRequest::new` clones the target once and resolves
+    /// the platform before any platform reads.
     #[test]
-    fn build_request_new_binds_effective_platform_before_platform_reads() {
+    fn build_request_new_resolves_platform_before_reads() {
         const SOURCE: &str = include_str!("request.rs");
         let source = SOURCE.replace("\r\n", "\n");
         let prod = source.split("#[cfg(test)]").next().unwrap();
@@ -5221,15 +5327,41 @@ mod tests {
             .expect("BuildRequest::new body must end");
         let body = &rest[..end];
         assert!(
-            body.contains("let platform = effective_platform(args.platform, args.bundle);"),
-            "BuildRequest::new must bind the effective platform"
+            body.contains("let target_arg = args.target.clone();"),
+            "BuildRequest::new must clone args.target once"
+        );
+        assert!(
+            body.contains(
+                "let platform = resolve_build_platform(args.platform, args.bundle, target_arg.as_ref())?;"
+            ),
+            "BuildRequest::new must resolve the platform from platform/bundle/target"
         );
         assert_eq!(
             body.matches("args.platform").count(),
             1,
-            "BuildRequest::new must read args.platform only in the effective_platform binding"
+            "BuildRequest::new must read args.platform only in the resolve_build_platform binding"
         );
-        assert!(prod.contains("pub(crate) fn effective_platform("));
+        assert_eq!(
+            body.matches("args.target").count(),
+            1,
+            "BuildRequest::new must read args.target only when cloning target_arg"
+        );
+        assert!(
+            body.contains("let mut triple = target_arg;"),
+            "BuildRequest::new must reuse target_arg for the triple"
+        );
+        let resolve_at = body
+            .find("let platform = resolve_build_platform(")
+            .expect("resolve_build_platform binding");
+        let first_read = body
+            .find("matches!(platform,")
+            .expect("platform must be read after resolution");
+        assert!(
+            resolve_at < first_read,
+            "resolve_build_platform must run before platform reads"
+        );
+        assert!(prod.contains("pub(crate) fn resolve_build_platform("));
+        assert!(!prod.contains("pub(crate) fn effective_platform("));
     }
 
     /// UT (source): `bundle_identifier` propagates resolver errors instead of
