@@ -5815,6 +5815,8 @@ mod tests {
             names,
             vec![
                 "ohos.permission.INTERNET",
+                "ohos.permission.PRINT",
+                "ohos.permission.WINDOW_TOPMOST",
                 "ohos.permission.KEEP_BACKGROUND_RUNNING",
                 "ohos.permission.CAMERA",
             ]

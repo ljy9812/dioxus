@@ -57,6 +57,8 @@
         ]
       }
     ],
+    {{!-- usedScene.when = "inuse" is intentionally kept; permission level and
+         review status are tracked in the OHOS status report (pending device review). --}}
     "requestPermissions": [{{#each request_permissions}}
       {
         "name": "{{name}}",

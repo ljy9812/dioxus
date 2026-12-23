@@ -1,7 +1,8 @@
 //! OHOS `module.json5` input resolution: requested permissions and deep-link
 //! URL schemes derived from [`DioxusConfig`].
 //!
-//! The generated ability always declares `ohos.permission.INTERNET`; projects
+//! The generated ability always declares `ohos.permission.INTERNET`,
+//! `ohos.permission.PRINT` and `ohos.permission.WINDOW_TOPMOST`; projects
 //! add extra permissions through `[ohos] permissions`. Deep-link schemes from
 //! `[deep_links] schemes` and `[ohos] url_schemes` are merged and deduplicated
 //! before being rendered as browsable `skills`.
@@ -47,6 +48,12 @@ pub(crate) struct OhosPermissionReason {
 
 /// The permission every generated app declares exactly once.
 const INTERNET_PERMISSION: &str = "ohos.permission.INTERNET";
+
+/// Permission always declared so window printing works out of the box.
+const PRINT_PERMISSION: &str = "ohos.permission.PRINT";
+
+/// Permission always declared so always-on-top windows work out of the box.
+const WINDOW_TOPMOST_PERMISSION: &str = "ohos.permission.WINDOW_TOPMOST";
 
 /// Permission required by OHOS when `backgroundModes` is declared.
 const KEEP_BACKGROUND_RUNNING_PERMISSION: &str = "ohos.permission.KEEP_BACKGROUND_RUNNING";
@@ -116,7 +123,8 @@ fn resolve_ohos_setting(field: &str, configured: Option<&str>, default: &str) ->
 
 /// Resolves the ordered, deduplicated list of `requestPermissions` names.
 ///
-/// The result always starts with `ohos.permission.INTERNET`, followed by
+/// The result always starts with `ohos.permission.INTERNET`,
+/// `ohos.permission.PRINT` and `ohos.permission.WINDOW_TOPMOST`, followed by
 /// `ohos.permission.KEEP_BACKGROUND_RUNNING` when background modes are active,
 /// then the unified permissions mapped through [`crate::config::ManifestMapper`],
 /// then the explicit `[ohos] permissions`. Each configured permission is
@@ -131,6 +139,8 @@ pub(crate) fn ohos_request_permissions(config: &DioxusConfig) -> Result<Vec<Stri
     let mut permissions = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     push_unique(&mut permissions, &mut seen, INTERNET_PERMISSION);
+    push_unique(&mut permissions, &mut seen, PRINT_PERMISSION);
+    push_unique(&mut permissions, &mut seen, WINDOW_TOPMOST_PERMISSION);
 
     if !ohos_background_modes(config)?.is_empty() {
         push_unique(
@@ -652,8 +662,9 @@ mod tests {
         config
     }
 
-    /// UT: unified permissions map to OHOS names after INTERNET, before
-    /// explicit OHOS permissions, with duplicates removed in order.
+    /// UT: unified permissions map to OHOS names after INTERNET and the
+    /// default permissions, before explicit OHOS permissions, with duplicates
+    /// removed in order.
     #[test]
     fn ohos_request_permissions_maps_unified_permissions() {
         let permissions = ohos_request_permissions(&config_with_unified_permissions()).unwrap();
@@ -661,6 +672,8 @@ mod tests {
             permissions,
             vec![
                 "ohos.permission.INTERNET",
+                "ohos.permission.PRINT",
+                "ohos.permission.WINDOW_TOPMOST",
                 "ohos.permission.LOCATION",
                 "ohos.permission.APPROXIMATELY_LOCATION",
                 "ohos.permission.CAMERA",
@@ -669,6 +682,86 @@ mod tests {
                 "ohos.permission.READ_PASTEBOARD",
             ]
         );
+    }
+
+    /// UT: default permissions always include INTERNET, PRINT and WINDOW_TOPMOST.
+    #[test]
+    fn ohos_default_permissions_include_print_and_topmost() {
+        let permissions = ohos_request_permissions(&DioxusConfig::default())
+            .expect("default permissions");
+        assert_eq!(
+            permissions,
+            vec![
+                "ohos.permission.INTERNET".to_string(),
+                "ohos.permission.PRINT".to_string(),
+                "ohos.permission.WINDOW_TOPMOST".to_string(),
+            ]
+        );
+        assert_eq!(PRINT_PERMISSION, "ohos.permission.PRINT");
+        assert_eq!(WINDOW_TOPMOST_PERMISSION, "ohos.permission.WINDOW_TOPMOST");
+    }
+
+    /// UT: print/topmost reasons default to the app sentence and can be
+    /// overridden through `[ohos.permission_reasons]`.
+    #[test]
+    fn ohos_permission_reason_overrides_print_and_topmost() {
+        let config = DioxusConfig::default();
+        let reasons = ohos_permission_reasons(&config, "Demo").expect("default reasons");
+        for name in [
+            "permission_reason_ohos_permission_internet",
+            "permission_reason_ohos_permission_print",
+            "permission_reason_ohos_permission_window_topmost",
+        ] {
+            let reason = reasons
+                .iter()
+                .find(|reason| reason.name == name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            assert_eq!(reason.value, "Demo needs this permission to run", "{name}");
+        }
+
+        let mut config = DioxusConfig::default();
+        config
+            .ohos
+            .permission_reasons
+            .insert("ohos.permission.PRINT".to_string(), "Print needed".to_string());
+        config.ohos.permission_reasons.insert(
+            "ohos.permission.WINDOW_TOPMOST".to_string(),
+            "Keep on top".to_string(),
+        );
+        let reasons = ohos_permission_reasons(&config, "Demo").expect("overridden reasons");
+        let value = |name: &str| {
+            reasons
+                .iter()
+                .find(|reason| reason.name == name)
+                .unwrap_or_else(|| panic!("missing {name}"))
+                .value
+                .as_str()
+        };
+        assert_eq!(value("permission_reason_ohos_permission_print"), "Print needed");
+        assert_eq!(
+            value("permission_reason_ohos_permission_window_topmost"),
+            "Keep on top"
+        );
+    }
+
+    /// UT: every rendered permission uses `usedScene.when = "inuse"`.
+    #[test]
+    fn module_json_permission_used_scene_is_inuse() {
+        let permissions = ohos_request_permissions(&config_with_permissions(&[
+            "ohos.permission.CAMERA",
+        ]))
+        .expect("permissions");
+        let rendered = render(permissions, Vec::new());
+        let value: serde_json::Value =
+            serde_json5::from_str(&rendered).expect("valid json5");
+        let requested = value["module"]["requestPermissions"]
+            .as_array()
+            .expect("requestPermissions array");
+        assert_eq!(requested.len(), 4, "{rendered}");
+        for entry in requested {
+            let when = entry["usedScene"]["when"].as_str();
+            assert_eq!(when, Some("inuse"), "{entry}");
+        }
     }
 
     /// UT: `[ohos] background_modes` accepts the nine allowed values and
@@ -736,6 +829,8 @@ mod tests {
             permissions,
             vec![
                 INTERNET_PERMISSION,
+                PRINT_PERMISSION,
+                WINDOW_TOPMOST_PERMISSION,
                 KEEP_BACKGROUND_RUNNING_PERMISSION,
                 "ohos.permission.CAMERA",
             ]
@@ -762,7 +857,12 @@ mod tests {
         let permissions = ohos_request_permissions(&empty_config).expect("permissions");
         assert_eq!(
             permissions,
-            vec![INTERNET_PERMISSION, "ohos.permission.CAMERA"],
+            vec![
+                INTERNET_PERMISSION,
+                PRINT_PERMISSION,
+                WINDOW_TOPMOST_PERMISSION,
+                "ohos.permission.CAMERA"
+            ],
             "empty modes must not inject KEEP_BACKGROUND_RUNNING"
         );
         let rendered = render_with_modes(entries_from_names(permissions), Vec::new(), empty_modes);
@@ -777,13 +877,25 @@ mod tests {
         let permissions = ohos_request_permissions(&dedup_config).expect("permissions");
         assert_eq!(
             permissions,
-            vec![INTERNET_PERMISSION, KEEP_BACKGROUND_RUNNING_PERMISSION],
+            vec![
+                INTERNET_PERMISSION,
+                PRINT_PERMISSION,
+                WINDOW_TOPMOST_PERMISSION,
+                KEEP_BACKGROUND_RUNNING_PERMISSION
+            ],
             "explicit KEEP_BACKGROUND_RUNNING stays deduplicated"
         );
 
         let default_config = DioxusConfig::default();
         let permissions = ohos_request_permissions(&default_config).expect("default permissions");
-        assert_eq!(permissions, vec![INTERNET_PERMISSION]);
+        assert_eq!(
+            permissions,
+            vec![
+                INTERNET_PERMISSION,
+                PRINT_PERMISSION,
+                WINDOW_TOPMOST_PERMISSION
+            ]
+        );
         let rendered = render_with_modes(entries_from_names(permissions), Vec::new(), Vec::new());
         assert!(!rendered.contains("backgroundModes"), "{rendered}");
         assert!(!rendered.contains("KEEP_BACKGROUND_RUNNING"), "{rendered}");
@@ -883,10 +995,19 @@ mod tests {
     #[test]
     fn module_json_requests_internet_once_by_default() {
         let permissions = ohos_request_permissions(&DioxusConfig::default()).unwrap();
-        assert_eq!(permissions, vec![INTERNET_PERMISSION.to_string()]);
+        assert_eq!(
+            permissions,
+            vec![
+                INTERNET_PERMISSION.to_string(),
+                PRINT_PERMISSION.to_string(),
+                WINDOW_TOPMOST_PERMISSION.to_string(),
+            ]
+        );
 
         let rendered = render(permissions, Vec::new());
-        assert_eq!(rendered.matches("ohos.permission.INTERNET").count(), 1);
+        for name in [INTERNET_PERMISSION, PRINT_PERMISSION, WINDOW_TOPMOST_PERMISSION] {
+            assert_eq!(rendered.matches(name).count(), 1, "{name} in {rendered}");
+        }
         serde_json::from_str::<serde_json::Value>(&rendered).expect("valid JSON");
     }
 
@@ -914,13 +1035,17 @@ mod tests {
     fn ohos_permissions_are_deduplicated() {
         let config = config_with_permissions(&[
             "ohos.permission.READ_PASTEBOARD",
+            "ohos.permission.PRINT",
             "ohos.permission.INTERNET",
+            "ohos.permission.PRINT",
             "ohos.permission.READ_PASTEBOARD",
         ]);
         assert_eq!(
             ohos_request_permissions(&config).unwrap(),
             vec![
                 "ohos.permission.INTERNET".to_string(),
+                "ohos.permission.PRINT".to_string(),
+                "ohos.permission.WINDOW_TOPMOST".to_string(),
                 "ohos.permission.READ_PASTEBOARD".to_string(),
             ]
         );
@@ -1123,15 +1248,17 @@ mod tests {
         );
 
         let entries = ohos_permission_entries(&config).expect("permission entries");
-        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.len(), 4);
         assert_eq!(entries[0].name, "ohos.permission.INTERNET");
         assert_eq!(
             entries[0].reason_resource,
             "permission_reason_ohos_permission_internet"
         );
-        assert_eq!(entries[1].name, "ohos.permission.CAMERA");
+        assert_eq!(entries[1].name, "ohos.permission.PRINT");
+        assert_eq!(entries[2].name, "ohos.permission.WINDOW_TOPMOST");
+        assert_eq!(entries[3].name, "ohos.permission.CAMERA");
         assert_eq!(
-            entries[1].reason_resource,
+            entries[3].reason_resource,
             "permission_reason_ohos_permission_camera"
         );
 
@@ -1141,8 +1268,11 @@ mod tests {
             "permission_reason_ohos_permission_internet"
         );
         assert_eq!(reasons[0].value, "Demo needs this permission to run");
-        assert_eq!(reasons[1].name, "permission_reason_ohos_permission_camera");
-        assert_eq!(reasons[1].value, "Camera needed");
+        assert_eq!(
+            reasons[3].name,
+            "permission_reason_ohos_permission_camera"
+        );
+        assert_eq!(reasons[3].value, "Camera needed");
 
         let hbs = handlebars::Handlebars::new();
         let rendered_string = hbs
@@ -1180,13 +1310,13 @@ mod tests {
         let requested = module["module"]["requestPermissions"]
             .as_array()
             .expect("requestPermissions array");
-        assert_eq!(requested.len(), 2);
+        assert_eq!(requested.len(), 4);
         assert_eq!(
             requested[0]["reason"].as_str(),
             Some("$string:permission_reason_ohos_permission_internet")
         );
         assert_eq!(
-            requested[1]["reason"].as_str(),
+            requested[3]["reason"].as_str(),
             Some("$string:permission_reason_ohos_permission_camera")
         );
     }
@@ -1231,10 +1361,10 @@ mod tests {
             "Mic needed".to_string(),
         );
         let entries = ohos_permission_entries(&config).expect("entries");
-        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].name, "ohos.permission.INTERNET");
         let reasons = ohos_permission_reasons(&config, "Demo").expect("reasons");
-        assert_eq!(reasons.len(), 1);
+        assert_eq!(reasons.len(), 3);
         assert_eq!(
             reasons[0].name,
             "permission_reason_ohos_permission_internet"
@@ -1246,7 +1376,7 @@ mod tests {
     fn ohos_permission_entries_requires_no_app_name() {
         let config = config_with_permissions(&["ohos.permission.INTERNET"]);
         let entries = ohos_permission_entries(&config).expect("permission entries");
-        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].name, "ohos.permission.INTERNET");
         assert_eq!(
             entries[0].reason_resource,

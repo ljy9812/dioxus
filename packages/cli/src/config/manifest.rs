@@ -1569,9 +1569,11 @@ fn simplify_schema(schema: &mut schemars::schema::SchemaObject) {
 pub struct OhosConfig {
     /// Extra system permissions added to the generated `module.json5`.
     ///
-    /// `ohos.permission.INTERNET` is always declared; entries here are appended
-    /// after it and deduplicated. Names must use the `ohos.permission.` prefix
-    /// and only ASCII uppercase letters, digits and underscores.
+    /// `ohos.permission.INTERNET`, `ohos.permission.PRINT` and
+    /// `ohos.permission.WINDOW_TOPMOST` are always declared; entries here are
+    /// appended after them and deduplicated. Names must use the
+    /// `ohos.permission.` prefix and only ASCII uppercase letters, digits and
+    /// underscores.
     #[serde(default)]
     pub permissions: Vec<String>,
 
