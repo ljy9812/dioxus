@@ -12,9 +12,15 @@ use syn::spanned::Spanned;
 
 pub(crate) const OHOS_ABILITY_REPO: &str =
     "https://github.com/harmony-contrib/openharmony-ability.git";
-/// Pinned revision of `openharmony-ability` used by generated projects.
+/// Pinned short git revision of `openharmony-ability` used by generated
+/// projects.
+///
+/// Source: the `openharmony-ability` pin inside `deps-tauri3` (update this
+/// value together with the companion repository sync). Format: 8-character
+/// lowercase hexadecimal git rev.
 pub(crate) const OHOS_ABILITY_REV: &str = "2a74f81d";
-/// Exact napi version matching `Cargo.lock: napi-ohos 1.2.0`.
+/// Exact napi version matching the workspace `Cargo.lock` entries for
+/// `napi-ohos`, `napi-derive-ohos` and `napi-build-ohos`.
 ///
 /// This must match the napi version used by openharmony-ability itself, or the
 /// scaffolded cdylib links a second, incompatible napi runtime.
@@ -303,13 +309,13 @@ fn update_ohos_cargo_toml_with_env(
         "openharmony-ability-derive",
         &derive_entries,
     );
-    upsert_string_dep(ohos_dependencies, "napi-ohos", OHOS_NAPI_VERSION);
-    upsert_string_dep(ohos_dependencies, "napi-derive-ohos", OHOS_NAPI_VERSION);
+    upsert_pinned_string_dep(ohos_dependencies, "napi-ohos", OHOS_NAPI_VERSION);
+    upsert_pinned_string_dep(ohos_dependencies, "napi-derive-ohos", OHOS_NAPI_VERSION);
     // `#[ability]` expands to code that calls `log::info!`/`log::error!`
     upsert_string_dep(ohos_dependencies, "log", "0.4");
 
     let build_dependencies = ensure_table(&mut doc["build-dependencies"])?;
-    upsert_string_dep(build_dependencies, "napi-build-ohos", OHOS_NAPI_VERSION);
+    upsert_pinned_string_dep(build_dependencies, "napi-build-ohos", OHOS_NAPI_VERSION);
 
     std::fs::write(&cargo_toml_path, doc.to_string())
         .with_context(|| format!("failed to write {}", cargo_toml_path.display()))?;
@@ -767,22 +773,62 @@ fn array_value<const N: usize>(values: [&str; N]) -> toml_edit::Value {
     toml_edit::Value::from(array)
 }
 
+/// Insert a string dependency only when it is missing.
+///
+/// Used for `log`, where a user-pinned version must not be overwritten.
 fn upsert_string_dep(table: &mut toml_edit::Table, key: &str, version: &str) {
     if !table.contains_key(key) {
         table[key] = toml_edit::value(version);
     }
 }
 
+/// Overwrite a dependency with a pinned string version.
+///
+/// Any existing value (string, inline table or other type) is replaced.
+fn upsert_pinned_string_dep(table: &mut toml_edit::Table, key: &str, version: &str) {
+    table[key] = toml_edit::value(version);
+}
+
+/// Update a dependency inline table in place.
+///
+/// Sets the given `entries` (overwriting existing values for those keys) and
+/// removes source keys that conflict with the new source mode: when `entries`
+/// contains `git`, `path`/`branch`/`tag`/`version`/`registry` are removed;
+/// when it contains `path`, `git`/`rev`/`branch`/`tag`/`version`/`registry`
+/// are removed. Extra keys such as `features`, `default-features`, `package`
+/// and `optional` are preserved. A non-table existing value is replaced by an
+/// inline table.
 fn upsert_inline_dep(
     table: &mut toml_edit::Table,
     key: &str,
     entries: &[(&str, toml_edit::Value)],
 ) {
-    if table.contains_key(key) {
-        return;
-    }
+    let mut inline = match table.get(key) {
+        Some(toml_edit::Item::Value(toml_edit::Value::InlineTable(existing))) => existing.clone(),
+        Some(toml_edit::Item::Table(existing)) => {
+            let mut inline = toml_edit::InlineTable::default();
+            for (entry_key, item) in existing.iter() {
+                if let Some(value) = item.as_value() {
+                    inline.insert(entry_key, value.clone());
+                }
+            }
+            inline
+        }
+        _ => toml_edit::InlineTable::default(),
+    };
 
-    let mut inline = toml_edit::InlineTable::default();
+    let has_git = entries.iter().any(|(entry_key, _)| *entry_key == "git");
+    let has_path = entries.iter().any(|(entry_key, _)| *entry_key == "path");
+    let conflict_keys: &[&str] = if has_git {
+        &["path", "branch", "tag", "version", "registry"]
+    } else if has_path {
+        &["git", "rev", "branch", "tag", "version", "registry"]
+    } else {
+        &[]
+    };
+    for conflict in conflict_keys {
+        let _ = inline.remove(conflict);
+    }
     for (entry_key, value) in entries {
         inline.insert(*entry_key, value.clone());
     }
