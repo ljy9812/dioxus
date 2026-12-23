@@ -507,14 +507,10 @@ fn autodetect_candidates_include_linux_sdk_roots() {
         }
     };
 
-    let candidates = ohos_autodetect_candidate_roots(
-        Some(&home),
-        None,
-        None,
-        None,
-        list_versions,
-        |_| Vec::new(),
-    );
+    let candidates =
+        ohos_autodetect_candidate_roots(Some(&home), None, None, None, list_versions, |_| {
+            Vec::new()
+        });
     let expected = [
         home.join("OpenHarmony/Sdk/12/native"),
         PathBuf::from("/opt/OpenHarmony/Sdk/12/native"),
@@ -580,14 +576,10 @@ fn autodetect_finds_each_candidate_kind() {
             Vec::new()
         }
     };
-    let candidates = ohos_autodetect_candidate_roots(
-        Some(&home),
-        None,
-        None,
-        None,
-        list_versions,
-        |_| Vec::new(),
-    );
+    let candidates =
+        ohos_autodetect_candidate_roots(Some(&home), None, None, None, list_versions, |_| {
+            Vec::new()
+        });
     for candidate in &candidates {
         let selected = first_existing_native_root(&candidates, |path| path == candidate);
         assert_eq!(selected.as_ref(), Some(candidate));
@@ -694,10 +686,7 @@ fn ohos_home_dir_prefers_home_then_userprofile() {
         Some(PathBuf::from("/profile/b"))
     );
     assert_eq!(
-        ohos_home_dir_with(&env_with(vec![
-            ("HOME", "   "),
-            ("USERPROFILE", "")
-        ])),
+        ohos_home_dir_with(&env_with(vec![("HOME", "   "), ("USERPROFILE", "")])),
         None
     );
     assert_eq!(ohos_home_dir_with(&env_with(Vec::new())), None);
@@ -722,14 +711,10 @@ fn autodetect_ohos_native_root_uses_userprofile_on_windows_layout() {
             Vec::new()
         }
     };
-    let candidates = ohos_autodetect_candidate_roots(
-        Some(&home),
-        None,
-        None,
-        None,
-        list_versions,
-        |_| Vec::new(),
-    );
+    let candidates =
+        ohos_autodetect_candidate_roots(Some(&home), None, None, None, list_versions, |_| {
+            Vec::new()
+        });
     let expected = sdk_dir.join("12").join("native");
     assert!(candidates.contains(&expected), "{candidates:?}");
     let detected = first_existing_native_root(&candidates, |path| path == expected);
@@ -846,7 +831,10 @@ fn autodetect_device_triple_warns_when_no_device() {
     );
     assert!(probed.is_none());
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("no OHOS device detected"), "{warnings:?}");
+    assert!(
+        warnings[0].contains("no OHOS device detected"),
+        "{warnings:?}"
+    );
     assert!(
         warnings[0].contains("falling back to host architecture"),
         "{warnings:?}"
@@ -865,7 +853,10 @@ fn autodetect_device_triple_warns_on_hdc_failure() {
         Some("SERIAL"),
         &|serial, args| {
             assert_eq!(serial, "SERIAL");
-            assert_eq!(args, &["shell", "param", "get", "const.product.cpu.abilist"]);
+            assert_eq!(
+                args,
+                &["shell", "param", "get", "const.product.cpu.abilist"]
+            );
             Err("device offline".to_string())
         },
         &mut |message| warnings.push(message.to_string()),
@@ -1005,13 +996,13 @@ fn ohos_windows_tool_uses_clang_exe_and_shim() {
         Some("clang++.exe")
     );
     let linker = tools.ohos_linker(&target).expect("linker shim");
-    assert_eq!(
-        linker.extension().and_then(|ext| ext.to_str()),
-        Some("cmd")
-    );
+    assert_eq!(linker.extension().and_then(|ext| ext.to_str()), Some("cmd"));
     let contents = std::fs::read_to_string(&linker).expect("read shim");
     assert!(contents.contains("clang.exe"), "{contents}");
-    assert!(contents.contains("--target=aarch64-linux-ohos"), "{contents}");
+    assert!(
+        contents.contains("--target=aarch64-linux-ohos"),
+        "{contents}"
+    );
     assert!(contents.contains("--sysroot="), "{contents}");
 }
 
@@ -1027,7 +1018,10 @@ fn ohos_tool_docs_mention_full_triple_wrappers() {
         let before = &production[..fn_start];
         let doc_start = before.rfind("\n\n").map(|idx| idx + 2).unwrap_or(0);
         let doc = &production[doc_start..fn_start];
-        assert!(doc.contains("full"), "{signature} docs must mention full triple: {doc}");
+        assert!(
+            doc.contains("full"),
+            "{signature} docs must mention full triple: {doc}"
+        );
         assert!(
             doc.contains("aarch64-unknown-linux-ohos-clang"),
             "{signature} docs must mention the full-triple wrapper: {doc}"

@@ -774,8 +774,10 @@ fn app_icons_missing_writes_placeholder_to_all_targets() {
     let root = dir.path();
     create_app_icon_dirs(root);
     let mut warnings = Vec::new();
-    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
-        .expect("write placeholders");
+    write_ohos_app_icons_with(root, None, &mut |message| {
+        warnings.push(message.to_string())
+    })
+    .expect("write placeholders");
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_all_targets(root, PLACEHOLDER_PNG);
 }
@@ -836,10 +838,7 @@ fn app_icons_empty_file_warns_and_falls_back() {
     })
     .expect("fallback placeholder");
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(
-        warnings[0].contains("is not a valid PNG"),
-        "{warnings:?}"
-    );
+    assert!(warnings[0].contains("is not a valid PNG"), "{warnings:?}");
     assert_all_targets(root, PLACEHOLDER_PNG);
 }
 
@@ -860,14 +859,8 @@ fn app_icons_invalid_png_warns_and_falls_back() {
     })
     .expect("fallback placeholder");
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(
-        warnings[0].contains("OHOS app icon"),
-        "{warnings:?}"
-    );
-    assert!(
-        warnings[0].contains("is not a valid PNG"),
-        "{warnings:?}"
-    );
+    assert!(warnings[0].contains("OHOS app icon"), "{warnings:?}");
+    assert!(warnings[0].contains("is not a valid PNG"), "{warnings:?}");
     assert_all_targets(root, PLACEHOLDER_PNG);
 }
 
@@ -880,8 +873,10 @@ fn app_icons_without_config_preserves_custom_content() {
     let custom = app_icon_targets(root)[1].clone();
     fs::write(&custom, b"CUSTOM_BYTES").expect("write custom target");
     let mut warnings = Vec::new();
-    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
-        .expect("write placeholders");
+    write_ohos_app_icons_with(root, None, &mut |message| {
+        warnings.push(message.to_string())
+    })
+    .expect("write placeholders");
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(fs::read(&custom).expect("read custom"), b"CUSTOM_BYTES");
     for target in app_icon_targets(root) {
@@ -907,8 +902,10 @@ fn app_icons_without_config_overwrites_empty_file() {
     let empty = app_icon_targets(root)[2].clone();
     fs::write(&empty, b"").expect("write empty target");
     let mut warnings = Vec::new();
-    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
-        .expect("write placeholders");
+    write_ohos_app_icons_with(root, None, &mut |message| {
+        warnings.push(message.to_string())
+    })
+    .expect("write placeholders");
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(fs::read(&empty).expect("read target"), PLACEHOLDER_PNG);
 }

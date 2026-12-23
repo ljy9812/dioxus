@@ -217,7 +217,10 @@ mod tests {
             (BuildStage::Linking, "Linking app"),
             (BuildStage::Bundling, "Bundling app"),
             (BuildStage::RunningGradle, "Running Gradle"),
-            (BuildStage::RunningOhpm, "Running ohpm install and hvigorw assembleApp"),
+            (
+                BuildStage::RunningOhpm,
+                "Running ohpm install and hvigorw assembleApp",
+            ),
             (BuildStage::CodeSigning, "Code signing app"),
             (BuildStage::Prerendering, "Prerendering app"),
         ];

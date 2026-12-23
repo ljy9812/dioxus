@@ -353,6 +353,8 @@ fn rustc_sysroot_rustlib() -> Option<PathBuf> {
     Some(PathBuf::from(sysroot).join("lib").join("rustlib"))
 }
 
+type OhosHdcRun<'a> = dyn Fn(&str, &[&str]) -> std::result::Result<String, String> + 'a;
+
 impl OhosTools {
     pub(crate) fn llvm_bin(&self) -> PathBuf {
         self.native_root.join("llvm").join("bin")
@@ -534,7 +536,7 @@ impl OhosTools {
     pub(crate) fn autodetect_device_triple_for_with_warn(
         &self,
         device: Option<&str>,
-        run: &dyn Fn(&str, &[&str]) -> std::result::Result<String, String>,
+        run: &OhosHdcRun<'_>,
         warn: &mut dyn FnMut(&str),
     ) -> Option<Triple> {
         let serial = match device {
@@ -563,33 +565,12 @@ impl OhosTools {
         match parse_ohos_abilist_triple(&output) {
             Some(triple) => Some(triple),
             None => {
-                warn("unable to parse device ABI from hdc output; falling back to host architecture");
+                warn(
+                    "unable to parse device ABI from hdc output; falling back to host architecture",
+                );
                 None
             }
         }
-    }
-
-    /// Injectable variant of [`Self::autodetect_device_triple_for`] for tests.
-    pub(crate) fn autodetect_device_triple_for_with(
-        &self,
-        device: Option<&str>,
-        run: impl FnOnce(&[String]) -> Option<String>,
-    ) -> Option<Triple> {
-        let run = std::cell::RefCell::new(Some(run));
-        let invoke = |serial: &str, args: &[&str]| -> std::result::Result<String, String> {
-            let mut full_args = Vec::with_capacity(args.len() + 2);
-            if !serial.is_empty() {
-                full_args.push("-t".to_string());
-                full_args.push(serial.to_string());
-            }
-            full_args.extend(args.iter().map(|arg| (*arg).to_string()));
-            let func = run
-                .borrow_mut()
-                .take()
-                .ok_or_else(|| "probe already ran".to_string())?;
-            func(&full_args).ok_or_else(|| "hdc probe failed".to_string())
-        };
-        self.autodetect_device_triple_for_with_warn(device, &invoke, &mut |_| {})
     }
 
     /// Serial of the first connected OHOS device, if any.
@@ -933,9 +914,9 @@ pub(crate) fn deveco_tool_in(
     which: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Option<PathBuf> {
     if let Some(home) = deveco_home {
-        let dir = relative_dir.iter().fold(home.to_path_buf(), |path, part| {
-            path.join(part)
-        });
+        let dir = relative_dir
+            .iter()
+            .fold(home.to_path_buf(), |path, part| path.join(part));
         if let Some(found) = names
             .iter()
             .map(|name| dir.join(name))
@@ -971,6 +952,32 @@ fn var_or_debug(name: &str) -> Option<PathBuf> {
         .inspect_err(|_| tracing::trace!("{name} not set"))
         .ok()
         .map(PathBuf::from)
+}
+
+#[cfg(test)]
+impl OhosTools {
+    /// Injectable variant of [`Self::autodetect_device_triple_for`] for tests.
+    pub(crate) fn autodetect_device_triple_for_with(
+        &self,
+        device: Option<&str>,
+        run: impl FnOnce(&[String]) -> Option<String>,
+    ) -> Option<Triple> {
+        let run = std::cell::RefCell::new(Some(run));
+        let invoke = |serial: &str, args: &[&str]| -> std::result::Result<String, String> {
+            let mut full_args = Vec::with_capacity(args.len() + 2);
+            if !serial.is_empty() {
+                full_args.push("-t".to_string());
+                full_args.push(serial.to_string());
+            }
+            full_args.extend(args.iter().map(|arg| (*arg).to_string()));
+            let func = run
+                .borrow_mut()
+                .take()
+                .ok_or_else(|| "probe already ran".to_string())?;
+            func(&full_args).ok_or_else(|| "hdc probe failed".to_string())
+        };
+        self.autodetect_device_triple_for_with_warn(device, &invoke, &mut |_| {})
+    }
 }
 
 #[cfg(test)]

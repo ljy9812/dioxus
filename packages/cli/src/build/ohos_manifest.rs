@@ -327,10 +327,7 @@ pub(crate) fn ohos_version_name(config: &DioxusConfig, crate_version: &str) -> R
 /// are resolved against `crate_dir`; absolute paths are preserved. Configured
 /// values are trimmed and must be non-empty without control characters. PNG
 /// validation happens when the icon is written.
-pub(crate) fn ohos_icon_source(
-    config: &DioxusConfig,
-    crate_dir: &Path,
-) -> Result<Option<PathBuf>> {
+pub(crate) fn ohos_icon_source(config: &DioxusConfig, crate_dir: &Path) -> Result<Option<PathBuf>> {
     let (field, raw) = if let Some(raw) = config.ohos.icon.as_deref() {
         ("ohos.icon", raw)
     } else if let Some(raw) = config.bundle.icon.as_ref().and_then(|icons| icons.first()) {
@@ -350,9 +347,7 @@ pub(crate) fn ohos_icon_source(
 fn validate_ohos_metadata_value(field: &str, raw: &str) -> Result<String> {
     let value = raw.trim();
     if value.is_empty() || value.chars().any(char::is_control) {
-        bail!(
-            "invalid {field}: value must be non-empty and contain no control characters"
-        );
+        bail!("invalid {field}: value must be non-empty and contain no control characters");
     }
     Ok(value.to_string())
 }
@@ -687,8 +682,8 @@ mod tests {
     /// UT: default permissions always include INTERNET, PRINT and WINDOW_TOPMOST.
     #[test]
     fn ohos_default_permissions_include_print_and_topmost() {
-        let permissions = ohos_request_permissions(&DioxusConfig::default())
-            .expect("default permissions");
+        let permissions =
+            ohos_request_permissions(&DioxusConfig::default()).expect("default permissions");
         assert_eq!(
             permissions,
             vec![
@@ -720,10 +715,10 @@ mod tests {
         }
 
         let mut config = DioxusConfig::default();
-        config
-            .ohos
-            .permission_reasons
-            .insert("ohos.permission.PRINT".to_string(), "Print needed".to_string());
+        config.ohos.permission_reasons.insert(
+            "ohos.permission.PRINT".to_string(),
+            "Print needed".to_string(),
+        );
         config.ohos.permission_reasons.insert(
             "ohos.permission.WINDOW_TOPMOST".to_string(),
             "Keep on top".to_string(),
@@ -737,7 +732,10 @@ mod tests {
                 .value
                 .as_str()
         };
-        assert_eq!(value("permission_reason_ohos_permission_print"), "Print needed");
+        assert_eq!(
+            value("permission_reason_ohos_permission_print"),
+            "Print needed"
+        );
         assert_eq!(
             value("permission_reason_ohos_permission_window_topmost"),
             "Keep on top"
@@ -747,13 +745,11 @@ mod tests {
     /// UT: every rendered permission uses `usedScene.when = "inuse"`.
     #[test]
     fn module_json_permission_used_scene_is_inuse() {
-        let permissions = ohos_request_permissions(&config_with_permissions(&[
-            "ohos.permission.CAMERA",
-        ]))
-        .expect("permissions");
+        let permissions =
+            ohos_request_permissions(&config_with_permissions(&["ohos.permission.CAMERA"]))
+                .expect("permissions");
         let rendered = render(permissions, Vec::new());
-        let value: serde_json::Value =
-            serde_json5::from_str(&rendered).expect("valid json5");
+        let value: serde_json::Value = serde_json5::from_str(&rendered).expect("valid json5");
         let requested = value["module"]["requestPermissions"]
             .as_array()
             .expect("requestPermissions array");
@@ -1005,7 +1001,11 @@ mod tests {
         );
 
         let rendered = render(permissions, Vec::new());
-        for name in [INTERNET_PERMISSION, PRINT_PERMISSION, WINDOW_TOPMOST_PERMISSION] {
+        for name in [
+            INTERNET_PERMISSION,
+            PRINT_PERMISSION,
+            WINDOW_TOPMOST_PERMISSION,
+        ] {
             assert_eq!(rendered.matches(name).count(), 1, "{name} in {rendered}");
         }
         serde_json::from_str::<serde_json::Value>(&rendered).expect("valid JSON");
@@ -1268,10 +1268,7 @@ mod tests {
             "permission_reason_ohos_permission_internet"
         );
         assert_eq!(reasons[0].value, "Demo needs this permission to run");
-        assert_eq!(
-            reasons[3].name,
-            "permission_reason_ohos_permission_camera"
-        );
+        assert_eq!(reasons[3].name, "permission_reason_ohos_permission_camera");
         assert_eq!(reasons[3].value, "Camera needed");
 
         let hbs = handlebars::Handlebars::new();
@@ -1460,7 +1457,10 @@ mod tests {
     #[test]
     fn ohos_app_name_precedence() {
         let config = DioxusConfig::default();
-        assert_eq!(ohos_app_name(&config, "MyApp").expect("bundled fallback"), "MyApp");
+        assert_eq!(
+            ohos_app_name(&config, "MyApp").expect("bundled fallback"),
+            "MyApp"
+        );
 
         let mut config = DioxusConfig::default();
         config.application.name = Some("Application Name".to_string());
@@ -1505,10 +1505,7 @@ mod tests {
     fn ohos_icon_prefers_ohos_then_bundle_first() {
         let crate_dir = Path::new("/crate");
         let mut config = DioxusConfig::default();
-        assert_eq!(
-            ohos_icon_source(&config, crate_dir).expect("no icon"),
-            None
-        );
+        assert_eq!(ohos_icon_source(&config, crate_dir).expect("no icon"), None);
 
         config.bundle.icon = Some(vec![
             "assets/bundle.png".to_string(),

@@ -3473,11 +3473,9 @@ impl BuildRequest {
                 "../../assets/ohos/gen/entry/src/main/resources/base/media/layered_image.json"
             ),
         )?;
-        super::ohos_project::write_ohos_app_icons_with(
-            &root,
-            icon.as_deref(),
-            &mut |message| tracing::warn!("{message}"),
-        )?;
+        super::ohos_project::write_ohos_app_icons_with(&root, icon.as_deref(), &mut |message| {
+            tracing::warn!("{message}")
+        })?;
 
         Ok(())
     }
@@ -4927,21 +4925,17 @@ mod tests {
             binding_line.contains("features = [\"api-14\"]"),
             "ohos-multi-modal-input-binding must enable the api-14 feature"
         );
-        let crossbeam_line = section
-            .lines()
-            .find(|line| line.contains("crossbeam-channel"))
-            .expect("crossbeam-channel entry");
-        assert!(
-            crossbeam_line.contains("0.5"),
-            "crossbeam-channel must use the 0.5 line"
-        );
-        assert!(
-            section.contains("crossbeam-channel"),
-            "desktop OHOS dependencies are missing crossbeam-channel"
-        );
         assert!(
             section.contains("futures = { workspace = true }"),
             "desktop OHOS dependencies are missing futures"
+        );
+        assert!(
+            !section.contains("crossbeam-channel"),
+            "desktop OHOS dependencies must not include crossbeam-channel"
+        );
+        assert!(
+            section.contains("muda_ohos") && section.contains("tray_icon_ohos"),
+            "desktop OHOS dependencies are missing Route A muda_ohos/tray_icon_ohos"
         );
     }
 
@@ -5302,24 +5296,29 @@ mod tests {
                 .contains("--platform ohos conflicts with --target"),
             "{error}"
         );
-        let error =
-            resolve_build_platform(Platform::Web, None, Some(&ohos_target)).unwrap_err();
+        let error = resolve_build_platform(Platform::Web, None, Some(&ohos_target)).unwrap_err();
         assert!(
             error.to_string().contains("is an OpenHarmony target"),
             "{error}"
         );
-        let error =
-            resolve_build_platform(Platform::Unknown, Some(BundleFormat::Ohos), Some(&linux_target))
-                .unwrap_err();
+        let error = resolve_build_platform(
+            Platform::Unknown,
+            Some(BundleFormat::Ohos),
+            Some(&linux_target),
+        )
+        .unwrap_err();
         assert!(
             error
                 .to_string()
                 .contains("--bundle ohos conflicts with --target"),
             "{error}"
         );
-        let error =
-            resolve_build_platform(Platform::Unknown, Some(BundleFormat::Web), Some(&ohos_target))
-                .unwrap_err();
+        let error = resolve_build_platform(
+            Platform::Unknown,
+            Some(BundleFormat::Web),
+            Some(&ohos_target),
+        )
+        .unwrap_err();
         assert!(
             error
                 .to_string()

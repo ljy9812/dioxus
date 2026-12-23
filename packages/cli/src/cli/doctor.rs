@@ -119,13 +119,7 @@ pub(crate) fn ohos_doctor_report(
     let devices = tools
         .and_then(|tools| tools.first_device_serial())
         .unwrap_or_else(|| "none".to_string());
-    ohos_doctor_report_with(
-        rustlib,
-        tools,
-        deveco_home.as_deref(),
-        &which,
-        &devices,
-    )
+    ohos_doctor_report_with(rustlib, tools, deveco_home.as_deref(), &which, &devices)
 }
 
 /// Build the OHOS doctor report with injectable tool discovery for tests.
@@ -674,13 +668,7 @@ mod tests {
         );
 
         let tools = fake_tools(dir.path());
-        let report = ohos_doctor_report_with(
-            dir.path(),
-            Some(&tools),
-            None,
-            &|_| None,
-            "SERIAL",
-        );
+        let report = ohos_doctor_report_with(dir.path(), Some(&tools), None, &|_| None, "SERIAL");
         assert!(
             report.native_root.contains("native"),
             "{}",
@@ -844,10 +832,7 @@ mod tests {
         );
         assert!(report.render().contains("hint:"));
         assert!(
-            !report
-                .hints
-                .iter()
-                .any(|hint| hint.contains("DEVECO_HOME")),
+            !report.hints.iter().any(|hint| hint.contains("DEVECO_HOME")),
             "native root exists: {:?}",
             report.hints
         );
@@ -855,8 +840,8 @@ mod tests {
         // Complete toolchain: no hints.
         let complete_root = dir.path().join("complete");
         let tools = fake_tools(&complete_root);
-        let host = crate::build::host_ohos_triple(Triple::host().architecture)
-            .expect("host OHOS triple");
+        let host =
+            crate::build::host_ohos_triple(Triple::host().architecture).expect("host OHOS triple");
         for path in [tools.ohos_cc(&host), tools.ohos_cxx(&host)] {
             std::fs::write(&path, b"").expect("write compiler stub");
         }
@@ -876,8 +861,7 @@ mod tests {
         }
         std::fs::write(&lldb_candidate, b"").expect("write lldb stub");
         std::fs::create_dir_all(tools.sdk_root.join("toolchains")).expect("create toolchains");
-        std::fs::write(tools.sdk_root.join("toolchains").join("hdc"), b"")
-            .expect("write hdc stub");
+        std::fs::write(tools.sdk_root.join("toolchains").join("hdc"), b"").expect("write hdc stub");
         let ohpm = complete_root.join("bin").join("ohpm");
         let hvigorw = complete_root.join("bin").join("hvigorw");
         std::fs::create_dir_all(ohpm.parent().expect("bin dir")).expect("create bin dir");
@@ -893,13 +877,8 @@ mod tests {
         for target in OHOS_RUST_TARGETS {
             std::fs::create_dir_all(complete_rustlib.join(target)).expect("create target dir");
         }
-        let report = ohos_doctor_report_with(
-            &complete_rustlib,
-            Some(&tools),
-            None,
-            &which,
-            "SERIAL",
-        );
+        let report =
+            ohos_doctor_report_with(&complete_rustlib, Some(&tools), None, &which, "SERIAL");
         assert!(
             report.hints.is_empty(),
             "expected no hints, got {:?}",

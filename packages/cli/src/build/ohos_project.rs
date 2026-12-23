@@ -376,18 +376,10 @@ pub(crate) fn write_ohos_app_icons_with(
 /// `[bundle] icon`.
 pub(crate) fn write_ohos_placeholder_png(path: &Path) -> Result<()> {
     match std::fs::read(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            write_placeholder_png(path)
-        }
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "failed to read OHOS placeholder icon {}",
-                path.display()
-            )
-        }),
-        Ok(bytes) if bytes.is_empty() || bytes == PLACEHOLDER_PNG => {
-            write_placeholder_png(path)
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => write_placeholder_png(path),
+        Err(error) => Err(error)
+            .with_context(|| format!("failed to read OHOS placeholder icon {}", path.display())),
+        Ok(bytes) if bytes.is_empty() || bytes == PLACEHOLDER_PNG => write_placeholder_png(path),
         Ok(_) => Ok(()),
     }
 }

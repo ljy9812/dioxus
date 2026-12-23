@@ -39,9 +39,7 @@ const VIEWPORT_HEIGHT_BIG: u16 = 14;
 pub(crate) fn build_stage_tui_line(stage: &BuildStage) -> Option<String> {
     match stage {
         BuildStage::RunningGradle => Some("Running gradle assemble".to_string()),
-        BuildStage::RunningOhpm => {
-            Some("Running ohpm install and hvigorw assembleApp".to_string())
-        }
+        BuildStage::RunningOhpm => Some("Running ohpm install and hvigorw assembleApp".to_string()),
         _ => None,
     }
 }
@@ -1176,8 +1174,8 @@ mod tests {
     #[test]
     fn build_stage_lines_mention_hvigorw_assemble() {
         let tui = build_stage_tui_line(&BuildStage::RunningOhpm).expect("TUI line");
-        let log = crate::cli::run::build_stage_log_line(&BuildStage::RunningOhpm)
-            .expect("log line");
+        let log =
+            crate::cli::run::build_stage_log_line(&BuildStage::RunningOhpm).expect("log line");
         assert!(tui.contains("hvigorw assembleApp"), "{tui}");
         assert!(log.contains("hvigorw assembleApp"), "{log}");
         assert_eq!(tui, log);

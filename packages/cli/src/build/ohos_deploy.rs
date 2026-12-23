@@ -273,11 +273,6 @@ pub(crate) fn ohos_port_forward_cleanup_plan(
     ]
 }
 
-/// Check whether `ps -ef` output contains a `bftpd` process on the resolved port.
-pub(crate) fn ohos_bftpd_process_running(ps_output: &str) -> bool {
-    ohos_bftpd_process_running_for_port(ps_output, ohos_bftpd_port())
-}
-
 /// `ps -ef` failed when the command failed or reported an error marker.
 pub(crate) fn ohos_ps_output_is_error(status_success: bool, output: &str) -> bool {
     ohos_hdc_output_is_error(status_success, output, "")
@@ -860,29 +855,6 @@ pub(crate) async fn ensure_ohos_bftpd_with(
     bail!("bftpd did not start in time; ps output: {last_output}");
 }
 
-/// Start `bftpd` in the OpenHarmony app using the timeout from the environment.
-pub(crate) async fn ensure_ohos_bftpd(
-    hdc: &Path,
-    device: Option<&str>,
-    application_id: &str,
-) -> Result<()> {
-    ensure_ohos_bftpd_with(
-        hdc,
-        device,
-        application_id,
-        OhosBftpdPollConfig::from_env(|key| std::env::var(key).ok()),
-    )
-    .await
-}
-
-pub(crate) async fn ensure_ohos_sandbox_dir(
-    hdc: &Path,
-    device: Option<&str>,
-    dir: &Path,
-) -> Result<()> {
-    ensure_ohos_sandbox_dir_with_port(hdc, device, dir, ohos_bftpd_port()).await
-}
-
 pub(crate) async fn ensure_ohos_sandbox_dir_with_port(
     hdc: &Path,
     device: Option<&str>,
@@ -920,6 +892,38 @@ pub(crate) async fn ensure_ohos_sandbox_dir_with_port(
     }
 
     Ok(())
+}
+
+/// Test-only wrappers that resolve the configured ports from the environment.
+#[cfg(test)]
+pub(crate) fn ohos_bftpd_process_running(ps_output: &str) -> bool {
+    ohos_bftpd_process_running_for_port(ps_output, ohos_bftpd_port())
+}
+
+/// Test-only wrapper that starts `bftpd` with the environment timeout/port.
+#[cfg(test)]
+pub(crate) async fn ensure_ohos_bftpd(
+    hdc: &Path,
+    device: Option<&str>,
+    application_id: &str,
+) -> Result<()> {
+    ensure_ohos_bftpd_with(
+        hdc,
+        device,
+        application_id,
+        OhosBftpdPollConfig::from_env(|key| std::env::var(key).ok()),
+    )
+    .await
+}
+
+/// Test-only wrapper that creates a sandbox directory on the configured port.
+#[cfg(test)]
+pub(crate) async fn ensure_ohos_sandbox_dir(
+    hdc: &Path,
+    device: Option<&str>,
+    dir: &Path,
+) -> Result<()> {
+    ensure_ohos_sandbox_dir_with_port(hdc, device, dir, ohos_bftpd_port()).await
 }
 
 #[cfg(test)]
@@ -2387,11 +2391,21 @@ exit 0
             9021
         );
         assert_eq!(
-            resolve_ohos_port_with(9021, DIOXUS_OHOS_BFTPD_PORT, &|_| Some(String::new()), &mut warn),
+            resolve_ohos_port_with(
+                9021,
+                DIOXUS_OHOS_BFTPD_PORT,
+                &|_| Some(String::new()),
+                &mut warn
+            ),
             9021
         );
         assert_eq!(
-            resolve_ohos_port_with(9021, DIOXUS_OHOS_BFTPD_PORT, &|_| Some("   ".into()), &mut warn),
+            resolve_ohos_port_with(
+                9021,
+                DIOXUS_OHOS_BFTPD_PORT,
+                &|_| Some("   ".into()),
+                &mut warn
+            ),
             9021
         );
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -2468,7 +2482,10 @@ exit 0
         assert_eq!(config.bftpd_port, OHOS_BFTPD_PORT);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains(DIOXUS_OHOS_BFTPD_PORT), "{warnings:?}");
-        assert_eq!(OhosBftpdPollConfig::from_env(|_| None).bftpd_port, OHOS_BFTPD_PORT);
+        assert_eq!(
+            OhosBftpdPollConfig::from_env(|_| None).bftpd_port,
+            OHOS_BFTPD_PORT
+        );
     }
 
     /// UT: bftpd process matching uses the requested port token.
@@ -2508,7 +2525,11 @@ exit 0
             "{:?}",
             plan.server_command
         );
-        assert!(plan.attach_url.contains("localhost:10087"), "{}", plan.attach_url);
+        assert!(
+            plan.attach_url.contains("localhost:10087"),
+            "{}",
+            plan.attach_url
+        );
         assert!(!plan.attach_url.contains("10086"), "{}", plan.attach_url);
     }
 
@@ -2547,7 +2568,10 @@ exit 0
                 .find(signature)
                 .unwrap_or_else(|| panic!("missing {signature}"));
             let rest = &production[start..];
-            let end = rest.find("\n}\n").map(|index| index + 3).unwrap_or(rest.len());
+            let end = rest
+                .find("\n}\n")
+                .map(|index| index + 3)
+                .unwrap_or(rest.len());
             let body = &rest[..end];
             assert!(body.contains("bftpd_port"), "{body}");
             assert!(!body.contains("OHOS_BFTPD_PORT"), "{body}");

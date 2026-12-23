@@ -707,7 +707,8 @@ fn scaffold_pins_ability_rev_and_exact_napi_version() -> Result<()> {
 
 /// UT: path-mode ability dependencies do not carry a rev key.
 #[test]
-fn scaffold_path_dependency_omits_ability_rev() -> Result<()> {    let dir = TempDir::new()?;
+fn scaffold_path_dependency_omits_ability_rev() -> Result<()> {
+    let dir = TempDir::new()?;
     let root = dir.path();
     let dioxus_dir = root.join("dioxus").join("packages").join("dioxus");
     fs::create_dir_all(&dioxus_dir)?;
@@ -987,8 +988,8 @@ fn scaffold_napi_pin_matches_cargo_lock() -> Result<()> {
         .join("..")
         .join("..")
         .join("Cargo.lock");
-    let lock_source = fs::read_to_string(&lock_path)
-        .with_context(|| format!("read {}", lock_path.display()))?;
+    let lock_source =
+        fs::read_to_string(&lock_path).with_context(|| format!("read {}", lock_path.display()))?;
     let lock: toml::Value = toml::from_str(&lock_source)?;
     let packages = lock
         .get("package")
