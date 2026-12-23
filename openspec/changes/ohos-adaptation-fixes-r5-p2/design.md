@@ -395,7 +395,7 @@ has_201 && has_api_13_context
 - 对抗性测试：每条修复覆盖反例/边界（8 组合决策矩阵、14 组合操作矩阵、`is_main_window_id` 边界、错误 JSON 转义/Unicode、空/部分/全部坏 URI、全部不可读、metadata 缺失、`.env` 非法 UTF-8/解析错误、快捷键非法载体/0 修饰/3 修饰/Clear、剪贴板 token 边界含 `API 130`、env 组合）。
 - 异步测试：`#[tokio::test]` 用于 `DesktopFileData` 异步读（现有）；其余新增为同步纯函数测试，不新增 crate 依赖。
 - 平台检查：`scripts/host-check.ps1` 覆盖 runner default/mobile/desktop/autotest、`dioxus --features desktop`、OHOS 目标 `aarch64-unknown-linux-ohos --features "mobile autotest"`；`cargo test -p dioxus-desktop`；`cargo test -p dioxus --features desktop`；`cargo clippy -p dioxus-desktop -p dioxus --all-targets -- -D warnings`。
-- 覆盖率：host 可插桩新增/修改生产行目标 ≥80%（基线 `9ab671110`）；平台专属分支列明：OHOS `perform`/`try_get_file_event_async`/`launch_ohos` 事件循环/`menubar` OHOS 实现/`devserver_raw_addr` OHOS 分支、Linux GTK 菜单初始化。
+- 覆盖率：host 可插桩新增/修改生产行目标 ≥80%（基线 `9ab671110`）；host 单测不可执行分支列明：OHOS cfg 专属字段（`perform`/`try_get_file_event_async`/`launch_ohos` 事件循环/`menubar` OHOS 实现/`devserver_raw_addr` OHOS 分支）、真实 tao 窗口/WebView 创建与事件循环回调（`app.rs` 的 `Init` 与 `LoopDestroyed`、`webview.rs` 菜单初始化）、原生菜单初始化（Windows/macOS/Linux GTK）、阻塞式 desktop launch 入口。
 - 并发约束：实现阶段同一时刻只运行一条 cargo/dx 命令；门控顺序执行。
 
 ### Spec → Test 映射
@@ -469,7 +469,7 @@ has_201 && has_api_13_context
 - `append_ohos_file_entries` 测试用 `std::env::temp_dir()` 临时文件（可读）与不存在的唯一路径（不可读），测试后删除临时文件。
 - `DesktopFileData` metadata 测试用临时文件内容 `b"hello"` 与 `std::fs::metadata` 对照；缺失路径用唯一不存在路径。
 - OHOS cfg 代码由 `scripts/host-check.ps1` 的 `runner ohos target` 检查编译；执行前加载 `env.ps1` 并设置 `DIOXUS_OHOS_ABILITY_SRC`；同一时刻仅运行一条 cargo/dx 命令。
-- 覆盖率使用 llvm-cov 增量报告（基线 `9ab671110`），排除 `#[cfg(test)]` 模块与平台专属分支（列出清单）。
+- 覆盖率使用 llvm-cov 增量报告（基线 `9ab671110`），排除 `#[cfg(test)]` 模块与 host 单测不可执行分支（OHOS cfg 字段、真实窗口/WebView 事件循环路径、原生菜单初始化、阻塞式 launch 入口，清单见上）。
 
 ## Task Signals
 tags: [ohos, async]
