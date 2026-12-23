@@ -29,6 +29,7 @@ pub enum FileDialogType {
 
 impl FileDialogType {
     /// The ArkTS dialog type string.
+    // Only the OHOS plugin bridge calls this; host tests exercise it as well.
     #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
     fn as_str(self) -> &'static str {
         match self {
@@ -81,7 +82,8 @@ pub(crate) fn plugin_parent_window_id(options: &FileDialogOptions) -> i64 {
 ///
 /// `0` is the plugin's sentinel for "no parent window"; missing or
 /// out-of-range ids fall back to it instead of panicking.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+// Only the OHOS window bridge and host tests call this; other builds skip it.
+#[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
 pub(crate) fn dialog_parent_window_id(window_id: Option<i64>) -> i32 {
     window_id.and_then(|id| i32::try_from(id).ok()).unwrap_or(0)
 }
@@ -91,6 +93,12 @@ impl FileDialogOptions {
     ///
     /// The checks run in a fixed order so the first failing rule yields a
     /// deterministic message.
+    ///
+    /// `OpenFolder` with `allow_many` is accepted: plugin-files supports
+    /// multi-folder selection on API 26+, while older API levels fall back to
+    /// selecting a single folder (platform limitation, not simulated here).
+    /// `SaveFile` with `allow_many` is rejected because saving multiple targets
+    /// is not meaningful.
     pub fn validate(&self) -> Result<(), String> {
         if self.parent_window_id < 0 {
             return Err("parent_window_id must not be negative".into());
@@ -194,8 +202,11 @@ pub fn accept_to_filters(accept: Option<&str>) -> Vec<FileDialogFilter> {
 /// Converts a selected file URI into a filesystem path.
 ///
 /// Accepts `file:///abs/path` and `file://docs/<path>` and percent-decodes the
-/// result. Media authorities, other schemes, empty paths, invalid UTF-8 and
-/// embedded NULs are rejected so callers can drop the individual selection.
+/// result. Media library URIs (`media://...` and `file://media/...`) are
+/// rejected because OHOS media URIs cannot be represented as filesystem paths
+/// (platform limitation); other schemes, empty paths, invalid UTF-8 and
+/// embedded NULs are rejected as well so callers can drop the individual
+/// selection.
 pub fn file_uri_to_path(uri: &str) -> Result<PathBuf, String> {
     let without_fragment = uri.split(['?', '#']).next().unwrap_or(uri);
     let Some(rest) = without_fragment.strip_prefix("file://") else {
@@ -475,10 +486,73 @@ mod tests {
         assert!(accept_to_filters(Some("")).is_empty());
     }
 
-    /// UT for `accept_to_filters` skipping unknown MIME types.
-    /// # Brief: unknown MIME entries are omitted while known extensions are kept.
+    /// UT for `accept_to_filters` with the full MIME-only table.
+    /// # Brief: every supported MIME maps to its exact suffix pattern with the fixed
+    /// `Files` name; unknown MIME yields no filter and the omission warning stays in place.
     #[test]
     fn ut_accept_to_filters_maps_mime_and_skips_unknown() {
+        let table: &[(&str, &str)] = &[
+            ("image/png", "png"),
+            ("image/jpeg", "jpg;jpeg"),
+            ("image/gif", "gif"),
+            ("image/webp", "webp"),
+            ("image/bmp", "bmp"),
+            ("image/avif", "avif"),
+            ("image/tiff", "tif;tiff"),
+            ("audio/mpeg", "mp3"),
+            ("audio/wav", "wav"),
+            ("audio/x-wav", "wav"),
+            ("audio/ogg", "ogg"),
+            ("audio/aac", "aac"),
+            ("audio/flac", "flac"),
+            ("audio/mp4", "m4a"),
+            ("video/mp4", "mp4"),
+            ("video/webm", "webm"),
+            ("video/quicktime", "mov"),
+            ("video/x-msvideo", "avi"),
+            ("video/mpeg", "mpeg;mpg"),
+            ("text/plain", "txt"),
+            ("text/html", "html;htm"),
+            ("text/css", "css"),
+            ("text/csv", "csv"),
+            ("text/xml", "xml"),
+            ("application/xml", "xml"),
+            ("text/markdown", "md"),
+            ("application/json", "json"),
+            ("application/pdf", "pdf"),
+            ("application/rtf", "rtf"),
+            ("application/zip", "zip"),
+            ("application/gzip", "gz"),
+            ("application/x-tar", "tar"),
+            ("application/x-7z-compressed", "7z"),
+            ("application/vnd.rar", "rar"),
+            ("application/wasm", "wasm"),
+        ];
+        for (mime, expected) in table {
+            assert_eq!(
+                accept_to_filters(Some(mime)),
+                vec![FileDialogFilter {
+                    name: Some("Files".to_string()),
+                    pattern: (*expected).to_string(),
+                }],
+                "mime: {mime}"
+            );
+        }
+
+        assert_eq!(
+            accept_to_filters(Some("image/png, image/jpeg")),
+            vec![FileDialogFilter {
+                name: Some("Files".to_string()),
+                pattern: "png;jpg;jpeg".to_string(),
+            }]
+        );
+        assert_eq!(
+            accept_to_filters(Some("IMAGE/PNG; charset=utf-8")),
+            vec![FileDialogFilter {
+                name: Some("Files".to_string()),
+                pattern: "png".to_string(),
+            }]
+        );
         assert_eq!(
             accept_to_filters(Some(".txt,application/x-unknown")),
             vec![FileDialogFilter {
@@ -487,6 +561,61 @@ mod tests {
             }]
         );
         assert!(accept_to_filters(Some("application/x-unknown")).is_empty());
+
+        let production = include_str!("file_dialog.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment");
+        assert!(
+            production.contains(
+                "tracing::warn!(\"unsupported MIME type '{mime}' in accept filter; omitting\");"
+            ),
+            "unknown MIME warning must stay in accept_to_filters"
+        );
+    }
+
+    /// UT for `FileDialogType::as_str`.
+    /// # Brief: each dialog type maps to its ArkTS wire string.
+    #[test]
+    fn ut_file_dialog_type_as_str() {
+        assert_eq!(FileDialogType::OpenFile.as_str(), "open-file");
+        assert_eq!(FileDialogType::SaveFile.as_str(), "save-file");
+        assert_eq!(FileDialogType::OpenFolder.as_str(), "open-folder");
+        assert_eq!(FileDialogType::OpenMixed.as_str(), "open-mixed");
+    }
+
+    /// UT source guard for dead-code allowances in `file_dialog.rs`.
+    /// # Brief: only the three documented, precisely gated host/OHOS allows remain and
+    /// each carries an OHOS/test rationale comment.
+    #[test]
+    fn ut_no_unjustified_dead_code_allow() {
+        let production = include_str!("file_dialog.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment")
+            .replace("\r\n", "\n");
+        assert!(!production.contains("#[allow(dead_code)]"));
+        assert!(!production.contains("#[allow(unused)]"));
+        let occurrences: Vec<usize> = production.match_indices("allow(dead_code)").map(|(i, _)| i).collect();
+        assert_eq!(occurrences.len(), 3, "unexpected allow(dead_code) count");
+        for index in occurrences {
+            let header = &production[index.saturating_sub(400)..index];
+            assert!(
+                header.contains("#[cfg_attr(not(target_env = \"ohos\"), ")
+                    || header.contains(
+                        "#[cfg_attr(not(any(test, target_env = \"ohos\")), "
+                    ),
+                "allow(dead_code) must be precisely gated: {header}"
+            );
+            assert!(
+                header.contains("OHOS"),
+                "allow(dead_code) needs an OHOS rationale comment: {header}"
+            );
+            assert!(
+                header.contains("host test"),
+                "allow(dead_code) needs a host test rationale comment: {header}"
+            );
+        }
     }
 
     #[test]
@@ -506,10 +635,15 @@ mod tests {
     #[test]
     fn media_and_non_file_uris_are_dropped() {
         assert!(file_uri_to_path("file://media/Photo/1.jpg").is_err());
+        assert!(file_uri_to_path("media://authority/1").is_err());
         assert!(file_uri_to_path("http://example.com/a").is_err());
         assert_eq!(
             file_uri_to_path("file://docs/a.txt"),
             Ok(PathBuf::from("/a.txt"))
+        );
+        assert_eq!(
+            file_uri_to_path("file:///data/a.txt"),
+            Ok(PathBuf::from("/data/a.txt"))
         );
     }
 
