@@ -40,11 +40,9 @@ async-trait = { workspace = true }
 tao = { workspace = true }
 dioxus-history = { workspace = true }
 base64 = { workspace = true }
-libc = "0.2.174"
 rand = { workspace = true, features = ["std_rng"] }
 subtle = { version = "2.6", features = ["const-generics"] }
 bytes = { workspace = true }
-webbrowser = { workspace = true }
 
 [target.'cfg(all(unix, not(target_env = "ohos")))'.dependencies]
 signal-hook = "0.3.18"
@@ -61,6 +59,7 @@ tokio = { workspace = true, optional = true, features = [
   "fs",
   "io-util",
 ] }
+webbrowser = { workspace = true }
 
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 wry = { workspace = true, features = ["os-webview", "protocol", "linux-body"] }
@@ -70,6 +69,10 @@ wry = { workspace = true, features = ["os-webview", "protocol", "linux-body"] }
 # works in the local workspace layout. CI and external releases pin the same
 # crates via the companion repository `ljy9812/dioxus-ohos-deps` and
 # `patches/upstream/tao-wry-ability.md`; examples-side path layout belongs to p3.
+# `muda_ohos`/`tray_icon_ohos` are renamed keys: Cargo rejects the same
+# dependency key resolving to different source paths per target (registry on
+# desktop, path on OHOS), so OHOS pulls the fork under a distinct key and
+# `lib.rs`/`trayicon.rs` re-export them as `muda`/`tray_icon`.
 [target.'cfg(target_env = "ohos")'.dependencies]
 openharmony-ability = { path = "../../../deps-tauri3/openharmony-ability/crates/ability" }
 openharmony-ability-plugin-app-control = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-app-control" }
@@ -86,8 +89,9 @@ openharmony-ability-plugin-url = { path = "../../../deps-tauri3/openharmony-abil
 openharmony-ability-plugin-window = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-window" }
 ohos-multi-modal-input-binding = { version = "0.1.3", features = ["api-14"] }
 manganis = { workspace = true }
-crossbeam-channel = "0.5"
 futures = { workspace = true }
+muda_ohos = { package = "muda", path = "../../../deps-tauri3/muda", default-features = false }
+tray_icon_ohos = { package = "tray-icon", path = "../../../deps-tauri3/tray-icon", default-features = false }
 # OHOS uses rustls (ring + tls12 provider via the workspace rustls) instead of
 # native-tls/OpenSSL; direct dependency pins the provider.
 tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
@@ -111,6 +115,7 @@ ndk = { version = "0.9.0" }
 ndk-sys = { version = "0.6.0" }
 ndk-context = { version = "0.1.1" }
 tungstenite = { workspace = true }
+libc = "0.2.174"
 
 # Hot reload needs tungstenite everywhere: the desktop process hosts the
 # ws:// server the webview connects to (edits.rs). Host platforms add
