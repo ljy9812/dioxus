@@ -5,7 +5,8 @@
 //! ## Feature flags
 //!  - `default`: Enables the features listed below.
 //!  - `accessibility`: Enables [`accesskit`](https://docs.rs/accesskit/latest/accesskit/) accessibility support.
-//!  - `hot-reload`: Enables hot-reloading of Dioxus RSX.
+//!  - `hot-reload`: Enables hot-reloading of Dioxus RSX. This is not enabled on
+//!    OpenHarmony (`target_env = "ohos"`) because the native renderer has no OpenHarmony backend.
 //!  - `menu`: Enables the [`muda`](https://docs.rs/muda/latest/muda/) menubar.
 //!  - `tracing`: Enables tracing support.
 
@@ -110,7 +111,8 @@ pub fn launch_cfg_with_props<P: Clone + 'static, M: 'static>(
         feature = "hot-reload",
         debug_assertions,
         not(target_os = "android"),
-        not(target_os = "ios")
+        not(target_os = "ios"),
+        not(target_env = "ohos")
     ))]
     {
         let proxy = event_loop.create_proxy();
@@ -164,4 +166,103 @@ pub fn launch_cfg_with_props<P: Clone + 'static, M: 'static>(
 
     // Run event loop
     event_loop.run_app(&mut application).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    fn assert_hot_reload_cfgs_exclude_ohos(name: &str, source: &str, expected: usize) {
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment");
+        let occurrences: Vec<usize> = production
+            .match_indices("feature = \"hot-reload\"")
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(
+            occurrences.len(),
+            expected,
+            "{name} hot-reload cfg count mismatch"
+        );
+        for index in occurrences {
+            let attr_start = production[..index]
+                .rfind("#[cfg")
+                .unwrap_or_else(|| panic!("{name} missing #[cfg before hot-reload at {index}"));
+            let attr_end = production[index..]
+                .find("))]")
+                .map(|offset| index + offset + 3)
+                .unwrap_or_else(|| panic!("{name} missing cfg end after hot-reload at {index}"));
+            let attr = &production[attr_start..attr_end];
+            assert!(
+                attr.contains("not(target_env = \"ohos\")"),
+                "{name} cfg at {index} missing OHOS exclusion: {attr}"
+            );
+        }
+    }
+
+    /// UT source guard for hot-reload cfg attributes.
+    /// # Brief: all four hot-reload cfgs exclude `target_env = "ohos"`.
+    #[test]
+    fn hot_reload_cfg_excludes_ohos_target_env() {
+        assert_hot_reload_cfgs_exclude_ohos("lib.rs", include_str!("lib.rs"), 1);
+        assert_hot_reload_cfgs_exclude_ohos(
+            "dioxus_application.rs",
+            include_str!("dioxus_application.rs"),
+            3,
+        );
+    }
+
+    fn hot_reload_enabled_for(
+        target_os: &str,
+        target_env: &str,
+        debug_assertions: bool,
+        feature: bool,
+    ) -> bool {
+        feature
+            && debug_assertions
+            && target_os != "android"
+            && target_os != "ios"
+            && target_env != "ohos"
+    }
+
+    /// UT for the hot-reload cfg predicate mirror.
+    /// # Brief: OHOS, Android, iOS, release, and feature-off all disable hot-reload.
+    #[test]
+    fn hot_reload_enabled_predicate_matches_target_combinations() {
+        let cases = [
+            (("linux", "ohos", true, true), false),
+            (("linux", "", true, true), true),
+            (("android", "", true, true), false),
+            (("ios", "", true, true), false),
+            (("windows", "", true, true), true),
+            (("windows", "", false, true), false),
+            (("windows", "", true, false), false),
+        ];
+        for ((target_os, target_env, debug, feature), expected) in cases {
+            assert_eq!(
+                hot_reload_enabled_for(target_os, target_env, debug, feature),
+                expected,
+                "({target_os}, {target_env}, {debug}, {feature})"
+            );
+        }
+    }
+
+    /// UT source guard for the native backend documentation.
+    /// # Brief: lib.rs production docs state that OpenHarmony has no native backend and name the cfg.
+    #[test]
+    fn docs_describe_missing_ohos_native_backend() {
+        let source = include_str!("lib.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment");
+        assert!(
+            production.contains("no OpenHarmony backend"),
+            "missing no OpenHarmony backend doc"
+        );
+        assert!(
+            production.contains("target_env = \"ohos\""),
+            "missing target_env = \"ohos\" doc"
+        );
+    }
 }

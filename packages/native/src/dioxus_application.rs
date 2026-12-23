@@ -17,7 +17,8 @@ pub enum DioxusNativeEvent {
         feature = "hot-reload",
         debug_assertions,
         not(target_os = "android"),
-        not(target_os = "ios")
+        not(target_os = "ios"),
+        not(target_env = "ohos")
     ))]
     DevserverEvent(dioxus_devtools::DevserverMsg),
 
@@ -64,7 +65,8 @@ impl DioxusNativeApplication {
                 feature = "hot-reload",
                 debug_assertions,
                 not(target_os = "android"),
-                not(target_os = "ios")
+                not(target_os = "ios"),
+                not(target_env = "ohos")
             ))]
             DioxusNativeEvent::DevserverEvent(event) => match event {
                 dioxus_devtools::DevserverMsg::HotReload(hotreload_message) => {
@@ -109,7 +111,8 @@ impl DioxusNativeApplication {
                 feature = "hot-reload",
                 debug_assertions,
                 not(target_os = "android"),
-                not(target_os = "ios")
+                not(target_os = "ios"),
+                not(target_env = "ohos")
             )))]
             #[allow(unreachable_patterns)]
             _ => {
