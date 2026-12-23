@@ -5,6 +5,19 @@
 //! Rust `NotificationBridgePlugin` is registered by [`crate::launch`] before
 //! the event loop starts. The payload rules mirror the bridge plugin's own
 //! validation so bad input fails on the caller side with a clear error.
+//!
+//! # Authorization and responses
+//!
+//! * Response URIs are delivered through `onNewWant` and resolved back to the
+//!   notification tag and action with `parse_response`.
+//! * Auto-subscribe is not supported on OpenHarmony (p3 design D13): the ArkTS
+//!   publish path requests authorization explicitly and re-checks it, and this
+//!   module never auto-subscribes or silently enables notifications.
+//! * Explicit authorization is handled by the bridge publish path; when
+//!   authorization has not been granted, `show` returns an explicit error.
+//! * An explicit authorization request / status query API requires the
+//!   p3-owned `plugin-notification` client to expose it, so it is tracked as a
+//!   PM handoff item for a follow-up phase.
 
 /// Maximum image, avatar or icon size accepted by the notification bridge (16 MiB).
 const MAX_ICON_BYTES: usize = 16 * 1024 * 1024;
@@ -221,6 +234,10 @@ mod imp {
 
     impl Notification {
         /// Posts the notification and waits for the system acknowledgement.
+        ///
+        /// Does not auto-subscribe or request authorization silently (p3 design
+        /// D13): explicit authorization is handled by the bridge publish path,
+        /// and posting without authorization returns an explicit error.
         pub async fn show(&self) -> anyhow::Result<bool> {
             self.validate().map_err(anyhow::Error::msg)?;
             let mut request = ShowNotificationRequest::new(&self.tag, &self.title, &self.body);
@@ -288,6 +305,10 @@ mod imp {
 
     /// Resolves a response URI (delivered through `onNewWant`) back to the
     /// notification tag and action that produced it.
+    ///
+    /// Auto-subscribe is not supported on OpenHarmony (p3 design D13); the
+    /// explicit authorization request / status query API is a PM handoff item
+    /// pending p3 exposing it in `plugin-notification`.
     pub async fn parse_response(uri: impl Into<String>) -> anyhow::Result<NotificationResponse> {
         let response = client()
             .map_err(anyhow::Error::msg)?
@@ -422,5 +443,49 @@ mod tests {
         let default = Notification::new("tag", "Title", "Body").with_social(false);
         assert_eq!(default.slot.as_deref(), Some("default"));
         assert_eq!(default.validate(), Ok(()));
+    }
+
+    /// Source assertion for notification authorization documentation and no auto-subscribe.
+    /// # Brief: production never references auto-subscription or notification permission APIs,
+    /// and docs cite `onNewWant`, p3 D13, and the no auto-subscribe decision.
+    #[test]
+    fn ut_notification_no_auto_subscribe_doc() {
+        let production = include_str!("notification.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains("requestEnableNotification"));
+        assert!(!production.contains("isNotificationEnabled"));
+        assert!(!production.contains("auto_subscribe"));
+        assert!(
+            !production.contains("request_enable"),
+            "no explicit authorization API is exposed in this phase"
+        );
+        assert!(
+            !production.contains("auto_subscribe"),
+            "auto-subscribe must stay disabled"
+        );
+        let compact: String = production
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(compact.contains("onNewWant"), "docs must mention onNewWant");
+        assert!(compact.contains("p3designD13"), "docs must cite p3 D13");
+        assert!(
+            compact.contains("Auto-subscribeisnotsupportedonOpenHarmony"),
+            "docs must state auto-subscribe is unsupported"
+        );
+        assert!(
+            compact.contains("Explicitauthorizationishandledbythebridgepublishpath"),
+            "docs must state explicit authorization is handled by the bridge publish path"
+        );
+        assert!(
+            compact.contains("debug_assert!(image.len()<=MAX_ICON_BYTES)"),
+            "image debug_assert must stay"
+        );
+        assert!(
+            compact.contains("debug_assert!(avatar.len()<=MAX_ICON_BYTES)"),
+            "avatar debug_assert must stay"
+        );
     }
 }

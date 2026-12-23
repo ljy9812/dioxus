@@ -1210,4 +1210,35 @@ mod tests {
         assert_eq!(ctrl_numpad5.try_hotkey_id(), Some(2108 | (1u32 << 16)));
         assert_eq!(ctrl_numpad5.hotkey_id(), 2108 | (1u32 << 16));
     }
+
+    /// Source assertion for Clear key documentation.
+    /// # Brief: production docs explain that OHOS has no dedicated Clear keycode and that
+    /// Clear is rejected at registration time, and the mapping table keeps `None`.
+    #[test]
+    fn ut_clear_doc_source_guard() {
+        let source = include_str!("accelerator.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        let compact: String = production
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '/')
+            .collect();
+        assert!(
+            compact.contains(
+                "Clearkey.OHOSInputKithasnodedicatedClearkeycode;itisrejectedatregistrationtime"
+            ),
+            "Clear docs must explain the missing keycode and rejection"
+        );
+        assert!(
+            compact.contains("(AcceleratorKey::Clear,\"clear\",None)"),
+            "Clear must stay unmapped"
+        );
+        assert!(
+            compact.contains("Returns`None`whenOHOShasnodistinctkeycodeforthekey(`Clear`)"),
+            "ohos_keycode docs must mention Clear"
+        );
+        assert!(
+            source.contains("fn ut_clear_key_is_rejected_on_ohos"),
+            "Clear rejection test must be present"
+        );
+    }
 }

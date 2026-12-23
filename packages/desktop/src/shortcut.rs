@@ -1092,7 +1092,19 @@ impl IntoAccelerator for dioxus_html::KeyCode {
 #[cfg(not(target_env = "ohos"))]
 impl IntoAccelerator for &str {
     fn accelerator(&self) -> HotKey {
-        HotKey::from_str(self).unwrap()
+        match HotKey::from_str(self) {
+            Ok(hotkey) => hotkey,
+            Err(err) => {
+                // Invalid shortcut strings degrade to an `Unidentified` sentinel
+                // instead of panicking; the warning keeps the parse error visible.
+                tracing::warn!(
+                    hotkey = %self,
+                    error = ?err,
+                    "invalid hotkey string; using Unidentified sentinel"
+                );
+                HotKey::new(None, Code::Unidentified)
+            }
+        }
     }
 }
 
@@ -1927,6 +1939,102 @@ mod tests {
         assert_eq!(invalid.id(), 0);
         let valid = "ctrl+s".accelerator();
         assert!(valid.validate().is_ok());
+    }
+
+    /// UT for the non-OHOS `IntoAccelerator for &str` invalid string behaviour.
+    /// # Brief: an invalid hotkey string degrades to the `Unidentified` sentinel without panicking,
+    /// while a valid chord parses to its key and modifiers.
+    #[cfg(all(
+        not(target_env = "ohos"),
+        any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )
+    ))]
+    #[test]
+    fn ut_invalid_hotkey_string_uses_unidentified() {
+        use super::IntoAccelerator;
+        use super::{Code, HotKey};
+        use global_hotkey::hotkey::Modifiers;
+
+        let invalid = "NotAKey".accelerator();
+        assert_eq!(invalid.key, Code::Unidentified);
+        assert_eq!(invalid, HotKey::new(None, Code::Unidentified));
+
+        let empty = "".accelerator();
+        assert_eq!(empty, HotKey::new(None, Code::Unidentified));
+
+        let valid = "Ctrl+Shift+A".accelerator();
+        assert_eq!(valid.key, Code::KeyA);
+        assert!(valid.mods.contains(Modifiers::CONTROL));
+        assert!(valid.mods.contains(Modifiers::SHIFT));
+        assert!(!valid.mods.contains(Modifiers::ALT));
+    }
+
+    /// Source assertion for the non-OHOS `IntoAccelerator for &str` implementation.
+    /// # Brief: the non-OHOS impl matches `HotKey::from_str` with a tracing warning and
+    /// `Unidentified` fallback, and never calls `.unwrap()`.
+    #[test]
+    fn ut_non_ohos_into_accelerator_no_unwrap() {
+        let production = include_str!("shortcut.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let start = production
+            .find("#[cfg(not(target_env = \"ohos\"))]\nimpl IntoAccelerator for &str {")
+            .expect("non-OHOS IntoAccelerator for &str present");
+        let end = production[start..]
+            .find("pub trait IntoModifiersState")
+            .map(|offset| start + offset)
+            .expect("IntoModifiersState follows the impl");
+        let body = &production[start..end];
+        assert!(body.contains("HotKey::from_str(self)"), "body: {body}");
+        assert!(body.contains("tracing::warn!"), "body: {body}");
+        assert!(
+            body.contains("HotKey::new(None, Code::Unidentified)"),
+            "body: {body}"
+        );
+        assert!(!body.contains(".unwrap()"), "body: {body}");
+        assert!(!body.contains(".expect("), "body: {body}");
+    }
+
+    /// Source assertion for the OHOS shortcut model's pressed-only semantics.
+    /// # Brief: production keeps `supports_key_release` returning false and documents that the
+    /// runtime backend emits `Pressed` only and never synthesizes `Released`.
+    #[test]
+    fn ut_ohos_shortcut_pressed_only_source_guard() {
+        let production = include_str!("shortcut.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let compact: String = production
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '/')
+            .collect();
+        assert!(
+            compact.contains("pubfnsupports_key_release()->bool{false}"),
+            "supports_key_release must return false"
+        );
+        let state_start = production
+            .find("/// State of a hotkey event.")
+            .expect("HotKeyState docs present");
+        let state_end = production[state_start..]
+            .find("pub enum HotKeyState")
+            .map(|offset| state_start + offset)
+            .expect("HotKeyState enum follows docs");
+        let state_docs: String = production[state_start..state_end]
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '/')
+            .collect();
+        assert!(
+            state_docs.contains("emits[`HotKeyState::Pressed`]onlyandneversynthesizes[`HotKeyState::Released`]"),
+            "HotKeyState docs: {state_docs}"
+        );
     }
 
     /// UT for the OHOS HotKey repeat flag.

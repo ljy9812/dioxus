@@ -7,6 +7,14 @@
 //! whose payload downcasts to [`ClipboardPermissionDenied`], so callers can
 //! distinguish missing permission from other failures with
 //! [`is_permission_denied`].
+//!
+//! # HTML read semantics
+//!
+//! `read_html` reads the `text/html` MIME representation from the system
+//! clipboard. The platform may only return plain text or omit the HTML
+//! fragment entirely (a platform limitation), so callers must handle `None`
+//! and plain-text degradation; HTML bytes that are not valid UTF-8 return an
+//! error instead of being lossily decoded.
 
 use std::fmt;
 
@@ -134,7 +142,11 @@ mod imp {
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    /// Reads HTML from the system clipboard.
+    /// Reads HTML from the system clipboard via the `text/html` MIME type.
+    ///
+    /// The system clipboard may only provide plain text or omit the HTML
+    /// fragment entirely (platform limitation); callers should handle `None`
+    /// and plain-text degradation. Invalid UTF-8 returns an error.
     pub async fn read_html() -> anyhow::Result<Option<String>> {
         let client = client()?;
         match client.read_mime(vec!["text/html".to_string()], false).await {
@@ -358,6 +370,43 @@ mod tests {
         assert_eq!(
             other.to_string(),
             "native clipboard requires OpenHarmony API 18"
+        );
+    }
+
+    /// Source assertion for clipboard HTML read semantics and revision docs.
+    /// # Brief: production documents the `text/html` MIME read, plain-text/HTML degradation,
+    /// invalid UTF-8 errors, and the API 18+ revision boundary.
+    #[test]
+    fn ut_clipboard_html_read_doc() {
+        let production = include_str!("clipboard.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let compact: String = production
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '/')
+            .collect();
+        assert!(
+            production.contains("text/html"),
+            "docs must mention the text/html MIME type"
+        );
+        assert!(
+            compact.contains("plaintextoromittheHTMLfragment")
+                || compact.contains("plaintext/HTMLdegradation"),
+            "docs must describe plain-text/HTML degradation"
+        );
+        assert!(
+            compact.contains("InvalidUTF-8returnsanerror")
+                || compact.contains("notvalidUTF-8returnanerror"),
+            "docs must describe UTF-8 decode errors"
+        );
+        assert!(
+            compact.contains("requiresAPI18+") || compact.contains("APIlevel18"),
+            "revision docs must mention API 18"
+        );
+        assert!(
+            production.contains("client.read_mime(vec![\"text/html\".to_string()], false)"),
+            "read_html must read via the text/html MIME type"
         );
     }
 }
