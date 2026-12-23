@@ -752,3 +752,49 @@ fn arkts_abi_dispatches_to_ohos_generator() {
     assert!(output.contains("invoke_plugin_method"));
     assert!(!output.contains("block_on"));
 }
+
+/// UT source guard for the deterministic FNV-1a plugin hash implementation.
+/// # Brief: `ffi/ohos.rs` production defines the FNV-1a offset/prime constants and
+/// never uses `DefaultHasher`.
+#[test]
+fn ut_plugin_hash_source_guard() {
+    let source = include_str!("../ohos.rs").replace("\r\n", "\n");
+    let production = source
+        .split("#[cfg(test)]\nstruct ArktsInput")
+        .next()
+        .expect("production segment");
+    for needle in [
+        "FNV1A_OFFSET_BASIS",
+        "0xcbf29ce484222325",
+        "FNV1A_PRIME",
+        "0x100000001b3",
+    ] {
+        assert!(
+            production.contains(needle),
+            "missing FNV-1a constant: {needle}"
+        );
+    }
+    assert!(
+        !production.contains("DefaultHasher"),
+        "DefaultHasher still present"
+    );
+}
+
+/// UT source guard for the generated-module hygiene comments.
+/// # Brief: `ffi/ohos.rs` production documents why the generated module allows
+/// unused imports/dead code/non-snake-case and why the manifest path may contain a doubled slash.
+#[test]
+fn ut_generated_allow_and_path_doc() {
+    let source = include_str!("../ohos.rs").replace("\r\n", "\n");
+    let production = source
+        .split("#[cfg(test)]\nstruct ArktsInput")
+        .next()
+        .expect("production segment");
+    assert!(production.contains("allow(unused_imports, dead_code, non_snake_case)"));
+    assert!(production.contains("Hygiene"), "missing hygiene rationale");
+    assert!(production.contains("CARGO_MANIFEST_DIR"));
+    assert!(
+        production.contains("doubled slash"),
+        "missing doubled-slash rationale"
+    );
+}

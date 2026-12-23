@@ -321,3 +321,16 @@ fn ut_ohos_ffi_decode_errors() {
     assert!(json_unescape("\\uD800\\u0041").is_err());
     assert!(json_unescape("\\uDC00").is_err());
 }
+
+/// UT source guard for the missing-invoker error message.
+/// # Brief: `ohos.rs` production's `not_available_error` points callers at `set_invoker`.
+#[test]
+fn ut_not_available_error_source_guard() {
+    let production = include_str!("../ohos.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .expect("production segment");
+    assert!(production.contains("fn not_available_error()"));
+    assert!(production.contains("set_invoker"));
+    assert!(production.contains("not available"));
+}

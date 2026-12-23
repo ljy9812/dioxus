@@ -26,12 +26,14 @@ use crate::prelude::*;
 ///
 /// If multiple renderers are enabled, the order of priority goes:
 ///
-/// 1. liveview
-/// 2. server
-/// 3. native
-/// 4. desktop
-/// 5. mobile
-/// 6. web
+/// `native > desktop > mobile > web > server > liveview`
+///
+/// 1. `native` — selected when the `native` feature is enabled.
+/// 2. `desktop` — selected when the `desktop` feature is enabled.
+/// 3. `mobile` — selected when the `mobile` feature is enabled.
+/// 4. `web` — selected when the `web` feature is enabled.
+/// 5. `server` — selected when the `server` feature is enabled.
+/// 6. `liveview` — selected when the `liveview` feature is enabled.
 ///
 /// However, we don't recommend enabling multiple renderers at the same time due to feature conflicts
 /// and bloating of the binary size.
@@ -630,6 +632,25 @@ mod tests {
         assert!(
             !production.contains("#![allow(unused)]"),
             "file-level #![allow(unused)] must be removed or narrowed with a documented reason"
+        );
+    }
+
+    /// UT for the feature priority documentation on `launch`.
+    /// # Brief: production docs list `native > desktop > mobile > web > server > liveview`
+    /// and no longer contain the stale `liveview > server > native` order.
+    #[test]
+    fn ut_launch_priority_doc_matches_code() {
+        let production = include_str!("launch.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production section");
+        assert!(
+            production.contains("native > desktop > mobile > web > server > liveview"),
+            "launch docs must state the priority order"
+        );
+        assert!(
+            !production.contains("liveview > server > native"),
+            "stale priority order still present"
         );
     }
 }

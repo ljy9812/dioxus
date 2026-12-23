@@ -43,6 +43,14 @@
 //! dx serve --hotpatch
 //! ```
 //!
+//! ## OpenHarmony platform limits
+//!
+//! On OpenHarmony the ASLR reference offset is computed from the exported
+//! `__dioxus_subsecond_anchor` symbol instead of `main`. `dx serve --hot-patch`
+//! builds are triple-gated to the `aarch64-unknown-linux-ohos` and
+//! `x86_64-unknown-linux-ohos` targets, and loading patched libraries via
+//! `dlopen` on an OHOS device is 待真机验证 (pending device verification).
+//!
 //! ## How it works
 //!
 //! Subsecond works by detouring function calls through a jump table. This jump table contains the latest
@@ -1152,6 +1160,66 @@ mod tests {
                 symbol: "main".to_string(),
                 reason: "missing".to_string(),
             }
+        );
+    }
+
+    /// UT source guard for the OHOS anchor symbol wiring.
+    /// # Brief: production exports `OHOS_ANCHOR_SYMBOL`/`__dioxus_subsecond_anchor` and
+    /// `runtime_main_address` is excluded on OHOS.
+    #[test]
+    fn ut_ohos_anchor_guard() {
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment");
+        assert!(production.contains("OHOS_ANCHOR_SYMBOL"));
+        assert!(production.contains("__dioxus_subsecond_anchor"));
+        let start = production
+            .find("fn runtime_main_address()")
+            .expect("runtime_main_address present");
+        let attr_start = production[..start]
+            .rfind("#[cfg")
+            .expect("runtime_main_address cfg present");
+        let attr_end = production[attr_start..]
+            .find(']')
+            .map(|offset| attr_start + offset)
+            .expect("cfg attribute ends");
+        let attr = &production[attr_start..=attr_end];
+        assert!(
+            attr.contains("not(target_env = \"ohos\")"),
+            "runtime_main_address must exclude OHOS: {attr}"
+        );
+    }
+
+    /// UT source guard for the OHOS hot-patch platform-limit documentation.
+    /// # Brief: production docs record the triple gate (aarch64) and the pending device verification.
+    #[test]
+    fn ut_ohos_hot_patch_limit_doc() {
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment");
+        let docs: String = production
+            .lines()
+            .filter(|line| line.trim_start().starts_with("//!"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            docs.contains("hot-patch"),
+            "docs:
+{docs}"
+        );
+        assert!(
+            docs.contains("aarch64"),
+            "docs:
+{docs}"
+        );
+        assert!(
+            docs.contains("待真机验证") || docs.contains("pending device"),
+            "docs:
+{docs}"
         );
     }
 

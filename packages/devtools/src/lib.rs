@@ -1,3 +1,10 @@
+//! Devtools integration for Dioxus.
+//!
+//! [`connect`] and [`connect_subsecond`] are only wired up by renderers in debug
+//! builds: for example the desktop `HotReloadEvent` user event is compiled only
+//! when `debug_assertions` and the `devtools` feature are both enabled. Release
+//! builds therefore run without a devserver connection.
+
 use dioxus_core::internal::HotReloadedTemplate;
 use dioxus_core::{ScopeId, VirtualDom};
 use dioxus_signals::{GlobalKey, Signal, WritableExt};
@@ -21,6 +28,12 @@ pub(crate) fn apply_patch_result_logged(result: Result<(), subsecond::PatchError
 /// Applies template and literal changes to the VirtualDom
 ///
 /// Assets need to be handled by the renderer.
+///
+/// # Panics
+///
+/// Panics if applying the patch fails (for example when the jump table cannot
+/// be applied to the current process). Use [`try_apply_changes`] to receive the
+/// [`PatchError`] instead.
 pub fn apply_changes(dom: &VirtualDom, msg: &HotReloadMsg) {
     try_apply_changes(dom, msg).unwrap()
 }
@@ -72,6 +85,7 @@ pub fn try_apply_changes(dom: &VirtualDom, msg: &HotReloadMsg) -> Result<(), Pat
 #[cfg(not(target_family = "wasm"))]
 pub fn connect(callback: impl FnMut(DevserverMsg) + Send + 'static) {
     let Some(endpoint) = dioxus_cli_config::devserver_ws_endpoint() else {
+        tracing::debug!("devtools: no endpoint configured; skipping connect");
         return;
     };
 
@@ -86,6 +100,11 @@ pub fn connect(callback: impl FnMut(DevserverMsg) + Send + 'static) {
 /// To handle the full devserver protocol, use `connect` instead.
 #[cfg(not(target_family = "wasm"))]
 pub fn connect_subsecond() {
+    if dioxus_cli_config::devserver_ws_endpoint().is_none() {
+        tracing::debug!("devtools: no endpoint configured; skipping connect");
+        return;
+    }
+
     connect(|msg| {
         if let DevserverMsg::HotReload(hot_reload_msg) = msg {
             if let Some(jumptable) = hot_reload_msg.jump_table {
@@ -109,7 +128,10 @@ pub fn connect_at(endpoint: String, mut callback: impl FnMut(DevserverMsg) + Sen
 
         let (mut websocket, _req) = match tungstenite::connect(uri) {
             Ok((websocket, req)) => (websocket, req),
-            Err(_) => return,
+            Err(err) => {
+                tracing::debug!(%err, "devtools: failed to connect; continuing without devtools");
+                return;
+            }
         };
 
         while let Ok(msg) = websocket.read() {
@@ -249,7 +271,9 @@ mod tests {
 
         let source = include_str!("lib.rs");
         for marker in [
+            "pub fn connect(",
             "pub fn connect_subsecond()",
+            "pub fn connect_at(",
             "pub async fn serve_subsecond_with_args",
         ] {
             let start = source.find(marker).expect("function must exist");
@@ -260,6 +284,34 @@ mod tests {
                 !body.contains(".unwrap()"),
                 "{marker} must not unwrap: {body}"
             );
+            if marker.starts_with("pub fn connect") {
+                assert!(
+                    body.contains("tracing::debug!"),
+                    "{marker} must log skipped/failed connections: {body}"
+                );
+            }
         }
+
+        let production = source.split("#[cfg(test)]").next().expect("production");
+        let apply_start = production
+            .find("/// Applies template and literal changes to the VirtualDom\n")
+            .expect("apply_changes docs present");
+        let apply_end = production[apply_start..]
+            .find("pub fn apply_changes(")
+            .map(|offset| apply_start + offset)
+            .expect("apply_changes follows its docs");
+        let apply_docs = &production[apply_start..apply_end];
+        assert!(
+            apply_docs.contains("Panics"),
+            "apply_changes docs must describe the panic condition: {apply_docs}"
+        );
+        assert!(
+            apply_docs.contains("try_apply_changes"),
+            "apply_changes docs must point at the non-panicking alternative: {apply_docs}"
+        );
+        assert!(
+            production.contains("HotReloadEvent") && production.contains("debug"),
+            "devtools docs must explain the debug-only HotReloadEvent wiring"
+        );
     }
 }

@@ -190,6 +190,10 @@ fn generate_metadata(parser: &FfiBridgeParser, plugin_name: &str) -> TokenStream
         quote! { manganis::ohos::metadata::OhosPluginMetadataBuffer },
     );
 
+    // `source_path` keeps its leading `/`, so the concatenation below can contain
+    // a doubled slash (for example `/project//src`). The path is informational
+    // metadata only and both POSIX and Windows tolerate the doubled separator, so
+    // the simple `concat!` is kept instead of normalizing at compile time.
     quote! {
         const __OHOS_PLUGIN_METADATA: manganis::ohos::OhosPluginMetadata =
             manganis::ohos::OhosPluginMetadata::new(
@@ -284,6 +288,9 @@ pub(crate) fn generate_ohos(parser: &FfiBridgeParser) -> syn::Result<TokenStream
     }
 
     let metadata = generate_metadata(parser, &plugin_name);
+    // Hygiene: the generated module carries a fixed allow list because it imports
+    // `invoke_plugin_method` even when no function is emitted, generates metadata
+    // items for every declared type, and mirrors ArkTS camelCase identifiers.
     let module_body = quote! {
         #![allow(unused_imports, dead_code, non_snake_case)]
         use manganis::ohos::invoke_plugin_method;

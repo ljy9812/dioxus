@@ -30,6 +30,8 @@ net = ["dep:tokio", "dep:blitz-net"]
 html = ["dep:blitz-html"]
 
 # Dev / Debug
+# `hot-reload` is part of the default features, but it has no effect on OHOS:
+# the native backend cfg excludes `target_env = "ohos"` (no native backend there).
 hot-reload = ["dep:dioxus-cli-config", "dep:dioxus-devtools"]
 tracing = ["dep:tracing", "dioxus-native-dom/tracing", "blitz-shell/tracing", "blitz-dom/tracing"]
 

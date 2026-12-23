@@ -108,6 +108,11 @@ pub use dioxus_fullstack as fullstack;
 #[cfg_attr(docsrs, doc(cfg(feature = "desktop")))]
 pub use dioxus_desktop as desktop;
 
+/// The mobile platform (iOS, Android, and OpenHarmony).
+///
+/// Only available when the `mobile` feature is enabled. OpenHarmony builds
+/// must use `--no-default-features --features mobile` so the desktop-only
+/// `tokio_runtime` dependency is not enabled.
 #[cfg(feature = "mobile")]
 #[cfg_attr(docsrs, doc(cfg(feature = "mobile")))]
 pub use dioxus_desktop as mobile;
@@ -248,4 +253,31 @@ pub mod prelude {
 
     #[cfg(feature = "logger")]
     pub use dioxus_logger::tracing::{debug, error, info, trace, warn};
+}
+
+#[cfg(test)]
+mod tests {
+    /// UT for the `dioxus::mobile` feature-gating documentation.
+    /// # Brief: production docs above the `mobile` re-export mention the `mobile` feature
+    /// and the OpenHarmony `--no-default-features --features mobile` command.
+    #[test]
+    fn ut_mobile_feature_gating_doc() {
+        let production = include_str!("lib.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production section");
+        let end = production
+            .find("pub use dioxus_desktop as mobile;")
+            .expect("mobile re-export present");
+        let start = production[..end]
+            .rfind("/// The mobile platform")
+            .expect("mobile re-export docs present");
+        let docs = &production[start..end];
+        assert!(docs.contains("mobile"), "docs: {docs}");
+        assert!(
+            docs.contains("--no-default-features --features mobile"),
+            "docs: {docs}"
+        );
+        assert!(docs.contains("OpenHarmony"), "docs: {docs}");
+    }
 }

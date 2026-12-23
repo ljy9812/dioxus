@@ -285,4 +285,26 @@ mod tests {
             "doc line missing target_env = \"ohos\": {doc_line}"
         );
     }
+
+    /// UT for the Cargo.toml hot-reload feature comment.
+    /// # Brief: `packages/native/Cargo.toml` documents that the default `hot-reload`
+    /// feature has no effect on OHOS because there is no native backend.
+    #[test]
+    fn ut_native_cargo_hot_reload_comment() {
+        let cargo = include_str!("../Cargo.toml");
+        let comments: String = cargo
+            .lines()
+            .filter(|line| line.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(comments.contains("OHOS"), "comments:\n{comments}");
+        assert!(
+            comments.contains("hot-reload") || comments.contains("hot_reload"),
+            "comments:\n{comments}"
+        );
+        assert!(
+            comments.contains("no native backend") || comments.contains("native backend"),
+            "comments:\n{comments}"
+        );
+    }
 }
