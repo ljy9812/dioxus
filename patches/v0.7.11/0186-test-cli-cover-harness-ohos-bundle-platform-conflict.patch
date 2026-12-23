@@ -1,0 +1,120 @@
+From 738b2efe6e13b933477dd363edd01dfb11d20c25 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 23:26:42 +0800
+Subject: [PATCH 186/186] test(cli): cover harness-ohos-bundle platform
+ conflict and target derivation (r6 p5 task 13)
+
+---
+ packages/cli-harnesses/README.md   | 19 ++++++++++
+ packages/cli/src/test_harnesses.rs | 57 ++++++++++++++++++++++++++++++
+ 2 files changed, 76 insertions(+)
+
+diff --git a/packages/cli-harnesses/README.md b/packages/cli-harnesses/README.md
+index 01b677dec9ae7b3e616d98c8b65d116d2c31673b..780af7eea0c9f14da77db1c745c05267b3e639d8 100644
+--- a/packages/cli-harnesses/README.md
++++ b/packages/cli-harnesses/README.md
+@@ -47,12 +47,31 @@ By default, the --platform presets correspond to:
+ - linux:        bundle(appimage), triple(host), serve(run-exe), features("desktop")
+ - ios:          bundle(ios), triple(arm64-apple-ios), serve(ios-simulator/xcrun), features("mobile")
+ - android:      bundle(android), triple(arm64-apple-ios), serve(android-emulator/adb), features("mobile")
++- ohos:         bundle(ohos), triple(<host>-unknown-linux-ohos), serve(ohos device), features("mobile")
+ - server:       bundle(server), triple(host), serve(run-exe), features("server")
+ - liveview:     bundle(liveview), triple(host), serve(run-exe), features("liveview")
+ - unknown:      <auto or default to desktop>
+ 
++OpenHarmony can also be selected with `--platform ohos`, `--bundle ohos` or an
++OpenHarmony target such as `--target aarch64-unknown-linux-ohos`. Conflicting
++combinations are rejected during platform resolution: `--platform ohos` with a
++non-OHOS `--bundle` or non-OHOS `--target`, a non-OHOS `--platform` with an
++OHOS target, and `--bundle <other>` with an OHOS target.
++
+ Fullstack usage is inferred from the presence of the fullstack feature or --fullstack.
+ 
++The `harness-ohos-bundle` harness exercises the `--platform ohos --bundle web`
++conflict (no OpenHarmony SDK required) and `--target aarch64-unknown-linux-ohos`
++derivation (guarded by `skip_ohos_harness_if_unavailable`, which prints
++`SKIP <case>: <reason>` and skips when the OpenHarmony native SDK root is
++missing, `llvm/bin` or `sysroot` is absent, `hvigorw`/`ohpm`/`hdc` cannot be
++found, the host architecture is unsupported, or the host OHOS Rust target is not
++installed). Existing OHOS cases (`harness-mobile-cdylib`,
++`harness-fullstack-multi-target`) use the same skip guard.
++
++The generated harness directories are removed and rebuilt on every test run;
++only this README and `.gitignore` are meant to be edited by hand.
++
+ ## List of harnesses (brainstorming)
+ 
+ - app that doesn't use dioxus
+diff --git a/packages/cli/src/test_harnesses.rs b/packages/cli/src/test_harnesses.rs
+index e47cf5f8293f7123b71113d67623998919d20feb..f6af72883e79170e105f8c82de92f0e6b8d71af0 100644
+--- a/packages/cli/src/test_harnesses.rs
++++ b/packages/cli/src/test_harnesses.rs
+@@ -75,6 +75,35 @@ async fn test_harnesses() {
+                 assert_eq!(t.client.executable_type(), TargetKind::CDyLib);
+                 assert_eq!(t.client.executable_name(), "harness_mobile_cdylib");
+             }),
++        TestHarnessBuilder::new("harness-ohos-bundle")
++            .deps(r#"dioxus = { workspace = true, features = ["mobile"] }"#)
++            .lib_cdylib()
++            .asrt(r#"dx build --platform ohos --bundle web"#, |targets| async move {
++                let err = match targets {
++                    Ok(_) => panic!("--platform ohos --bundle web must conflict"),
++                    Err(err) => err,
++                };
++                let message = format!("{err:#}");
++                assert!(
++                    message.contains("--platform ohos conflicts with --bundle web"),
++                    "unexpected error: {message}"
++                );
++            })
++            .asrt(
++                r#"dx build --target aarch64-unknown-linux-ohos"#,
++                |targets| async move {
++                    if skip_ohos_harness_if_unavailable("harness-ohos-bundle") {
++                        return;
++                    }
++                    let t = targets.unwrap();
++                    assert_eq!(t.client.bundle, BundleFormat::Ohos);
++                    assert_eq!(
++                        t.client.triple,
++                        "aarch64-unknown-linux-ohos".parse().unwrap()
++                    );
++                    assert_eq!(t.client.executable_type(), TargetKind::CDyLib);
++                },
++            ),
+         TestHarnessBuilder::new("harness-simple-fullstack")
+             .deps(r#"dioxus = { workspace = true, features = ["fullstack"] }"#)
+             .fetr(r#"web=["dioxus/web"]"#)
+@@ -581,4 +610,32 @@ mod tests {
+         let source = include_str!("test_harnesses.rs");
+         assert!(source.contains("OHOS_DEVICE_TRIPLES.contains(&t.client.triple"));
+     }
++
++    /// UT: the harness-ohos-bundle case covers the `--platform ohos --bundle
++    /// web` conflict and the `--target *-ohos` derivation.
++    #[test]
++    fn harness_ohos_bundle_conflict_is_covered() {
++        let source = include_str!("test_harnesses.rs");
++        let harnesses = source.split("#[cfg(test)]").next().unwrap_or(source);
++        assert!(
++            harnesses.contains(r#"TestHarnessBuilder::new("harness-ohos-bundle")"#),
++            "harness-ohos-bundle case must exist"
++        );
++        assert!(
++            harnesses.contains(r#"dx build --platform ohos --bundle web"#),
++            "conflict command must be exercised"
++        );
++        assert!(
++            harnesses.contains("--platform ohos conflicts with --bundle web"),
++            "conflict assertion must check the error message"
++        );
++        assert!(
++            harnesses.contains(r#"dx build --target aarch64-unknown-linux-ohos"#),
++            "target derivation command must be exercised"
++        );
++        assert!(
++            harnesses.contains(r#"skip_ohos_harness_if_unavailable("harness-ohos-bundle")"#),
++            "target derivation step must be guarded by SDK availability"
++        );
++    }
+ }

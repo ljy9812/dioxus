@@ -1,7 +1,7 @@
 From 97217b710938c3dc2a4f4d3ab7a8c24b926bab65 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 15:44:11 +0800
-Subject: [PATCH 024/143] feat(ohos): bootstrap launch from current Ability and
+Subject: [PATCH 024/186] feat(ohos): bootstrap launch from current Ability and
  refresh runtime handles
 
 Implement refreshable runtime slots and plugin probe classification,

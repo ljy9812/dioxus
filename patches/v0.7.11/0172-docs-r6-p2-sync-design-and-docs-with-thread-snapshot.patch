@@ -1,0 +1,49 @@
+From c81c73e3e2931fc1fa7f8b5cc584480ad7d1382c Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 21:46:05 +0800
+Subject: [PATCH 172/186] docs(r6-p2): sync design and docs with
+ thread/snapshot semantics
+
+---
+ packages/desktop/src/menubar.rs | 8 ++++----
+ packages/desktop/src/readme.md  | 8 ++++----
+ 2 files changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index f5be07094a9b7681928cca0bdcc4892fda0ba8f5..432287829d7e752638952219aea88754bdde34e8 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -7,10 +7,10 @@
+ //! menubar and record the resulting items, so callers must re-apply the menu
+ //! with `set_menubar` after editing it; `popup_menu` and `refresh_menubar`
+ //! push the current menu tree without updating the recorded snapshot. The
+-//! legacy
+-//! `crate::menu_model::Menu` API stays available as the `dioxus::mobile::menubar`
+-//! compatibility layer. A check item click toggles the shared state and emits
+-//! a `MenuEvent` like regular items, delivered through `use_muda_event_handler`.
++//! legacy `crate::menu_model::Menu` API stays available as the
++//! `dioxus::mobile::menubar` compatibility layer. A check item click
++//! toggles the shared state and emits a `MenuEvent` like regular items,
++//! delivered through `use_muda_event_handler`.
+ 
+ use tao::window::Window;
+ 
+diff --git a/packages/desktop/src/readme.md b/packages/desktop/src/readme.md
+index aa818ef63bd81292cbaedf690b6d07e7d1a1878b..5c0fc36a202a5f74ae65d3c396e698533d0f1047 100644
+--- a/packages/desktop/src/readme.md
++++ b/packages/desktop/src/readme.md
+@@ -69,10 +69,10 @@ current menu tree when `set_menubar` is called and the resulting items are
+ recorded for later queries. After mutating a menu, call `set_menubar` again so
+ the native menubar and the recorded snapshot match; `popup_menu` and
+ `refresh_menubar` push the current menu tree without updating that snapshot.
+-Check item clicks toggle
+-their checked state and emit a `MenuEvent`; like normal items the click is
+-delivered through `ItemClick` to `use_muda_event_handler`. Tray menu clicks are
+-delivered through `use_muda_event_handler` as well.
++Check item clicks toggle their checked state and emit a `MenuEvent`; like
++normal items the click is delivered through `ItemClick` to
++`use_muda_event_handler`. Tray menu clicks are delivered through
++`use_muda_event_handler` as well.
+ 
+ ### Tray icon mapping
+ 

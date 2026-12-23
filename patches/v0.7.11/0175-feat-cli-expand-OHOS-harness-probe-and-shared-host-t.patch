@@ -1,0 +1,688 @@
+From 5a2010d9fad7aeb817b84b78e139b7160274630c Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 23:00:30 +0800
+Subject: [PATCH 175/186] feat(cli): expand OHOS harness probe and shared host
+ target table (r6 p5 task 2)
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ packages/cli/src/build/ohos.rs       | 230 +++++++++++++++----
+ packages/cli/src/build/ohos/tests.rs | 318 +++++++++++++++++++++++----
+ packages/cli/src/build/request.rs    |  41 +++-
+ 3 files changed, 498 insertions(+), 91 deletions(-)
+
+diff --git a/packages/cli/src/build/ohos.rs b/packages/cli/src/build/ohos.rs
+index 62a93eac76a865903bee093d915be1ef4af8e7a6..1f97fe7bb63dfb4caea377288230be92e55452eb 100644
+--- a/packages/cli/src/build/ohos.rs
++++ b/packages/cli/src/build/ohos.rs
+@@ -219,26 +219,148 @@ pub(crate) fn get_ohos_tools() -> Option<Arc<OhosTools>> {
+     }))
+ }
+ 
+-/// Return why the OHOS test harness cannot run, or `None` when a complete
+-/// native toolchain directory is available.
+-pub(crate) fn ohos_harness_skip_reason_with(
+-    env: impl Fn(&str) -> Option<PathBuf>,
+-    autodetect: impl FnOnce() -> Option<PathBuf>,
+-    is_dir: impl Fn(&Path) -> bool,
+-) -> Option<&'static str> {
+-    const REASON: &str = "OHOS SDK toolchain not available; set OHOS_SDK_NATIVE, OHOS_NDK_HOME, OHOS_SDK_HOME, or DEVECO_SDK_HOME";
++/// Injectable probe describing the host environment for OHOS harness skip
++/// checks.
++///
++/// Production code builds one from the real environment in
++/// [`ohos_harness_skip_reason`]; tests construct partial probes to exercise each
++/// missing component.
++pub(crate) struct OhosHarnessProbe<'a> {
++    /// Environment lookup used by `resolve_ohos_native_root_with`.
++    pub env: &'a dyn Fn(&str) -> Option<PathBuf>,
++    /// Result of SDK autodetection when env vars are absent.
++    pub autodetect: Option<PathBuf>,
++    /// DevEco Studio home used to locate bundled tools.
++    pub deveco_home: Option<&'a Path>,
++    /// Directory existence check.
++    pub is_dir: &'a dyn Fn(&Path) -> bool,
++    /// File existence check.
++    pub is_file: &'a dyn Fn(&Path) -> bool,
++    /// PATH lookup for tools that may not be bundled with DevEco.
++    pub which: &'a dyn Fn(&str) -> Option<PathBuf>,
++    /// Rust sysroot `lib/rustlib` directory, if `rustc --print sysroot` worked.
++    pub rustlib: Option<&'a Path>,
++    /// OHOS target derived from the host architecture.
++    pub target: Option<&'a str>,
++}
++
++/// Return why the OHOS test harness cannot run, or `None` when the full
++/// toolchain (SDK native root, llvm/bin, sysroot, hvigorw, ohpm, hdc, host
++/// target and its Rust standard library) is available.
++pub(crate) fn ohos_harness_skip_reason_with(probe: &OhosHarnessProbe) -> Option<String> {
++    let Some(native_root) =
++        resolve_ohos_native_root_with(|key| (probe.env)(key), || probe.autodetect.clone())
++    else {
++        return Some(
++            "OHOS SDK native root not found (set DEVECO_HOME or OHOS_SDK_NATIVE)".to_string(),
++        );
++    };
+ 
+-    match resolve_ohos_native_root_with(env, autodetect) {
+-        Some(root) if is_dir(&root.join("llvm").join("bin")) => None,
+-        _ => Some(REASON),
++    if !(probe.is_dir)(&native_root.join("llvm").join("bin")) {
++        return Some("OHOS SDK llvm/bin missing".to_string());
++    }
++    if !(probe.is_dir)(&native_root.join("sysroot")) {
++        return Some("OHOS SDK sysroot missing".to_string());
++    }
++
++    let hvigorw = deveco_tool_in(
++        probe.deveco_home,
++        &["tools", "hvigor", "bin"],
++        &["hvigorw.bat", "hvigorw"],
++        probe.is_file,
++        probe.which,
++    );
++    if hvigorw.is_none() {
++        return Some("hvigorw not found (DevEco tools or PATH)".to_string());
++    }
++
++    let ohpm = deveco_tool_in(
++        probe.deveco_home,
++        &["tools", "ohpm", "bin"],
++        &["ohpm.bat", "ohpm"],
++        probe.is_file,
++        probe.which,
++    );
++    if ohpm.is_none() {
++        return Some("ohpm not found (DevEco tools or PATH)".to_string());
+     }
++
++    let bundled_hdc = native_root.parent().is_some_and(|sdk_root| {
++        let toolchains = sdk_root.join("toolchains");
++        ["hdc", "hdc.exe"]
++            .iter()
++            .any(|name| (probe.is_file)(&toolchains.join(name)))
++    });
++    if !bundled_hdc && (probe.which)("hdc").is_none() {
++        return Some("hdc not found (SDK toolchains or PATH)".to_string());
++    }
++
++    let Some(target) = probe.target else {
++        return Some("unsupported host architecture for OpenHarmony".to_string());
++    };
++    let target_installed = probe
++        .rustlib
++        .is_some_and(|rustlib| (probe.is_dir)(&rustlib.join(target)));
++    if !target_installed {
++        return Some(format!(
++            "OHOS Rust target {target} not installed (rustup target add {target})"
++        ));
++    }
++
++    None
+ }
+ 
+-/// Check whether the current process has a usable OHOS SDK native toolchain.
+-pub(crate) fn ohos_harness_skip_reason() -> Option<&'static str> {
+-    ohos_harness_skip_reason_with(var_or_debug, autodetect_ohos_native_root, |path| {
+-        path.is_dir()
+-    })
++/// Check whether the current process has a usable OHOS toolchain for the test
++/// harness.
++///
++/// A missing `rustc` or `rustc --print sysroot` failure is reported as a
++/// missing Rust target rather than panicking.
++pub(crate) fn ohos_harness_skip_reason() -> Option<String> {
++    let env = |name: &str| var_or_debug(name);
++    let autodetect = autodetect_ohos_native_root();
++    let deveco = deveco_home();
++    let is_dir = |path: &Path| path.is_dir();
++    let is_file = |path: &Path| path.is_file();
++    let which = |name: &str| which::which(name).ok();
++    let rustlib = rustc_sysroot_rustlib();
++    let target = ohos_host_target(Triple::host().architecture);
++    let probe = OhosHarnessProbe {
++        env: &env,
++        autodetect,
++        deveco_home: deveco.as_deref(),
++        is_dir: &is_dir,
++        is_file: &is_file,
++        which: &which,
++        rustlib: rustlib.as_deref(),
++        target,
++    };
++    ohos_harness_skip_reason_with(&probe)
++}
++
++/// Map a host CPU architecture to the OHOS Rust target triple.
++pub(crate) fn ohos_host_target(arch: Architecture) -> Option<&'static str> {
++    match arch {
++        Architecture::Aarch64(_) => Some("aarch64-unknown-linux-ohos"),
++        Architecture::Arm(_) => Some("armv7-unknown-linux-ohos"),
++        Architecture::X86_64 => Some("x86_64-unknown-linux-ohos"),
++        Architecture::X86_32(_) => Some("i686-unknown-linux-ohos"),
++        _ => None,
++    }
++}
++
++fn rustc_sysroot_rustlib() -> Option<PathBuf> {
++    let output = std::process::Command::new("rustc")
++        .args(["--print", "sysroot"])
++        .output()
++        .ok()?;
++    if !output.status.success() {
++        return None;
++    }
++    let sysroot = String::from_utf8_lossy(&output.stdout).trim().to_string();
++    if sysroot.is_empty() {
++        return None;
++    }
++    Some(PathBuf::from(sysroot).join("lib").join("rustlib"))
+ }
+ 
+ impl OhosTools {
+@@ -338,14 +460,12 @@ impl OhosTools {
+         const DIR: &[&str] = &["tools", "hvigor", "bin"];
+         const NAMES: &[&str] = &["hvigorw.bat", "hvigorw"];
+         let expected = deveco_tool_candidate(DIR, NAMES);
+-        deveco_tool(DIR, NAMES)
+-            .or_else(|| which::which("hvigorw").ok())
+-            .with_context(|| {
+-                format!(
+-                    "Failed to find `hvigorw` at {}; ensure {OHOS_SDK_ENV_HINT} and set `DEVECO_HOME` to your DevEco Studio installation",
+-                    expected.display()
+-                )
+-            })
++        deveco_tool(DIR, NAMES).with_context(|| {
++            format!(
++                "Failed to find `hvigorw` at {}; ensure {OHOS_SDK_ENV_HINT} and set `DEVECO_HOME` to your DevEco Studio installation",
++                expected.display()
++            )
++        })
+     }
+ 
+     /// Locate DevEco Studio's `ohpm` package manager.
+@@ -353,14 +473,12 @@ impl OhosTools {
+         const DIR: &[&str] = &["tools", "ohpm", "bin"];
+         const NAMES: &[&str] = &["ohpm.bat", "ohpm"];
+         let expected = deveco_tool_candidate(DIR, NAMES);
+-        deveco_tool(DIR, NAMES)
+-            .or_else(|| which::which("ohpm").ok())
+-            .with_context(|| {
+-                format!(
+-                    "Failed to find `ohpm` at {}; ensure {OHOS_SDK_ENV_HINT} and set `DEVECO_HOME` to your DevEco Studio installation",
+-                    expected.display()
+-                )
+-            })
++        deveco_tool(DIR, NAMES).with_context(|| {
++            format!(
++                "Failed to find `ohpm` at {}; ensure {OHOS_SDK_ENV_HINT} and set `DEVECO_HOME` to your DevEco Studio installation",
++                expected.display()
++            )
++        })
+     }
+ 
+     /// Expected DevEco tool path used for error reporting when the tool is missing.
+@@ -728,14 +846,48 @@ fn deveco_tool_candidate(relative_dir: &[&str], names: &[&str]) -> PathBuf {
+     }
+ }
+ 
+-/// Look for a DevEco-bundled tool at `<home>/<relative_dir>/<name>`.
+-fn deveco_tool(relative_dir: &[&str], names: &[&str]) -> Option<PathBuf> {
+-    let home = deveco_home()?;
+-    let dir = relative_dir.iter().fold(home, |path, part| path.join(part));
+-    names
++/// Look for a DevEco-bundled tool, falling back to `which`.
++///
++/// DevEco's bundled tools live at `<home>/<relative_dir>/<name>` (checked with
++/// `is_file`). When none is present, the first non-`.bat` name is looked up on
++/// `PATH` through `which`.
++fn deveco_tool_in(
++    deveco_home: Option<&Path>,
++    relative_dir: &[&str],
++    names: &[&str],
++    is_file: &dyn Fn(&Path) -> bool,
++    which: &dyn Fn(&str) -> Option<PathBuf>,
++) -> Option<PathBuf> {
++    if let Some(home) = deveco_home {
++        let dir = relative_dir.iter().fold(home.to_path_buf(), |path, part| {
++            path.join(part)
++        });
++        if let Some(found) = names
++            .iter()
++            .map(|name| dir.join(name))
++            .find(|path| is_file(path))
++        {
++            return Some(found);
++        }
++    }
++    let lookup = names
+         .iter()
+-        .map(|name| dir.join(name))
+-        .find(|path| path.exists())
++        .find(|name| !name.ends_with(".bat"))
++        .or_else(|| names.first())
++        .copied()?;
++    which(lookup)
++}
++
++/// Look for a DevEco-bundled tool, falling back to `which`.
++fn deveco_tool(relative_dir: &[&str], names: &[&str]) -> Option<PathBuf> {
++    let home = deveco_home();
++    deveco_tool_in(
++        home.as_deref(),
++        relative_dir,
++        names,
++        &|path| path.is_file(),
++        &|name| which::which(name).ok(),
++    )
+ }
+ 
+ fn var_or_debug(name: &str) -> Option<PathBuf> {
+diff --git a/packages/cli/src/build/ohos/tests.rs b/packages/cli/src/build/ohos/tests.rs
+index d469be115d669b4b3e549ab02171aad86318afd5..11b2582fe401edf77958d057c8bc746663f6a36a 100644
+--- a/packages/cli/src/build/ohos/tests.rs
++++ b/packages/cli/src/build/ohos/tests.rs
+@@ -81,71 +81,299 @@ fn ohos_openssl_prebuilt_asset_removed() {
+     );
+ }
+ 
++struct HarnessFixture {
++    _temp: tempfile::TempDir,
++    native: PathBuf,
++    deveco: PathBuf,
++    rustlib: PathBuf,
++}
++
++impl HarnessFixture {
++    fn new() -> Self {
++        let temp = tempfile::tempdir().unwrap();
++        let sdk = temp.path().join("sdk");
++        let native = sdk.join("native");
++        std::fs::create_dir_all(native.join("llvm/bin")).unwrap();
++        std::fs::create_dir_all(native.join("sysroot")).unwrap();
++        std::fs::create_dir_all(sdk.join("toolchains")).unwrap();
++        std::fs::write(sdk.join("toolchains/hdc"), b"").unwrap();
++        let deveco = temp.path().join("deveco");
++        std::fs::create_dir_all(deveco.join("tools/hvigor/bin")).unwrap();
++        std::fs::write(deveco.join("tools/hvigor/bin/hvigorw"), b"").unwrap();
++        std::fs::create_dir_all(deveco.join("tools/ohpm/bin")).unwrap();
++        std::fs::write(deveco.join("tools/ohpm/bin/ohpm"), b"").unwrap();
++        let rustlib = temp.path().join("rustlib");
++        std::fs::create_dir_all(rustlib.join("aarch64-unknown-linux-ohos")).unwrap();
++        Self {
++            _temp: temp,
++            native,
++            deveco,
++            rustlib,
++        }
++    }
++
++    fn skip_reason(&self, target: Option<&str>) -> Option<String> {
++        self.skip_reason_with(target, |path| path.is_dir())
++    }
++
++    fn skip_reason_with(
++        &self,
++        target: Option<&str>,
++        is_dir: impl Fn(&Path) -> bool,
++    ) -> Option<String> {
++        let native = self.native.clone();
++        let env = move |name: &str| -> Option<PathBuf> {
++            (name == "OHOS_SDK_NATIVE").then(|| native.clone())
++        };
++        let is_file = |path: &Path| path.is_file();
++        let which = |_: &str| -> Option<PathBuf> { None };
++        let probe = OhosHarnessProbe {
++            env: &env,
++            autodetect: None,
++            deveco_home: Some(&self.deveco),
++            is_dir: &is_dir,
++            is_file: &is_file,
++            which: &which,
++            rustlib: Some(&self.rustlib),
++            target,
++        };
++        ohos_harness_skip_reason_with(&probe)
++    }
++}
++
++const HOST_OHOS_TARGET: &str = "aarch64-unknown-linux-ohos";
++
+ /// UT for OHOS harness skip reason formatting.
+ #[test]
+-fn ohos_harness_skip_reason_missing_sdk_is_reported() {
+-    let reason = ohos_harness_skip_reason_with(|_| None, || None, |_| true);
+-    assert!(reason.unwrap_or_default().contains("OHOS_SDK_NATIVE"));
++fn ohos_harness_skip_reason_missing_sdk() {
++    let env = |_: &str| -> Option<PathBuf> { None };
++    let is_dir = |_: &Path| true;
++    let is_file = |_: &Path| true;
++    let which = |_: &str| -> Option<PathBuf> { None };
++    let probe = OhosHarnessProbe {
++        env: &env,
++        autodetect: None,
++        deveco_home: None,
++        is_dir: &is_dir,
++        is_file: &is_file,
++        which: &which,
++        rustlib: None,
++        target: None,
++    };
++    let reason = ohos_harness_skip_reason_with(&probe).expect("missing SDK must skip");
++    assert!(reason.contains("OHOS SDK native root"), "{reason}");
++    assert!(reason.contains("OHOS_SDK_NATIVE"), "{reason}");
+ }
+ 
+ /// UT for OHOS harness skip detection through the SDK env var.
+ #[test]
+ fn ohos_harness_skip_reason_detects_ohos_sdk_env() {
+-    let temp = tempfile::tempdir().unwrap();
+-    let native = temp.path().join("native");
+-    std::fs::create_dir_all(native.join("llvm/bin")).unwrap();
+-
+-    let native_for_env = native.clone();
+-    let reason = ohos_harness_skip_reason_with(
+-        move |name| {
+-            if name == "OHOS_SDK_NATIVE" {
+-                Some(native_for_env.clone())
+-            } else {
+-                None
+-            }
+-        },
+-        || None,
+-        |path| path.is_dir(),
+-    );
+-    assert_eq!(reason, None);
++    let fixture = HarnessFixture::new();
++    assert_eq!(fixture.skip_reason(Some(HOST_OHOS_TARGET)), None);
+ }
+ 
+ /// UT for OHOS harness skip detection through autodetection.
+ #[test]
+ fn ohos_harness_skip_reason_autodetect_path() {
+-    let temp = tempfile::tempdir().unwrap();
+-    let native = temp.path().join("native");
+-    std::fs::create_dir_all(native.join("llvm/bin")).unwrap();
++    let fixture = HarnessFixture::new();
++    let native = fixture.native.clone();
++    let env = |_: &str| -> Option<PathBuf> { None };
++    let is_dir = |path: &Path| path.is_dir();
++    let is_file = |path: &Path| path.is_file();
++    let which = |_: &str| -> Option<PathBuf> { None };
++    let probe = OhosHarnessProbe {
++        env: &env,
++        autodetect: Some(native),
++        deveco_home: Some(&fixture.deveco),
++        is_dir: &is_dir,
++        is_file: &is_file,
++        which: &which,
++        rustlib: Some(&fixture.rustlib),
++        target: Some(HOST_OHOS_TARGET),
++    };
++    assert_eq!(ohos_harness_skip_reason_with(&probe), None);
++}
++
++/// UT for incomplete SDK detection: a missing sysroot is reported.
++#[test]
++fn ohos_harness_skip_reason_ignores_incomplete_sdk() {
++    let fixture = HarnessFixture::new();
++    std::fs::remove_dir_all(fixture.native.join("sysroot")).unwrap();
++    let reason = fixture
++        .skip_reason(Some(HOST_OHOS_TARGET))
++        .expect("missing sysroot must skip");
++    assert!(reason.contains("sysroot"), "{reason}");
++}
++
++/// UT: a missing `llvm/bin` directory is reported.
++#[test]
++fn ohos_harness_skip_reason_missing_llvm_bin() {
++    let fixture = HarnessFixture::new();
++    let llvm_bin = fixture.native.join("llvm").join("bin");
++    let reason = fixture
++        .skip_reason_with(Some(HOST_OHOS_TARGET), move |path| {
++            path != llvm_bin && path.is_dir()
++        })
++        .expect("missing llvm/bin must skip");
++    assert!(reason.contains("llvm/bin"), "{reason}");
++}
++
++/// UT: a missing `sysroot` directory is reported.
++#[test]
++fn ohos_harness_skip_reason_missing_sysroot() {
++    let fixture = HarnessFixture::new();
++    std::fs::remove_dir_all(fixture.native.join("sysroot")).unwrap();
++    let reason = fixture
++        .skip_reason(Some(HOST_OHOS_TARGET))
++        .expect("missing sysroot must skip");
++    assert!(reason.contains("sysroot"), "{reason}");
++}
++
++/// UT: a missing hvigorw is reported.
++#[test]
++fn ohos_harness_skip_reason_missing_hvigorw() {
++    let fixture = HarnessFixture::new();
++    std::fs::remove_file(fixture.deveco.join("tools/hvigor/bin/hvigorw")).unwrap();
++    let reason = fixture
++        .skip_reason(Some(HOST_OHOS_TARGET))
++        .expect("missing hvigorw must skip");
++    assert!(reason.contains("hvigorw"), "{reason}");
++}
++
++/// UT: a missing ohpm is reported.
++#[test]
++fn ohos_harness_skip_reason_missing_ohpm() {
++    let fixture = HarnessFixture::new();
++    std::fs::remove_file(fixture.deveco.join("tools/ohpm/bin/ohpm")).unwrap();
++    let reason = fixture
++        .skip_reason(Some(HOST_OHOS_TARGET))
++        .expect("missing ohpm must skip");
++    assert!(reason.contains("ohpm"), "{reason}");
++}
++
++/// UT: a missing hdc is reported.
++#[test]
++fn ohos_harness_skip_reason_missing_hdc() {
++    let fixture = HarnessFixture::new();
++    std::fs::remove_file(fixture.native.parent().unwrap().join("toolchains/hdc")).unwrap();
++    let reason = fixture
++        .skip_reason(Some(HOST_OHOS_TARGET))
++        .expect("missing hdc must skip");
++    assert!(reason.contains("hdc"), "{reason}");
++}
++
++/// UT: a missing OHOS Rust target is reported with the rustup hint.
++#[test]
++fn ohos_harness_skip_reason_missing_rust_target() {
++    let fixture = HarnessFixture::new();
++    std::fs::remove_dir_all(fixture.rustlib.join(HOST_OHOS_TARGET)).unwrap();
++    let reason = fixture
++        .skip_reason(Some(HOST_OHOS_TARGET))
++        .expect("missing rust target must skip");
++    assert!(reason.contains("OHOS Rust target"), "{reason}");
++    assert!(reason.contains("rustup target add"), "{reason}");
++}
++
++/// UT: an unsupported host architecture is reported.
++#[test]
++fn ohos_harness_skip_reason_missing_host_target() {
++    let fixture = HarnessFixture::new();
++    let reason = fixture
++        .skip_reason(None)
++        .expect("unsupported host must skip");
++    assert!(reason.contains("unsupported host architecture"), "{reason}");
++}
++
++/// UT: a complete toolchain returns `None` (harness runs).
++#[test]
++fn ohos_harness_skip_reason_complete_toolchain_returns_none() {
++    let fixture = HarnessFixture::new();
++    assert_eq!(fixture.skip_reason(Some(HOST_OHOS_TARGET)), None);
++}
++
++/// UT: tools resolved through PATH are not treated as missing.
++#[test]
++fn ohos_harness_skip_reason_tool_fallback_to_path() {
++    let fixture = HarnessFixture::new();
++    std::fs::remove_file(fixture.deveco.join("tools/hvigor/bin/hvigorw")).unwrap();
++    std::fs::remove_file(fixture.deveco.join("tools/ohpm/bin/ohpm")).unwrap();
++    std::fs::remove_file(fixture.native.parent().unwrap().join("toolchains/hdc")).unwrap();
++
++    let native = fixture.native.clone();
++    let env = move |name: &str| -> Option<PathBuf> {
++        (name == "OHOS_SDK_NATIVE").then(|| native.clone())
++    };
++    let is_dir = |path: &Path| path.is_dir();
++    let is_file = |path: &Path| path.is_file();
++    let which = |name: &str| -> Option<PathBuf> {
++        matches!(name, "hvigorw" | "ohpm" | "hdc").then(|| PathBuf::from("/usr/bin").join(name))
++    };
++    let probe = OhosHarnessProbe {
++        env: &env,
++        autodetect: None,
++        deveco_home: Some(&fixture.deveco),
++        is_dir: &is_dir,
++        is_file: &is_file,
++        which: &which,
++        rustlib: Some(&fixture.rustlib),
++        target: Some(HOST_OHOS_TARGET),
++    };
++    assert_eq!(ohos_harness_skip_reason_with(&probe), None);
++}
+ 
+-    let native_for_detect = native.clone();
+-    let reason = ohos_harness_skip_reason_with(
+-        |_| None,
+-        move || Some(native_for_detect.clone()),
+-        |path| path.is_dir(),
++/// UT: `deveco_tool_in` prefers the DevEco directory over PATH.
++#[test]
++fn deveco_tool_in_prefers_deveco_dir() {
++    let temp = tempfile::tempdir().unwrap();
++    let deveco = temp.path().join("deveco");
++    let bin = deveco.join("tools").join("hvigor").join("bin");
++    std::fs::create_dir_all(&bin).unwrap();
++    let expected = bin.join("hvigorw");
++    std::fs::write(&expected, b"").unwrap();
++
++    let is_file = |path: &Path| path.is_file();
++    let which = |_: &str| -> Option<PathBuf> { Some(PathBuf::from("/path/hvigorw")) };
++    let found = deveco_tool_in(
++        Some(&deveco),
++        &["tools", "hvigor", "bin"],
++        &["hvigorw.bat", "hvigorw"],
++        &is_file,
++        &which,
+     );
+-    assert_eq!(reason, None);
++    assert_eq!(found, Some(expected));
+ }
+ 
+-/// UT for incomplete SDK detection.
++/// UT: `deveco_tool_in` falls back to `which` when DevEco has no tool.
+ #[test]
+-fn ohos_harness_skip_reason_ignores_incomplete_sdk() {
++fn deveco_tool_in_falls_back_to_which() {
+     let temp = tempfile::tempdir().unwrap();
+-    let incomplete = temp.path().join("native");
+-    std::fs::create_dir_all(&incomplete).unwrap();
++    let deveco = temp.path().join("deveco");
++    let is_file = |_: &Path| false;
++    let which_path = PathBuf::from("/path/ohpm");
++    let which_path_for_closure = which_path.clone();
++    let which = move |name: &str| -> Option<PathBuf> {
++        (name == "ohpm").then(|| which_path_for_closure.clone())
++    };
++    let found = deveco_tool_in(
++        Some(&deveco),
++        &["tools", "ohpm", "bin"],
++        &["ohpm.bat", "ohpm"],
++        &is_file,
++        &which,
++    );
++    assert_eq!(found, Some(which_path));
+ 
+-    let incomplete_for_env = incomplete.clone();
+-    let reason = ohos_harness_skip_reason_with(
+-        move |name| {
+-            if name == "OHOS_SDK_NATIVE" {
+-                Some(incomplete_for_env.clone())
+-            } else {
+-                None
+-            }
+-        },
+-        || None,
+-        |path| path.is_dir(),
++    let none_which = |_: &str| -> Option<PathBuf> { None };
++    assert_eq!(
++        deveco_tool_in(
++            Some(&deveco),
++            &["tools", "ohpm", "bin"],
++            &["ohpm.bat", "ohpm"],
++            &is_file,
++            &none_which,
++        ),
++        None
+     );
+-    assert!(reason.is_some());
+ }
+ 
+ /// UT for env over autodetect precedence.
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 71975b06a589a3c06522eeadd675cebea070febf..8f0b9e0a75801ae2d87d6ff8f178e129bf82c6d8 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -429,13 +429,8 @@ fn linux_rpath_link_args(is_ohos: bool) -> Vec<String> {
+ /// Only architectures with a published OHOS target are accepted; unsupported
+ /// hosts return an error instead of silently falling back to the host triple.
+ fn host_ohos_triple(arch: Architecture) -> Result<Triple> {
+-    let target = match arch {
+-        Architecture::Aarch64(_) => "aarch64-unknown-linux-ohos",
+-        Architecture::X86_64 => "x86_64-unknown-linux-ohos",
+-        Architecture::Arm(_) => "armv7-unknown-linux-ohos",
+-        Architecture::X86_32(_) => "i686-unknown-linux-ohos",
+-        other => bail!("Unsupported OpenHarmony host architecture: {other:?}"),
+-    };
++    let target = super::ohos::ohos_host_target(arch)
++        .ok_or_else(|| anyhow::anyhow!("Unsupported OpenHarmony host architecture: {arch:?}"))?;
+     target
+         .parse::<Triple>()
+         .with_context(|| format!("failed to parse OpenHarmony triple {target}"))
+@@ -5547,6 +5542,38 @@ mod tests {
+         }
+     }
+ 
++    /// UT: `host_ohos_triple` agrees with the shared `ohos_host_target` table.
++    #[test]
++    fn host_ohos_triple_matches_ohos_host_target() {
++        let parse_arch = |triple: &str| -> Architecture {
++            triple
++                .parse::<Triple>()
++                .expect("valid host triple")
++                .architecture
++        };
++        for host in [
++            "aarch64-unknown-linux-gnu",
++            "armv7-unknown-linux-gnueabihf",
++            "x86_64-unknown-linux-gnu",
++            "i686-unknown-linux-gnu",
++            "riscv64gc-unknown-linux-gnu",
++        ] {
++            let arch = parse_arch(host);
++            match super::super::ohos::ohos_host_target(arch) {
++                Some(target) => {
++                    assert_eq!(
++                        host_ohos_triple(arch).expect("mapped").to_string(),
++                        target,
++                        "{host}"
++                    );
++                }
++                None => {
++                    assert!(host_ohos_triple(arch).is_err(), "{host}");
++                }
++            }
++        }
++    }
++
+     /// UT: OHOS target detection covers bundle format and target triples.
+     #[test]
+     fn ohos_target_detection_uses_bundle_and_triple() {

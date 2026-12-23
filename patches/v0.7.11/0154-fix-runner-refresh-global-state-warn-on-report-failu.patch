@@ -1,0 +1,627 @@
+From ac0ceeb147d19a2cb6e51a6a7ca76699fe6875a3 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 19:40:09 +0800
+Subject: [PATCH 154/186] fix(runner): refresh global state, warn on report
+ failures, harden PDF dir, narrow allows
+
+---
+ .../example-ohos-runner/src/examples/mod.rs   |  38 ++--
+ .../example-ohos-runner/src/harness/mod.rs    | 177 ++++++++++++++++--
+ .../example-ohos-runner/src/harness/report.rs |  62 +++++-
+ examples/ohos/example-ohos-runner/src/lib.rs  |   3 +
+ .../example-ohos-runner/src/tests/menu.rs     |   2 -
+ .../example-ohos-runner/src/tests/tray.rs     |   1 -
+ .../example-ohos-runner/src/tests/webview.rs  |  77 +++++++-
+ .../example-ohos-runner/src/views/manual.rs   |   6 +-
+ 8 files changed, 326 insertions(+), 40 deletions(-)
+
+diff --git a/examples/ohos/example-ohos-runner/src/examples/mod.rs b/examples/ohos/example-ohos-runner/src/examples/mod.rs
+index eca69f64a93ae8badf15f4d70163888c85dfb4f2..63335d6cf8e00bfbcdb3e0896bc914fd56a15034 100644
+--- a/examples/ohos/example-ohos-runner/src/examples/mod.rs
++++ b/examples/ohos/example-ohos-runner/src/examples/mod.rs
+@@ -6,34 +6,38 @@
+ //! hooks order when the selection changes.
+ //!
+ //! Upstream change required per example: `fn app` -> `pub fn app`.
++//!
++//! Host builds compile these `#[path]` modules without the OHOS device cfg, so
++//! helper items only used on the OHOS target would otherwise be reported as
++//! dead code; the allow is therefore limited to non-OHOS targets.
+ 
+ use dioxus::prelude::*;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/title.rs"]
+ pub mod title;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/form.rs"]
+ pub mod form;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/scroll_to_top.rs"]
+ pub mod scroll_to_top;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/scroll_to_offset.rs"]
+ pub mod scroll_to_offset;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/drag_and_drop.rs"]
+ pub mod drag_and_drop;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/eval.rs"]
+ pub mod eval;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/notification.rs"]
+ pub mod notification;
+ 
+@@ -41,46 +45,46 @@ pub mod notification;
+ // desktop re-export is only available when the desktop feature is enabled.
+ // Host `mobile`/default checks therefore mount it only when the path resolves.
+ #[cfg(any(target_env = "ohos", feature = "desktop"))]
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/multiwindow.rs"]
+ pub mod multiwindow;
+ 
+ #[cfg(any(target_env = "ohos", feature = "desktop"))]
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/custom_menu.rs"]
+ pub mod custom_menu;
+ 
+ #[cfg(any(target_env = "ohos", feature = "desktop"))]
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/shortcut.rs"]
+ pub mod shortcut;
+ 
+ #[cfg(any(target_env = "ohos", feature = "desktop"))]
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/multiwindow_with_tray_icon.rs"]
+ pub mod multiwindow_with_tray_icon;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/file_upload.rs"]
+ pub mod file_upload;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/logging.rs"]
+ pub mod logging;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/on_visible.rs"]
+ pub mod on_visible;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/read_size.rs"]
+ pub mod read_size;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/control_focus.rs"]
+ pub mod control_focus;
+ 
+-#[allow(dead_code)]
++#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ #[path = "../../../../08-apis/on_resize.rs"]
+ pub mod on_resize;
+ 
+diff --git a/examples/ohos/example-ohos-runner/src/harness/mod.rs b/examples/ohos/example-ohos-runner/src/harness/mod.rs
+index 6407f0d9045698b020532fcb6d155b87d3f82f46..a7ca5afe445aaed488537df022ad4881777e7ab1 100644
+--- a/examples/ohos/example-ohos-runner/src/harness/mod.rs
++++ b/examples/ohos/example-ohos-runner/src/harness/mod.rs
+@@ -7,7 +7,7 @@
+ use std::future::Future;
+ use std::path::PathBuf;
+ use std::pin::Pin;
+-use std::sync::OnceLock;
++use std::sync::RwLock;
+ use std::time::{Duration, Instant};
+ 
+ pub mod hilog;
+@@ -59,7 +59,7 @@ pub struct TestCase {
+ 
+ impl TestCase {
+     /// Default per-test budget; large reads/writes can raise it per case.
+-    #[allow(dead_code)]
++    #[cfg(test)]
+     pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+ }
+ 
+@@ -136,22 +136,36 @@ impl TestSummary {
+     }
+ }
+ 
+-#[derive(Clone, Debug, Default, serde::Serialize)]
++#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+ pub struct DeviceInfo {
+     pub hap_module: Option<String>,
+     pub sdk_api_version: Option<i32>,
+     pub platform: &'static str,
+ }
+ 
+-static BASE_PATH: OnceLock<PathBuf> = OnceLock::new();
+-static DEVICE: OnceLock<DeviceInfo> = OnceLock::new();
++/// Latest base path and device info. Writes replace earlier values so the same
++/// process can be re-initialized (for example by a refreshed ability context
++/// or by tests).
++static BASE_PATH: RwLock<Option<PathBuf>> = RwLock::new(None);
++static DEVICE: RwLock<Option<DeviceInfo>> = RwLock::new(None);
+ 
+ pub fn set_base_path(path: impl Into<PathBuf>) {
+-    let _ = BASE_PATH.set(path.into());
++    let mut guard = BASE_PATH
++        .write()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
++    *guard = Some(path.into());
+ }
+ 
+-pub fn device() -> &'static DeviceInfo {
+-    DEVICE.get_or_init(|| DeviceInfo {
++/// Latest base path, or `None` when the ability context has not provided one.
++pub fn base_path() -> Option<PathBuf> {
++    BASE_PATH
++        .read()
++        .unwrap_or_else(|poisoned| poisoned.into_inner())
++        .clone()
++}
++
++fn default_device() -> DeviceInfo {
++    DeviceInfo {
+         hap_module: None,
+         sdk_api_version: None,
+         platform: if cfg!(target_env = "ohos") {
+@@ -159,15 +173,37 @@ pub fn device() -> &'static DeviceInfo {
+         } else {
+             "desktop"
+         },
+-    })
++    }
++}
++
++/// Latest device info; the default is stored on first read.
++pub fn device() -> DeviceInfo {
++    {
++        let guard = DEVICE
++            .read()
++            .unwrap_or_else(|poisoned| poisoned.into_inner());
++        if let Some(device) = guard.as_ref() {
++            return device.clone();
++        }
++    }
++    let mut guard = DEVICE
++        .write()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
++    guard.get_or_insert_with(default_device).clone()
++}
++
++#[cfg(any(target_env = "ohos", test))]
++pub(crate) fn set_device(info: DeviceInfo) {
++    let mut guard = DEVICE
++        .write()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
++    *guard = Some(info);
+ }
+ 
+ /// Report directory: `{base_path}/ohos-autotest`, or a temp dir when the
+ /// ability context was not available (host builds).
+ pub fn report_dir() -> PathBuf {
+-    BASE_PATH
+-        .get()
+-        .cloned()
++    base_path()
+         .unwrap_or_else(|| std::env::temp_dir().join("example-ohos-runner"))
+         .join("ohos-autotest")
+ }
+@@ -178,7 +214,7 @@ pub fn init_ability_context(app: &openharmony_ability::OpenHarmonyApp) {
+         set_base_path(base);
+     }
+ 
+-    let _ = DEVICE.set(DeviceInfo {
++    set_device(DeviceInfo {
+         hap_module: app.hap_module_name(),
+         sdk_api_version: Some(openharmony_ability::version::sdk_api_version()),
+         platform: "ohos",
+@@ -290,6 +326,9 @@ fn log_result(result: &TestResult) {
+ mod tests {
+     use super::*;
+ 
++    /// Serializes tests that mutate the process-global base path or device.
++    static GLOBAL_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
+     fn case(id: &'static str, category: Category, manual_reason: Option<&'static str>) -> TestCase {
+         TestCase {
+             id,
+@@ -409,9 +448,11 @@ mod tests {
+     /// directory disappears mid-run.
+     #[test]
+     fn run_executes_cases_and_writes_reports() {
++        let _guard = GLOBAL_STATE_LOCK
++            .lock()
++            .unwrap_or_else(|poisoned| poisoned.into_inner());
+         let base =
+             std::env::temp_dir().join(format!("example-ohos-runner-tests-{}", std::process::id()));
+-        // First caller wins; only this test sets it.
+         set_base_path(&base);
+         let dir = base.join("ohos-autotest");
+         let _ = std::fs::remove_dir_all(&base);
+@@ -513,4 +554,112 @@ mod tests {
+ 
+         let _ = std::fs::remove_dir_all(&base);
+     }
++
++    /// UT for base path and device refresh semantics.
++    /// # Brief: setting the base path or device info again replaces the previous value in-process.
++    #[test]
++    fn ut_base_path_and_device_refresh() {
++        let _guard = GLOBAL_STATE_LOCK
++            .lock()
++            .unwrap_or_else(|poisoned| poisoned.into_inner());
++        let previous_device = device();
++
++        let first = std::env::temp_dir().join(format!("runner-refresh-a-{}", std::process::id()));
++        let second = std::env::temp_dir().join(format!("runner-refresh-b-{}", std::process::id()));
++        set_base_path(&first);
++        assert_eq!(base_path(), Some(first.clone()));
++        assert_eq!(report_dir(), first.join("ohos-autotest"));
++        set_base_path(&second);
++        assert_eq!(base_path(), Some(second.clone()));
++        assert_eq!(report_dir(), second.join("ohos-autotest"));
++
++        let first_device = DeviceInfo {
++            hap_module: Some("module-a".to_string()),
++            sdk_api_version: Some(12),
++            platform: "ohos",
++        };
++        let second_device = DeviceInfo {
++            hap_module: Some("module-b".to_string()),
++            sdk_api_version: Some(13),
++            platform: "ohos",
++        };
++        set_device(first_device.clone());
++        assert_eq!(device(), first_device);
++        set_device(second_device.clone());
++        assert_eq!(device(), second_device);
++
++        set_device(previous_device);
++    }
++
++    /// UT for runner dead-code allow cleanup.
++    /// # Brief: runner allows are removed or narrowed to the exact cfg where an item is unused.
++    #[test]
++    fn ut_runner_allow_cleanup() {
++        let harness_source = include_str!("mod.rs");
++        let harness_prod = harness_source
++            .split("#[cfg(test)]\nmod tests")
++            .next()
++            .expect("harness production segment");
++        assert!(
++            !harness_prod.contains("#[allow(dead_code)]"),
++            "harness/mod.rs must not keep a bare dead_code allow"
++        );
++        assert!(
++            harness_prod.contains("#[cfg(test)]\n    pub const DEFAULT_TIMEOUT"),
++            "DEFAULT_TIMEOUT must be gated to test builds"
++        );
++
++        let manual_prod = include_str!("../views/manual.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .expect("manual production segment");
++        assert!(
++            manual_prod.contains("not(test)"),
++            "manual panel allow must exclude test builds where the function is used"
++        );
++        let manual_compact: String = manual_prod.chars().filter(|c| !c.is_whitespace()).collect();
++        assert!(
++            manual_compact.contains(
++                "all(target_env=\"ohos\",any(feature=\"mobile\",feature=\"desktop\"),not(test))"
++            ),
++            "manual panel allow must use the exact cfg"
++        );
++
++        for (name, source) in [
++            ("tests/menu.rs", include_str!("../tests/menu.rs")),
++            ("tests/tray.rs", include_str!("../tests/tray.rs")),
++        ] {
++            assert!(
++                !source.contains("allow(dead_code)"),
++                "{name} skip helpers are used and must not carry dead_code allows"
++            );
++        }
++
++        let examples = include_str!("../examples/mod.rs");
++        assert!(
++            !examples.contains("#[allow(dead_code)]"),
++            "examples/mod.rs must not keep a bare dead_code allow"
++        );
++        assert_eq!(
++            examples
++                .matches("#[cfg_attr(not(target_env = \"ohos\"), allow(dead_code))]")
++                .count(),
++            17,
++            "every mounted example module must use the host-only dead_code allow"
++        );
++        assert!(
++            examples.contains("Host builds"),
++            "examples/mod.rs must document why the host-only allow exists"
++        );
++
++        let lib_source = include_str!("../lib.rs");
++        assert!(
++            lib_source.contains("#![cfg_attr(not(target_env = \"ohos\"), allow(dead_code))]"),
++            "lib.rs must keep the host-only module-level dead_code allow"
++        );
++        assert!(
++            lib_source.contains("Host builds"),
++            "lib.rs must document why the module-level allow exists"
++        );
++    }
+ }
+diff --git a/examples/ohos/example-ohos-runner/src/harness/report.rs b/examples/ohos/example-ohos-runner/src/harness/report.rs
+index 94e2222ea05295bea582b2274a4e3b84c9d33ab9..ad5980a5faf67eb50b3a6d03c608860fcd38dd3c 100644
+--- a/examples/ohos/example-ohos-runner/src/harness/report.rs
++++ b/examples/ohos/example-ohos-runner/src/harness/report.rs
+@@ -33,8 +33,12 @@ impl ReportWriter {
+     }
+ 
+     pub fn append(&self, result: &TestResult) {
+-        let Ok(line) = serde_json::to_string(result) else {
+-            return;
++        let line = match serde_json::to_string(result) {
++            Ok(line) => line,
++            Err(error) => {
++                log_serialize_failure(&error);
++                return;
++            }
+         };
+         let path = self.dir.join(NDJSON_FILE);
+         match fs::OpenOptions::new().create(true).append(true).open(&path) {
+@@ -55,7 +59,7 @@ impl ReportWriter {
+                 .duration_since(UNIX_EPOCH)
+                 .map(|elapsed| elapsed.as_secs())
+                 .unwrap_or_default(),
+-            device: device().clone(),
++            device: device(),
+             summary: *summary,
+             results,
+         };
+@@ -72,6 +76,15 @@ impl ReportWriter {
+     }
+ }
+ 
++/// Reports a result serialization failure without panicking or dropping it
++/// silently: hilog on OHOS, stderr on the host.
++fn log_serialize_failure(error: &serde_json::Error) {
++    #[cfg(target_env = "ohos")]
++    hilog::warn(&format!("serialize result failed: {error}"));
++    #[cfg(not(target_env = "ohos"))]
++    eprintln!("[runner:warn] serialize result failed: {error}");
++}
++
+ pub fn ensure_dir() -> PathBuf {
+     let dir = super::report_dir();
+     if let Err(error) = fs::create_dir_all(&dir) {
+@@ -233,4 +246,47 @@ mod tests {
+             "pass"
+         );
+     }
++
++    /// UT for report append serialization failure logging.
++    /// # Brief: serialization failures are logged instead of silently returning, and a valid result still writes one NDJSON line.
++    #[test]
++    fn ut_report_append_no_silent_drop() {
++        let source = include_str!("report.rs");
++        let production = source
++            .split("#[cfg(test)]\nmod tests")
++            .next()
++            .expect("report production segment");
++        assert!(
++            !production.contains("let Ok(line) = serde_json::to_string"),
++            "append must not silently return on serialization failure"
++        );
++        assert!(
++            production.contains("serialize result failed"),
++            "append must log the serialization error"
++        );
++        assert!(
++            production.contains("eprintln!"),
++            "host builds must report the serialization error on stderr"
++        );
++
++        let dir = temp_dir("append-no-silent-drop");
++        let writer = ReportWriter { dir: dir.clone() };
++        let result = TestResult {
++            id: "core.eval_roundtrip",
++            name: "eval",
++            category: Category::Auto,
++            status: Status::Pass,
++            duration_ms: 1,
++            error: None,
++        };
++        writer.append(&result);
++        let content = fs::read_to_string(dir.join(NDJSON_FILE)).unwrap();
++        let lines: Vec<&str> = content.lines().collect();
++        assert_eq!(lines.len(), 1);
++        assert_eq!(
++            serde_json::from_str::<serde_json::Value>(lines[0]).unwrap()["id"],
++            "core.eval_roundtrip"
++        );
++        let _ = fs::remove_dir_all(&dir);
++    }
+ }
+diff --git a/examples/ohos/example-ohos-runner/src/lib.rs b/examples/ohos/example-ohos-runner/src/lib.rs
+index fd2fcdfd35e6849df2205dde74a466d70217ec25..74bab740ccceef6a9812937a55dd79dd1008e36f 100644
+--- a/examples/ohos/example-ohos-runner/src/lib.rs
++++ b/examples/ohos/example-ohos-runner/src/lib.rs
+@@ -1,3 +1,6 @@
++// Host builds compile the whole runner for `cargo test`; OHOS-only entry
++// points and device paths are unused there, so dead-code warnings are allowed
++// only outside the OHOS target.
+ #![cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ 
+ use std::sync::OnceLock;
+diff --git a/examples/ohos/example-ohos-runner/src/tests/menu.rs b/examples/ohos/example-ohos-runner/src/tests/menu.rs
+index 13e12b0600e5804d6e39e28e3ea3510fcd84144c..77b7b589338cea649dd9f270ce48a2dfb04f9940 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/menu.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/menu.rs
+@@ -12,7 +12,6 @@ use crate::harness::timeout;
+ use crate::harness::{TestFuture, TestOutcome};
+ 
+ /// Reason `menu.simulate_click` is skipped, or an empty string when supported.
+-#[cfg_attr(all(target_env = "ohos", feature = "autotest"), allow(dead_code))]
+ pub(crate) fn menu_simulate_click_skip_reason(is_ohos: bool, autotest: bool) -> &'static str {
+     if !is_ohos {
+         "menu.simulate_click requires OHOS"
+@@ -24,7 +23,6 @@ pub(crate) fn menu_simulate_click_skip_reason(is_ohos: bool, autotest: bool) ->
+ }
+ 
+ /// Reason `menu.visible` is skipped, or an empty string when supported.
+-#[cfg_attr(target_env = "ohos", allow(dead_code))]
+ pub(crate) fn menu_visible_skip_reason(is_ohos: bool) -> &'static str {
+     if !is_ohos {
+         "menu.visible requires OHOS"
+diff --git a/examples/ohos/example-ohos-runner/src/tests/tray.rs b/examples/ohos/example-ohos-runner/src/tests/tray.rs
+index f3798fddf03e1c33c02a10c6e40b4c8649e8709b..e8d0ac617a3183b026642aebcf8c0fb8ef45a1ec 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/tray.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/tray.rs
+@@ -11,7 +11,6 @@ use crate::harness::timeout;
+ use crate::harness::{TestFuture, TestOutcome};
+ 
+ /// Reason `tray.add` is skipped, or an empty string when supported.
+-#[cfg_attr(all(target_env = "ohos", feature = "autotest"), allow(dead_code))]
+ pub(crate) fn tray_add_skip_reason(is_ohos: bool, autotest: bool) -> &'static str {
+     if !is_ohos {
+         "tray.add requires OHOS"
+diff --git a/examples/ohos/example-ohos-runner/src/tests/webview.rs b/examples/ohos/example-ohos-runner/src/tests/webview.rs
+index 783e542f1d0fd320cd4eb7e3d365761c0d57cf52..f139846321a3f512c8fd4354a99326572a9422ba 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/webview.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/webview.rs
+@@ -74,6 +74,32 @@ pub fn cookie_roundtrip() -> TestFuture {
+     Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
+ }
+ 
++/// Creates the parent directory of `path` when it is missing or not a
++/// directory. Existing directories return `Ok(())`.
++#[cfg(any(target_env = "ohos", test))]
++pub(crate) fn ensure_parent_dir(path: &std::path::Path) -> std::io::Result<()> {
++    match path.parent() {
++        Some(parent) if !parent.as_os_str().is_empty() => {
++            if parent.is_dir() {
++                Ok(())
++            } else {
++                std::fs::create_dir_all(parent)
++            }
++        }
++        _ => Ok(()),
++    }
++}
++
++/// Failure outcome for a PDF export whose output directory cannot be created;
++/// names the output path and the underlying error.
++#[cfg(any(target_env = "ohos", test))]
++fn pdf_export_dir_error(path: &std::path::Path, error: &std::io::Error) -> TestOutcome {
++    TestOutcome::Fail(format!(
++        "failed to create PDF output directory for {}: {error}",
++        path.display()
++    ))
++}
++
+ /// Exports the current page with OHOS `create_pdf`, retrying while the page is
+ /// not loaded, then validates the `%PDF-` header and non-empty size.
+ #[cfg(target_env = "ohos")]
+@@ -87,8 +113,8 @@ pub fn pdf_export() -> TestFuture {
+ 
+         let outcome = timeout::with_timeout(Duration::from_secs(30), async {
+             let path = report_dir().join("webview-export.pdf");
+-            if let Some(parent) = path.parent() {
+-                let _ = std::fs::create_dir_all(parent);
++            if let Err(error) = ensure_parent_dir(&path) {
++                return pdf_export_dir_error(&path, &error);
+             }
+             let path_str = path.to_string_lossy().to_string();
+ 
+@@ -181,3 +207,50 @@ pub fn pdf_export() -> TestFuture {
+ pub fn pdf_export() -> TestFuture {
+     Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::{ensure_parent_dir, pdf_export_dir_error};
++    use crate::harness::TestOutcome;
++
++    /// UT for ensure_parent_dir creating a missing parent directory.
++    /// # Brief: a missing parent directory is created and the helper returns Ok.
++    #[test]
++    fn ut_ensure_parent_dir_creates_missing() {
++        let root = std::env::temp_dir().join(format!("runner-webview-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&root);
++        let target = root.join("nested").join("webview-export.pdf");
++        assert!(!target.parent().unwrap().exists());
++        assert!(ensure_parent_dir(&target).is_ok());
++        assert!(target.parent().unwrap().is_dir());
++        let _ = std::fs::remove_dir_all(&root);
++    }
++
++    /// UT for ensure_parent_dir failing when the parent path is a file.
++    /// # Brief: a file at the parent path yields Err and the PDF export failure names the path.
++    #[test]
++    fn ut_ensure_parent_dir_file_path_errors() {
++        let root = std::env::temp_dir().join(format!("runner-webview-file-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&root);
++        std::fs::create_dir_all(&root).unwrap();
++        let blocker = root.join("blocked");
++        std::fs::write(&blocker, b"file").unwrap();
++        let target = blocker.join("webview-export.pdf");
++        let error = ensure_parent_dir(&target).expect_err("parent file must fail");
++        let outcome = pdf_export_dir_error(&target, &error);
++        match outcome {
++            TestOutcome::Fail(message) => {
++                assert!(
++                    message.contains(&target.display().to_string()),
++                    "message: {message}"
++                );
++                assert!(
++                    message.contains("create") || message.contains("directory"),
++                    "message: {message}"
++                );
++            }
++            other => panic!("expected Fail, got {other:?}"),
++        }
++        let _ = std::fs::remove_dir_all(&root);
++    }
++}
+diff --git a/examples/ohos/example-ohos-runner/src/views/manual.rs b/examples/ohos/example-ohos-runner/src/views/manual.rs
+index 77815440c997d81b8efcd709943045166ec6e2c5..8faf1ba8345f228ea95ac65353ab6a9c8b631193 100644
+--- a/examples/ohos/example-ohos-runner/src/views/manual.rs
++++ b/examples/ohos/example-ohos-runner/src/views/manual.rs
+@@ -10,7 +10,11 @@ use dioxus::prelude::*;
+ 
+ /// Returns the message shown when the manual panel is unavailable.
+ #[cfg_attr(
+-    all(target_env = "ohos", any(feature = "mobile", feature = "desktop")),
++    all(
++        target_env = "ohos",
++        any(feature = "mobile", feature = "desktop"),
++        not(test)
++    ),
+     allow(dead_code)
+ )]
+ pub(crate) fn manual_panel_unavailable_message(

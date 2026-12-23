@@ -1,0 +1,437 @@
+From 9579eac74b175c4b400da529edd9537d5217f79b Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 23:02:40 +0800
+Subject: [PATCH 176/186] feat(cli): warn on OHOS device ABI probe fallback and
+ document clang wrappers (r6 p5 task 3)
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ packages/cli/src/build/ohos.rs       | 128 ++++++++++++----
+ packages/cli/src/build/ohos/tests.rs | 212 +++++++++++++++++++++++++++
+ packages/cli/src/build/request.rs    |   8 +-
+ 3 files changed, 319 insertions(+), 29 deletions(-)
+
+diff --git a/packages/cli/src/build/ohos.rs b/packages/cli/src/build/ohos.rs
+index 1f97fe7bb63dfb4caea377288230be92e55452eb..76456258b686c4bea3548d04e32757bd07bc78a1 100644
+--- a/packages/cli/src/build/ohos.rs
++++ b/packages/cli/src/build/ohos.rs
+@@ -82,16 +82,6 @@ pub(crate) fn ohos_hdc_target_args(device: Option<&str>) -> Vec<String> {
+     }
+ }
+ 
+-fn ohos_abilist_query_args(device: Option<&str>) -> Vec<String> {
+-    let mut args = ohos_hdc_target_args(device);
+-    args.extend(
+-        ["shell", "param", "get", "const.product.cpu.abilist"]
+-            .into_iter()
+-            .map(str::to_string),
+-    );
+-    args
+-}
+-
+ /// Select the explicit triple, then a probed device triple, then the host one.
+ pub(crate) fn choose_ohos_triple(
+     explicit: Option<Triple>,
+@@ -372,10 +362,17 @@ impl OhosTools {
+         self.native_root.join("sysroot")
+     }
+ 
++    /// Resolve the C compiler driver for `triple`.
++    ///
++    /// On Unix the SDK's `llvm/bin` ships POSIX shell wrappers named after the
++    /// **full** Rust target triple, e.g.
++    /// `aarch64-unknown-linux-ohos-clang` (observed locally as a `#!/bin/sh`
++    /// script invoking `clang -target aarch64-linux-ohos --sysroot=...`). Those
++    /// wrappers cannot run on Windows, where the SDK only provides
++    /// `clang.exe`; there the driver is plain `clang.exe` and the `.cmd` shim
++    /// built by [`Self::ohos_linker`] passes `--target=<sysroot_target>` and
++    /// `--sysroot=<sysroot>` using the mapping from [`Self::sysroot_target`].
+     pub(crate) fn ohos_cc(&self, triple: &Triple) -> PathBuf {
+-        // The SDK's `<triple>-clang` driver is a POSIX shell script. It cannot be
+-        // executed on Windows, so use the plain driver and pass `--target` via
+-        // CFLAGS/CFLAGS_<triple> there.
+         if cfg!(windows) {
+             return self.llvm_bin().join("clang.exe");
+         }
+@@ -383,6 +380,13 @@ impl OhosTools {
+         self.llvm_bin().join(format!("{}-clang", triple))
+     }
+ 
++    /// Resolve the C++ compiler driver for `triple`.
++    ///
++    /// Like [`Self::ohos_cc`], Unix uses the **full** triple wrapper
++    /// `{triple}-clang++` (for example
++    /// `aarch64-unknown-linux-ohos-clang++`), while Windows uses
++    /// `clang++.exe` together with the `--target=<sysroot_target>` /
++    /// `--sysroot=<sysroot>` flags derived via [`Self::sysroot_target`].
+     pub(crate) fn ohos_cxx(&self, triple: &Triple) -> PathBuf {
+         if cfg!(windows) {
+             return self.llvm_bin().join("clang++.exe");
+@@ -393,10 +397,12 @@ impl OhosTools {
+ 
+     /// The linker driver for the target.
+     ///
+-    /// On Unix the SDK's target-prefixed `clang` wrapper bakes in
+-    /// `--target`/`--sysroot`. On Windows those wrappers are shell scripts, so
+-    /// generate an equivalent `.cmd` shim that forwards all arguments to
+-    /// `clang.exe`.
++    /// On Unix the SDK's **full**-triple wrapper `{triple}-clang` (e.g.
++    /// `aarch64-unknown-linux-ohos-clang`, a `#!/bin/sh` script) already bakes
++    /// in `--target`/`--sysroot`. On Windows those wrappers are shell scripts,
++    /// so generate an equivalent `.cmd` shim that forwards all arguments to
++    /// `clang.exe` with `--target=<sysroot_target>` (from [`Self::sysroot_target`])
++    /// and `--sysroot=<sysroot>`.
+     pub(crate) fn ohos_linker(&self, triple: &Triple) -> Result<PathBuf> {
+         if !cfg!(windows) {
+             return Ok(self.llvm_bin().join(format!("{}-clang", triple)));
+@@ -492,30 +498,98 @@ impl OhosTools {
+ 
+     /// Probe a connected OHOS device (or the explicit `device` serial) and map
+     /// its CPU ABI to a Rust triple.
++    ///
++    /// Failures are reported through `tracing::warn!` so callers know the
++    /// build falls back to the host architecture.
+     pub(crate) fn autodetect_device_triple_for(&self, device: Option<&str>) -> Option<Triple> {
+         let hdc = self.hdc().ok()?;
+-        self.autodetect_device_triple_for_with(device, |args| {
+-            let output = std::process::Command::new(&hdc).args(args).output().ok()?;
++        let run = |serial: &str, args: &[&str]| -> std::result::Result<String, String> {
++            let mut command = std::process::Command::new(&hdc);
++            if !serial.is_empty() {
++                command.arg("-t").arg(serial);
++            }
++            let output = command.args(args).output().map_err(|e| e.to_string())?;
+             if !output.status.success() {
+-                return None;
++                let stderr = String::from_utf8_lossy(&output.stderr);
++                let reason = stderr.trim();
++                return Err(if reason.is_empty() {
++                    format!("hdc exited with {}", output.status)
++                } else {
++                    reason.to_string()
++                });
+             }
+-            Some(String::from_utf8_lossy(&output.stdout).into_owned())
++            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
++        };
++        self.autodetect_device_triple_for_with_warn(device, &run, &mut |message| {
++            tracing::warn!("{message}")
+         })
+     }
+ 
++    /// Injectable variant of [`Self::autodetect_device_triple_for_with`] that
++    /// also emits human-readable warnings when probing falls back to the host
++    /// architecture.
++    ///
++    /// `run(serial, args)` executes an `hdc` invocation (`serial` is empty for
++    /// `hdc list targets`); `warn` receives each warning message.
++    pub(crate) fn autodetect_device_triple_for_with_warn(
++        &self,
++        device: Option<&str>,
++        run: &dyn Fn(&str, &[&str]) -> std::result::Result<String, String>,
++        warn: &mut dyn FnMut(&str),
++    ) -> Option<Triple> {
++        let serial = match device {
++            Some(serial) => Some(serial.to_string()),
++            None => match run("", &["list", "targets"]) {
++                Ok(output) => parse_ohos_hdc_targets(&output),
++                Err(_) => None,
++            },
++        };
++        let Some(serial) = serial else {
++            warn("no OHOS device detected; falling back to host architecture for target triple");
++            return None;
++        };
++        let output = match run(
++            &serial,
++            &["shell", "param", "get", "const.product.cpu.abilist"],
++        ) {
++            Ok(output) => output,
++            Err(error) => {
++                warn(&format!(
++                    "hdc probe failed for device {serial}: {error}; falling back to host architecture"
++                ));
++                return None;
++            }
++        };
++        match parse_ohos_abilist_triple(&output) {
++            Some(triple) => Some(triple),
++            None => {
++                warn("unable to parse device ABI from hdc output; falling back to host architecture");
++                None
++            }
++        }
++    }
++
+     /// Injectable variant of [`Self::autodetect_device_triple_for`] for tests.
+     pub(crate) fn autodetect_device_triple_for_with(
+         &self,
+         device: Option<&str>,
+         run: impl FnOnce(&[String]) -> Option<String>,
+     ) -> Option<Triple> {
+-        let serial = match device {
+-            Some(serial) => Some(serial.to_string()),
+-            None => self.first_device_serial(),
++        let run = std::cell::RefCell::new(Some(run));
++        let invoke = |serial: &str, args: &[&str]| -> std::result::Result<String, String> {
++            let mut full_args = Vec::with_capacity(args.len() + 2);
++            if !serial.is_empty() {
++                full_args.push("-t".to_string());
++                full_args.push(serial.to_string());
++            }
++            full_args.extend(args.iter().map(|arg| (*arg).to_string()));
++            let func = run
++                .borrow_mut()
++                .take()
++                .ok_or_else(|| "probe already ran".to_string())?;
++            func(&full_args).ok_or_else(|| "hdc probe failed".to_string())
+         };
+-        let args = ohos_abilist_query_args(serial.as_deref());
+-        let output = run(&args)?;
+-        parse_ohos_abilist_triple(&output)
++        self.autodetect_device_triple_for_with_warn(device, &invoke, &mut |_| {})
+     }
+ 
+     /// Serial of the first connected OHOS device, if any.
+diff --git a/packages/cli/src/build/ohos/tests.rs b/packages/cli/src/build/ohos/tests.rs
+index 11b2582fe401edf77958d057c8bc746663f6a36a..43ad96c18e2958c7f9ca3bc8e53c0ee4e0f97b15 100644
+--- a/packages/cli/src/build/ohos/tests.rs
++++ b/packages/cli/src/build/ohos/tests.rs
+@@ -827,6 +827,218 @@ fn ohos_device_probe_uses_target_serial_and_returns_abilist_triple() {
+         .is_none());
+ }
+ 
++/// UT: device probing without a device warns about falling back to host.
++#[test]
++fn autodetect_device_triple_warns_when_no_device() {
++    let tools = OhosTools {
++        sdk_root: PathBuf::from("/sdk"),
++        native_root: PathBuf::from("/sdk/native"),
++    };
++    let mut warnings = Vec::new();
++    let probed = tools.autodetect_device_triple_for_with_warn(
++        None,
++        &|serial, args| {
++            assert_eq!(serial, "");
++            assert_eq!(args, &["list", "targets"]);
++            Ok(String::new())
++        },
++        &mut |message| warnings.push(message.to_string()),
++    );
++    assert!(probed.is_none());
++    assert_eq!(warnings.len(), 1, "{warnings:?}");
++    assert!(warnings[0].contains("no OHOS device detected"), "{warnings:?}");
++    assert!(
++        warnings[0].contains("falling back to host architecture"),
++        "{warnings:?}"
++    );
++}
++
++/// UT: hdc probe failure warns with the device serial and error.
++#[test]
++fn autodetect_device_triple_warns_on_hdc_failure() {
++    let tools = OhosTools {
++        sdk_root: PathBuf::from("/sdk"),
++        native_root: PathBuf::from("/sdk/native"),
++    };
++    let mut warnings = Vec::new();
++    let probed = tools.autodetect_device_triple_for_with_warn(
++        Some("SERIAL"),
++        &|serial, args| {
++            assert_eq!(serial, "SERIAL");
++            assert_eq!(args, &["shell", "param", "get", "const.product.cpu.abilist"]);
++            Err("device offline".to_string())
++        },
++        &mut |message| warnings.push(message.to_string()),
++    );
++    assert!(probed.is_none());
++    assert_eq!(warnings.len(), 1, "{warnings:?}");
++    assert!(
++        warnings[0].contains("hdc probe failed for device SERIAL: device offline"),
++        "{warnings:?}"
++    );
++    assert!(
++        warnings[0].contains("falling back to host architecture"),
++        "{warnings:?}"
++    );
++}
++
++/// UT: unparseable abilist output warns about falling back to host.
++#[test]
++fn autodetect_device_triple_warns_on_unparseable_output() {
++    let tools = OhosTools {
++        sdk_root: PathBuf::from("/sdk"),
++        native_root: PathBuf::from("/sdk/native"),
++    };
++    let mut warnings = Vec::new();
++    let probed = tools.autodetect_device_triple_for_with_warn(
++        Some("SERIAL"),
++        &|_, _| Ok("not-an-abi".to_string()),
++        &mut |message| warnings.push(message.to_string()),
++    );
++    assert!(probed.is_none());
++    assert_eq!(warnings.len(), 1, "{warnings:?}");
++    assert!(
++        warnings[0].contains("unable to parse device ABI from hdc output"),
++        "{warnings:?}"
++    );
++    assert!(
++        warnings[0].contains("falling back to host architecture"),
++        "{warnings:?}"
++    );
++}
++
++/// UT: successful device probing does not warn.
++#[test]
++fn autodetect_device_triple_does_not_warn_on_success() {
++    let tools = OhosTools {
++        sdk_root: PathBuf::from("/sdk"),
++        native_root: PathBuf::from("/sdk/native"),
++    };
++    let mut warnings = Vec::new();
++    let probed = tools.autodetect_device_triple_for_with_warn(
++        Some("SERIAL"),
++        &|_, _| Ok("arm64-v8a\n".to_string()),
++        &mut |message| warnings.push(message.to_string()),
++    );
++    assert_eq!(probed, Some("aarch64-unknown-linux-ohos".parse().unwrap()));
++    assert!(warnings.is_empty(), "{warnings:?}");
++}
++
++/// UT: production device probing routes warnings through `tracing::warn!`.
++#[test]
++fn autodetect_device_triple_for_uses_tracing_warn() {
++    let source = include_str!("../ohos.rs");
++    let production = source.split("#[cfg(test)]").next().unwrap_or(source);
++    let start = production
++        .find("pub(crate) fn autodetect_device_triple_for(")
++        .expect("autodetect_device_triple_for must exist");
++    let rest = &production[start..];
++    let end = rest.find("\n    }\n").unwrap_or(rest.len());
++    let body = &rest[..end];
++    assert!(
++        body.contains("tracing::warn!"),
++        "autodetect_device_triple_for must log warnings via tracing::warn!"
++    );
++    assert!(
++        body.contains("autodetect_device_triple_for_with_warn"),
++        "autodetect_device_triple_for must delegate to autodetect_device_triple_for_with_warn"
++    );
++}
++
++/// UT: Unix cc/cxx/linker resolve full-triple clang wrapper scripts.
++#[cfg(not(windows))]
++#[test]
++fn ohos_cc_cxx_linker_use_full_triple_wrappers() {
++    let sdk = tempfile::tempdir().expect("tempdir");
++    let tools = ohos_tools_for_test(sdk.path());
++    for triple_text in [
++        "aarch64-unknown-linux-ohos",
++        "armv7-unknown-linux-ohos",
++        "x86_64-unknown-linux-ohos",
++        "i686-unknown-linux-ohos",
++    ] {
++        let target = triple(triple_text);
++        let clang = format!("{triple_text}-clang");
++        let clangxx = format!("{triple_text}-clang++");
++        let cc = tools.ohos_cc(&target);
++        assert_eq!(
++            cc.file_name().and_then(|name| name.to_str()),
++            Some(clang.as_str()),
++            "{triple_text}"
++        );
++        assert_eq!(cc.parent(), Some(tools.llvm_bin().as_path()));
++        let cxx = tools.ohos_cxx(&target);
++        assert_eq!(
++            cxx.file_name().and_then(|name| name.to_str()),
++            Some(clangxx.as_str()),
++            "{triple_text}"
++        );
++        let linker = tools.ohos_linker(&target).expect("linker");
++        assert_eq!(
++            linker.file_name().and_then(|name| name.to_str()),
++            Some(clang.as_str()),
++            "{triple_text}"
++        );
++    }
++}
++
++/// UT: Windows cc/cxx use clang.exe/clang++.exe and the linker is a `.cmd`
++/// shim forwarding `--target` and `--sysroot`.
++#[cfg(windows)]
++#[test]
++fn ohos_windows_tool_uses_clang_exe_and_shim() {
++    let sdk = tempfile::tempdir().expect("tempdir");
++    let tools = ohos_tools_for_test(sdk.path());
++    let target = triple("aarch64-unknown-linux-ohos");
++    assert_eq!(
++        tools
++            .ohos_cc(&target)
++            .file_name()
++            .and_then(|name| name.to_str()),
++        Some("clang.exe")
++    );
++    assert_eq!(
++        tools
++            .ohos_cxx(&target)
++            .file_name()
++            .and_then(|name| name.to_str()),
++        Some("clang++.exe")
++    );
++    let linker = tools.ohos_linker(&target).expect("linker shim");
++    assert_eq!(
++        linker.extension().and_then(|ext| ext.to_str()),
++        Some("cmd")
++    );
++    let contents = std::fs::read_to_string(&linker).expect("read shim");
++    assert!(contents.contains("clang.exe"), "{contents}");
++    assert!(contents.contains("--target=aarch64-linux-ohos"), "{contents}");
++    assert!(contents.contains("--sysroot="), "{contents}");
++}
++
++/// UT: tool resolution docs describe the full-triple wrapper convention.
++#[test]
++fn ohos_tool_docs_mention_full_triple_wrappers() {
++    let source = include_str!("../ohos.rs");
++    let production = source.split("#[cfg(test)]").next().unwrap_or(source);
++    for signature in ["fn ohos_cc(", "fn ohos_cxx(", "fn ohos_linker("] {
++        let fn_start = production
++            .find(signature)
++            .unwrap_or_else(|| panic!("missing {signature}"));
++        let before = &production[..fn_start];
++        let doc_start = before.rfind("\n\n").map(|idx| idx + 2).unwrap_or(0);
++        let doc = &production[doc_start..fn_start];
++        assert!(doc.contains("full"), "{signature} docs must mention full triple: {doc}");
++        assert!(
++            doc.contains("aarch64-unknown-linux-ohos-clang"),
++            "{signature} docs must mention the full-triple wrapper: {doc}"
++        );
++        assert!(
++            doc.contains("sysroot_target"),
++            "{signature} docs must reference sysroot_target: {doc}"
++        );
++    }
++}
++
+ /// UT: triple selection prefers explicit, then probed, then host.
+ #[test]
+ fn choose_ohos_triple_prefers_explicit_then_probed_then_host() {
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 8f0b9e0a75801ae2d87d6ff8f178e129bf82c6d8..7925738334c1741704ed8088ba72919019ae30da 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -1057,8 +1057,12 @@ impl BuildRequest {
+                 // Prefer the connected device's CPU ABI: hosts are usually
+                 // x86_64 while OHOS phones are arm64. Fall back to the host
+                 // architecture (emulator on x86_64) when no device is attached.
+-                let probed = super::get_ohos_tools()
+-                    .and_then(|tools| tools.autodetect_device_triple_for(device.as_deref()));
++                let probed = if triple.is_none() {
++                    super::get_ohos_tools()
++                        .and_then(|tools| tools.autodetect_device_triple_for(device.as_deref()))
++                } else {
++                    None
++                };
+                 triple = Some(super::choose_ohos_triple(triple, probed, || {
+                     host_ohos_triple(Triple::host().architecture)
+                 })?);

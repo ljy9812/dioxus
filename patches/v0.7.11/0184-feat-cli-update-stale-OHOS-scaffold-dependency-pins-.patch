@@ -1,0 +1,409 @@
+From ab0729c96fce4795ceeeb940d62b46988161e8d2 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 23:19:04 +0800
+Subject: [PATCH 184/186] feat(cli): update stale OHOS scaffold dependency pins
+ in place (r6 p5 task 11)
+
+---
+ packages/cli/src/cli/ohos_scaffold.rs       |  64 ++++-
+ packages/cli/src/cli/ohos_scaffold/tests.rs | 274 +++++++++++++++++++-
+ 2 files changed, 327 insertions(+), 11 deletions(-)
+
+diff --git a/packages/cli/src/cli/ohos_scaffold.rs b/packages/cli/src/cli/ohos_scaffold.rs
+index 397481e812c3e15aae3aff61b83c584aceec5bac..2c6e95d745527b5017df6ce518a76ba4a34c2a4c 100644
+--- a/packages/cli/src/cli/ohos_scaffold.rs
++++ b/packages/cli/src/cli/ohos_scaffold.rs
+@@ -12,9 +12,15 @@ use syn::spanned::Spanned;
+ 
+ pub(crate) const OHOS_ABILITY_REPO: &str =
+     "https://github.com/harmony-contrib/openharmony-ability.git";
+-/// Pinned revision of `openharmony-ability` used by generated projects.
++/// Pinned short git revision of `openharmony-ability` used by generated
++/// projects.
++///
++/// Source: the `openharmony-ability` pin inside `deps-tauri3` (update this
++/// value together with the companion repository sync). Format: 8-character
++/// lowercase hexadecimal git rev.
+ pub(crate) const OHOS_ABILITY_REV: &str = "2a74f81d";
+-/// Exact napi version matching `Cargo.lock: napi-ohos 1.2.0`.
++/// Exact napi version matching the workspace `Cargo.lock` entries for
++/// `napi-ohos`, `napi-derive-ohos` and `napi-build-ohos`.
+ ///
+ /// This must match the napi version used by openharmony-ability itself, or the
+ /// scaffolded cdylib links a second, incompatible napi runtime.
+@@ -303,13 +309,13 @@ fn update_ohos_cargo_toml_with_env(
+         "openharmony-ability-derive",
+         &derive_entries,
+     );
+-    upsert_string_dep(ohos_dependencies, "napi-ohos", OHOS_NAPI_VERSION);
+-    upsert_string_dep(ohos_dependencies, "napi-derive-ohos", OHOS_NAPI_VERSION);
++    upsert_pinned_string_dep(ohos_dependencies, "napi-ohos", OHOS_NAPI_VERSION);
++    upsert_pinned_string_dep(ohos_dependencies, "napi-derive-ohos", OHOS_NAPI_VERSION);
+     // `#[ability]` expands to code that calls `log::info!`/`log::error!`
+     upsert_string_dep(ohos_dependencies, "log", "0.4");
+ 
+     let build_dependencies = ensure_table(&mut doc["build-dependencies"])?;
+-    upsert_string_dep(build_dependencies, "napi-build-ohos", OHOS_NAPI_VERSION);
++    upsert_pinned_string_dep(build_dependencies, "napi-build-ohos", OHOS_NAPI_VERSION);
+ 
+     std::fs::write(&cargo_toml_path, doc.to_string())
+         .with_context(|| format!("failed to write {}", cargo_toml_path.display()))?;
+@@ -767,22 +773,62 @@ fn array_value<const N: usize>(values: [&str; N]) -> toml_edit::Value {
+     toml_edit::Value::from(array)
+ }
+ 
++/// Insert a string dependency only when it is missing.
++///
++/// Used for `log`, where a user-pinned version must not be overwritten.
+ fn upsert_string_dep(table: &mut toml_edit::Table, key: &str, version: &str) {
+     if !table.contains_key(key) {
+         table[key] = toml_edit::value(version);
+     }
+ }
+ 
++/// Overwrite a dependency with a pinned string version.
++///
++/// Any existing value (string, inline table or other type) is replaced.
++fn upsert_pinned_string_dep(table: &mut toml_edit::Table, key: &str, version: &str) {
++    table[key] = toml_edit::value(version);
++}
++
++/// Update a dependency inline table in place.
++///
++/// Sets the given `entries` (overwriting existing values for those keys) and
++/// removes source keys that conflict with the new source mode: when `entries`
++/// contains `git`, `path`/`branch`/`tag`/`version`/`registry` are removed;
++/// when it contains `path`, `git`/`rev`/`branch`/`tag`/`version`/`registry`
++/// are removed. Extra keys such as `features`, `default-features`, `package`
++/// and `optional` are preserved. A non-table existing value is replaced by an
++/// inline table.
+ fn upsert_inline_dep(
+     table: &mut toml_edit::Table,
+     key: &str,
+     entries: &[(&str, toml_edit::Value)],
+ ) {
+-    if table.contains_key(key) {
+-        return;
+-    }
++    let mut inline = match table.get(key) {
++        Some(toml_edit::Item::Value(toml_edit::Value::InlineTable(existing))) => existing.clone(),
++        Some(toml_edit::Item::Table(existing)) => {
++            let mut inline = toml_edit::InlineTable::default();
++            for (entry_key, item) in existing.iter() {
++                if let Some(value) = item.as_value() {
++                    inline.insert(entry_key, value.clone());
++                }
++            }
++            inline
++        }
++        _ => toml_edit::InlineTable::default(),
++    };
+ 
+-    let mut inline = toml_edit::InlineTable::default();
++    let has_git = entries.iter().any(|(entry_key, _)| *entry_key == "git");
++    let has_path = entries.iter().any(|(entry_key, _)| *entry_key == "path");
++    let conflict_keys: &[&str] = if has_git {
++        &["path", "branch", "tag", "version", "registry"]
++    } else if has_path {
++        &["git", "rev", "branch", "tag", "version", "registry"]
++    } else {
++        &[]
++    };
++    for conflict in conflict_keys {
++        let _ = inline.remove(conflict);
++    }
+     for (entry_key, value) in entries {
+         inline.insert(*entry_key, value.clone());
+     }
+diff --git a/packages/cli/src/cli/ohos_scaffold/tests.rs b/packages/cli/src/cli/ohos_scaffold/tests.rs
+index 44df3220dc462bc7219f8a4a928f884fa0f42cfd..2054841f583873958aaa95763c34b8602faf8ba2 100644
+--- a/packages/cli/src/cli/ohos_scaffold/tests.rs
++++ b/packages/cli/src/cli/ohos_scaffold/tests.rs
+@@ -707,8 +707,7 @@ fn scaffold_pins_ability_rev_and_exact_napi_version() -> Result<()> {
+ 
+ /// UT: path-mode ability dependencies do not carry a rev key.
+ #[test]
+-fn scaffold_path_dependency_omits_ability_rev() -> Result<()> {
+-    let dir = TempDir::new()?;
++fn scaffold_path_dependency_omits_ability_rev() -> Result<()> {    let dir = TempDir::new()?;
+     let root = dir.path();
+     let dioxus_dir = root.join("dioxus").join("packages").join("dioxus");
+     fs::create_dir_all(&dioxus_dir)?;
+@@ -747,6 +746,277 @@ fn scaffold_path_dependency_omits_ability_rev() -> Result<()> {
+     Ok(())
+ }
+ 
++fn cargo_toml_with_ohos_deps(ohos_deps: &str, build_deps: &str) -> String {
++    format!(
++        r#"[package]
++name = "hello-ohos"
++version = "0.1.0"
++edition = "2021"
++
++[dependencies]
++dioxus = {{ version = "0.7.0", features = [] }}
++
++[build-dependencies]
++{build_deps}
++
++[features]
++default = ["web"]
++web = ["dioxus/web"]
++desktop = ["dioxus/desktop"]
++
++[target.'cfg(target_env = "ohos")'.dependencies]
++{ohos_deps}
++"#
++    )
++}
++
++fn write_sibling_ability_layout(root: &Path) -> Result<PathBuf> {
++    let dioxus_dir = root.join("dioxus").join("packages").join("dioxus");
++    fs::create_dir_all(&dioxus_dir)?;
++    fs::write(
++        dioxus_dir.join("Cargo.toml"),
++        "[package]\nname = \"dioxus\"\nversion = \"0.7.0\"\n",
++    )?;
++    for name in ["ability", "derive"] {
++        let crate_dir = root
++            .join("deps-tauri3")
++            .join("openharmony-ability")
++            .join("crates")
++            .join(name);
++        fs::create_dir_all(&crate_dir)?;
++        fs::write(crate_dir.join("Cargo.toml"), "[package]\nname = \"stub\"\n")?;
++    }
++    Ok(dunce::canonicalize(&dioxus_dir)?)
++}
++
++/// UT: stale napi pins (string and inline) are overwritten with the exact version.
++#[test]
++fn scaffold_updates_stale_napi_pins() -> Result<()> {
++    let dir = TempDir::new()?;
++    let app = dir.path().join("app");
++    let toml = cargo_toml_with_ohos_deps(
++        "napi-ohos = \"1.1\"\nnapi-derive-ohos = { version = \"1.1\", default-features = false }\n",
++        "napi-build-ohos = \"1.1\"\n",
++    );
++    write_fixture(&app, &toml, SCAFFOLD_MAIN_RS)?;
++    adapt_ohos_scaffold_with_options_and_env(&app, &OhosScaffoldOptions::default(), None)?;
++    let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++    let deps = ohos_dependencies(&doc).context("ohos dependencies")?;
++    for name in ["napi-ohos", "napi-derive-ohos"] {
++        assert_eq!(
++            deps.get(name)
++                .and_then(|item| item.as_value())
++                .and_then(|value| value.as_str()),
++            Some(OHOS_NAPI_VERSION),
++            "{name}"
++        );
++    }
++    let build_deps = doc["build-dependencies"].as_table().context("build deps")?;
++    assert_eq!(
++        build_deps
++            .get("napi-build-ohos")
++            .and_then(|item| item.as_value())
++            .and_then(|value| value.as_str()),
++        Some(OHOS_NAPI_VERSION)
++    );
++    Ok(())
++}
++
++/// UT: stale ability revs are updated and conflicting branch/tag keys removed.
++#[test]
++fn scaffold_updates_stale_ability_rev() -> Result<()> {
++    let dir = TempDir::new()?;
++    let app = dir.path().join("app");
++    let toml = cargo_toml_with_ohos_deps(
++        r#"openharmony-ability = { git = "https://example.com/old.git", rev = "deadbeef", branch = "main", tag = "v0.1" }
++openharmony-ability-derive = { git = "https://example.com/old.git", rev = "deadbeef", branch = "main", tag = "v0.1" }
++"#,
++        "",
++    );
++    write_fixture(&app, &toml, SCAFFOLD_MAIN_RS)?;
++    adapt_ohos_scaffold_with_options_and_env(&app, &OhosScaffoldOptions::default(), None)?;
++    let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++    let deps = ohos_dependencies(&doc).context("ohos dependencies")?;
++    for name in ["openharmony-ability", "openharmony-ability-derive"] {
++        let dep = inline_dep(deps, name).context("inline dep")?;
++        assert_eq!(
++            dep.get("git").and_then(|v| v.as_str()),
++            Some(OHOS_ABILITY_REPO),
++            "{name}"
++        );
++        assert_eq!(
++            dep.get("rev").and_then(|v| v.as_str()),
++            Some(OHOS_ABILITY_REV),
++            "{name}"
++        );
++        for removed in ["branch", "tag", "path", "version", "registry"] {
++            assert!(dep.get(removed).is_none(), "{name} must not keep {removed}");
++        }
++    }
++    Ok(())
++}
++
++/// UT: switching between git and path ability dependencies removes the old source keys.
++#[test]
++fn scaffold_switches_ability_git_to_path_and_back() -> Result<()> {
++    let dir = TempDir::new()?;
++    let root = dir.path();
++    let dioxus_dir = write_sibling_ability_layout(root)?;
++    let app = root.join("app");
++    let toml = cargo_toml_with_ohos_deps(
++        r#"openharmony-ability = { git = "https://example.com/old.git", rev = "deadbeef" }
++openharmony-ability-derive = { git = "https://example.com/old.git", rev = "deadbeef" }
++"#,
++        "",
++    );
++    write_fixture(&app, &toml, SCAFFOLD_MAIN_RS)?;
++    let options = OhosScaffoldOptions {
++        dioxus_path: Some(dioxus_dir),
++        explicit_ohos: true,
++    };
++    adapt_ohos_scaffold_with_options_and_env(&app, &options, None)?;
++    let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++    let deps = ohos_dependencies(&doc).context("ohos dependencies")?;
++    for name in ["openharmony-ability", "openharmony-ability-derive"] {
++        let dep = inline_dep(deps, name).context("inline dep")?;
++        assert!(dep.get("path").is_some(), "{name}");
++        assert!(dep.get("git").is_none(), "{name}");
++        assert!(dep.get("rev").is_none(), "{name}");
++    }
++
++    adapt_ohos_scaffold_with_options_and_env(&app, &OhosScaffoldOptions::default(), None)?;
++    let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++    let deps = ohos_dependencies(&doc).context("ohos dependencies")?;
++    for name in ["openharmony-ability", "openharmony-ability-derive"] {
++        let dep = inline_dep(deps, name).context("inline dep")?;
++        assert_eq!(
++            dep.get("git").and_then(|v| v.as_str()),
++            Some(OHOS_ABILITY_REPO),
++            "{name}"
++        );
++        assert_eq!(
++            dep.get("rev").and_then(|v| v.as_str()),
++            Some(OHOS_ABILITY_REV),
++            "{name}"
++        );
++        assert!(dep.get("path").is_none(), "{name}");
++    }
++    Ok(())
++}
++
++/// UT: extra dependency keys survive source updates.
++#[test]
++fn scaffold_preserves_extra_dep_keys() -> Result<()> {
++    let dir = TempDir::new()?;
++    let app = dir.path().join("app");
++    let toml = cargo_toml_with_ohos_deps(
++        r#"openharmony-ability = { git = "https://example.com/old.git", rev = "deadbeef", features = ["foo"], default-features = false, package = "ability-real", optional = true }
++openharmony-ability-derive = { git = "https://example.com/old.git", rev = "deadbeef", features = ["bar"], default-features = false, package = "derive-real", optional = true }
++"#,
++        "",
++    );
++    write_fixture(&app, &toml, SCAFFOLD_MAIN_RS)?;
++    adapt_ohos_scaffold_with_options_and_env(&app, &OhosScaffoldOptions::default(), None)?;
++    let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++    let deps = ohos_dependencies(&doc).context("ohos dependencies")?;
++    for (name, feature, package) in [
++        ("openharmony-ability", "foo", "ability-real"),
++        ("openharmony-ability-derive", "bar", "derive-real"),
++    ] {
++        let dep = inline_dep(deps, name).context("inline dep")?;
++        assert_eq!(
++            dep.get("git").and_then(|v| v.as_str()),
++            Some(OHOS_ABILITY_REPO),
++            "{name}"
++        );
++        assert_eq!(
++            dep.get("rev").and_then(|v| v.as_str()),
++            Some(OHOS_ABILITY_REV),
++            "{name}"
++        );
++        let features = dep
++            .get("features")
++            .and_then(|value| value.as_array())
++            .context("features array")?;
++        assert!(
++            features.iter().any(|value| value.as_str() == Some(feature)),
++            "{name}: {features:?}"
++        );
++        assert_eq!(
++            dep.get("default-features").and_then(|v| v.as_bool()),
++            Some(false),
++            "{name}"
++        );
++        assert_eq!(
++            dep.get("package").and_then(|v| v.as_str()),
++            Some(package),
++            "{name}"
++        );
++        assert_eq!(
++            dep.get("optional").and_then(|v| v.as_bool()),
++            Some(true),
++            "{name}"
++        );
++    }
++    Ok(())
++}
++
++/// UT: the scaffold keeps a user-pinned log version.
++#[test]
++fn scaffold_preserves_user_log_version() -> Result<()> {
++    let dir = TempDir::new()?;
++    let app = dir.path().join("app");
++    let toml = cargo_toml_with_ohos_deps("log = \"0.4.99\"\n", "");
++    write_fixture(&app, &toml, SCAFFOLD_MAIN_RS)?;
++    adapt_ohos_scaffold_with_options_and_env(&app, &OhosScaffoldOptions::default(), None)?;
++    let doc = fs::read_to_string(app.join("Cargo.toml"))?.parse::<toml_edit::DocumentMut>()?;
++    let deps = ohos_dependencies(&doc).context("ohos dependencies")?;
++    assert_eq!(
++        deps.get("log")
++            .and_then(|item| item.as_value())
++            .and_then(|value| value.as_str()),
++        Some("0.4.99")
++    );
++    Ok(())
++}
++
++/// UT: the pinned napi version matches the workspace Cargo.lock.
++#[test]
++fn scaffold_napi_pin_matches_cargo_lock() -> Result<()> {
++    let lock_path = Path::new(env!("CARGO_MANIFEST_DIR"))
++        .join("..")
++        .join("..")
++        .join("Cargo.lock");
++    let lock_source = fs::read_to_string(&lock_path)
++        .with_context(|| format!("read {}", lock_path.display()))?;
++    let lock: toml::Value = toml::from_str(&lock_source)?;
++    let packages = lock
++        .get("package")
++        .and_then(|packages| packages.as_array())
++        .context("package array")?;
++    let expected = OHOS_NAPI_VERSION.trim_start_matches('=');
++    for name in ["napi-ohos", "napi-derive-ohos", "napi-build-ohos"] {
++        let version = packages
++            .iter()
++            .find(|package| package.get("name").and_then(|name| name.as_str()) == Some(name))
++            .and_then(|package| package.get("version").and_then(|version| version.as_str()));
++        assert_eq!(version, Some(expected), "{name} version in Cargo.lock");
++    }
++    Ok(())
++}
++
++/// UT: OHOS_ABILITY_REV is an 8-character lowercase hexadecimal git rev.
++#[test]
++fn ohos_ability_rev_is_short_git_rev() {
++    assert_eq!(OHOS_ABILITY_REV.len(), 8, "{OHOS_ABILITY_REV}");
++    assert!(
++        OHOS_ABILITY_REV
++            .chars()
++            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
++        "{OHOS_ABILITY_REV}"
++    );
++}
++
+ /// UT: scaffold uses the synced ability rev and env/ancestor layout candidates.
+ #[test]
+ fn scaffold_uses_synced_ability_rev_and_layout_candidates() -> Result<()> {

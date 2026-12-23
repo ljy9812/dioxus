@@ -1,7 +1,7 @@
 From 46d9a487f3c050890a6cbcbee0812e272cba456a Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:33:51 +0800
-Subject: [PATCH 079/143] fix(desktop): validate URL once and return
+Subject: [PATCH 079/186] fix(desktop): validate URL once and return
  DetachedUrlTask from open_url_detached
 
 ---

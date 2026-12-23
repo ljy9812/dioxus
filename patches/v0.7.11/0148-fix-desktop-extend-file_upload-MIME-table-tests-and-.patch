@@ -1,0 +1,180 @@
+From 10d79459b992e26091477f62cba196bd0e6696b5 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 19:18:40 +0800
+Subject: [PATCH 148/186] fix(desktop): extend file_upload MIME table tests and
+ document metadata degradation
+
+---
+ packages/desktop/src/file_upload.rs | 102 +++++++++++++++++++++++++---
+ 1 file changed, 94 insertions(+), 8 deletions(-)
+
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index bcefa68c1e181ffe828a1e6dbf877e5dbf248d4d..dce74dac10cb54df3683843ec6d2d5c9dbfaf546 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -655,6 +655,12 @@ impl NativeFileData for DesktopFileData {
+         file_size_or_zero(&self.0)
+     }
+ 
++    /// Returns the file modification time in seconds since the Unix epoch.
++    ///
++    /// # Metadata degradation
++    ///
++    /// missing or unreadable metadata, or a modification time before the Unix
++    /// epoch, degrades to `0` instead of panicking.
+     fn last_modified(&self) -> u64 {
+         std::fs::metadata(&self.0)
+             .and_then(|m| m.modified())
+@@ -775,18 +781,35 @@ mod tests {
+             ("image/svg+xml", &["svg"]),
+             ("image/bmp", &["bmp"]),
+             ("image/x-icon", &["ico"]),
++            ("image/avif", &["avif"]),
++            ("image/tiff", &["tif", "tiff"]),
+             ("audio/mpeg", &["mp3"]),
+             ("audio/wav", &["wav"]),
+             ("audio/x-wav", &["wav"]),
+             ("audio/ogg", &["ogg"]),
++            ("audio/aac", &["aac"]),
++            ("audio/flac", &["flac"]),
++            ("audio/mp4", &["m4a"]),
+             ("video/mp4", &["mp4"]),
+             ("video/webm", &["webm"]),
++            ("video/quicktime", &["mov"]),
++            ("video/x-msvideo", &["avi"]),
++            ("video/mpeg", &["mpeg", "mpg"]),
++            ("application/x-tar", &["tar"]),
++            ("application/x-7z-compressed", &["7z"]),
++            ("application/vnd.rar", &["rar"]),
++            ("text/markdown", &["md"]),
++            ("application/wasm", &["wasm"]),
+         ];
+-        assert_eq!(table.len(), 24);
++        assert_eq!(table.len(), 37);
++        let mut seen = std::collections::BTreeSet::new();
+         for (mime, expected) in table {
++            assert!(seen.insert(*mime), "duplicate mime in table: {mime}");
++            assert!(!expected.is_empty(), "empty extension list for {mime}");
+             assert_eq!(mime_to_extensions(mime), *expected, "mime: {mime}");
+         }
+         assert!(mime_to_extensions("application/x-unknown").is_empty());
++        assert!(mime_to_extensions("application/x-unknown; charset=utf-8").is_empty());
+     }
+ 
+     /// UT for `mime_to_extensions` input normalization.
+@@ -899,6 +922,26 @@ mod tests {
+         assert_eq!(DesktopFileData(missing).size(), 0);
+     }
+ 
++    /// UT for `DesktopFileData::last_modified` on missing and unreadable paths.
++    /// # Brief: missing files and paths that cannot be stat'ed yield `0u64` without panicking.
++    #[test]
++    fn ut_desktop_file_data_last_modified_missing_returns_zero() {
++        let missing = unique_temp_path("missing-mtime");
++        let _ = std::fs::remove_file(&missing);
++        let missing_mtime: u64 = DesktopFileData(missing.clone()).last_modified();
++        assert_eq!(missing_mtime, 0u64);
++
++        // A path nested under a regular file can never be stat'ed.
++        let parent_file = unique_temp_path("not-a-dir");
++        std::fs::write(&parent_file, b"x").expect("temp file should be writable");
++        let nested = parent_file.join("child");
++        assert_eq!(DesktopFileData(nested).last_modified(), 0u64);
++        let _ = std::fs::remove_file(&parent_file);
++
++        // An empty path is unreadable metadata as well.
++        assert_eq!(DesktopFileData(PathBuf::new()).last_modified(), 0u64);
++    }
++
+     /// UT for `DesktopFileData::read_bytes` on a missing file.
+     /// # Brief: reading a missing file returns an error.
+     #[test]
+@@ -973,7 +1016,8 @@ mod tests {
+ 
+     /// Source assertion for metadata degradation documentation.
+     /// # Brief: docs state synchronous caller-thread metadata reads that degrade to 0
+-    /// and asynchronous content reads via spawn_blocking_io.
++    /// and asynchronous content reads via spawn_blocking_io; `last_modified` documents
++    /// missing/unreadable metadata degrading to 0.
+     #[test]
+     fn ut_desktop_file_data_metadata_degradation_documented_source() {
+         let production = include_str!("file_upload.rs")
+@@ -987,6 +1031,23 @@ mod tests {
+         assert!(docs.contains("caller thread"), "docs: {docs}");
+         assert!(docs.contains("`0`"), "docs: {docs}");
+         assert!(docs.contains("spawn_blocking_io"), "docs: {docs}");
++
++        let mtime_start = production
++            .find("    fn last_modified(&self) -> u64 {")
++            .unwrap();
++        let mtime_header = &production[..mtime_start];
++        let doc_lines: Vec<&str> = mtime_header
++            .trim_end()
++            .lines()
++            .rev()
++            .take_while(|line| line.trim_start().starts_with("///"))
++            .collect();
++        let mtime_docs = doc_lines.join("\n");
++        assert!(
++            mtime_docs.contains("missing") && mtime_docs.contains("unreadable"),
++            "last_modified docs: {mtime_docs}"
++        );
++        assert!(mtime_docs.contains("`0`"), "last_modified docs: {mtime_docs}");
+     }
+ 
+     /// Source assertion for file upload module hygiene.
+@@ -1027,7 +1088,9 @@ mod tests {
+     }
+ 
+     /// Source assertion for allow hygiene in file_upload.rs.
+-    /// # Brief: remaining allow(dead_code) attributes are scoped cfg_attr for non-OHOS tokio builds, not bare allows.
++    /// # Brief: remaining allow(dead_code) attributes are exactly the scoped
++    /// `cfg_attr(all(not(target_env = "ohos"), feature = "tokio_runtime"), allow(dead_code))`
++    /// attribute on the synchronous dialog helpers, with no bare allows anywhere.
+     #[test]
+     fn ut_no_unjustified_allow_in_p2_scope_source() {
+         let production = include_str!("file_upload.rs")
+@@ -1035,15 +1098,38 @@ mod tests {
+             .next()
+             .unwrap();
+         assert!(!production.contains("#[allow(unused)]"));
++        assert!(!production.contains("#![allow("));
++        assert!(!production.contains("#[allow(dead_code)]"));
++        assert!(!production.contains("#[allow("));
++        let expected_attr =
++            "#[cfg_attr(all(not(target_env=\"ohos\"),feature=\"tokio_runtime\"),allow(dead_code))]";
++        let mut count = 0;
+         for (index, _) in production.match_indices("allow(dead_code)") {
+-            let header = &production[index.saturating_sub(200)..index];
++            count += 1;
++            let header = &production[..index];
++            let attr_start = header.rfind("#[cfg_attr(").unwrap_or_else(|| {
++                panic!("unscoped allow(dead_code): {}", &header[header.len().saturating_sub(200)..])
++            });
++            let attr_end = production[attr_start..]
++                .find(")]")
++                .map(|offset| attr_start + offset + 2)
++                .unwrap_or(production.len());
++            let compact: String = production[attr_start..attr_end]
++                .chars()
++                .filter(|c| !c.is_whitespace())
++                .collect();
++            assert_eq!(
++                compact, expected_attr,
++                "allow(dead_code) attribute must be exactly the scoped cfg_attr"
++            );
++            let after_attr = production[attr_end..].trim_start();
+             assert!(
+-                header.contains("cfg_attr(")
+-                    && header
+-                        .contains("all(not(target_env = \"ohos\"), feature = \"tokio_runtime\")"),
+-                "unscoped allow(dead_code): {header}"
++                after_attr.starts_with("#[cfg("),
++                "scoped allow(dead_code) must precede a cfg attribute: {}",
++                &after_attr[..after_attr.len().min(120)]
+             );
+         }
++        assert_eq!(count, 3, "expected exactly three scoped allow(dead_code) attrs");
+     }
+ 
+     /// Source assertion for `try_get_file_event_async` error prefixes and URI mapping.

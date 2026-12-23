@@ -1,0 +1,312 @@
+From 5b5b87b0344ee883d1cac1fa684d296f7b26d2f7 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 21:25:58 +0800
+Subject: [PATCH 169/186] feat(desktop): rewrite OHOS examples and CI companion
+ checks (r6 p2 tasks 6.1-6.4)
+
+---
+ examples/08-apis/custom_menu.rs               | 76 ++++--------------
+ .../08-apis/multiwindow_with_tray_icon.rs     | 65 +++++----------
+ packages/desktop/src/menubar.rs               | 79 ++++++++++++++++++-
+ 3 files changed, 113 insertions(+), 107 deletions(-)
+
+diff --git a/examples/08-apis/custom_menu.rs b/examples/08-apis/custom_menu.rs
+index 6588624930c15fd8a7d69b689b2f19d54cd5156b..c23ae417f7d2fc642ae90686153995db0d1b55ac 100644
+--- a/examples/08-apis/custom_menu.rs
++++ b/examples/08-apis/custom_menu.rs
+@@ -3,10 +3,14 @@
+ 
+ use dioxus::prelude::*;
+ 
++#[cfg(target_env = "ohos")]
++use dioxus::mobile as platform;
+ #[cfg(not(target_env = "ohos"))]
+-use dioxus::desktop::{muda::*, use_muda_event_handler};
++use dioxus::desktop as platform;
++
++use platform::muda::*;
++use platform::use_muda_event_handler;
+ 
+-#[cfg(not(target_env = "ohos"))]
+ fn main() {
+     // Create a menu bar that only contains the edit menu
+     let menu = Menu::new();
+@@ -28,70 +32,24 @@ fn main() {
+     menu.append(&edit_menu).unwrap();
+ 
+     // Create a desktop config that overrides the default menu with the custom menu
+-    let config = dioxus::desktop::Config::new().with_menu(menu);
++    let config = platform::Config::new().with_menu(menu);
+ 
+     // Launch the app with the custom menu
+-    dioxus::LaunchBuilder::new().with_cfg(config).launch(app)
+-}
+-
+-#[cfg(target_env = "ohos")]
+-fn main() {
+-    dioxus::LaunchBuilder::mobile().launch(app);
++    #[cfg(target_env = "ohos")]
++    dioxus::LaunchBuilder::mobile().with_cfg(config).launch(app);
++    #[cfg(not(target_env = "ohos"))]
++    dioxus::LaunchBuilder::new().with_cfg(config).launch(app);
+ }
+ 
+ pub fn app() -> Element {
+     let mut text = use_signal(String::new);
+ 
+-    #[cfg(not(target_env = "ohos"))]
+-    {
+-        // You can use the `use_muda_event_handler` hook to run code when a menu event is triggered.
+-        use_muda_event_handler(move |muda_event| {
+-            if muda_event.id() == "switch-text" {
+-                text.set("Switched to text".to_string());
+-            }
+-        });
+-    }
+-
+-    #[cfg(target_env = "ohos")]
+-    {
+-        use dioxus::mobile::menubar;
+-        use dioxus::mobile::{use_menu_event_handler, window};
+-
+-        // OHOS uses the in-process menu model instead of muda's native menu bar.
+-        use_menu_event_handler(move |event| {
+-            if let menubar::MenuEvent::ItemClick { menu_id, .. } = event {
+-                if menu_id == "switch-text" {
+-                    text.set("Switched to text".to_string());
+-                }
+-            }
+-        });
+-
+-        use_hook(|| {
+-            let mut menu = menubar::Menu::new();
+-            let mut edit_menu = menubar::Submenu::new("Edit", true);
+-            edit_menu
+-                .append(menubar::PredefinedMenuItem::undo())
+-                .append(menubar::PredefinedMenuItem::redo())
+-                .append(menubar::PredefinedMenuItem::separator())
+-                .append(menubar::PredefinedMenuItem::cut())
+-                .append(menubar::PredefinedMenuItem::copy())
+-                .append(menubar::PredefinedMenuItem::paste())
+-                .append(menubar::PredefinedMenuItem::select_all())
+-                .append(menubar::MenuItem::with_id(
+-                    "switch-text",
+-                    "Switch text",
+-                    true,
+-                    None,
+-                ));
+-            menu.append(edit_menu);
+-
+-            spawn(async move {
+-                if let Err(error) = menubar::set_menubar(&menu, &window()).await {
+-                    eprintln!("failed to install custom menu: {error}");
+-                }
+-            });
+-        });
+-    }
++    // You can use the `use_muda_event_handler` hook to run code when a menu event is triggered.
++    use_muda_event_handler(move |muda_event| {
++        if muda_event.id() == "switch-text" {
++            text.set("Switched to text".to_string());
++        }
++    });
+ 
+     rsx! {
+         div {
+diff --git a/examples/08-apis/multiwindow_with_tray_icon.rs b/examples/08-apis/multiwindow_with_tray_icon.rs
+index 7f643948f0923dfaaae3485cad203adbb264ae39..635d6fa0365d93683a36f63dc8fad12ffc9ff834 100644
+--- a/examples/08-apis/multiwindow_with_tray_icon.rs
++++ b/examples/08-apis/multiwindow_with_tray_icon.rs
+@@ -8,70 +8,43 @@
+ 
+ use dioxus::prelude::*;
+ 
++#[cfg(target_env = "ohos")]
++use dioxus::mobile as platform;
+ #[cfg(not(target_env = "ohos"))]
+-use dioxus::desktop::trayicon::{default_tray_icon, init_tray_icon};
++use dioxus::desktop as platform;
+ 
+-#[cfg(not(target_env = "ohos"))]
+-fn main() {
+-    dioxus::launch(app);
+-}
++use platform::trayicon::{default_tray_icon, init_tray_icon};
++use platform::use_tray_icon_event_handler;
+ 
+-#[cfg(target_env = "ohos")]
+ fn main() {
++    #[cfg(target_env = "ohos")]
+     dioxus::LaunchBuilder::mobile().launch(app);
++    #[cfg(not(target_env = "ohos"))]
++    dioxus::launch(app);
+ }
+ 
+ pub fn app() -> Element {
+     use_hook(|| {
+         // Set the close behavior for the main window
+         // This will hide the window instead of closing it when the user clicks the close button
+-        #[cfg(not(target_env = "ohos"))]
+-        {
+-            dioxus::desktop::window()
+-                .set_close_behavior(dioxus::desktop::WindowCloseBehaviour::WindowHides);
++        platform::window()
++            .set_close_behavior(platform::WindowCloseBehaviour::WindowHides);
+ 
+-            // Initialize the tray icon with a default icon and no menu
+-            // This will provide the tray into context for the application
+-            init_tray_icon(default_tray_icon(), None)
+-        }
+-
+-        #[cfg(target_env = "ohos")]
+-        {
+-            use dioxus::mobile::trayicon::{TrayIconImage, TrayItem, TrayQuickOperation};
+-
+-            dioxus::mobile::window()
+-                .set_close_behavior(dioxus::mobile::WindowCloseBehaviour::WindowHides);
++        // Initialize the tray icon with a default icon and no menu
++        // This will provide the tray into context for the application
++        let _ = init_tray_icon(default_tray_icon(), None);
++    });
+ 
+-            // The status bar tray is global, so the add future is not tied to a
+-            // component lifetime; failures are reported to the log.
+-            // Empty abilityName: no QuickOperation panel (legacy contract),
+-            // clicking fires statusBarIconClick instead of hitting the main
+-            // UIAbility singleton (platform rejects that with 401).
+-            let item = TrayItem::new(
+-                TrayIconImage::new(1)
+-                    .with_white(vec![255; 4])
+-                    .with_black(vec![0; 4]),
+-            )
+-            .with_quick_operation(TrayQuickOperation {
+-                ability_name: String::new(),
+-                ..TrayQuickOperation::default()
+-            })
+-            .with_hover_tips("Dioxus tray");
+-            spawn(async move {
+-                if let Err(error) = dioxus::mobile::trayicon::add(item).await {
+-                    eprintln!("failed to add tray icon: {error}");
+-                }
+-            });
++    use_tray_icon_event_handler(move |event| {
++        if let platform::trayicon::TrayIconEvent::Click { button, .. } = event {
++            println!("tray icon clicked: {button:?}");
+         }
+     });
+ 
+     rsx! {
+         button {
+             onclick: move |_| {
+-                #[cfg(target_env = "ohos")]
+-                let window = dioxus::mobile::window();
+-                #[cfg(not(target_env = "ohos"))]
+-                let window = dioxus::desktop::window();
++                let window = platform::window();
+                 // OpenHarmony allows only one sub-window per OS-level window name; give
+                 // each window a distinct label so repeated clicks create new windows.
+                 #[cfg(target_env = "ohos")]
+@@ -82,7 +55,7 @@ pub fn app() -> Element {
+                         "multiwindow-tray-{}",
+                         NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
+                     );
+-                    dioxus::mobile::Config::new().with_ohos_window_label(label)
++                    platform::Config::new().with_ohos_window_label(label)
+                 };
+                 #[cfg(not(target_env = "ohos"))]
+                 let cfg = Default::default();
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index c40c8c406685879cff149c09c62a530503dfe24e..4b919a773cb25b32fd4c465ac23df34b381d2e13 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -206,8 +206,7 @@ mod ohos_platforms {
+     use crate::muda;
+     use crate::util::RefreshableSlot;
+     use openharmony_ability_plugin_menu::{
+-        MenuPopupCommandsRequest, MenuPopupMenubarRequest, MenuPopupRequest, MenuPredefinedRequest,
+-        MenuSetMenubarRequest,
++        MenuPopupCommandsRequest, MenuPopupMenubarRequest, MenuPredefinedRequest,
+     };
+     use std::collections::HashMap;
+     use std::sync::atomic::{AtomicBool, Ordering};
+@@ -1160,4 +1159,80 @@ mod tests {
+         assert!(body.contains("init_for_nsapp"), "body: {body}");
+         assert!(!body.contains(".unwrap()"), "body: {body}");
+     }
++
++    /// Source assertion for the OHOS-compatible 08-apis examples.
++    /// # Brief: D14 uses a `platform` alias so both examples call the desktop-named menu/tray API on OHOS and desktop, without legacy mobile tray/menubar branches.
++    #[test]
++    fn ut_examples_use_desktop_api_source() {
++        let custom_menu = include_str!("../../../examples/08-apis/custom_menu.rs");
++        for token in [
++            "use dioxus::mobile as platform;",
++            "use dioxus::desktop as platform;",
++            "platform::muda::*",
++            "platform::use_muda_event_handler",
++            "platform::Config::new().with_menu(menu)",
++            "dioxus::LaunchBuilder::mobile().with_cfg(config)",
++        ] {
++            assert!(custom_menu.contains(token), "custom_menu missing {token}");
++        }
++        assert!(
++            !custom_menu.contains("dioxus::mobile::menubar"),
++            "custom_menu must not use the legacy OHOS menubar module"
++        );
++
++        let multiwindow = include_str!("../../../examples/08-apis/multiwindow_with_tray_icon.rs");
++        for token in [
++            "platform::trayicon::{default_tray_icon, init_tray_icon}",
++            "platform::use_tray_icon_event_handler",
++            "platform::trayicon::TrayIconEvent::Click",
++            "init_tray_icon(default_tray_icon(), None)",
++            "platform::window()",
++            "with_ohos_window_label",
++            "dioxus::LaunchBuilder::mobile()",
++        ] {
++            assert!(
++                multiwindow.contains(token),
++                "multiwindow_with_tray_icon missing {token}"
++            );
++        }
++        for forbidden in [
++            "TrayItem",
++            "TrayIconImage",
++            "TrayQuickOperation",
++            "trayicon::add(",
++        ] {
++            assert!(
++                !multiwindow.contains(forbidden),
++                "multiwindow_with_tray_icon must not use {forbidden}"
++            );
++        }
++    }
++
++    /// Source assertion for CI companion repository missing checks.
++    /// # Brief: D15 requires ohos-host.yml to check muda/Cargo.toml and tray-icon/Cargo.toml once each and ohos-release.yml to check both in bash and pwsh.
++    #[test]
++    fn ut_ci_companion_missing_checks_source() {
++        let host = include_str!("../../../.github/workflows/ohos-host.yml");
++        assert_eq!(host.matches("muda/Cargo.toml").count(), 1, "ohos-host muda check");
++        assert_eq!(
++            host.matches("tray-icon/Cargo.toml").count(),
++            1,
++            "ohos-host tray-icon check"
++        );
++        for token in ["OHOS_DEPS_REPO", "OHOS_DEPS_REF", "OHOS_DEPS_ARCHIVE_URL"] {
++            assert!(host.contains(token), "ohos-host missing {token}");
++        }
++
++        let release = include_str!("../../../.github/workflows/ohos-release.yml");
++        assert_eq!(
++            release.matches("muda/Cargo.toml").count(),
++            2,
++            "ohos-release muda checks (bash + pwsh)"
++        );
++        assert_eq!(
++            release.matches("tray-icon/Cargo.toml").count(),
++            2,
++            "ohos-release tray-icon checks (bash + pwsh)"
++        );
++    }
+ }

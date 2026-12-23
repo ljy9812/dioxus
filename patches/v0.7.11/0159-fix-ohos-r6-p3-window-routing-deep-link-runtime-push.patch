@@ -1,0 +1,1004 @@
+From a1135f94c4c5a938840a571b673f72d260f2ac95 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 20:21:25 +0800
+Subject: [PATCH 159/186] fix(ohos): r6 p3 window routing, deep link runtime
+ push, and plugin hardening
+
+---
+ packages/desktop/src/app.rs             | 198 +++++++++++++++++++++---
+ packages/desktop/src/deep_link.rs       | 136 ++++++++++++++--
+ packages/desktop/src/deep_link_model.rs |  99 +++++++++++-
+ packages/desktop/src/desktop_context.rs |  73 ++++++++-
+ packages/desktop/src/ipc.rs             |  27 ++--
+ packages/desktop/src/window_ops.rs      | 143 ++++++++++++-----
+ 6 files changed, 580 insertions(+), 96 deletions(-)
+
+diff --git a/packages/desktop/src/app.rs b/packages/desktop/src/app.rs
+index 82482297ec4d4ac2361d767b4ec3eb99269676af..6515b2964f6939869a5cadd704f74bda12c923d6 100644
+--- a/packages/desktop/src/app.rs
++++ b/packages/desktop/src/app.rs
+@@ -11,7 +11,6 @@ use std::{
+     cell::{Cell, RefCell},
+     collections::HashMap,
+     rc::Rc,
+-    time::Duration,
+ };
+ use tao::{
+     dpi::PhysicalSize,
+@@ -151,6 +150,19 @@ impl App {
+     /// `Exit` without touching the consumed config.
+     pub fn tick(&mut self, window_event: &Event<'_, UserWindowEvent>) {
+         self.control_flow = ControlFlow::Wait;
++        #[cfg(target_env = "ohos")]
++        if let Event::Opened { urls } = window_event {
++            if !urls.is_empty() {
++                let parameters = crate::deep_link::take_want_parameters().unwrap_or_default();
++                if let Some(event) =
++                    crate::deep_link::DeepLinkEvent::from_runtime_urls(urls, parameters)
++                {
++                    if crate::deep_link::note_runtime_opened(&event) {
++                        self.handle_ohos_deep_link(event);
++                    }
++                }
++            }
++        }
+         self.shared
+             .event_handlers
+             .apply_event(window_event, &self.shared.target);
+@@ -210,7 +222,9 @@ impl App {
+             crate::trayicon::builtin_tray_click_action(event, self.tray_icon_show_window_on_click)
+         {
+             for webview in self.webviews.values() {
+-                webview.desktop_context.window.set_visible(true);
++                if let Err(error) = webview.desktop_context.window.set_visible_checked(true) {
++                    tracing::warn!("failed to show OHOS window from tray: {error}");
++                }
+                 webview.desktop_context.window.set_focus();
+             }
+         }
+@@ -322,22 +336,11 @@ impl App {
+ 
+                 #[cfg(target_env = "ohos")]
+                 {
+-                    use crate::window_ops::{kind_of, perform, WindowKind, WindowOp};
++                    use crate::window_ops::{perform, WindowOp};
+ 
+                     let tao_window = &window.desktop_context.window;
+-                    match kind_of(tao_window) {
+-                        WindowKind::SubWindow => {
+-                            if let Err(error) = perform(tao_window, WindowOp::Hide) {
+-                                tracing::warn!(
+-                                    "failed to hide OHOS sub-window on close request: {error}"
+-                                );
+-                            }
+-                        }
+-                        WindowKind::UiAbility => {
+-                            tracing::warn!(
+-                                "WindowHides is not supported for the main UIAbility window"
+-                            );
+-                        }
++                    if let Err(error) = perform(tao_window, WindowOp::Hide) {
++                        tracing::error!("failed to hide OHOS window on close request: {error}");
+                     }
+                 }
+             }
+@@ -370,9 +373,9 @@ impl App {
+                     self.webviews.remove(&id);
+ 
+                     if is_main {
+-                        self.control_flow = ControlFlow::Exit;
++                        self.control_flow = ControlFlow::ExitWithCode(0);
+                     } else if self.exit_on_last_window_close && self.webviews.is_empty() {
+-                        self.control_flow = ControlFlow::Exit
++                        self.control_flow = ControlFlow::ExitWithCode(0)
+                     }
+                 }
+             }
+@@ -383,7 +386,14 @@ impl App {
+         self.webviews.remove(&id);
+ 
+         if self.exit_on_last_window_close && self.webviews.is_empty() {
+-            self.control_flow = ControlFlow::Exit
++            #[cfg(target_env = "ohos")]
++            {
++                self.control_flow = ControlFlow::ExitWithCode(0);
++            }
++            #[cfg(not(target_env = "ohos"))]
++            {
++                self.control_flow = ControlFlow::Exit;
++            }
+         }
+     }
+ 
+@@ -394,13 +404,15 @@ impl App {
+         if let Some(webview) = self.webviews.get(&id) {
+             use wry::Rect;
+ 
+-            _ = webview.desktop_context.webview.set_bounds(Rect {
++            if let Err(error) = webview.desktop_context.webview.set_bounds(Rect {
+                 position: wry::dpi::Position::Logical(wry::dpi::LogicalPosition::new(0.0, 0.0)),
+                 size: wry::dpi::Size::Physical(wry::dpi::PhysicalSize::new(
+                     size.width,
+                     size.height,
+                 )),
+-            });
++            }) {
++                tracing::warn!("failed to resize window {id:?}: {error}");
++            }
+         }
+     }
+ 
+@@ -673,7 +685,7 @@ impl App {
+         header_text: &str,
+         message: &str,
+         level: &str,
+-        duration: Duration,
++        duration: std::time::Duration,
+         after_reload: bool,
+     ) {
+         for webview in self.webviews.values() {
+@@ -714,7 +726,9 @@ impl App {
+     #[cfg(target_env = "ohos")]
+     fn set_ohos_global_hotkey_handler(&self, receiver: EventLoopProxy<UserWindowEvent>) {
+         crate::shortcut::GlobalHotKeyEvent::set_event_handler(Some(Box::new(move |event| {
+-            _ = receiver.send_event(UserWindowEvent::OhosHotKey(event));
++            if let Err(error) = receiver.send_event(UserWindowEvent::OhosHotKey(event)) {
++                tracing::warn!("failed to deliver OHOS global hotkey event: {error}");
++            }
+         })));
+     }
+ 
+@@ -772,6 +786,11 @@ impl App {
+         self.persist_window_state();
+     }
+ 
++    /// Saves window position/size/monitor for the next debug run.
++    ///
++    /// Disabled on OpenHarmony: `feature_support(StatePersistence)` reports
++    /// `window state persistence is disabled on OHOS` because the platform
++    /// window manager owns window geometry and restoration.
+     #[cfg(all(debug_assertions, not(target_env = "ohos")))]
+     fn persist_window_state(&self) {
+         if let Some(webview) = self.webviews.values().next() {
+@@ -824,6 +843,11 @@ impl App {
+         }
+     }
+ 
++    /// Restores a saved debug window state from disk when available.
++    ///
++    /// Disabled on OpenHarmony: window state persistence is disabled on OHOS
++    /// (the system window manager owns geometry), so this returns early on
++    /// that target.
+     // Write this to the target dir so we can pick back up
+     fn resume_from_state(
+         &mut self,
+@@ -1120,4 +1144,132 @@ mod tests {
+         assert!(!body.contains("persist_window_state_enabled"));
+         assert!(production.contains("#[cfg(all(debug_assertions, not(target_env = \"ohos\")))]"));
+     }
++
++    /// Source assertion for OHOS main-window `WindowHides` routing.
++    /// # Brief: both UIAbility and SubWindow hide requests call
++    /// `perform(tao_window, WindowOp::Hide)` and log errors at error level.
++    #[test]
++    fn app_main_window_hides_uses_perform() {
++        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
++        let start = production.find("pub fn handle_close_requested").unwrap();
++        let end = production.find("pub fn window_destroyed").unwrap() + start;
++        let body = &production[start..end];
++        assert!(body.contains("perform(tao_window, WindowOp::Hide)"));
++        assert!(body.contains("tracing::error!"));
++        assert!(!body.contains("WindowHides is not supported for the main UIAbility window"));
++    }
++
++    /// Source assertion for OHOS main-window `WindowCloses` routing.
++    /// # Brief: the main window never calls `window.close()`; it sets
++    /// `ControlFlow::ExitWithCode(0)`. Sub-windows keep `window.close()`.
++    #[test]
++    fn app_main_window_closes_sets_exit_with_code() {
++        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
++        let start = production.find("pub fn handle_close_requested").unwrap();
++        let end = production.find("pub fn window_destroyed").unwrap() + start;
++        let body = &production[start..end];
++        assert!(body.contains("ControlFlow::ExitWithCode(0)"));
++        let guard = body.find("if !is_main {").unwrap();
++        let close_call = body[guard..]
++            .find("window.desktop_context.window.close();")
++            .unwrap()
++            + guard;
++        assert!(close_call > guard);
++        let window_destroyed_start = production.find("pub fn window_destroyed").unwrap();
++        let window_destroyed_end = production[window_destroyed_start..]
++            .find("pub fn resize_window")
++            .unwrap()
++            + window_destroyed_start;
++        let destroyed = &production[window_destroyed_start..window_destroyed_end];
++        assert!(destroyed.contains("ControlFlow::ExitWithCode(0)"));
++    }
++
++    /// Source assertion that OHOS window errors are logged instead of dropped.
++    #[test]
++    fn app_errors_not_swallowed_source() {
++        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
++        assert!(!production.contains("_ = webview.desktop_context.webview.set_bounds("));
++        assert!(!production.contains("_ = receiver.send_event(UserWindowEvent::OhosHotKey(event))"));
++        let resize_start = production.find("pub fn resize_window").unwrap();
++        let resize_end = production[resize_start..]
++            .find("pub fn handle_start_cause_init")
++            .unwrap()
++            + resize_start;
++        assert!(production[resize_start..resize_end].contains("tracing::warn!"));
++        let hotkey_start = production
++            .find("fn set_ohos_global_hotkey_handler")
++            .unwrap();
++        let hotkey_end = production[hotkey_start..]
++            .find("fn set_menubar_receiver")
++            .unwrap()
++            + hotkey_start;
++        assert!(production[hotkey_start..hotkey_end].contains("tracing::warn!"));
++        let tray_start = production
++            .find("pub fn handle_ohos_tray_icon_event")
++            .unwrap();
++        let tray_end = production[tray_start..]
++            .find("pub fn handle_ohos_tray_menu_event")
++            .unwrap()
++            + tray_start;
++        let tray = &production[tray_start..tray_end];
++        assert!(tray.contains("set_visible_checked(true)"));
++        assert!(tray.contains("tracing::warn!"));
++    }
++
++    /// Source assertion for OHOS state persistence documentation and cfg isolation.
++    #[test]
++    fn app_state_persistence_ohos_documented_source() {
++        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
++        let persist_start = production.find("fn persist_window_state").unwrap();
++        let before = &production[persist_start.saturating_sub(160)..persist_start];
++        assert!(before.contains("not(target_env = \"ohos\")"));
++        let persist_end = production[persist_start..]
++            .find("fn resume_from_state")
++            .unwrap()
++            + persist_start;
++        let persist = &production[persist_start..persist_end];
++        assert!(persist.contains("OHOS"));
++        assert!(persist.contains("disabled"));
++        let resume_start = production
++            .find("/// Restores a saved debug window state")
++            .unwrap();
++        let resume_end = production[resume_start..]
++            .find("fn set_sigkill_handler")
++            .map(|offset| resume_start + offset)
++            .unwrap_or(production.len());
++        let resume = &production[resume_start..resume_end];
++        assert!(resume.contains("OHOS"));
++        assert!(resume.contains("disabled"));
++    }
++
++    /// Source assertion for OHOS runtime deep-link handling in `App::tick`.
++    /// # Brief: `tick` matches tao `Event::Opened { urls }`, ignores empty URLs,
++    /// builds a `DeepLinkEvent` from runtime URLs and want parameters, dedupes via
++    /// `note_runtime_opened`, and forwards to `handle_ohos_deep_link` (warn on failure).
++    #[test]
++    fn app_tick_handles_opened_source() {
++        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
++        let start = production.find("pub fn tick").unwrap();
++        let end = production[start..]
++            .find("pub fn handle_global_hotkey")
++            .unwrap()
++            + start;
++        let body = &production[start..end];
++        assert!(body.contains("Event::Opened { urls }"), "body: {body}");
++        assert!(body.contains("!urls.is_empty()"));
++        assert!(body.contains("take_want_parameters()"));
++        assert!(body.contains("unwrap_or_default()"));
++        assert!(body.contains("DeepLinkEvent::from_runtime_urls"));
++        assert!(body.contains("note_runtime_opened"));
++        assert!(body.contains("handle_ohos_deep_link"));
++
++        let handler_start = production.find("pub fn handle_ohos_deep_link").unwrap();
++        let handler_end = production[handler_start..]
++            .find("pub fn handle_browser_open")
++            .unwrap()
++            + handler_start;
++        let handler = &production[handler_start..handler_end];
++        assert!(handler.contains("send_event(UserWindowEvent::OhosDeepLink(event))"));
++        assert!(handler.contains("tracing::warn!"));
++    }
+ }
+diff --git a/packages/desktop/src/deep_link.rs b/packages/desktop/src/deep_link.rs
+index edf60d74b9497cb46559f2b052be06fb666553fb..5e0789b7d3fea0cb93b953ee46e318617d52960c 100644
+--- a/packages/desktop/src/deep_link.rs
++++ b/packages/desktop/src/deep_link.rs
+@@ -1,12 +1,17 @@
+-//! OHOS deep-link URIs and startup want parameters.
++//! OHOS deep-link URIs and want parameters.
+ //!
+-//! `initial_uri` returns the cold-start `want.uri` (captured once and never
+-//! overwritten); `latest_uri` returns the most recent `want.uri`. A normal
+-//! launch without a deep link normalizes to `None`.
++//! Deep links are delivered for both startup and runtime:
++//! - startup: the initial want URI and parameters are captured once by
++//!   `capture_startup_event` before the root window exists and delivered
++//!   through `take_pending_event` during `Init`;
++//! - runtime: tao delivers `Event::Opened { urls }` when the ability receives
++//!   a new want; `note_runtime_opened` deduplicates it against any pending
++//!   startup event and `App::tick` pushes it into the event loop.
+ //!
+-//! Deep links are startup-only on OHOS: there is no runtime push subscription
+-//! from the `plugin-deep-link` bridge into the event loop. Runtime links must
+-//! be polled with `latest_uri()`.
++//! `initial_uri` returns the cold-start `want.uri` (captured once and never
++//! overwritten); `latest_uri` returns the most recent `want.uri` and is kept
++//! for compatibility with polling callers. A normal launch without a deep
++//! link normalizes to `None`.
+ //!
+ //! `take_initial_uri` and `take_want_parameters` consume the startup state
+ //! exactly once so the launch path can capture the startup event before the
+@@ -17,10 +22,10 @@ pub use crate::deep_link_model::{DeepLinkEvent, WantParameter};
+ 
+ #[cfg(target_env = "ohos")]
+ use openharmony_ability_plugin_deep_link::{DeepLinkClient, DeepLinkExt};
+-#[cfg(target_env = "ohos")]
++#[cfg(any(target_env = "ohos", test))]
+ use std::sync::Mutex;
+ 
+-#[cfg(target_env = "ohos")]
++#[cfg(any(target_env = "ohos", test))]
+ static STARTUP_DEEP_LINK: Mutex<Option<DeepLinkEvent>> = Mutex::new(None);
+ 
+ #[cfg(target_env = "ohos")]
+@@ -42,8 +47,9 @@ pub async fn initial_uri() -> anyhow::Result<Option<String>> {
+ 
+ /// Returns the most recent deep-link URI, if any.
+ ///
+-/// OHOS has no runtime push subscription from `plugin-deep-link`; callers
+-/// that want runtime deep links must poll this function.
++/// Kept for compatibility with polling callers: runtime deep links are also
++/// pushed through tao `Event::Opened` and `App::tick`, while this function
++/// returns the latest `want.uri` recorded by the ability.
+ #[cfg(target_env = "ohos")]
+ pub async fn latest_uri() -> anyhow::Result<Option<String>> {
+     client()?
+@@ -102,10 +108,116 @@ pub(crate) fn capture_startup_event() -> Result<Option<Vec<String>>, String> {
+ }
+ 
+ /// Takes the pending startup deep-link event, if one was captured.
+-#[cfg(target_env = "ohos")]
++#[cfg(any(target_env = "ohos", test))]
+ pub(crate) fn take_pending_event() -> Option<DeepLinkEvent> {
+     STARTUP_DEEP_LINK
+         .lock()
+         .unwrap_or_else(|err| err.into_inner())
+         .take()
+ }
++
++/// Records a runtime deep-link event delivered by tao `Event::Opened`.
++///
++/// Returns `true` when the runtime event should be dispatched. When it equals
++/// the pending startup event, the pending event is cleared and `false` is
++/// returned to avoid duplicate delivery.
++#[cfg(any(target_env = "ohos", test))]
++pub(crate) fn note_runtime_opened(event: &DeepLinkEvent) -> bool {
++    let mut pending = STARTUP_DEEP_LINK
++        .lock()
++        .unwrap_or_else(|err| err.into_inner());
++    let (next, dispatch) = crate::deep_link_model::dedupe_runtime_event(pending.take(), event);
++    *pending = next;
++    dispatch
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Serializes tests that mutate the process-wide pending deep-link state.
++    static TEST_LOCK: Mutex<()> = Mutex::new(());
++
++    fn event(uri: &str, parameters: Vec<WantParameter>) -> DeepLinkEvent {
++        DeepLinkEvent {
++            uri: Some(uri.to_string()),
++            parameters,
++        }
++    }
++
++    fn set_pending(event: Option<DeepLinkEvent>) {
++        *STARTUP_DEEP_LINK
++            .lock()
++            .unwrap_or_else(|err| err.into_inner()) = event;
++    }
++
++    fn pending_event() -> Option<DeepLinkEvent> {
++        STARTUP_DEEP_LINK
++            .lock()
++            .unwrap_or_else(|err| err.into_inner())
++            .clone()
++    }
++
++    /// UT for `take_pending_event` consuming the startup event exactly once.
++    /// # Brief: the first call returns the captured event and clears it.
++    #[test]
++    fn take_pending_event_returns_event_once() {
++        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
++        let startup = event("app://startup", Vec::new());
++        set_pending(Some(startup.clone()));
++        assert_eq!(take_pending_event(), Some(startup));
++        assert_eq!(take_pending_event(), None);
++    }
++
++    /// UT for `note_runtime_opened` deduplication against the pending startup event.
++    /// # Brief: an equal runtime event clears the pending startup event and returns
++    /// false; a different event keeps pending and returns true; no pending returns true.
++    #[test]
++    fn note_runtime_opened_dedupes_against_pending_startup_event() {
++        let _guard = TEST_LOCK.lock().unwrap_or_else(|err| err.into_inner());
++        let startup = event("app://startup", Vec::new());
++        set_pending(Some(startup.clone()));
++        assert!(!note_runtime_opened(&startup));
++        assert_eq!(pending_event(), None);
++
++        let different = event("app://runtime", Vec::new());
++        set_pending(Some(startup.clone()));
++        assert!(note_runtime_opened(&different));
++        assert_eq!(pending_event(), Some(startup));
++
++        set_pending(None);
++        assert!(note_runtime_opened(&different));
++        assert_eq!(pending_event(), None);
++    }
++
++    /// Source assertion that `note_runtime_opened` uses the shared dedupe helper.
++    /// # Brief: deduplication goes through `dedupe_runtime_event` under the pending lock.
++    #[test]
++    fn note_runtime_opened_uses_dedupe_runtime_event_source() {
++        let production = include_str!("deep_link.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let start = production.find("fn note_runtime_opened").unwrap();
++        let end = production[start..].find("\n}").unwrap() + start;
++        let body = &production[start..end];
++        assert!(body.contains("dedupe_runtime_event"));
++        assert!(body.contains("STARTUP_DEEP_LINK"));
++    }
++
++    /// Source assertion that `capture_startup_event` consumes the startup URI and
++    /// want parameters exactly once.
++    /// # Brief: startup capture calls `take_initial_uri` and `take_want_parameters`.
++    #[test]
++    fn capture_startup_event_uses_take_initial_uri_and_take_want_parameters_source() {
++        let production = include_str!("deep_link.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let start = production.find("fn capture_startup_event").unwrap();
++        let end = production[start..].find("fn take_pending_event").unwrap() + start;
++        let body = &production[start..end];
++        assert!(body.contains("take_initial_uri()"));
++        assert!(body.contains("take_want_parameters()"));
++    }
++}
+diff --git a/packages/desktop/src/deep_link_model.rs b/packages/desktop/src/deep_link_model.rs
+index e619c5f0111bddf82bac79bba27f7579160c4e47..664f329523dd4c24f2a716227f9601d51cba2fcd 100644
+--- a/packages/desktop/src/deep_link_model.rs
++++ b/packages/desktop/src/deep_link_model.rs
+@@ -31,15 +31,48 @@ impl From<openharmony_ability::WantParameterEntry> for WantParameter {
+     }
+ }
+ 
+-/// Startup deep-link event: the initial URI plus non-argument want parameters.
++/// Deep-link event delivered at startup (initial want) or runtime (tao
++/// `Event::Opened`).
+ #[derive(Clone, Debug, Default, PartialEq)]
+ pub struct DeepLinkEvent {
+-    /// Initial deep-link URI, when the ability was started with one.
++    /// Deep-link URI, when present.
+     pub uri: Option<String>,
+     /// Want parameters excluding the internal `dioxus.args` entry.
+     pub parameters: Vec<WantParameter>,
+ }
+ 
++impl DeepLinkEvent {
++    /// Builds a runtime deep-link event from tao `Event::Opened` URLs.
++    ///
++    /// Returns `None` for an empty URL list; otherwise the first URL becomes
++    /// the event URI and `parameters` are attached unchanged.
++    pub fn from_runtime_urls<U: AsRef<str>>(
++        urls: &[U],
++        parameters: Vec<WantParameter>,
++    ) -> Option<DeepLinkEvent> {
++        let first = urls.first()?;
++        Some(DeepLinkEvent {
++            uri: Some(first.as_ref().to_string()),
++            parameters,
++        })
++    }
++}
++
++/// Deduplicates a runtime deep-link event against a pending startup event.
++///
++/// Returns `(new_pending, dispatch)`: when the pending event equals `runtime`,
++/// the pending event is cleared and `dispatch` is `false`; otherwise the
++/// pending event is kept and `dispatch` is `true`.
++pub(crate) fn dedupe_runtime_event(
++    pending: Option<DeepLinkEvent>,
++    runtime: &DeepLinkEvent,
++) -> (Option<DeepLinkEvent>, bool) {
++    match pending {
++        Some(pending) if pending == *runtime => (None, false),
++        other => (other, true),
++    }
++}
++
+ /// Splits startup want parameters into the deep-link event and decoded args.
+ pub(crate) fn deep_link_event_from_startup(
+     uri: Option<String>,
+@@ -114,4 +147,66 @@ mod tests {
+         fn assert_send<T: Send>() {}
+         assert_send::<DeepLinkEvent>();
+     }
++
++    fn runtime_event(uri: &str, parameters: Vec<WantParameter>) -> DeepLinkEvent {
++        DeepLinkEvent {
++            uri: Some(uri.to_string()),
++            parameters,
++        }
++    }
++
++    /// UT for `DeepLinkEvent::from_runtime_urls` with no URLs.
++    /// # Brief: an empty URL list produces no deep-link event.
++    #[test]
++    fn ut_from_runtime_urls_empty_is_none() {
++        let urls: &[String] = &[];
++        assert_eq!(DeepLinkEvent::from_runtime_urls(urls, Vec::new()), None);
++    }
++
++    /// UT for `DeepLinkEvent::from_runtime_urls` with multiple URLs and parameters.
++    /// # Brief: the first URL becomes the event URI and parameters pass through.
++    #[test]
++    fn ut_from_runtime_urls_uses_first_and_parameters() {
++        let urls = vec![
++            "https://first.example/a".to_string(),
++            "https://second.example/b".to_string(),
++        ];
++        let parameters = vec![string_param("foo", "bar")];
++        assert_eq!(
++            DeepLinkEvent::from_runtime_urls(&urls, parameters.clone()),
++            Some(DeepLinkEvent {
++                uri: Some("https://first.example/a".to_string()),
++                parameters,
++            })
++        );
++    }
++
++    /// UT for `dedupe_runtime_event` when the runtime event equals the pending event.
++    /// # Brief: a matching runtime event clears the pending event and is not dispatched.
++    #[test]
++    fn ut_dedupe_runtime_event_equal() {
++        let pending = runtime_event("app://open", vec![string_param("foo", "bar")]);
++        let runtime = pending.clone();
++        assert_eq!(dedupe_runtime_event(Some(pending), &runtime), (None, false));
++    }
++
++    /// UT for `dedupe_runtime_event` when the runtime event differs from pending.
++    /// # Brief: a different runtime event keeps the pending event and is dispatched.
++    #[test]
++    fn ut_dedupe_runtime_event_different() {
++        let pending = runtime_event("app://startup", Vec::new());
++        let runtime = runtime_event("app://runtime", Vec::new());
++        assert_eq!(
++            dedupe_runtime_event(Some(pending.clone()), &runtime),
++            (Some(pending), true)
++        );
++    }
++
++    /// UT for `dedupe_runtime_event` without a pending startup event.
++    /// # Brief: no pending event means the runtime event is dispatched unchanged.
++    #[test]
++    fn ut_dedupe_runtime_event_no_pending() {
++        let runtime = runtime_event("app://runtime", Vec::new());
++        assert_eq!(dedupe_runtime_event(None, &runtime), (None, true));
++    }
+ }
+diff --git a/packages/desktop/src/desktop_context.rs b/packages/desktop/src/desktop_context.rs
+index 7df41670852a0acd4f8987f35385334feec7f802..330a6aa41ca1fd8e35e1fe995fd17498a3718e65 100644
+--- a/packages/desktop/src/desktop_context.rs
++++ b/packages/desktop/src/desktop_context.rs
+@@ -47,8 +47,17 @@ pub type WeakDesktopContext = Weak<DesktopService>;
+ ///
+ /// To get a handle to the current window, use the [`window`] function.
+ ///
+-/// On OpenHarmony, `Window::set_always_on_top` failures for the main window
+-/// are reported by tao; callers should not assume the call succeeded.
++/// # OpenHarmony
++///
++/// - `WebView::delete_cookie` and `WebView::focus_parent` return an explicit
++///   `Err` from wry; callers that invoke them through this public field handle
++///   the `Result` directly.
++/// - `Window::set_always_on_top` failures for the main window are reported by
++///   tao; callers should not assume the call succeeded.
++/// - `set_fullscreen` falls back to borderless fullscreen on the primary
++///   display when `current_monitor()` is unavailable.
++/// - Closing the main window routes through app-control terminate; window
++///   state persistence is disabled on OpenHarmony.
+ ///
+ ///
+ /// # Example
+@@ -248,12 +257,16 @@ impl DesktopService {
+     }
+ 
+     /// change window to fullscreen
++    ///
++    /// # OpenHarmony
++    ///
++    /// When `current_monitor()` is unavailable, entering fullscreen falls back
++    /// to `Borderless(None)` (the platform primary display) instead of a
++    /// silent no-op.
+     pub fn set_fullscreen(&self, fullscreen: bool) {
+-        if let Some(handle) = &self.window.current_monitor() {
+-            self.window.set_fullscreen(
+-                fullscreen.then_some(WryFullscreen::Borderless(Some(handle.clone()))),
+-            );
+-        }
++        let monitor = self.window.current_monitor();
++        self.window
++            .set_fullscreen(fullscreen_target(fullscreen, monitor));
+     }
+ 
+     /// launch print modal
+@@ -496,6 +509,18 @@ fn drag_outcome(
+     }
+ }
+ 
++/// Computes the tao fullscreen target for `fullscreen`.
++///
++/// Entering fullscreen uses the given monitor, or `Borderless(None)` (the
++/// platform primary display) when no monitor is available. Leaving fullscreen
++/// always returns `None`.
++fn fullscreen_target(
++    fullscreen: bool,
++    monitor: Option<tao::monitor::MonitorHandle>,
++) -> Option<WryFullscreen> {
++    fullscreen.then_some(WryFullscreen::Borderless(monitor))
++}
++
+ /// Reports the result of sending a window event.
+ ///
+ /// Returns `true` on success and logs `action` plus the error on failure.
+@@ -675,4 +700,38 @@ mod tests {
+             Poll::Ready(Err(PendingWindowError::Canceled))
+         ));
+     }
++
++    /// UT for `fullscreen_target` without a monitor.
++    /// # Brief: entering fullscreen falls back to borderless on the primary
++    /// display; leaving fullscreen always returns `None`.
++    #[test]
++    fn ut_fullscreen_target_without_monitor_falls_back_to_borderless_none() {
++        assert_eq!(
++            fullscreen_target(true, None),
++            Some(WryFullscreen::Borderless(None))
++        );
++        assert_eq!(fullscreen_target(false, None), None);
++    }
++
++    /// UT for `fullscreen_target` with a real monitor handle when available.
++    #[test]
++    fn ut_fullscreen_target_with_monitor_uses_monitor() {
++        #[cfg(target_os = "windows")]
++        let event_loop = {
++            use tao::platform::windows::EventLoopBuilderExtWindows;
++            tao::event_loop::EventLoopBuilder::<()>::new()
++                .with_any_thread(true)
++                .build()
++        };
++        #[cfg(not(target_os = "windows"))]
++        let event_loop = tao::event_loop::EventLoop::<()>::new();
++        let Some(monitor) = event_loop.primary_monitor() else {
++            return;
++        };
++        assert_eq!(
++            fullscreen_target(true, Some(monitor.clone())),
++            Some(WryFullscreen::Borderless(Some(monitor.clone())))
++        );
++        assert_eq!(fullscreen_target(false, Some(monitor)), None);
++    }
+ }
+diff --git a/packages/desktop/src/ipc.rs b/packages/desktop/src/ipc.rs
+index ad1e6e50a60891a136eedaa6cf995f37202dd5c6..14e07e970fbcbd6c096783f9aa74b203e54d8f22 100644
+--- a/packages/desktop/src/ipc.rs
++++ b/packages/desktop/src/ipc.rs
+@@ -47,11 +47,13 @@ pub enum UserWindowEvent {
+     #[cfg(target_env = "ohos")]
+     OhosHotKey(crate::shortcut::GlobalHotKeyEvent),
+ 
+-    /// An OHOS deep-link startup event, delivered once from the startup want
+-    /// before the root window exists.
++    /// An OHOS deep-link event delivered for startup and runtime links.
+     ///
+-    /// Runtime deep links are not pushed into the event loop on OHOS; use
+-    /// `deep_link::latest_uri()` polling instead.
++    /// Startup links come from the initial want via `deep_link::take_pending_event`
++    /// during `Init`. Runtime links arrive as tao `Event::Opened { urls }`,
++    /// are deduplicated by `deep_link::note_runtime_opened`, and are pushed
++    /// from `App::tick`. `deep_link::latest_uri()` polling remains available
++    /// for compatibility.
+     #[cfg(target_env = "ohos")]
+     OhosDeepLink(crate::deep_link::DeepLinkEvent),
+ 
+@@ -155,9 +157,10 @@ mod tests {
+         assert!(!launch.contains("UserWindowEvent::Shutdown"));
+     }
+ 
+-    /// Source assertion for startup-only deep-link docs and runtime limitation.
+-    /// # Brief: docs describe a startup event, runtime push is documented as
+-    /// unavailable, and the OHOS event loop arm documents who delivers the event.
++    /// Source assertion for deep-link docs covering startup and runtime delivery.
++    /// # Brief: docs describe startup and runtime (tao `Event::Opened`) delivery,
++    /// `deep_link.rs` documents `latest_uri` compatibility, and the OHOS event loop
++    /// arm documents who delivers the event.
+     #[test]
+     fn ut_deep_link_startup_only_docs_source() {
+         let ipc = include_str!("ipc.rs").split("#[cfg(test)]").next().unwrap();
+@@ -165,15 +168,19 @@ mod tests {
+         let doc_end = ipc[doc_start..].find("OhosDeepLink(").unwrap() + doc_start;
+         let doc = &ipc[doc_start..doc_end];
+         assert!(doc.contains("startup"), "doc: {doc}");
+-        assert!(!doc.contains("runtime event"), "doc: {doc}");
++        assert!(doc.contains("runtime"), "doc: {doc}");
++        assert!(doc.contains("Opened"), "doc: {doc}");
++        assert!(doc.contains("latest_uri"), "doc: {doc}");
+ 
+         let deep_link = include_str!("deep_link.rs")
+             .split("#[cfg(test)]")
+             .next()
+             .unwrap();
+         assert!(deep_link.contains("latest_uri"));
+-        assert!(deep_link.contains("no runtime push subscription"));
+-        assert!(deep_link.contains("plugin-deep-link"));
++        assert!(deep_link.contains("compatibility"));
++        assert!(deep_link.contains("startup"));
++        assert!(deep_link.contains("runtime"));
++        assert!(deep_link.contains("Event::Opened"));
+         assert!(!deep_link.contains("send_event(UserWindowEvent::OhosDeepLink"));
+ 
+         let launch = include_str!("launch_ohos.rs")
+diff --git a/packages/desktop/src/window_ops.rs b/packages/desktop/src/window_ops.rs
+index 875bf4f2654132de41df3d9f46781d8fa9644147..5f9abc3fbdec2cd03e0de765ad43dd9138881c43 100644
+--- a/packages/desktop/src/window_ops.rs
++++ b/packages/desktop/src/window_ops.rs
+@@ -37,6 +37,11 @@ impl WindowKind {
+ }
+ 
+ /// The resolved state of an OpenHarmony window.
++///
++/// This state only describes minimized, maximized and fullscreen flags.
++/// Window visibility is expressed separately through the `Show` and `Hide`
++/// operations (`WindowOp::Show` / `WindowOp::Hide`); hiding the main
++/// UIAbility window routes through app-control.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum WindowState {
+     /// Neither minimized, maximized nor fullscreen.
+@@ -50,6 +55,9 @@ pub enum WindowState {
+ }
+ 
+ /// The action required to restore a window from the given state.
++///
++/// Restore actions only clear minimized/maximized/fullscreen flags. Visibility
++/// is not part of this state; use `WindowOp::Show` / `WindowOp::Hide` instead.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum RestoreAction {
+     /// Nothing to restore.
+@@ -91,7 +99,7 @@ pub enum WindowOpSupport {
+ }
+ 
+ /// An error returned when a window operation cannot be performed.
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++#[derive(Debug, Clone, PartialEq, Eq)]
+ pub enum WindowOpError {
+     /// The operation is not supported for the given window kind.
+     Unsupported {
+@@ -102,6 +110,16 @@ pub enum WindowOpError {
+         /// The fixed reason why the operation is unsupported.
+         reason: &'static str,
+     },
++    /// The operation failed at runtime (for example app-control rejected it or
++    /// the main-thread `Env` was unavailable).
++    Runtime {
++        /// The failed operation.
++        op: WindowOp,
++        /// The window kind the operation was attempted on.
++        kind: WindowKind,
++        /// The runtime failure reason reported by the platform layer.
++        reason: String,
++    },
+     /// Setting the window title is not supported (for example, undecorated windows).
+     UnsupportedTitle(&'static str),
+ }
+@@ -115,6 +133,9 @@ impl fmt::Display for WindowOpError {
+                     "unsupported window operation {op:?} on {kind:?}: {reason}"
+                 )
+             }
++            WindowOpError::Runtime { op, kind, reason } => {
++                write!(f, "window operation {op:?} on {kind:?} failed: {reason}")
++            }
+             WindowOpError::UnsupportedTitle(reason) => {
+                 write!(f, "window title operation is unsupported: {reason}")
+             }
+@@ -169,19 +190,13 @@ pub fn restore_action(state: WindowState) -> RestoreAction {
+ 
+ /// Returns whether `op` is supported for a window of the given `kind`.
+ ///
+-/// Of the 14 `(WindowKind, WindowOp)` combinations, only `(UiAbility, Hide)`
+-/// and `(UiAbility, Close)` are rejected; all `SubWindow` operations and the
+-/// remaining `UiAbility` operations are supported.
++/// Every `(WindowKind, WindowOp)` combination is reported as `Supported`.
++/// Main-window `Show`/`Hide`/`Close` are routed by [`perform`] through
++/// app-control (and `Close` sets `ExitWithCode` in the app layer). The
++/// [`WindowOpSupport`] enum is retained for future restrictions.
+ pub fn operation_support(kind: WindowKind, op: WindowOp) -> WindowOpSupport {
+-    match (kind, op) {
+-        (WindowKind::UiAbility, WindowOp::Hide) => {
+-            WindowOpSupport::Unsupported("the main UIAbility window has no window-level hide API")
+-        }
+-        (WindowKind::UiAbility, WindowOp::Close) => WindowOpSupport::Unsupported(
+-            "closing the main UIAbility window must go through the app close event path",
+-        ),
+-        _ => WindowOpSupport::Supported,
+-    }
++    let _ = (kind, op);
++    WindowOpSupport::Supported
+ }
+ 
+ /// Returns whether setting the window title is supported.
+@@ -345,11 +360,12 @@ pub fn state_of(window: &tao::window::Window) -> WindowState {
+ 
+ /// Performs a window operation on an OpenHarmony window.
+ ///
+-/// Support is checked with [`operation_support`] first, so unsupported
+-/// operations return [`WindowOpError::Unsupported`] without touching the
+-/// window. The main UIAbility window close is rejected by that matrix and
+-/// must go through the app close event path; a sub-window close calls
+-/// `window.close()` directly.
++/// Support is checked with [`operation_support`] first (all combinations are
++/// currently supported). `Show`/`Hide` call `set_visible_checked`, which routes
++/// the main UIAbility window through app-control and returns an explicit
++/// runtime error when the platform refuses. `Close` calls `request_close` for
++/// the main UIAbility window (terminate) and `window.close()` for sub-windows
++/// and spawned UIAbility windows.
+ #[cfg(target_env = "ohos")]
+ pub fn perform(window: &tao::window::Window, op: WindowOp) -> Result<(), WindowOpError> {
+     use tao::platform::ohos::WindowExtOpenHarmony as _;
+@@ -368,10 +384,23 @@ pub fn perform(window: &tao::window::Window, op: WindowOp) -> Result<(), WindowO
+             RestoreAction::ExitFullscreen => window.set_fullscreen(None),
+             RestoreAction::None => {}
+         },
+-        WindowOp::Show => window.set_visible(true),
+-        WindowOp::Hide => window.set_visible(false),
++        WindowOp::Show => window
++            .set_visible_checked(true)
++            .map_err(|reason| WindowOpError::Runtime { op, kind, reason })?,
++        WindowOp::Hide => window
++            .set_visible_checked(false)
++            .map_err(|reason| WindowOpError::Runtime { op, kind, reason })?,
+         WindowOp::ToggleMaximized => window.set_maximized(!window.is_maximized()),
+-        WindowOp::Close => window.close(),
++        WindowOp::Close => {
++            let is_main = kind == WindowKind::UiAbility && is_main_window_id(window.window_id());
++            if is_main {
++                window
++                    .request_close()
++                    .map_err(|reason| WindowOpError::Runtime { op, kind, reason })?;
++            } else {
++                window.close();
++            }
++        }
+     }
+     Ok(())
+ }
+@@ -495,8 +524,8 @@ mod tests {
+     }
+ 
+     /// UT for `operation_support` full 2x7 matrix.
+-    /// # Brief: only hiding the main UIAbility window and closing it through the
+-    /// window-level API are rejected; the other 12 combinations are supported.
++    /// # Brief: every `(WindowKind, WindowOp)` combination is supported; main
++    /// window Hide/Show/Close are routed by `perform` to app-control.
+     #[test]
+     fn ut_operation_support_matrix() {
+         let ops = [
+@@ -514,24 +543,35 @@ mod tests {
+                 WindowOpSupport::Supported,
+                 "SubWindow op={op:?}"
+             );
+-
+-            let expected_ui = match op {
+-                WindowOp::Hide => WindowOpSupport::Unsupported(
+-                    "the main UIAbility window has no window-level hide API",
+-                ),
+-                WindowOp::Close => WindowOpSupport::Unsupported(
+-                    "closing the main UIAbility window must go through the app close event path",
+-                ),
+-                _ => WindowOpSupport::Supported,
+-            };
+             assert_eq!(
+                 operation_support(WindowKind::UiAbility, op),
+-                expected_ui,
++                WindowOpSupport::Supported,
+                 "UiAbility op={op:?}"
+             );
+         }
+     }
+ 
++    #[test]
++    fn ut_window_op_error_runtime_display() {
++        let runtime = WindowOpError::Runtime {
++            op: WindowOp::Hide,
++            kind: WindowKind::UiAbility,
++            reason: "main-thread Env unavailable".to_string(),
++        };
++        let rendered = runtime.to_string();
++        assert_eq!(
++            rendered,
++            "window operation Hide on UiAbility failed: main-thread Env unavailable"
++        );
++        assert!(rendered.contains("Hide"));
++        assert!(rendered.contains("UiAbility"));
++        assert!(rendered.contains("main-thread Env unavailable"));
++        let cloned = runtime.clone();
++        assert_eq!(cloned, runtime);
++        let as_error: &dyn std::error::Error = &runtime;
++        assert_eq!(as_error.to_string(), rendered);
++    }
++
+     /// UT for `is_main_window_id` boundaries and the `MAIN_WINDOW_ID` constant.
+     /// # Brief: only `Some(0)` is the main window; extremes and `None` are not.
+     #[test]
+@@ -562,9 +602,10 @@ mod tests {
+         assert!(!menu.contains("Some(0)"));
+     }
+ 
+-    /// Source assertion for `perform`/`operation_support` Close consistency.
+-    /// # Brief: `perform` checks `operation_support` before matching and the Close
+-    /// arm calls `window.close()` directly without an id check; the removed
++    /// Source assertion for `perform`/`operation_support` routing consistency.
++    /// # Brief: `perform` checks `operation_support` before matching; Show/Hide
++    /// call `set_visible_checked`, main-window Close calls `request_close`, and
++    /// sub-window Close calls `window.close()`. The removed
+     /// `MainWindowCloseRequiresAppEvent` variant has no leftover references.
+     #[test]
+     fn ut_window_ops_close_support_consistency_source() {
+@@ -582,11 +623,29 @@ mod tests {
+         let match_op = body.find("match op {").unwrap();
+         assert!(support_check < match_op);
+ 
+-        let close_start = body.find("WindowOp::Close =>").unwrap();
+-        let close_end = body[close_start..].find("}\n    Ok(())").unwrap() + close_start;
+-        let close_arm = &body[close_start..close_end];
+-        assert!(close_arm.contains("window.close()"));
+-        assert!(!close_arm.contains("window_id"));
++        assert!(body.contains("set_visible_checked(true)"));
++        assert!(body.contains("set_visible_checked(false)"));
++        assert!(body.contains("request_close()"));
++        assert!(body.contains("window.close()"));
++        assert!(body.contains("is_main_window_id("));
++        assert!(body.contains("WindowOpError::Runtime"));
++        assert!(body.contains(".map_err("));
++    }
++
++    #[test]
++    fn ut_window_state_visibility_semantics_source() {
++        let production = include_str!("window_ops.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let start = production
++            .find("/// The resolved state of an OpenHarmony window.")
++            .unwrap();
++        let end = production.find("pub enum WindowOp").unwrap();
++        let docs = &production[start..end];
++        assert!(docs.contains("visibility"));
++        assert!(docs.contains("`Show`"));
++        assert!(docs.contains("`Hide`"));
+     }
+ 
+     /// UT for `title_support` and title error display.

@@ -1,0 +1,1233 @@
+From c619deb66be0f477bee42ab76148cd6e1edf2d2e Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 21:20:28 +0800
+Subject: [PATCH 167/186] feat(desktop): route OHOS trayicon through fork and
+ legacy module (r6 p2 tasks 4.1-4.7)
+
+---
+ packages/desktop/src/readme.md   |  45 ++
+ packages/desktop/src/trayicon.rs | 994 +++++++++++++++++++++++--------
+ 2 files changed, 801 insertions(+), 238 deletions(-)
+
+diff --git a/packages/desktop/src/readme.md b/packages/desktop/src/readme.md
+index 9450090d4deb27f8501018d4ca1f7d217f644c78..585c329d69b4768e7ee1922382761ede72365658 100644
+--- a/packages/desktop/src/readme.md
++++ b/packages/desktop/src/readme.md
+@@ -48,3 +48,48 @@ To configure the webview, menubar, and other important desktop-specific features
+ ## Future Steps
+ 
+ Make sure to read the [Dioxus Guide](https://dioxuslabs.com/learn/0.7/) if you already haven't!
++
++## OpenHarmony
++
++On OpenHarmony (`target_env = "ohos"`) the desktop menu and tray APIs are
++available through the same names as desktop builds:
++
++- `dioxus_desktop::muda` re-exports the OHOS menu fork; build menus with
++  `Menu`/`Submenu`/`MenuItem`/`CheckMenuItem`/`PredefinedMenuItem` and attach
++  them with `Config::with_menu`.
++- `dioxus_desktop::trayicon` re-exports the OHOS tray fork (`TrayIcon`,
++  `TrayIconBuilder`, `TrayIconEvent`, `menu`, ...); `init_tray_icon` and
++  `default_tray_icon` build a tray icon backed by the status bar, and
++  `use_tray_icon` reads it from context.
++
++### Menu snapshot semantics
++
++The OHOS menu bridge is snapshot based: the native menu is built from the
++current menu tree when `set_menubar` is called. After mutating a menu, call
++`set_menubar` again (or `refresh_menubar`/`popup_menu` for the relevant
++window) so the new snapshot reaches the system UI. Check item clicks toggle
++their checked state and emit a `MenuEvent`; like normal items the click is
++delivered through `ItemClick` to `use_muda_event_handler`. Tray menu clicks are
++delivered through `use_muda_event_handler` as well.
++
++### Tray icon mapping
++
++`TrayIcon` converts the RGBA image into the status bar white/black icon pair.
++In template mode (the default for monochrome icons) the alpha channel is
++thresholded at 128 to produce single-color `white` and `black` images; in
++non-template mode both entries use the same image. The icon is scaled with
++`size = min(w, h, 256)` using nearest-neighbor sampling; it is not fixed to
++24vp on the Rust side, and the ArkTS side applies density scaling.
++
++Status bar tray support requires API 14+ and is available on phones, tablets
++and PC/2in1 devices; unsupported devices report the capability as unavailable.
++Status bar clicks carry no coordinates, so events are normalized to tray icon
++id `"main"`, position `(0.0, 0.0)`, a default rect and button state `Up`
++(`rightClick` maps to the right button, other click types to the left button).
++
++### Compatibility layer
++
++The legacy status bar model and helpers remain available through
++`dioxus::mobile::menubar` and `dioxus::mobile::trayicon` (as well as
++`dioxus_desktop::trayicon::legacy` on OHOS). Legacy tray operations share the
++same `statusbar_client()` as the Route A tray icon API.
+diff --git a/packages/desktop/src/trayicon.rs b/packages/desktop/src/trayicon.rs
+index 4cdaddd6cb429ae0c3bc6bf55e7484ecf5abf2a8..869a2658f0e3e57aebb0a2f4f41cbbae48fe0848 100644
+--- a/packages/desktop/src/trayicon.rs
++++ b/packages/desktop/src/trayicon.rs
+@@ -1,102 +1,107 @@
+-//! tray icon
++//! Tray icon support for desktop and OpenHarmony.
++//!
++//! Desktop builds use `tray-icon` directly. On OHOS the fork is re-exported
++//! under the same `tray_icon` alias and driven through the shared status bar
++//! client installed by `tray_icon::set_ohos_app`; `dioxus_desktop::trayicon`
++//! exposes the same types as desktop builds (`TrayIcon`, `TrayIconBuilder`,
++//! `TrayIconEvent`, `menu`, ...). Legacy status bar helpers stay available
++//! through the `legacy` module and the `dioxus::mobile::trayicon` compatibility
++//! layer. Tray menu clicks are delivered through `use_muda_event_handler`.
+ 
+-#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
++#[cfg(target_env = "ohos")]
++pub(crate) use tray_icon_ohos as tray_icon;
+ use dioxus_core::{provide_context, try_consume_context, use_hook};
+-
+-#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ pub use tray_icon::*;
+ 
+-/// tray icon menu type trait
+-#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
++/// Tray icon menu type.
+ pub type DioxusTrayMenu = tray_icon::menu::Menu;
+-/// Tray menu type for iOS/Android/OHOS where the desktop tray menu is unavailable.
+-///
+-/// Placeholder kept only for API name compatibility with desktop builds. On
+-/// OHOS use `TrayItem`/`TrayIconImage` with `add`/`remove`/`update_*` instead;
+-/// `init_tray_icon` and `default_tray_icon` compile on all targets, with the
+-/// desktop non-OHOS branch building the real tray and the iOS/Android/OHOS
+-/// branch consuming the placeholder.
+-#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+-pub type DioxusTrayMenu = ();
+-
+-/// tray icon icon type trait
+-#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
++/// Tray icon type.
+ pub type DioxusTrayIcon = tray_icon::Icon;
+-/// Tray icon type for iOS/Android/OHOS where desktop tray icons are unavailable.
+-///
+-/// Placeholder kept only for API name compatibility with desktop builds. On
+-/// OHOS use `TrayIconImage`/`TrayItem` instead.
+-#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+-pub type DioxusTrayIcon = ();
+-
+-/// tray icon type trait
+-#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
++/// Tray icon handle type.
+ pub type DioxusTray = tray_icon::TrayIcon;
+-/// Tray handle type for iOS/Android/OHOS where the desktop tray is unavailable.
++
++/// Initializes the OHOS tray icon and provides it as context.
+ ///
+-/// Placeholder kept only for API name compatibility with desktop builds. On
+-/// OHOS the status bar item is managed through the `TrayItem` model and
+-/// `add`/`remove`/`update_*` functions instead.
+-#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+-pub type DioxusTray = ();
++/// Builds a `tray_icon::TrayIcon` with id `"main"` from the supplied `menu`
++/// and `icon` (falling back to the default icon). A build failure is logged and
++/// returns `None` instead of panicking.
++#[cfg(target_env = "ohos")]
++pub fn init_tray_icon(menu: DioxusTrayMenu, icon: Option<DioxusTrayIcon>) -> Option<DioxusTray> {
++    let icon = icon.map(Ok).unwrap_or_else(crate::default_icon);
++
++    let builder = tray_icon::TrayIconBuilder::new()
++        .with_id("main")
++        .with_menu(Box::new(menu))
++        .with_menu_on_left_click(false);
++
++    let builder = match icon {
++        Ok(icon) => builder.with_icon(icon),
++        Err(err) => {
++            tracing::trace!("No tray icon: {err:?}");
++            builder
++        }
++    };
++
++    match builder.build() {
++        Ok(tray) => {
++            provide_context(tray.clone());
++            Some(tray)
++        }
++        Err(err) => {
++            tracing::error!("failed to build the OHOS tray icon: {err}");
++            None
++        }
++    }
++}
+ 
+ /// Initializes a desktop tray icon and provides it as context.
+ ///
+-/// On desktop non-OHOS targets this builds the `tray-icon` handle from `menu`
+-/// and `icon`. On iOS/Android/OHOS there is no desktop tray API: the
+-/// parameters are consumed and ignored, and the placeholder `()` handle is
+-/// returned (the OHOS status bar tray uses the `TrayItem` model instead).
++/// Builds the `tray-icon` handle from `menu` and `icon` and provides it as
++/// context.
++#[cfg(not(target_env = "ohos"))]
+ pub fn init_tray_icon(menu: DioxusTrayMenu, icon: Option<DioxusTrayIcon>) -> DioxusTray {
+-    #[cfg(all(
+-        any(target_os = "windows", target_os = "linux", target_os = "macos"),
+-        not(target_env = "ohos")
+-    ))]
+-    {
+-        let icon = icon.map(Ok).unwrap_or_else(crate::default_icon);
+-
+-        let tray = tray_icon::TrayIconBuilder::new()
+-            .with_menu(Box::new(menu))
+-            .with_menu_on_left_click(false);
+-
+-        let tray = match icon {
+-            Ok(icon) => tray.with_icon(icon),
+-            Err(err) => {
+-                tracing::trace!("No tray icon: {:?}", err);
+-                tray
+-            }
+-        };
++    let icon = icon.map(Ok).unwrap_or_else(crate::default_icon);
+ 
+-        provide_context(tray.build().expect("tray icon builder failed"))
+-    }
+-    #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+-    {
+-        // Desktop tray icons are unavailable on mobile/OHOS; the OHOS status
+-        // bar tray is managed through the `TrayItem` model instead.
+-        let _ = (menu, icon);
++    let tray = tray_icon::TrayIconBuilder::new()
++        .with_menu(Box::new(menu))
++        .with_menu_on_left_click(false);
++
++    let tray = match icon {
++        Ok(icon) => tray.with_icon(icon),
++        Err(err) => {
++            tracing::trace!("No tray icon: {:?}", err);
++            tray
++        }
++    };
++
++    provide_context(tray.build().expect("tray icon builder failed"))
++}
++
++/// Returns a default OHOS tray icon menu with a Quit item.
++///
++/// Menu construction failures are logged and leave the partially built menu in
++/// place instead of panicking.
++#[cfg(target_env = "ohos")]
++pub fn default_tray_icon() -> DioxusTrayMenu {
++    let tray_menu = tray_icon::menu::Menu::new();
++    if let Err(err) = tray_menu.append_items(&[&tray_icon::menu::PredefinedMenuItem::quit(None)]) {
++        tracing::warn!("failed to build the default OHOS tray menu: {err}");
+     }
++    tray_menu
+ }
+ 
+ /// Returns a default tray icon menu
++#[cfg(not(target_env = "ohos"))]
+ pub fn default_tray_icon() -> DioxusTrayMenu {
+-    #[cfg(all(
+-        any(target_os = "windows", target_os = "linux", target_os = "macos"),
+-        not(target_env = "ohos")
+-    ))]
+-    {
+-        use tray_icon::menu::{Menu, PredefinedMenuItem};
+-        let tray_menu = Menu::new();
+-        tray_menu
+-            .append_items(&[&PredefinedMenuItem::quit(None)])
+-            .unwrap();
+-        tray_menu
+-    }
++    use tray_icon::menu::{Menu, PredefinedMenuItem};
++    let tray_menu = Menu::new();
++    tray_menu
++        .append_items(&[&PredefinedMenuItem::quit(None)])
++        .unwrap();
++    tray_menu
+ }
+ 
+ /// Provides a hook to the tray icon
+-#[cfg(all(
+-    any(target_os = "windows", target_os = "linux", target_os = "macos"),
+-    not(target_env = "ohos")
+-))]
+ pub fn use_tray_icon() -> Option<tray_icon::TrayIcon> {
+     use_hook(try_consume_context)
+ }
+@@ -108,6 +113,9 @@ mod ohos_model {
+     use crate::menu_model::{AboutMetadata, PredefinedType};
+     use std::fmt;
+ 
++    #[cfg(target_env = "ohos")]
++    use super::tray_icon;
++
+     /// RGBA icon data for the OHOS status bar icon.
+     #[derive(Debug, Clone, PartialEq, Eq)]
+     pub struct TrayIconImage {
+@@ -562,21 +570,72 @@ mod ohos_model {
+         TrayError::Plugin(message.to_string())
+     }
+ 
+-    /// Maps a status bar `click_type` into a [`TrayIconEvent`].
+-    ///
+-    /// Unknown click types are preserved as [`TrayIconEvent::Unknown`] so event
+-    /// handlers can observe them instead of losing the event.
+-    pub fn tray_icon_event_from_click_type(click_type: &str) -> TrayIconEvent {
+-        match click_type {
+-            "leftClick" => TrayIconEvent::LeftClick,
+-            "rightClick" => TrayIconEvent::RightClick,
+-            other => TrayIconEvent::Unknown(other.to_string()),
++    /// Error kinds reported by the OHOS tray-icon fork.
++    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
++    pub enum TrayErrorKind {
++        /// The capability is unsupported in the current device state.
++        NotSupported,
++        /// The icon bytes or dimensions are invalid.
++        InvalidIcon,
++        /// An argument failed validation.
++        InvalidArgument,
++        /// The status bar bridge is not initialized.
++        BridgeUnavailable,
++        /// The bridge call failed.
++        BridgeCallFailed,
++        /// The bridge channel was closed.
++        ChannelClosed,
++    }
++
++    /// Maps a tray-icon error kind and message into a [`TrayError`].
++    pub fn tray_error_from_kind(kind: TrayErrorKind, message: String) -> TrayError {
++        match kind {
++            TrayErrorKind::NotSupported => TrayError::Unsupported(message),
++            TrayErrorKind::InvalidIcon | TrayErrorKind::InvalidArgument => {
++                TrayError::InvalidInput(message)
++            }
++            TrayErrorKind::BridgeUnavailable => TrayError::BridgeUnavailable,
++            TrayErrorKind::BridgeCallFailed | TrayErrorKind::ChannelClosed => {
++                TrayError::Plugin(message)
++            }
+         }
+     }
+ 
+-    /// Maps a status bar menu code into a [`TrayMenuEvent`].
+-    pub fn tray_menu_event_from_code(menu_code: String) -> TrayMenuEvent {
+-        TrayMenuEvent { menu_code }
++    /// Maps a `tray-icon` event into the legacy OHOS tray icon event.
++    ///
++    /// Only click events are surfaced: right clicks map to [`TrayIconEvent::RightClick`],
++    /// left clicks to [`TrayIconEvent::LeftClick`], middle clicks to
++    /// [`TrayIconEvent::Unknown`] with `"middleClick"`, and other events return
++    /// `None`.
++    pub fn tray_icon_event_from_tray_event(
++        event: &tray_icon::TrayIconEvent,
++    ) -> Option<TrayIconEvent> {
++        let tray_icon::TrayIconEvent::Click { button, .. } = event else {
++            return None;
++        };
++        Some(match button {
++            tray_icon::MouseButton::Right => TrayIconEvent::RightClick,
++            tray_icon::MouseButton::Left => TrayIconEvent::LeftClick,
++            tray_icon::MouseButton::Middle => TrayIconEvent::Unknown("middleClick".to_string()),
++        })
++    }
++
++    /// Rebuilds a `tray-icon` event from a legacy OHOS tray icon event.
++    ///
++    /// Status bar clicks carry no coordinates: the click is normalized with id
++    /// `"main"`, position `(0.0, 0.0)`, default rect and button state `Up`.
++    pub fn ohos_tray_icon_event_from_legacy(legacy: &TrayIconEvent) -> tray_icon::TrayIconEvent {
++        let button = match legacy {
++            TrayIconEvent::RightClick => tray_icon::MouseButton::Right,
++            TrayIconEvent::LeftClick | TrayIconEvent::Unknown(_) => tray_icon::MouseButton::Left,
++        };
++        tray_icon::TrayIconEvent::Click {
++            id: tray_icon::TrayIconId::new("main"),
++            position: tray_icon::dpi::PhysicalPosition::new(0.0, 0.0),
++            rect: tray_icon::Rect::default(),
++            button,
++            button_state: tray_icon::MouseButtonState::Up,
++        }
+     }
+ 
+     /// Builds the plugin predefined request action/metadata pair.
+@@ -934,25 +993,98 @@ mod ohos_model {
+             );
+         }
+ 
+-        /// UT for statusbar event thread icon click mapping.
+-        /// # Brief: left/right click map and unknown click types are preserved.
++        /// UT for mapping tray-icon events to the legacy tray icon event.
++        /// # Brief: right/left/middle clicks map to RightClick/LeftClick/Unknown("middleClick"); non-click events are ignored.
+         #[test]
+-        fn ut_tray_icon_event_from_click_type_known_and_unknown() {
++        fn ut_tray_icon_event_from_tray_event_maps_buttons() {
++            let click = |button| tray_icon::TrayIconEvent::Click {
++                id: tray_icon::TrayIconId::new("main"),
++                position: tray_icon::dpi::PhysicalPosition::new(0.0, 0.0),
++                rect: tray_icon::Rect::default(),
++                button,
++                button_state: tray_icon::MouseButtonState::Up,
++            };
+             assert_eq!(
+-                tray_icon_event_from_click_type("leftClick"),
+-                TrayIconEvent::LeftClick
++                tray_icon_event_from_tray_event(&click(tray_icon::MouseButton::Right)),
++                Some(TrayIconEvent::RightClick)
+             );
+             assert_eq!(
+-                tray_icon_event_from_click_type("rightClick"),
+-                TrayIconEvent::RightClick
++                tray_icon_event_from_tray_event(&click(tray_icon::MouseButton::Left)),
++                Some(TrayIconEvent::LeftClick)
+             );
+             assert_eq!(
+-                tray_icon_event_from_click_type("middleClick"),
+-                TrayIconEvent::Unknown("middleClick".to_string())
++                tray_icon_event_from_tray_event(&click(tray_icon::MouseButton::Middle)),
++                Some(TrayIconEvent::Unknown("middleClick".to_string()))
++            );
++            let enter = tray_icon::TrayIconEvent::Enter {
++                id: tray_icon::TrayIconId::new("main"),
++                position: tray_icon::dpi::PhysicalPosition::new(0.0, 0.0),
++                rect: tray_icon::Rect::default(),
++            };
++            assert_eq!(tray_icon_event_from_tray_event(&enter), None);
++        }
++
++        /// UT for rebuilding tray-icon click events from legacy events.
++        /// # Brief: RightClick maps to Right; LeftClick and Unknown map to Left; fields are normalized to id "main", (0.0, 0.0), default rect, state Up.
++        #[test]
++        fn ut_ohos_tray_icon_event_from_legacy_click_fields() {
++            let assert_click = |event: tray_icon::TrayIconEvent, button| match event {
++                tray_icon::TrayIconEvent::Click {
++                    id,
++                    position,
++                    rect,
++                    button: actual,
++                    button_state,
++                } => {
++                    assert_eq!(id, tray_icon::TrayIconId::new("main"));
++                    assert_eq!(position, tray_icon::dpi::PhysicalPosition::new(0.0, 0.0));
++                    assert_eq!(rect, tray_icon::Rect::default());
++                    assert_eq!(actual, button);
++                    assert_eq!(button_state, tray_icon::MouseButtonState::Up);
++                }
++                other => panic!("expected click event, got {other:?}"),
++            };
++            assert_click(
++                ohos_tray_icon_event_from_legacy(&TrayIconEvent::RightClick),
++                tray_icon::MouseButton::Right,
++            );
++            assert_click(
++                ohos_tray_icon_event_from_legacy(&TrayIconEvent::LeftClick),
++                tray_icon::MouseButton::Left,
++            );
++            assert_click(
++                ohos_tray_icon_event_from_legacy(&TrayIconEvent::Unknown("other".to_string())),
++                tray_icon::MouseButton::Left,
++            );
++        }
++
++        /// UT for mapping tray-icon error kinds into TrayError.
++        /// # Brief: all six kinds map per design D9.
++        #[test]
++        fn ut_tray_error_from_kind_maps_variants() {
++            assert_eq!(
++                tray_error_from_kind(TrayErrorKind::NotSupported, "x".to_string()),
++                TrayError::Unsupported("x".to_string())
++            );
++            assert_eq!(
++                tray_error_from_kind(TrayErrorKind::InvalidIcon, "x".to_string()),
++                TrayError::InvalidInput("x".to_string())
++            );
++            assert_eq!(
++                tray_error_from_kind(TrayErrorKind::InvalidArgument, "x".to_string()),
++                TrayError::InvalidInput("x".to_string())
++            );
++            assert_eq!(
++                tray_error_from_kind(TrayErrorKind::BridgeUnavailable, "x".to_string()),
++                TrayError::BridgeUnavailable
+             );
+             assert_eq!(
+-                tray_icon_event_from_click_type(""),
+-                TrayIconEvent::Unknown(String::new())
++                tray_error_from_kind(TrayErrorKind::BridgeCallFailed, "x".to_string()),
++                TrayError::Plugin("x".to_string())
++            );
++            assert_eq!(
++                tray_error_from_kind(TrayErrorKind::ChannelClosed, "x".to_string()),
++                TrayError::Plugin("x".to_string())
+             );
+         }
+ 
+@@ -970,18 +1102,6 @@ mod ohos_model {
+             );
+         }
+ 
+-        /// UT for menu click mapping.
+-        /// # Brief: menu_code is preserved in the mapped TrayMenuEvent.
+-        #[test]
+-        fn ut_statusbar_event_thread_maps_menu_click() {
+-            assert_eq!(
+-                tray_menu_event_from_code("actions".to_string()),
+-                TrayMenuEvent {
+-                    menu_code: "actions".to_string()
+-                }
+-            );
+-        }
+-
+         /// UT for field types matching the plugin.
+         /// # Brief: Option-typed fields and event trait bounds match the design contract.
+         #[test]
+@@ -1016,95 +1136,112 @@ mod ohos_model {
+     }
+ }
+ 
++/// Legacy OHOS status bar tray compatibility types and helpers.
++///
++/// The desktop-compatible `dioxus_desktop::trayicon` API is the primary Route A
++/// entry; this module keeps the status bar item model (`TrayItem`,
++/// `TrayIconImage`, `TrayMenuItem`, ...) and the legacy `TrayIconEvent`
++/// available to the mobile compatibility layer (`dioxus::mobile::trayicon`).
++#[cfg(any(test, target_env = "ohos"))]
++pub mod legacy {
++    pub use super::ohos_model::{
++        builtin_tray_click_action, TrayAddPayload, TrayClickAction, TrayError, TrayIconEvent,
++        TrayIconImage, TrayItem, TrayMenuAction, TrayMenuEvent, TrayMenuItem, TrayMenuItemOptions,
++        TrayQuickOperation, TraySubMenuItem, TrayUpdateIconPayload,
++    };
++}
++
++/// Legacy OHOS status bar tray compatibility re-exports.
++///
++/// `TrayIconEvent` is intentionally omitted: the top-level `TrayIconEvent` is
++/// `tray_icon::TrayIconEvent`, matching desktop builds.
+ #[cfg(target_env = "ohos")]
+ pub use ohos_model::{
+-    builtin_tray_click_action, TrayAddPayload, TrayClickAction, TrayError, TrayIconEvent,
+-    TrayIconImage, TrayItem, TrayMenuAction, TrayMenuEvent, TrayMenuItem, TrayMenuItemOptions,
+-    TrayQuickOperation, TraySubMenuItem, TrayUpdateIconPayload,
++    builtin_tray_click_action, TrayAddPayload, TrayClickAction, TrayError, TrayIconImage,
++    TrayItem, TrayMenuAction, TrayMenuEvent, TrayMenuItem, TrayMenuItemOptions, TrayQuickOperation,
++    TraySubMenuItem, TrayUpdateIconPayload,
+ };
+ 
++#[cfg(target_env = "ohos")]
++pub(crate) use ohos_model::ohos_tray_icon_event_from_legacy;
++
+ #[cfg(target_env = "ohos")]
+ mod ohos_platforms {
+     use super::ohos_model::{
+-        classify_statusbar_error, predefined_request_parts, tray_icon_event_from_click_type,
+-        tray_menu_event_from_code, validate_hover_tips, validate_menu_groups, TrayAddPayload,
+-        TrayError, TrayIconImage, TrayItem, TrayMenuItem,
++        classify_statusbar_error, predefined_request_parts, tray_error_from_kind,
++        tray_icon_event_from_tray_event, validate_hover_tips, validate_menu_groups, TrayAddPayload,
++        TrayError, TrayErrorKind, TrayIconImage, TrayItem, TrayMenuItem,
+     };
++    use super::tray_icon;
+     use crate::ipc::UserWindowEvent;
+     use crate::menu_model::{to_plugin_about_metadata, PredefinedType};
+     use crate::util::RefreshableSlot;
+-    use openharmony_ability::OpenHarmonyApp;
+     use openharmony_ability_plugin_statusbar::{
+-        StatusBarAddRequest, StatusBarClickEvent, StatusBarClient, StatusBarMenuAction,
+-        StatusBarMenuItem, StatusBarMenuItemOptions, StatusBarPredefinedRequest,
+-        StatusBarRemoveRequest, StatusBarSubMenuItem, StatusBarUpdateIconRequest,
+-        StatusBarUpdateMenuRequest, StatusBarUpdateTipsRequest,
++        StatusBarAddRequest, StatusBarMenuAction, StatusBarMenuItem, StatusBarMenuItemOptions,
++        StatusBarPredefinedRequest, StatusBarRemoveRequest, StatusBarSubMenuItem,
++        StatusBarUpdateIconRequest, StatusBarUpdateMenuRequest, StatusBarUpdateTipsRequest,
+     };
+-    use std::sync::{Arc, Mutex};
++    use std::sync::atomic::{AtomicBool, Ordering};
++    use std::sync::Mutex;
+     use tao::event_loop::EventLoopProxy;
++    use tray_icon::{StatusBarClient, TrayOhosError};
+ 
+-    static CLIENT: RefreshableSlot<Arc<StatusBarClient>> = RefreshableSlot::new();
+     static ITEM: Mutex<Option<TrayItem>> = Mutex::new(None);
+-    static SHUTDOWN: Mutex<Option<crossbeam_channel::Sender<()>>> = Mutex::new(None);
+-
+-    fn reset_state() {
+-        if let Some(stop) = SHUTDOWN.lock().unwrap_or_else(|e| e.into_inner()).take() {
+-            // A send failure only means the event thread already exited (its
+-            // receiver was dropped), so there is nothing left to stop.
+-            if let Err(err) = stop.send(()) {
+-                tracing::debug!("OHOS status bar event thread already stopped: {err}");
+-            }
+-        }
+-        CLIENT.clear();
+-        *ITEM.lock().unwrap_or_else(|e| e.into_inner()) = None;
+-    }
++    static EVENT_PROXY: RefreshableSlot<EventLoopProxy<UserWindowEvent>> = RefreshableSlot::new();
++    static EVENT_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
+ 
+-    pub(crate) fn init(
+-        app: &OpenHarmonyApp,
+-        proxy: EventLoopProxy<UserWindowEvent>,
+-    ) -> Result<(), String> {
+-        reset_state();
+-        let client =
+-            StatusBarClient::new(app).map_err(crate::ohos_boot::statusbar_client_init_error)?;
+-        let rx = client.subscribe_events().map_err(|err| {
+-            reset_state();
+-            crate::ohos_boot::statusbar_subscribe_error(err)
+-        })?;
+-        let (stop_tx, stop_rx) = crossbeam_channel::unbounded::<()>();
++    /// Initializes the OHOS tray event thread and installs the event loop proxy.
++    ///
++    /// Tray icon events come from the shared `tray_icon::TrayIconEvent` receiver
++    /// and are normalized into legacy [`super::legacy::TrayIconEvent`] values
++    /// before being forwarded to the event loop.
++    pub(crate) fn init(proxy: EventLoopProxy<UserWindowEvent>) -> Result<(), String> {
++        *ITEM.lock().unwrap_or_else(|e| e.into_inner()) = None;
++        EVENT_PROXY.replace(proxy);
++        if EVENT_THREAD_STARTED.swap(true, Ordering::AcqRel) {
++            return Ok(());
++        }
+         let spawn_result = std::thread::Builder::new()
+-            .name("dioxus-statusbar-events".to_string())
+-            .spawn(move || loop {
+-                let event = crossbeam_channel::select! {
+-                    recv(rx) -> event => match event {
+-                        Ok(event) => event,
+-                        Err(_) => break,
+-                    },
+-                    recv(stop_rx) -> _ => break,
+-                };
+-                let user_event = match event {
+-                    StatusBarClickEvent::IconClick { click_type } => {
+-                        let icon_event = tray_icon_event_from_click_type(&click_type);
+-                        UserWindowEvent::OhosTrayIconEvent(icon_event)
+-                    }
+-                    StatusBarClickEvent::MenuClick { menu_code } => {
+-                        UserWindowEvent::OhosTrayMenuEvent(tray_menu_event_from_code(menu_code))
++            .name("dioxus-tray-events".to_string())
++            .spawn(move || {
++                while let Ok(event) = tray_icon::TrayIconEvent::receiver().recv() {
++                    if let Some(legacy) = tray_icon_event_from_tray_event(&event) {
++                        let Some(proxy) = EVENT_PROXY.get_cloned() else {
++                            break;
++                        };
++                        if proxy
++                            .send_event(UserWindowEvent::OhosTrayIconEvent(legacy))
++                            .is_err()
++                        {
++                            break;
++                        }
+                     }
+-                };
+-                if proxy.send_event(user_event).is_err() {
+-                    break;
+                 }
++                EVENT_THREAD_STARTED.store(false, Ordering::Release);
+             });
+         if let Err(err) = spawn_result {
+-            reset_state();
++            EVENT_THREAD_STARTED.store(false, Ordering::Release);
+             return Err(crate::ohos_boot::statusbar_thread_spawn_error(err));
+         }
+-        *SHUTDOWN.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop_tx);
+-        CLIENT.replace(Arc::new(client));
+         Ok(())
+     }
+ 
+-    fn client() -> Result<Arc<StatusBarClient>, TrayError> {
+-        CLIENT.get_cloned().ok_or(TrayError::BridgeUnavailable)
++    fn map_tray_error(err: tray_icon::Error) -> TrayError {
++        match err {
++            tray_icon::Error::Ohos(ohos) => {
++                let message = ohos.to_string();
++                let kind = match ohos {
++                    TrayOhosError::NotSupported(_) => TrayErrorKind::NotSupported,
++                    TrayOhosError::InvalidIcon(_) => TrayErrorKind::InvalidIcon,
++                    TrayOhosError::InvalidArgument(_) => TrayErrorKind::InvalidArgument,
++                    TrayOhosError::BridgeUnavailable(_) => TrayErrorKind::BridgeUnavailable,
++                    TrayOhosError::BridgeCallFailed(_) => TrayErrorKind::BridgeCallFailed,
++                    TrayOhosError::ChannelClosed(_) => TrayErrorKind::ChannelClosed,
++                };
++                tray_error_from_kind(kind, message)
++            }
++            _ => TrayError::Plugin(err.to_string()),
++        }
+     }
+ 
+     fn map_plugin_error(err: impl std::fmt::Display) -> TrayError {
+@@ -1179,11 +1316,16 @@ mod ohos_platforms {
+     }
+ 
+     /// Adds the tray item to the OHOS status bar.
++    ///
++    /// Uses the shared `tray_icon::statusbar_client()` installed by
++    /// `tray_icon::set_ohos_app`, so legacy status bar calls and Route A
++    /// `TrayIcon` operations share the same client.
+     pub async fn add(item: TrayItem) -> Result<(), TrayError> {
+         item.validate()?;
+         let payload = item.to_add_payload();
+         let request = build_add_request(&payload);
+-        client()?.add(request).await.map_err(map_plugin_error)?;
++        let client: StatusBarClient = tray_icon::statusbar_client().map_err(map_tray_error)?;
++        client.add(request).await.map_err(map_plugin_error)?;
+         let mut guard = ITEM.lock().unwrap_or_else(|e| e.into_inner());
+         *guard = Some(item.normalized());
+         Ok(())
+@@ -1191,7 +1333,8 @@ mod ohos_platforms {
+ 
+     /// Removes the tray item from the OHOS status bar.
+     pub async fn remove() -> Result<(), TrayError> {
+-        client()?
++        let client: StatusBarClient = tray_icon::statusbar_client().map_err(map_tray_error)?;
++        client
+             .remove(StatusBarRemoveRequest {})
+             .await
+             .map_err(map_plugin_error)?;
+@@ -1209,7 +1352,8 @@ mod ohos_platforms {
+             black_icon: payload.black_icon,
+             icon_size: payload.icon_size,
+         };
+-        client()?
++        let client: StatusBarClient = tray_icon::statusbar_client().map_err(map_tray_error)?;
++        client
+             .update_icon(request)
+             .await
+             .map_err(map_plugin_error)?;
+@@ -1226,7 +1370,8 @@ mod ohos_platforms {
+         let request = StatusBarUpdateMenuRequest {
+             menu_groups: convert_menu_groups(&menu_groups),
+         };
+-        client()?
++        let client: StatusBarClient = tray_icon::statusbar_client().map_err(map_tray_error)?;
++        client
+             .update_menu(request)
+             .await
+             .map_err(map_plugin_error)?;
+@@ -1242,7 +1387,8 @@ mod ohos_platforms {
+         let tips = tips.into();
+         validate_hover_tips(&tips)?;
+         let request = StatusBarUpdateTipsRequest { tips: tips.clone() };
+-        client()?
++        let client: StatusBarClient = tray_icon::statusbar_client().map_err(map_tray_error)?;
++        client
+             .update_tips(request)
+             .await
+             .map_err(map_plugin_error)?;
+@@ -1263,7 +1409,8 @@ mod ohos_platforms {
+             action,
+             about_metadata: about.as_ref().map(to_plugin_about_metadata),
+         };
+-        client()?
++        let client: StatusBarClient = tray_icon::statusbar_client().map_err(map_tray_error)?;
++        client
+             .execute_predefined(request)
+             .await
+             .map_err(map_plugin_error)
+@@ -1272,7 +1419,8 @@ mod ohos_platforms {
+     /// Returns the shadow tray item snapshot (autotest only).
+     #[cfg(all(feature = "autotest", target_env = "ohos"))]
+     pub fn query_statusbar_items() -> Result<Vec<TrayItem>, String> {
+-        client().map_err(|err| err.to_string())?;
++        let _client: StatusBarClient =
++            tray_icon::statusbar_client().map_err(|err| err.to_string())?;
+         let guard = ITEM.lock().unwrap_or_else(|e| e.into_inner());
+         Ok(guard
+             .as_ref()
+@@ -1290,75 +1438,445 @@ pub use ohos_platforms::{add, execute_predefined, remove, update_icon, update_me
+ 
+ #[cfg(test)]
+ mod tests {
+-    /// Source assertion for placeholder type docs and OHOS tray parameter consumption.
+-    /// # Brief: DioxusTrayMenu/TrayIcon/Tray placeholders document API compatibility and the status bar model; DioxusMenuIcon documents MenuItemData bytes rather than muda Icon; init_tray_icon has no allow(unused) and consumes params on OHOS.
++    fn production() -> &'static str {
++        include_str!("trayicon.rs")
++            .split("\n#[cfg(test)]\nmod tests {")
++            .next()
++            .expect("trayicon source has a top-level test module")
++    }
++
++    fn compact(source: &str) -> String {
++        source
++            .lines()
++            .map(str::trim)
++            .collect::<Vec<_>>()
++            .join(" ")
++            .replace("( ", "(")
++            .replace(" )", ")")
++            .replace(",)", ")")
++    }
++
++    /// Source assertion for OHOS tray type alignment.
++    /// # Brief: D7 aliases the renamed tray_icon_ohos dependency as tray_icon, re-exports tray_icon::* unconditionally and maps DioxusTrayMenu/DioxusTrayIcon/DioxusTray to tray-icon types with no placeholder unit types.
+     #[test]
+-    fn ut_placeholder_types_documented_source() {
+-        let source = include_str!("trayicon.rs");
+-        let production = source.split("#[cfg(test)]").next().unwrap();
+-        let block_before = |needle: &str| -> String {
+-            let index = production
+-                .find(needle)
+-                .unwrap_or_else(|| panic!("missing: {needle}"));
+-            let start = production[..index]
+-                .rfind("\n\n")
+-                .map(|position| position + 2)
+-                .unwrap_or(0);
+-            production[start..index].to_string()
+-        };
+-        for (needle, model_hint) in [
+-            ("pub type DioxusTrayMenu = ();", "TrayItem"),
+-            ("pub type DioxusTrayIcon = ();", "TrayIconImage"),
+-            ("pub type DioxusTray = ();", "status bar item"),
++    fn ut_ohos_tray_types_align_source() {
++        let production = production();
++        let alias = "#[cfg(target_env = \"ohos\")]\npub(crate) use tray_icon_ohos as tray_icon;";
++        assert!(production.contains(alias), "missing alias: {alias}");
++        assert!(
++            production
++                .contains("use dioxus_core::{provide_context, try_consume_context, use_hook};"),
++            "missing unconditional dioxus_core import"
++        );
++        let lines: Vec<&str> = production.lines().collect();
++        let reexport_line = lines
++            .iter()
++            .position(|line| line.trim() == "pub use tray_icon::*;")
++            .expect("missing unconditional pub use tray_icon::*;");
++        if reexport_line > 0 {
++            assert!(
++                !lines[reexport_line - 1].trim_start().starts_with("#[cfg"),
++                "pub use tray_icon::*; must be unconditional: {}",
++                lines[reexport_line - 1]
++            );
++        }
++        for alias in [
++            "pub type DioxusTrayMenu = tray_icon::menu::Menu;",
++            "pub type DioxusTrayIcon = tray_icon::Icon;",
++            "pub type DioxusTray = tray_icon::TrayIcon;",
++        ] {
++            assert!(production.contains(alias), "missing type alias: {alias}");
++        }
++        assert!(
++            !production.contains("= ();"),
++            "placeholder unit types must be removed"
++        );
++    }
++
++    /// Source assertion for OHOS tray legacy and compatibility exports.
++    /// # Brief: D7 keeps legacy TrayIconEvent only in trayicon::legacy; the top-level OHOS re-export lists the other 13 legacy names; ohos_tray_icon_event_from_legacy is pub(crate).
++    #[test]
++    fn ut_ohos_tray_exports_source() {
++        let production = compact(production());
++        let legacy_marker = "pub mod legacy { pub use super::ohos_model::{";
++        let start = production
++            .find(legacy_marker)
++            .expect("missing trayicon::legacy re-export");
++        let rest = &production[start + legacy_marker.len()..];
++        let end = rest.find("};").expect("legacy re-export terminator");
++        let legacy_list = &rest[..end];
++        for name in [
++            "builtin_tray_click_action",
++            "TrayAddPayload",
++            "TrayClickAction",
++            "TrayError",
++            "TrayIconEvent",
++            "TrayIconImage",
++            "TrayItem",
++            "TrayMenuAction",
++            "TrayMenuEvent",
++            "TrayMenuItem",
++            "TrayMenuItemOptions",
++            "TrayQuickOperation",
++            "TraySubMenuItem",
++            "TrayUpdateIconPayload",
+         ] {
+-            let block = block_before(needle);
+-            assert!(block.contains("Placeholder"), "{needle}: {block}");
+             assert!(
+-                block.contains("API name compatibility"),
+-                "{needle}: {block}"
++                legacy_list.contains(name),
++                "legacy missing {name}: {legacy_list}"
+             );
+-            assert!(block.contains("OHOS"), "{needle}: {block}");
+-            assert!(block.contains(model_hint), "{needle}: {block}");
+         }
+ 
+-        let fn_start = production
+-            .find("pub fn init_tray_icon(")
+-            .expect("init_tray_icon present");
+-        let header = &production[fn_start.saturating_sub(200)..fn_start];
++        let top_marker = "#[cfg(target_env = \"ohos\")] pub use ohos_model::{";
++        let start = production
++            .find(top_marker)
++            .expect("missing top-level OHOS legacy re-export");
++        let rest = &production[start + top_marker.len()..];
++        let end = rest.find("};").expect("top-level re-export terminator");
++        let top_list = &rest[..end];
+         assert!(
+-            !header.contains("allow(unused)"),
+-            "init_tray_icon header: {header}"
++            !top_list.contains("TrayIconEvent"),
++            "top-level re-export must not shadow tray_icon::TrayIconEvent: {top_list}"
+         );
+-        let fn_end = production
+-            .find("/// Returns a default tray icon menu")
+-            .expect("default_tray_icon doc present");
+-        let body = &production[fn_start..fn_end];
++        for name in [
++            "builtin_tray_click_action",
++            "TrayAddPayload",
++            "TrayClickAction",
++            "TrayError",
++            "TrayIconImage",
++            "TrayItem",
++            "TrayMenuAction",
++            "TrayMenuEvent",
++            "TrayMenuItem",
++            "TrayMenuItemOptions",
++            "TrayQuickOperation",
++            "TraySubMenuItem",
++            "TrayUpdateIconPayload",
++        ] {
++            assert!(
++                top_list.contains(name),
++                "top-level re-export missing {name}: {top_list}"
++            );
++        }
+         assert!(
+-            body.contains("let _ = (menu, icon);"),
+-            "init_tray_icon OHOS branch: {body}"
++            production.contains(
++                "#[cfg(target_env = \"ohos\")] pub(crate) use ohos_model::ohos_tray_icon_event_from_legacy;"
++            ),
++            "missing pub(crate) ohos_tray_icon_event_from_legacy re-export"
+         );
++    }
++
++    /// Source assertion for the OHOS init_tray_icon implementation.
++    /// # Brief: D8 builds the tray with id "main", supplied menu and icon (default fallback), logs build failures and returns None without expect.
++    #[test]
++    fn ut_ohos_init_tray_icon_uses_params_source() {
++        let production = compact(production());
++        let signature = "#[cfg(target_env = \"ohos\")] pub fn init_tray_icon(menu: DioxusTrayMenu, icon: Option<DioxusTrayIcon>) -> Option<DioxusTray> {";
++        let start = production
++            .find(signature)
++            .expect("missing OHOS init_tray_icon signature");
++        let rest = &production[start + signature.len()..];
++        let end = rest
++            .find("#[cfg(not(target_env = \"ohos\"))] pub fn init_tray_icon")
++            .expect("missing desktop init_tray_icon");
++        let body = &rest[..end];
++        for token in [
++            "TrayIconBuilder::new()",
++            ".with_id(\"main\")",
++            ".with_menu(Box::new(menu))",
++            ".with_menu_on_left_click(false)",
++            ".with_icon(icon)",
++            "icon.map(Ok).unwrap_or_else(crate::default_icon)",
++            "provide_context(tray.clone())",
++            "match builder.build()",
++            "tracing::error!(\"failed to build the OHOS tray icon: {err}\")",
++            "None",
++        ] {
++            assert!(
++                body.contains(token),
++                "OHOS init_tray_icon missing {token}: {body}"
++            );
++        }
+         assert!(
+-            body.contains(
+-                "#[cfg(any(target_os = \"ios\", target_os = \"android\", target_env = \"ohos\"))]"
+-            ),
+-            "init_tray_icon mobile/OHOS cfg: {body}"
++            !body.contains("let _ = (menu, icon);"),
++            "OHOS init_tray_icon must use its parameters: {body}"
+         );
++        assert!(
++            !body.contains("expect("),
++            "OHOS init_tray_icon must not expect: {body}"
++        );
++    }
+ 
+-        let menubar = include_str!("menubar.rs")
+-            .split("#[cfg(test)]")
+-            .next()
+-            .unwrap();
+-        let icon_index = menubar
+-            .find("pub type DioxusMenuIcon = ();")
+-            .expect("DioxusMenuIcon placeholder present");
+-        let icon_start = menubar[..icon_index]
+-            .rfind("\n\n")
+-            .map(|position| position + 2)
++    /// Source assertion for the OHOS default_tray_icon and use_tray_icon implementations.
++    /// # Brief: D8 builds a Quit menu with tracing::warn on failure (no unwrap) and use_tray_icon reads the context unconditionally.
++    #[test]
++    fn ut_ohos_default_and_use_tray_icon_source() {
++        let production = compact(production());
++        let start_marker =
++            "#[cfg(target_env = \"ohos\")] pub fn default_tray_icon() -> DioxusTrayMenu {";
++        let start = production
++            .find(start_marker)
++            .expect("missing OHOS default_tray_icon");
++        let rest = &production[start + start_marker.len()..];
++        let end = rest
++            .find("#[cfg(not(target_env = \"ohos\"))] pub fn default_tray_icon")
++            .expect("missing desktop default_tray_icon");
++        let body = &rest[..end];
++        for token in [
++            "tray_icon::menu::Menu::new()",
++            "tray_icon::menu::PredefinedMenuItem::quit(None)",
++            "tracing::warn!",
++        ] {
++            assert!(
++                body.contains(token),
++                "OHOS default_tray_icon missing {token}: {body}"
++            );
++        }
++        assert!(
++            !body.contains(".unwrap()"),
++            "OHOS default_tray_icon must not unwrap: {body}"
++        );
++
++        let use_marker = "pub fn use_tray_icon() -> Option<tray_icon::TrayIcon> {";
++        let index = production
++            .find(use_marker)
++            .expect("missing use_tray_icon");
++        let header_start = production[..index]
++            .rfind('}')
++            .map(|position| position + 1)
+             .unwrap_or(0);
+-        let icon_block = &menubar[icon_start..icon_index];
+-        assert!(icon_block.contains("Placeholder"), "{icon_block}");
+-        assert!(icon_block.contains("MenuItemData"), "{icon_block}");
+-        assert!(icon_block.contains("muda"), "{icon_block}");
+-        assert!(icon_block.contains("not through"), "{icon_block}");
++        let header = &production[header_start..index];
++        assert!(
++            !header.contains("#[cfg"),
++            "use_tray_icon must be unconditional: {header}"
++        );
++        let rest = &production[index + use_marker.len()..];
++        let end = rest.find('}').expect("use_tray_icon terminator");
++        assert!(
++            rest[..end].contains("use_hook(try_consume_context)"),
++            "use_tray_icon must read context: {}",
++            &rest[..end]
++        );
++    }
++
++    /// Source assertion for OHOS tray event routing.
++    /// # Brief: D9 installs one "dioxus-tray-events" thread reading tray_icon::TrayIconEvent::receiver and forwarding normalized events through EVENT_PROXY; the legacy client cache and subscription are gone.
++    #[test]
++    fn ut_ohos_tray_event_routing_source() {
++        let production = compact(production());
++        let start = production
++            .find("mod ohos_platforms {")
++            .expect("missing ohos_platforms module");
++        let rest = &production[start..];
++        let end = rest
++            .find("#[cfg(target_env = \"ohos\")] pub(crate) use ohos_platforms::init;")
++            .expect("missing ohos_platforms exports");
++        let module = &rest[..end];
++        for token in [
++            "init(proxy: EventLoopProxy<UserWindowEvent>) -> Result<(), String>",
++            "EVENT_PROXY.replace(proxy)",
++            "\"dioxus-tray-events\"",
++            "tray_icon::TrayIconEvent::receiver()",
++            "tray_icon_event_from_tray_event",
++            "UserWindowEvent::OhosTrayIconEvent",
++            "EVENT_THREAD_STARTED",
++            "statusbar_thread_spawn_error",
++        ] {
++            assert!(module.contains(token), "ohos_platforms missing {token}");
++        }
++        for forbidden in [
++            "StatusBarClient::new",
++            "subscribe_events",
++            "reset_state",
++            "SHUTDOWN",
++            "dioxus-statusbar-events",
++        ] {
++            assert!(
++                !module.contains(forbidden),
++                "ohos_platforms must not contain {forbidden}"
++            );
++        }
++    }
++
++    /// Source assertion for legacy tray operations reusing the shared statusbar client.
++    /// # Brief: D9 routes add/remove/update_icon/update_menu/update_tips/execute_predefined through tray_icon::statusbar_client() + map_tray_error and removes the cached CLIENT slot.
++    #[test]
++    fn ut_ohos_tray_legacy_client_source() {
++        let production = compact(production());
++        let module_start = production
++            .find("mod ohos_platforms {")
++            .expect("missing ohos_platforms module");
++        let module = &production[module_start..];
++        let module_end = module
++            .find("#[cfg(target_env = \"ohos\")] pub(crate) use ohos_platforms::init;")
++            .expect("missing ohos_platforms exports");
++        let module = &module[..module_end];
++        for name in [
++            "add",
++            "remove",
++            "update_icon",
++            "update_menu",
++            "update_tips",
++            "execute_predefined",
++        ] {
++            let marker = format!("pub async fn {name}(");
++            let start = module
++                .find(&marker)
++                .unwrap_or_else(|| panic!("missing legacy op {name}"));
++            let rest = &module[start + marker.len()..];
++            let end = rest.find("pub ").unwrap_or(rest.len());
++            let body = &rest[..end];
++            assert!(
++                body.contains("tray_icon::statusbar_client()"),
++                "{name} must use tray_icon::statusbar_client(): {body}"
++            );
++            assert!(
++                body.contains("map_tray_error"),
++                "{name} must map_tray_error: {body}"
++            );
++        }
++        assert!(
++            module.contains("fn map_tray_error(err: tray_icon::Error) -> TrayError"),
++            "missing map_tray_error"
++        );
++        assert!(
++            !module.contains("static CLIENT: RefreshableSlot<Arc<StatusBarClient>>"),
++            "legacy CLIENT cache must be removed"
++        );
++    }
++
++    /// Source assertion for the autotest-gated tray hook.
++    /// # Brief: D9 keeps query_statusbar_items behind the autotest + OHOS cfg, reads tray_icon::statusbar_client() and ITEM, and keeps autotest identifiers out of production code.
++    #[test]
++    fn ut_autotest_tray_hooks_gated_source() {
++        let production = production();
++        let index = production
++            .find("pub fn query_statusbar_items(")
++            .expect("missing query_statusbar_items");
++        let before = production[..index].trim_end();
++        assert!(
++            before.ends_with("#[cfg(all(feature = \"autotest\", target_env = \"ohos\"))]"),
++            "query_statusbar_items cfg: {}",
++            &before[before.len().saturating_sub(120)..]
++        );
++        let rest = &production[index..];
++        let end = rest
++            .find("\n    }\n")
++            .map(|position| position + 6)
++            .unwrap_or(rest.len());
++        let body = &rest[..end];
++        assert!(
++            body.contains("tray_icon::statusbar_client()"),
++            "query_statusbar_items client: {body}"
++        );
++        assert!(
++            body.contains("ITEM"),
++            "query_statusbar_items ITEM: {body}"
++        );
++        assert!(
++            !production.contains("DIOXUS_AUTOTEST"),
++            "production must not mention DIOXUS_AUTOTEST"
++        );
++        assert!(
++            !production.contains("simulate_click_error"),
++            "production must not mention simulate_click_error"
++        );
++    }
++
++    /// Source assertion for OHOS menu/tray semantics documented in readme.md.
++    /// # Brief: D16 documents Route A entry points, snapshot semantics, icon mapping, scaling, API 14+/PC/2in1 bounds and legacy compatibility; the OpenHarmony section has no rust code block while the desktop example stays.
++    #[test]
++    fn ut_readme_documents_ohos_semantics_source() {
++        let readme = include_str!("readme.md");
++        for token in [
++            "dioxus_desktop::muda",
++            "dioxus_desktop::trayicon",
++            "snapshot",
++            "white",
++            "black",
++            "256",
++            "API 14",
++            "PC/2in1",
++            "dioxus::mobile::menubar",
++            "dioxus::mobile::trayicon",
++        ] {
++            assert!(readme.contains(token), "readme missing {token}");
++        }
++        let ohos_start = readme
++            .find("## OpenHarmony")
++            .expect("readme missing OpenHarmony section");
++        let ohos = &readme[ohos_start..];
++        let ohos = match ohos[1..].find("\n## ") {
++            Some(position) => &ohos[..position + 1],
++            None => ohos,
++        };
++        assert!(
++            !ohos.contains("```rust\n"),
++            "OpenHarmony section must not contain rust code blocks: {ohos}"
++        );
++        assert!(
++            readme.contains("```rust, ignore"),
++            "desktop rust, ignore block must be preserved"
++        );
++    }
++
++    /// Source assertion for Cargo manifest dependency hygiene.
++    /// # Brief: libc stays android-only, webbrowser stays excluded on OHOS, and the OHOS target section no longer depends on crossbeam-channel.
++    #[test]
++    fn ut_cargo_manifest_hygiene_source() {
++        let manifest = include_str!("../Cargo.toml");
++        let mut sections: Vec<(String, String)> = Vec::new();
++        let mut current_header = String::new();
++        let mut current_body = String::new();
++        for line in manifest.lines() {
++            if line.starts_with('[') && line.ends_with(']') {
++                if !current_header.is_empty() {
++                    sections.push((current_header.clone(), current_body.clone()));
++                }
++                current_header = line.to_string();
++                current_body.clear();
++            } else {
++                current_body.push_str(line);
++                current_body.push('\n');
++            }
++        }
++        if !current_header.is_empty() {
++            sections.push((current_header, current_body));
++        }
++        let sections_with = |needle: &str| -> Vec<String> {
++            sections
++                .iter()
++                .filter(|(_, body)| body.contains(needle))
++                .map(|(header, _)| header.clone())
++                .collect()
++        };
++        let libc_sections = sections_with("libc = \"0.2.174\"");
++        assert_eq!(libc_sections.len(), 1, "libc sections: {libc_sections:?}");
++        assert!(
++            libc_sections[0].contains("target_os = \"android\""),
++            "libc must live in the android target section: {:?}",
++            libc_sections[0]
++        );
++        let webbrowser_sections = sections_with("webbrowser = { workspace = true }");
++        assert_eq!(
++            webbrowser_sections.len(),
++            1,
++            "webbrowser sections: {webbrowser_sections:?}"
++        );
++        assert!(
++            webbrowser_sections[0].contains("not(target_env = \"ohos\")"),
++            "webbrowser must be excluded on OHOS: {:?}",
++            webbrowser_sections[0]
++        );
++        let ohos_section = sections
++            .iter()
++            .find(|(header, _)| {
++                header.contains("target_env = \"ohos\"") && header.contains("dependencies")
++            })
++            .expect("missing OHOS target dependencies section");
++        assert!(
++            !ohos_section.1.contains("crossbeam-channel"),
++            "OHOS target must not depend on crossbeam-channel"
++        );
+     }
+ }

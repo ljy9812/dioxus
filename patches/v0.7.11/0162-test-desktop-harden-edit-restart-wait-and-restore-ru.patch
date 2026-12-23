@@ -1,0 +1,110 @@
+From 05a1eb379228b8e3675a8d4ce1ae7924bc5613f9 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 20:45:34 +0800
+Subject: [PATCH 162/186] test(desktop): harden edit restart wait and restore
+ runner state on drop
+
+---
+ .../example-ohos-runner/src/harness/mod.rs    | 32 +++++++++++++------
+ packages/desktop/src/edits.rs                 | 22 +++++++++----
+ 2 files changed, 38 insertions(+), 16 deletions(-)
+
+diff --git a/examples/ohos/example-ohos-runner/src/harness/mod.rs b/examples/ohos/example-ohos-runner/src/harness/mod.rs
+index 1abe325f9cfff64bd6c27d3975b63cb2f06bbd49..a2d58188d630ce6867f029f00b1b31dde2decb26 100644
+--- a/examples/ohos/example-ohos-runner/src/harness/mod.rs
++++ b/examples/ohos/example-ohos-runner/src/harness/mod.rs
+@@ -565,6 +565,28 @@ mod tests {
+         let previous_device = device();
+         let previous_base = base_path();
+ 
++        struct GlobalStateRestore {
++            base: Option<std::path::PathBuf>,
++            device: DeviceInfo,
++        }
++        impl Drop for GlobalStateRestore {
++            fn drop(&mut self) {
++                set_device(self.device.clone());
++                match &self.base {
++                    Some(path) => set_base_path(path.clone()),
++                    None => {
++                        *BASE_PATH
++                            .write()
++                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
++                    }
++                }
++            }
++        }
++        let _restore = GlobalStateRestore {
++            base: previous_base,
++            device: previous_device,
++        };
++
+         let first = std::env::temp_dir().join(format!("runner-refresh-a-{}", std::process::id()));
+         let second = std::env::temp_dir().join(format!("runner-refresh-b-{}", std::process::id()));
+         set_base_path(&first);
+@@ -588,16 +610,6 @@ mod tests {
+         assert_eq!(device(), first_device);
+         set_device(second_device.clone());
+         assert_eq!(device(), second_device);
+-
+-        set_device(previous_device);
+-        match previous_base {
+-            Some(path) => set_base_path(&path),
+-            None => {
+-                *BASE_PATH
+-                    .write()
+-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+-            }
+-        }
+     }
+ 
+     /// UT for runner dead-code allow cleanup.
+diff --git a/packages/desktop/src/edits.rs b/packages/desktop/src/edits.rs
+index 57e67307a67966e51c8a40c21d96b5880c7bff6a..1586b0bc3b0d1343746201d3c77a7c4e308564c2 100644
+--- a/packages/desktop/src/edits.rs
++++ b/packages/desktop/src/edits.rs
+@@ -836,18 +836,28 @@ mod tests {
+         });
+ 
+         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+-        loop {
++        let port = loop {
+             let port = current_location.lock().expect("location lock").port;
+             if port != 0 {
+-                break;
++                break port;
+             }
+             assert!(
+                 std::time::Instant::now() < deadline,
+                 "accept_loop must restart the edit server within 2s"
+             );
+             std::thread::sleep(std::time::Duration::from_millis(5));
++        };
++        assert_ne!(port, 0);
++        loop {
++            if matches!(poll_once(&mut waiter), Poll::Ready(())) {
++                break;
++            }
++            assert!(
++                std::time::Instant::now() < deadline,
++                "accept_loop must notify location waiters after restarting within 2s"
++            );
++            std::thread::sleep(std::time::Duration::from_millis(5));
+         }
+-        assert!(matches!(poll_once(&mut waiter), Poll::Ready(())));
+     }
+ 
+     fn ws_addr_and_path(path: &str) -> (SocketAddr, String) {
+@@ -887,9 +897,9 @@ mod tests {
+         let id = segments[0];
+         let key = segments[1];
+         let invalid_paths = [
+-            (format!("/not-a-number/{key}"), "400"),
+-            (format!("/{id}"), "400"),
+-            (format!("/{id}/wrong-key"), "403"),
++            (format!("/not-a-number/{key}"), "400 Bad Request"),
++            (format!("/{id}"), "400 Bad Request"),
++            (format!("/{id}/wrong-key"), "403 Forbidden"),
+         ];
+         for (invalid, expected_status) in invalid_paths {
+             let error = connect_with_timeout(addr, &invalid)

@@ -1,0 +1,451 @@
+From c065a356209ac822e9fa54aa8fd4effcbecb484c Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 19:20:49 +0800
+Subject: [PATCH 149/186] fix(desktop): degrade invalid hotkeys, preserve
+ autostart error causes, document notification and clipboard limits
+
+---
+ packages/desktop/src/accelerator.rs  |  31 ++++++++
+ packages/desktop/src/autostart.rs    |  59 ++++++++++++--
+ packages/desktop/src/clipboard.rs    |  51 ++++++++++++-
+ packages/desktop/src/notification.rs |  65 ++++++++++++++++
+ packages/desktop/src/shortcut.rs     | 110 ++++++++++++++++++++++++++-
+ 5 files changed, 309 insertions(+), 7 deletions(-)
+
+diff --git a/packages/desktop/src/accelerator.rs b/packages/desktop/src/accelerator.rs
+index 51b73a84677463ac5f952d0088e28f656653a8a5..e6d5bbcc98c51e80b45b81d7f2666b1de24739c8 100644
+--- a/packages/desktop/src/accelerator.rs
++++ b/packages/desktop/src/accelerator.rs
+@@ -1210,4 +1210,35 @@ mod tests {
+         assert_eq!(ctrl_numpad5.try_hotkey_id(), Some(2108 | (1u32 << 16)));
+         assert_eq!(ctrl_numpad5.hotkey_id(), 2108 | (1u32 << 16));
+     }
++
++    /// Source assertion for Clear key documentation.
++    /// # Brief: production docs explain that OHOS has no dedicated Clear keycode and that
++    /// Clear is rejected at registration time, and the mapping table keeps `None`.
++    #[test]
++    fn ut_clear_doc_source_guard() {
++        let source = include_str!("accelerator.rs");
++        let production = source.split("#[cfg(test)]").next().unwrap();
++        let compact: String = production
++            .chars()
++            .filter(|c| !c.is_whitespace() && *c != '/')
++            .collect();
++        assert!(
++            compact.contains(
++                "Clearkey.OHOSInputKithasnodedicatedClearkeycode;itisrejectedatregistrationtime"
++            ),
++            "Clear docs must explain the missing keycode and rejection"
++        );
++        assert!(
++            compact.contains("(AcceleratorKey::Clear,\"clear\",None)"),
++            "Clear must stay unmapped"
++        );
++        assert!(
++            compact.contains("Returns`None`whenOHOShasnodistinctkeycodeforthekey(`Clear`)"),
++            "ohos_keycode docs must mention Clear"
++        );
++        assert!(
++            source.contains("fn ut_clear_key_is_rejected_on_ohos"),
++            "Clear rejection test must be present"
++        );
++    }
+ }
+diff --git a/packages/desktop/src/autostart.rs b/packages/desktop/src/autostart.rs
+index 6b9bc657d785013a21ff56e5003bbe80fd031654..4c52d668c2ed44f41e104cad6069f9ad8c3c2f8d 100644
+--- a/packages/desktop/src/autostart.rs
++++ b/packages/desktop/src/autostart.rs
+@@ -15,7 +15,7 @@ fn client() -> anyhow::Result<AutostartClient> {
+     let app = crate::launch::ohos_app()
+         .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
+     app.autostart()
+-        .map_err(|error| anyhow::anyhow!(error.to_string()))
++        .map_err(|error| anyhow::Error::new(error).context("failed to create OHOS autostart client"))
+ }
+ 
+ /// Reports whether the platform supports toggling autostart programmatically.
+@@ -35,7 +35,10 @@ pub async fn enable() -> anyhow::Result<()> {
+     client()?
+         .enable()
+         .await
+-        .map_err(|error| anyhow::anyhow!(error.to_string()))
++        .map_err(|error| {
++            anyhow::Error::new(error)
++                .context("failed to open OHOS autostart settings to enable autostart")
++        })
+ }
+ 
+ /// Opens the system autostart settings page to disable autostart.
+@@ -47,7 +50,10 @@ pub async fn disable() -> anyhow::Result<()> {
+     client()?
+         .disable()
+         .await
+-        .map_err(|error| anyhow::anyhow!(error.to_string()))
++        .map_err(|error| {
++            anyhow::Error::new(error)
++                .context("failed to open OHOS autostart settings to disable autostart")
++        })
+ }
+ 
+ /// Reports whether autostart is currently enabled (`false` below API 21).
+@@ -56,7 +62,7 @@ pub async fn is_enabled() -> anyhow::Result<bool> {
+     client()?
+         .is_enabled()
+         .await
+-        .map_err(|error| anyhow::anyhow!(error.to_string()))
++        .map_err(|error| anyhow::Error::new(error).context("failed to query OHOS autostart state"))
+ }
+ 
+ #[cfg(test)]
+@@ -64,9 +70,52 @@ mod tests {
+     use super::*;
+ 
+     /// UT for the programmatic autostart toggle capability.
+-    /// # Brief: OHOS cannot toggle autostart programmatically, so the query returns false.
++    /// # Brief: OHOS cannot toggle autostart programmatically, so the query returns false and
++    /// the module documents the API 21 boundary.
+     #[test]
+     fn ut_autostart_does_not_support_programmatic_toggle() {
+         assert!(!supports_programmatic_toggle());
++        let source = include_str!("autostart.rs");
++        assert!(source.contains("API 21"), "module docs must mention API 21");
++        assert!(
++            source.contains("supports_programmatic_toggle"),
++            "module docs must point callers at the capability query"
++        );
++    }
++
++    /// Source assertion for autostart error context preservation.
++    /// # Brief: all four OHOS error mappings wrap the underlying error with
++    /// `anyhow::Error::new(error).context(...)` instead of flattening it with `anyhow!`.
++    #[test]
++    fn ut_autostart_error_context_source_guard() {
++        let production = include_str!("autostart.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(
++            !production.contains("anyhow!(error.to_string())"),
++            "error causes must not be flattened to strings"
++        );
++        let count = production
++            .chars()
++            .filter(|c| !c.is_whitespace())
++            .collect::<String>()
++            .matches("anyhow::Error::new(error).context(")
++            .count();
++        assert!(
++            count >= 4,
++            "expected at least four context mappings, found {count}"
++        );
++        for expected in [
++            "failed to create OHOS autostart client",
++            "failed to open OHOS autostart settings to enable autostart",
++            "failed to open OHOS autostart settings to disable autostart",
++            "failed to query OHOS autostart state",
++        ] {
++            assert!(
++                production.contains(expected),
++                "missing context message: {expected}"
++            );
++        }
+     }
+ }
+diff --git a/packages/desktop/src/clipboard.rs b/packages/desktop/src/clipboard.rs
+index d4057f6f2de7a80ec34fdc73b40ee8bf04384e79..d75089e6a29d7afa6a78b8b417c0af036e39d292 100644
+--- a/packages/desktop/src/clipboard.rs
++++ b/packages/desktop/src/clipboard.rs
+@@ -7,6 +7,14 @@
+ //! whose payload downcasts to [`ClipboardPermissionDenied`], so callers can
+ //! distinguish missing permission from other failures with
+ //! [`is_permission_denied`].
++//!
++//! # HTML read semantics
++//!
++//! `read_html` reads the `text/html` MIME representation from the system
++//! clipboard. The platform may only return plain text or omit the HTML
++//! fragment entirely (a platform limitation), so callers must handle `None`
++//! and plain-text degradation; HTML bytes that are not valid UTF-8 return an
++//! error instead of being lossily decoded.
+ 
+ use std::fmt;
+ 
+@@ -134,7 +142,11 @@ mod imp {
+             .map_err(|error| anyhow::anyhow!(error.to_string()))
+     }
+ 
+-    /// Reads HTML from the system clipboard.
++    /// Reads HTML from the system clipboard via the `text/html` MIME type.
++    ///
++    /// The system clipboard may only provide plain text or omit the HTML
++    /// fragment entirely (platform limitation); callers should handle `None`
++    /// and plain-text degradation. Invalid UTF-8 returns an error.
+     pub async fn read_html() -> anyhow::Result<Option<String>> {
+         let client = client()?;
+         match client.read_mime(vec!["text/html".to_string()], false).await {
+@@ -360,4 +372,41 @@ mod tests {
+             "native clipboard requires OpenHarmony API 18"
+         );
+     }
++
++    /// Source assertion for clipboard HTML read semantics and revision docs.
++    /// # Brief: production documents the `text/html` MIME read, plain-text/HTML degradation,
++    /// invalid UTF-8 errors, and the API 18+ revision boundary.
++    #[test]
++    fn ut_clipboard_html_read_doc() {
++        let production = include_str!("clipboard.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let compact: String = production
++            .chars()
++            .filter(|c| !c.is_whitespace() && *c != '/')
++            .collect();
++        assert!(
++            production.contains("text/html"),
++            "docs must mention the text/html MIME type"
++        );
++        assert!(
++            compact.contains("plaintextoromittheHTMLfragment")
++                || compact.contains("plaintext/HTMLdegradation"),
++            "docs must describe plain-text/HTML degradation"
++        );
++        assert!(
++            compact.contains("InvalidUTF-8returnsanerror")
++                || compact.contains("notvalidUTF-8returnanerror"),
++            "docs must describe UTF-8 decode errors"
++        );
++        assert!(
++            compact.contains("requiresAPI18+") || compact.contains("APIlevel18"),
++            "revision docs must mention API 18"
++        );
++        assert!(
++            production.contains("client.read_mime(vec![\"text/html\".to_string()], false)"),
++            "read_html must read via the text/html MIME type"
++        );
++    }
+ }
+diff --git a/packages/desktop/src/notification.rs b/packages/desktop/src/notification.rs
+index 8e26ee9d85cfdbe8da011a4ece98218b8d8fabc5..b1016da7e73750d8455fe48f95444177823932f9 100644
+--- a/packages/desktop/src/notification.rs
++++ b/packages/desktop/src/notification.rs
+@@ -5,6 +5,19 @@
+ //! Rust `NotificationBridgePlugin` is registered by [`crate::launch`] before
+ //! the event loop starts. The payload rules mirror the bridge plugin's own
+ //! validation so bad input fails on the caller side with a clear error.
++//!
++//! # Authorization and responses
++//!
++//! * Response URIs are delivered through `onNewWant` and resolved back to the
++//!   notification tag and action with `parse_response`.
++//! * Auto-subscribe is not supported on OpenHarmony (p3 design D13): the ArkTS
++//!   publish path requests authorization explicitly and re-checks it, and this
++//!   module never auto-subscribes or silently enables notifications.
++//! * Explicit authorization is handled by the bridge publish path; when
++//!   authorization has not been granted, `show` returns an explicit error.
++//! * An explicit authorization request / status query API requires the
++//!   p3-owned `plugin-notification` client to expose it, so it is tracked as a
++//!   PM handoff item for a follow-up phase.
+ 
+ /// Maximum image, avatar or icon size accepted by the notification bridge (16 MiB).
+ const MAX_ICON_BYTES: usize = 16 * 1024 * 1024;
+@@ -221,6 +234,10 @@ mod imp {
+ 
+     impl Notification {
+         /// Posts the notification and waits for the system acknowledgement.
++        ///
++        /// Does not auto-subscribe or request authorization silently (p3 design
++        /// D13): explicit authorization is handled by the bridge publish path,
++        /// and posting without authorization returns an explicit error.
+         pub async fn show(&self) -> anyhow::Result<bool> {
+             self.validate().map_err(anyhow::Error::msg)?;
+             let mut request = ShowNotificationRequest::new(&self.tag, &self.title, &self.body);
+@@ -288,6 +305,10 @@ mod imp {
+ 
+     /// Resolves a response URI (delivered through `onNewWant`) back to the
+     /// notification tag and action that produced it.
++    ///
++    /// Auto-subscribe is not supported on OpenHarmony (p3 design D13); the
++    /// explicit authorization request / status query API is a PM handoff item
++    /// pending p3 exposing it in `plugin-notification`.
+     pub async fn parse_response(uri: impl Into<String>) -> anyhow::Result<NotificationResponse> {
+         let response = client()
+             .map_err(anyhow::Error::msg)?
+@@ -423,4 +444,48 @@ mod tests {
+         assert_eq!(default.slot.as_deref(), Some("default"));
+         assert_eq!(default.validate(), Ok(()));
+     }
++
++    /// Source assertion for notification authorization documentation and no auto-subscribe.
++    /// # Brief: production never references auto-subscription or notification permission APIs,
++    /// and docs cite `onNewWant`, p3 D13, and the no auto-subscribe decision.
++    #[test]
++    fn ut_notification_no_auto_subscribe_doc() {
++        let production = include_str!("notification.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!production.contains("requestEnableNotification"));
++        assert!(!production.contains("isNotificationEnabled"));
++        assert!(!production.contains("auto_subscribe"));
++        assert!(
++            !production.contains("request_enable"),
++            "no explicit authorization API is exposed in this phase"
++        );
++        assert!(
++            !production.contains("auto_subscribe"),
++            "auto-subscribe must stay disabled"
++        );
++        let compact: String = production
++            .chars()
++            .filter(|c| !c.is_whitespace())
++            .collect();
++        assert!(compact.contains("onNewWant"), "docs must mention onNewWant");
++        assert!(compact.contains("p3designD13"), "docs must cite p3 D13");
++        assert!(
++            compact.contains("Auto-subscribeisnotsupportedonOpenHarmony"),
++            "docs must state auto-subscribe is unsupported"
++        );
++        assert!(
++            compact.contains("Explicitauthorizationishandledbythebridgepublishpath"),
++            "docs must state explicit authorization is handled by the bridge publish path"
++        );
++        assert!(
++            compact.contains("debug_assert!(image.len()<=MAX_ICON_BYTES)"),
++            "image debug_assert must stay"
++        );
++        assert!(
++            compact.contains("debug_assert!(avatar.len()<=MAX_ICON_BYTES)"),
++            "avatar debug_assert must stay"
++        );
++    }
+ }
+diff --git a/packages/desktop/src/shortcut.rs b/packages/desktop/src/shortcut.rs
+index 3a0918e88fe8534a3d11768d70fa6866a133d320..df4955a780e2f753a9bd1a3c84b3dc3ca326226a 100644
+--- a/packages/desktop/src/shortcut.rs
++++ b/packages/desktop/src/shortcut.rs
+@@ -1092,7 +1092,19 @@ impl IntoAccelerator for dioxus_html::KeyCode {
+ #[cfg(not(target_env = "ohos"))]
+ impl IntoAccelerator for &str {
+     fn accelerator(&self) -> HotKey {
+-        HotKey::from_str(self).unwrap()
++        match HotKey::from_str(self) {
++            Ok(hotkey) => hotkey,
++            Err(err) => {
++                // Invalid shortcut strings degrade to an `Unidentified` sentinel
++                // instead of panicking; the warning keeps the parse error visible.
++                tracing::warn!(
++                    hotkey = %self,
++                    error = ?err,
++                    "invalid hotkey string; using Unidentified sentinel"
++                );
++                HotKey::new(None, Code::Unidentified)
++            }
++        }
+     }
+ }
+ 
+@@ -1929,6 +1941,102 @@ mod tests {
+         assert!(valid.validate().is_ok());
+     }
+ 
++    /// UT for the non-OHOS `IntoAccelerator for &str` invalid string behaviour.
++    /// # Brief: an invalid hotkey string degrades to the `Unidentified` sentinel without panicking,
++    /// while a valid chord parses to its key and modifiers.
++    #[cfg(all(
++        not(target_env = "ohos"),
++        any(
++            target_os = "windows",
++            target_os = "macos",
++            target_os = "linux",
++            target_os = "dragonfly",
++            target_os = "freebsd",
++            target_os = "netbsd",
++            target_os = "openbsd"
++        )
++    ))]
++    #[test]
++    fn ut_invalid_hotkey_string_uses_unidentified() {
++        use super::IntoAccelerator;
++        use super::{Code, HotKey};
++        use global_hotkey::hotkey::Modifiers;
++
++        let invalid = "NotAKey".accelerator();
++        assert_eq!(invalid.key, Code::Unidentified);
++        assert_eq!(invalid, HotKey::new(None, Code::Unidentified));
++
++        let empty = "".accelerator();
++        assert_eq!(empty, HotKey::new(None, Code::Unidentified));
++
++        let valid = "Ctrl+Shift+A".accelerator();
++        assert_eq!(valid.key, Code::KeyA);
++        assert!(valid.mods.contains(Modifiers::CONTROL));
++        assert!(valid.mods.contains(Modifiers::SHIFT));
++        assert!(!valid.mods.contains(Modifiers::ALT));
++    }
++
++    /// Source assertion for the non-OHOS `IntoAccelerator for &str` implementation.
++    /// # Brief: the non-OHOS impl matches `HotKey::from_str` with a tracing warning and
++    /// `Unidentified` fallback, and never calls `.unwrap()`.
++    #[test]
++    fn ut_non_ohos_into_accelerator_no_unwrap() {
++        let production = include_str!("shortcut.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let start = production
++            .find("#[cfg(not(target_env = \"ohos\"))]\nimpl IntoAccelerator for &str {")
++            .expect("non-OHOS IntoAccelerator for &str present");
++        let end = production[start..]
++            .find("pub trait IntoModifiersState")
++            .map(|offset| start + offset)
++            .expect("IntoModifiersState follows the impl");
++        let body = &production[start..end];
++        assert!(body.contains("HotKey::from_str(self)"), "body: {body}");
++        assert!(body.contains("tracing::warn!"), "body: {body}");
++        assert!(
++            body.contains("HotKey::new(None, Code::Unidentified)"),
++            "body: {body}"
++        );
++        assert!(!body.contains(".unwrap()"), "body: {body}");
++        assert!(!body.contains(".expect("), "body: {body}");
++    }
++
++    /// Source assertion for the OHOS shortcut model's pressed-only semantics.
++    /// # Brief: production keeps `supports_key_release` returning false and documents that the
++    /// runtime backend emits `Pressed` only and never synthesizes `Released`.
++    #[test]
++    fn ut_ohos_shortcut_pressed_only_source_guard() {
++        let production = include_str!("shortcut.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let compact: String = production
++            .chars()
++            .filter(|c| !c.is_whitespace() && *c != '/')
++            .collect();
++        assert!(
++            compact.contains("pubfnsupports_key_release()->bool{false}"),
++            "supports_key_release must return false"
++        );
++        let state_start = production
++            .find("/// State of a hotkey event.")
++            .expect("HotKeyState docs present");
++        let state_end = production[state_start..]
++            .find("pub enum HotKeyState")
++            .map(|offset| state_start + offset)
++            .expect("HotKeyState enum follows docs");
++        let state_docs: String = production[state_start..state_end]
++            .chars()
++            .filter(|c| !c.is_whitespace() && *c != '/')
++            .collect();
++        assert!(
++            state_docs.contains("emits[`HotKeyState::Pressed`]onlyandneversynthesizes[`HotKeyState::Released`]"),
++            "HotKeyState docs: {state_docs}"
++        );
++    }
++
+     /// UT for the OHOS HotKey repeat flag.
+     /// # Brief: repeat defaults to false and `with_repeat` round-trips both values.
+     #[test]

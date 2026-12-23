@@ -1,0 +1,446 @@
+From f9081446f8c9f1b103fa5ec357088d788a9eb1df Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 20:06:30 +0800
+Subject: [PATCH 158/186] style: apply cargo fmt to p4 files
+
+---
+ examples/08-apis/logging.rs           |  2 +-
+ packages/asset-resolver/src/lib.rs    | 23 ++++++-----------------
+ packages/asset-resolver/src/native.rs | 22 ++++------------------
+ packages/desktop/src/autostart.rs     | 27 +++++++++++----------------
+ packages/desktop/src/edits.rs         | 12 ++++--------
+ packages/desktop/src/ffi_ohos.rs      |  8 ++++++--
+ packages/desktop/src/file_dialog.rs   |  9 +++++----
+ packages/desktop/src/file_upload.rs   | 15 ++++++++++++---
+ packages/desktop/src/launch.rs        | 13 +++++++++----
+ packages/desktop/src/notification.rs  |  5 +----
+ packages/desktop/src/url.rs           | 10 +++++-----
+ packages/desktop/src/util.rs          | 10 ++++++----
+ packages/desktop/src/webview.rs       | 16 +++++-----------
+ 13 files changed, 75 insertions(+), 97 deletions(-)
+
+diff --git a/examples/08-apis/logging.rs b/examples/08-apis/logging.rs
+index 71dca89a405e598df3b61f6931afc2592d3e6194..806274e103d9d67bd65cc4f6a35a802a8b0651c9 100644
+--- a/examples/08-apis/logging.rs
++++ b/examples/08-apis/logging.rs
+@@ -21,7 +21,7 @@
+ //!
+ //! To use the dioxus logger in your app, simply call any of the tracing functions (info!(), warn!(), error!())
+ 
+-use dioxus::logger::tracing::{debug, error, info, warn, Level};
++use dioxus::logger::tracing::{Level, debug, error, info, warn};
+ use dioxus::prelude::*;
+ 
+ fn main() {
+diff --git a/packages/asset-resolver/src/lib.rs b/packages/asset-resolver/src/lib.rs
+index fc271005edea75411cf4481963546d419b565f07..39151624468fadcf33c2054157035d83643d49a8 100644
+--- a/packages/asset-resolver/src/lib.rs
++++ b/packages/asset-resolver/src/lib.rs
+@@ -288,12 +288,10 @@ mod tests {
+     /// `all(feature = "web", target_arch = "wasm32")`.
+     #[test]
+     fn ut_read_asset_bytes_web_branch_requires_wasm32() {
+-        let production = include_str!("lib.rs")
+-            .split("#[cfg(test)]")
+-            .next()
+-            .unwrap();
++        let production = include_str!("lib.rs").split("#[cfg(test)]").next().unwrap();
+         assert!(
+-            production.contains("#[cfg(all(feature = \"web\", target_arch = \"wasm32\"))]\nmod web;"),
++            production
++                .contains("#[cfg(all(feature = \"web\", target_arch = \"wasm32\"))]\nmod web;"),
+             "mod web must require wasm32"
+         );
+         let start = production
+@@ -323,10 +321,7 @@ mod tests {
+     /// `all(feature = "web", target_arch = "wasm32")` and returns `CannotRepresentAsPath`.
+     #[test]
+     fn ut_asset_path_web_branch_requires_wasm32() {
+-        let production = include_str!("lib.rs")
+-            .split("#[cfg(test)]")
+-            .next()
+-            .unwrap();
++        let production = include_str!("lib.rs").split("#[cfg(test)]").next().unwrap();
+         let start = production
+             .find("pub fn asset_path(")
+             .expect("asset_path present");
+@@ -350,10 +345,7 @@ mod tests {
+     /// and that `CannotRepresentAsPath` is returned.
+     #[test]
+     fn ut_asset_path_rawfile_doc() {
+-        let production = include_str!("lib.rs")
+-            .split("#[cfg(test)]")
+-            .next()
+-            .unwrap();
++        let production = include_str!("lib.rs").split("#[cfg(test)]").next().unwrap();
+         let start = production
+             .find("/// Tries to resolve the path of an asset from a given URI path.")
+             .expect("asset_path docs present");
+@@ -372,10 +364,7 @@ mod tests {
+     /// # Brief: web.rs production contains no `unwrap()` or `unreachable!`.
+     #[test]
+     fn ut_web_source_no_panic() {
+-        let production = include_str!("web.rs")
+-            .split("#[cfg(test)]")
+-            .next()
+-            .unwrap();
++        let production = include_str!("web.rs").split("#[cfg(test)]").next().unwrap();
+         assert!(!production.contains(".unwrap()"), "web.rs: {production}");
+         assert!(!production.contains("unreachable!"), "web.rs: {production}");
+         assert!(!production.contains("expect("), "web.rs: {production}");
+diff --git a/packages/asset-resolver/src/native.rs b/packages/asset-resolver/src/native.rs
+index 5aa0b5d03c7d8ec4e49f275b141753d386672651..b2e2ba85d0967ec4db28d71ea544803e1f94b8d6 100644
+--- a/packages/asset-resolver/src/native.rs
++++ b/packages/asset-resolver/src/native.rs
+@@ -686,20 +686,13 @@ mod tests {
+         let mut seen = std::collections::BTreeSet::new();
+         for (ext, expected) in table {
+             assert!(seen.insert(*ext), "duplicate extension: {ext}");
+-            assert_eq!(
+-                get_mime_from_ext(Some(ext)),
+-                *expected,
+-                "extension: {ext}"
+-            );
++            assert_eq!(get_mime_from_ext(Some(ext)), *expected, "extension: {ext}");
+         }
+         assert_eq!(
+             get_mime_from_ext(Some("unknownext")),
+             "application/octet-stream"
+         );
+-        assert_eq!(
+-            get_mime_from_ext(Some("com")),
+-            "application/octet-stream"
+-        );
++        assert_eq!(get_mime_from_ext(Some("com")), "application/octet-stream");
+         assert_eq!(get_mime_from_ext(None), "application/octet-stream");
+     }
+ 
+@@ -725,18 +718,11 @@ mod tests {
+             let path = dir.join(name);
+             std::fs::write(&path, contents).expect("write fixture");
+             let ext = path.extension().and_then(|ext| ext.to_str());
+-            assert_eq!(
+-                mime(&path),
+-                get_mime_from_ext(ext),
+-                "fixture: {name}"
+-            );
++            assert_eq!(mime(&path), get_mime_from_ext(ext), "fixture: {name}");
+         }
+         assert_eq!(mime(&dir.join("a.png")), "image/png");
+         assert_eq!(mime(&dir.join("a.unknownext")), "application/octet-stream");
+-        assert_eq!(
+-            mime(&dir.join("a.svg")),
+-            "image/svg+xml; charset=utf-8"
+-        );
++        assert_eq!(mime(&dir.join("a.svg")), "image/svg+xml; charset=utf-8");
+ 
+         let noext_png = dir.join("noext_png");
+         std::fs::write(&noext_png, png_bytes).expect("write png fixture");
+diff --git a/packages/desktop/src/autostart.rs b/packages/desktop/src/autostart.rs
+index 4c52d668c2ed44f41e104cad6069f9ad8c3c2f8d..f676b0b7df67ef86dc22e7a5914454cd5a994b9e 100644
+--- a/packages/desktop/src/autostart.rs
++++ b/packages/desktop/src/autostart.rs
+@@ -14,8 +14,9 @@ use openharmony_ability_plugin_autostart::{AutostartClient, AutostartExt};
+ fn client() -> anyhow::Result<AutostartClient> {
+     let app = crate::launch::ohos_app()
+         .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
+-    app.autostart()
+-        .map_err(|error| anyhow::Error::new(error).context("failed to create OHOS autostart client"))
++    app.autostart().map_err(|error| {
++        anyhow::Error::new(error).context("failed to create OHOS autostart client")
++    })
+ }
+ 
+ /// Reports whether the platform supports toggling autostart programmatically.
+@@ -32,13 +33,10 @@ pub fn supports_programmatic_toggle() -> bool {
+ /// the system UI.
+ #[cfg(target_env = "ohos")]
+ pub async fn enable() -> anyhow::Result<()> {
+-    client()?
+-        .enable()
+-        .await
+-        .map_err(|error| {
+-            anyhow::Error::new(error)
+-                .context("failed to open OHOS autostart settings to enable autostart")
+-        })
++    client()?.enable().await.map_err(|error| {
++        anyhow::Error::new(error)
++            .context("failed to open OHOS autostart settings to enable autostart")
++    })
+ }
+ 
+ /// Opens the system autostart settings page to disable autostart.
+@@ -47,13 +45,10 @@ pub async fn enable() -> anyhow::Result<()> {
+ /// the system UI.
+ #[cfg(target_env = "ohos")]
+ pub async fn disable() -> anyhow::Result<()> {
+-    client()?
+-        .disable()
+-        .await
+-        .map_err(|error| {
+-            anyhow::Error::new(error)
+-                .context("failed to open OHOS autostart settings to disable autostart")
+-        })
++    client()?.disable().await.map_err(|error| {
++        anyhow::Error::new(error)
++            .context("failed to open OHOS autostart settings to disable autostart")
++    })
+ }
+ 
+ /// Reports whether autostart is currently enabled (`false` below API 21).
+diff --git a/packages/desktop/src/edits.rs b/packages/desktop/src/edits.rs
+index 9747e17a6b7fa7273788b4041c7846462f66f0a2..85ac793917a6f8db1efd306fbf8f45a94f07afb6 100644
+--- a/packages/desktop/src/edits.rs
++++ b/packages/desktop/src/edits.rs
+@@ -233,9 +233,7 @@ pub(crate) fn start_server() -> std::io::Result<(ServerLocation, TcpListener)> {
+ }
+ 
+ /// Start a new server bound to `addr`. Return the server location and the bound TCP listener.
+-pub(crate) fn start_server_on(
+-    addr: SocketAddr,
+-) -> std::io::Result<(ServerLocation, TcpListener)> {
++pub(crate) fn start_server_on(addr: SocketAddr) -> std::io::Result<(ServerLocation, TcpListener)> {
+     let client_key = create_secure_key();
+     let server_key = create_secure_key();
+     let server = TcpListener::bind(addr)?;
+@@ -367,9 +365,8 @@ impl EditWebsocket {
+         use tungstenite::handshake::server::Request;
+         use tungstenite::http::StatusCode;
+ 
+-        let current_server_location = {
+-            *server_location.lock().unwrap_or_else(|e| e.into_inner())
+-        };
++        let current_server_location =
++            { *server_location.lock().unwrap_or_else(|e| e.into_inner()) };
+         let hex_encoded_client_key = encode_key_string(&current_server_location.client_key);
+         let hex_encoded_server_key = encode_key_string(&current_server_location.server_key);
+         let mut location = None;
+@@ -428,8 +425,7 @@ impl EditWebsocket {
+         };
+ 
+         // Immediately send the key to authenticate the server
+-        if let Err(err) =
+-            websocket.send(tungstenite::Message::Text(hex_encoded_server_key.into()))
++        if let Err(err) = websocket.send(tungstenite::Message::Text(hex_encoded_server_key.into()))
+         {
+             tracing::warn!(%err, "failed to send server key; closing edit connection");
+             return;
+diff --git a/packages/desktop/src/ffi_ohos.rs b/packages/desktop/src/ffi_ohos.rs
+index cfb08ad1bf4af284e86611ea0620a9bda3fff703..ea1c9d557d10215c2813d05e95b2a9cb97f71c9a 100644
+--- a/packages/desktop/src/ffi_ohos.rs
++++ b/packages/desktop/src/ffi_ohos.rs
+@@ -179,10 +179,14 @@ mod tests {
+             .split("#[cfg(test)]")
+             .next()
+             .unwrap();
+-        assert!(!production.contains("allow(dead_code)"), "production: {production}");
++        assert!(
++            !production.contains("allow(dead_code)"),
++            "production: {production}"
++        );
+         assert!(!production.contains("#[allow("), "production: {production}");
+         assert!(
+-            production.contains("install_ffi_invoker_with(move |action: String, args_json: String|"),
++            production
++                .contains("install_ffi_invoker_with(move |action: String, args_json: String|"),
+             "OHOS invoker must use the shared helper"
+         );
+     }
+diff --git a/packages/desktop/src/file_dialog.rs b/packages/desktop/src/file_dialog.rs
+index a4d48b4822ba26e6634c3f252f9216185db0eedd..3ca678b5f87af955a1a659afa5f9cea1da338a30 100644
+--- a/packages/desktop/src/file_dialog.rs
++++ b/packages/desktop/src/file_dialog.rs
+@@ -596,15 +596,16 @@ mod tests {
+             .replace("\r\n", "\n");
+         assert!(!production.contains("#[allow(dead_code)]"));
+         assert!(!production.contains("#[allow(unused)]"));
+-        let occurrences: Vec<usize> = production.match_indices("allow(dead_code)").map(|(i, _)| i).collect();
++        let occurrences: Vec<usize> = production
++            .match_indices("allow(dead_code)")
++            .map(|(i, _)| i)
++            .collect();
+         assert_eq!(occurrences.len(), 3, "unexpected allow(dead_code) count");
+         for index in occurrences {
+             let header = &production[index.saturating_sub(400)..index];
+             assert!(
+                 header.contains("#[cfg_attr(not(target_env = \"ohos\"), ")
+-                    || header.contains(
+-                        "#[cfg_attr(not(any(test, target_env = \"ohos\")), "
+-                    ),
++                    || header.contains("#[cfg_attr(not(any(test, target_env = \"ohos\")), "),
+                 "allow(dead_code) must be precisely gated: {header}"
+             );
+             assert!(
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index dce74dac10cb54df3683843ec6d2d5c9dbfaf546..94f9c9fabdb9fc3d02583f80b44cd9e0c4c0df34 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -1047,7 +1047,10 @@ mod tests {
+             mtime_docs.contains("missing") && mtime_docs.contains("unreadable"),
+             "last_modified docs: {mtime_docs}"
+         );
+-        assert!(mtime_docs.contains("`0`"), "last_modified docs: {mtime_docs}");
++        assert!(
++            mtime_docs.contains("`0`"),
++            "last_modified docs: {mtime_docs}"
++        );
+     }
+ 
+     /// Source assertion for file upload module hygiene.
+@@ -1108,7 +1111,10 @@ mod tests {
+             count += 1;
+             let header = &production[..index];
+             let attr_start = header.rfind("#[cfg_attr(").unwrap_or_else(|| {
+-                panic!("unscoped allow(dead_code): {}", &header[header.len().saturating_sub(200)..])
++                panic!(
++                    "unscoped allow(dead_code): {}",
++                    &header[header.len().saturating_sub(200)..]
++                )
+             });
+             let attr_end = production[attr_start..]
+                 .find(")]")
+@@ -1129,7 +1135,10 @@ mod tests {
+                 &after_attr[..after_attr.len().min(120)]
+             );
+         }
+-        assert_eq!(count, 3, "expected exactly three scoped allow(dead_code) attrs");
++        assert_eq!(
++            count, 3,
++            "expected exactly three scoped allow(dead_code) attrs"
++        );
+     }
+ 
+     /// Source assertion for `try_get_file_event_async` error prefixes and URI mapping.
+diff --git a/packages/desktop/src/launch.rs b/packages/desktop/src/launch.rs
+index 5c9e8791e3108ada10c1a758f908a8f249538e12..98183e4af618d7665eb831cd3d756d0d55f7be4f 100644
+--- a/packages/desktop/src/launch.rs
++++ b/packages/desktop/src/launch.rs
+@@ -127,9 +127,11 @@ pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) -> !
+                 .enable_all()
+                 .build()
+             {
+-                std::result::Result::Ok(rt) => rt.block_on(async move {
+-                    launch_virtual_dom_blocking(virtual_dom, desktop_config)
+-                }),
++                std::result::Result::Ok(rt) => {
++                    rt.block_on(
++                        async move { launch_virtual_dom_blocking(virtual_dom, desktop_config) },
++                    )
++                }
+                 std::result::Result::Err(err) => {
+                     tracing::error!(
+                         %err,
+@@ -202,7 +204,10 @@ mod tests {
+             compact.contains("not(all(feature=\"tokio_runtime\",not(target_env=\"ohos\")))"),
+             "body: {body}"
+         );
+-        assert!(compact.contains("launch_virtual_dom_blocking"), "body: {body}");
++        assert!(
++            compact.contains("launch_virtual_dom_blocking"),
++            "body: {body}"
++        );
+         assert!(
+             compact.contains("RuntimeFlavor::CurrentThread"),
+             "body: {body}"
+diff --git a/packages/desktop/src/notification.rs b/packages/desktop/src/notification.rs
+index b1016da7e73750d8455fe48f95444177823932f9..a3eefd08ac0bbecfd05bd68983e2713f28feae1c 100644
+--- a/packages/desktop/src/notification.rs
++++ b/packages/desktop/src/notification.rs
+@@ -465,10 +465,7 @@ mod tests {
+             !production.contains("auto_subscribe"),
+             "auto-subscribe must stay disabled"
+         );
+-        let compact: String = production
+-            .chars()
+-            .filter(|c| !c.is_whitespace())
+-            .collect();
++        let compact: String = production.chars().filter(|c| !c.is_whitespace()).collect();
+         assert!(compact.contains("onNewWant"), "docs must mention onNewWant");
+         assert!(compact.contains("p3designD13"), "docs must cite p3 D13");
+         assert!(
+diff --git a/packages/desktop/src/url.rs b/packages/desktop/src/url.rs
+index e45f8e5b31c313feb2c202007ae865512be63b4e..8aa3c990d4ecec9488f919579488bb5b3b8514d1 100644
+--- a/packages/desktop/src/url.rs
++++ b/packages/desktop/src/url.rs
+@@ -372,11 +372,11 @@ mod tests {
+     /// for OHOS production and host tests via `#[cfg(any(test, target_env = "ohos"))]`.
+     #[test]
+     fn ut_url_spawn_exact_cfg_source() {
+-        let production = include_str!("url.rs")
+-            .split("#[cfg(test)]")
+-            .next()
+-            .unwrap();
+-        assert!(!production.contains("allow(dead_code)"), "production: {production}");
++        let production = include_str!("url.rs").split("#[cfg(test)]").next().unwrap();
++        assert!(
++            !production.contains("allow(dead_code)"),
++            "production: {production}"
++        );
+         assert!(!production.contains("#[allow("), "production: {production}");
+         let spawn = production
+             .find("pub(crate) fn spawn<F>(f: F) -> Self")
+diff --git a/packages/desktop/src/util.rs b/packages/desktop/src/util.rs
+index 9366b8c339dac54157881e9d8b25510b9e933d65..7a4392b93305a2db49d8ef52a2fc8f074f3a39c5 100644
+--- a/packages/desktop/src/util.rs
++++ b/packages/desktop/src/util.rs
+@@ -187,13 +187,15 @@ mod tests {
+             .next()
+             .unwrap();
+         assert!(
+-            production.contains(
+-                "#![cfg_attr(not(any(test, target_env = \"ohos\")), allow(dead_code))]"
+-            ),
++            production
++                .contains("#![cfg_attr(not(any(test, target_env = \"ohos\")), allow(dead_code))]"),
+             "util.rs must keep the scoped module-level cfg_attr allow"
+         );
+         assert!(production.contains("OHOS"), "rationale must mention OHOS");
+-        assert!(production.contains("host tests"), "rationale must mention host tests");
++        assert!(
++            production.contains("host tests"),
++            "rationale must mention host tests"
++        );
+         assert!(!production.contains("#![allow(unused)]"));
+         assert!(!production.contains("#[allow(dead_code)]"));
+     }
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index c46a7addbba8c922fbada7ce2413b6d7e62c93cc..34d2883ec2f1448d74c1fad41e4073f40d030d56 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -403,10 +403,9 @@ impl WebviewInstance {
+         // conversion used for child windows so both paths agree.
+         #[cfg(target_env = "ohos")]
+         if is_root {
+-            if let Some(rgba) = ohos_webview_background_rgba(
+-                cfg.window.window.transparent,
+-                cfg.background_color,
+-            ) {
++            if let Some(rgba) =
++                ohos_webview_background_rgba(cfg.window.window.transparent, cfg.background_color)
++            {
+                 window = window.with_background_color(rgba);
+             }
+         }
+@@ -787,9 +786,7 @@ impl WebviewInstance {
+                         _ = self.desktop_context.webview.evaluate_script(&script);
+                     }
+                     None => {
+-                        tracing::debug!(
+-                            "edits disabled; skipping waitForRequest re-injection"
+-                        );
++                        tracing::debug!("edits disabled; skipping waitForRequest re-injection");
+                     }
+                 }
+             }
+@@ -1076,10 +1073,7 @@ mod tests {
+             .next()
+             .expect("production segment")
+             .replace("\r\n", "\n");
+-        let compact: String = production
+-            .chars()
+-            .filter(|c| !c.is_whitespace())
+-            .collect();
++        let compact: String = production.chars().filter(|c| !c.is_whitespace()).collect();
+         let root_start = production
+             .find("let mut window = cfg.window.clone();")
+             .expect("root window builder present");

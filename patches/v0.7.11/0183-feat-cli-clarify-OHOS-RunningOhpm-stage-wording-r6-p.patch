@@ -1,0 +1,113 @@
+From 92ec69ecace19ffb61c9a9d557965b9d1789bee0 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 23:17:26 +0800
+Subject: [PATCH 183/186] feat(cli): clarify OHOS RunningOhpm stage wording (r6
+ p5 task 10)
+
+---
+ packages/cli/src/build/context.rs |  2 ++
+ packages/cli/src/cli/run.rs       |  8 +++++---
+ packages/cli/src/serve/output.rs  | 19 +++++++++++++++++--
+ 3 files changed, 24 insertions(+), 5 deletions(-)
+
+diff --git a/packages/cli/src/build/context.rs b/packages/cli/src/build/context.rs
+index 90ce4729e21ba6b710f5ddea154889fc78a9aec9..8e3672350b0eebc8f2ea055721e21ba4bbe2a37f 100644
+--- a/packages/cli/src/build/context.rs
++++ b/packages/cli/src/build/context.rs
+@@ -135,6 +135,8 @@ impl BuildContext {
+         })
+     }
+ 
++    /// Reports the OpenHarmony build stage that runs `ohpm install` (when
++    /// needed) followed by `hvigorw assembleApp`.
+     pub(crate) fn status_running_ohpm(&self) {
+         self.profile_phase("ohpm");
+         _ = self.tx.unbounded_send(BuilderUpdate::Progress {
+diff --git a/packages/cli/src/cli/run.rs b/packages/cli/src/cli/run.rs
+index 5bfedfe2ff66110550b5b1ff1d5a01efc61875fb..1d942bc1e6c8c1b85bca243c6af3728b0fe5a14f 100644
+--- a/packages/cli/src/cli/run.rs
++++ b/packages/cli/src/cli/run.rs
+@@ -15,7 +15,7 @@ pub(crate) fn build_stage_log_line(stage: &BuildStage) -> Option<String> {
+         BuildStage::Linking => "Linking app",
+         BuildStage::Bundling => "Bundling app",
+         BuildStage::RunningGradle => "Running Gradle",
+-        BuildStage::RunningOhpm => "Running ohpm install",
++        BuildStage::RunningOhpm => "Running ohpm install and hvigorw assembleApp",
+         BuildStage::CodeSigning => "Code signing app",
+         BuildStage::Prerendering => "Prerendering app",
+         _ => return None,
+@@ -191,7 +191,8 @@ impl RunArgs {
+ mod tests {
+     use super::*;
+ 
+-    /// UT: the OpenHarmony build stage log line mentions ohpm instead of Gradle.
++    /// UT: the OpenHarmony build stage log line mentions ohpm and hvigorw
++    /// assembleApp instead of Gradle.
+     #[test]
+     fn build_stage_log_line_uses_ohpm_wording() {
+         let line = build_stage_log_line(&BuildStage::RunningOhpm)
+@@ -201,6 +202,7 @@ mod tests {
+             !line.contains("Gradle") && !line.contains("gradle"),
+             "{line}"
+         );
++        assert_eq!(line, "Running ohpm install and hvigorw assembleApp");
+     }
+ 
+     /// UT: every progress stage maps to its dedicated log line.
+@@ -215,7 +217,7 @@ mod tests {
+             (BuildStage::Linking, "Linking app"),
+             (BuildStage::Bundling, "Bundling app"),
+             (BuildStage::RunningGradle, "Running Gradle"),
+-            (BuildStage::RunningOhpm, "Running ohpm install"),
++            (BuildStage::RunningOhpm, "Running ohpm install and hvigorw assembleApp"),
+             (BuildStage::CodeSigning, "Code signing app"),
+             (BuildStage::Prerendering, "Prerendering app"),
+         ];
+diff --git a/packages/cli/src/serve/output.rs b/packages/cli/src/serve/output.rs
+index e1cdee8ed742f0a965f0b622a3f8b4a634f14fc3..ebd3fd9783d8a4ae9a2ea8db7a0fca07d753058b 100644
+--- a/packages/cli/src/serve/output.rs
++++ b/packages/cli/src/serve/output.rs
+@@ -39,7 +39,9 @@ const VIEWPORT_HEIGHT_BIG: u16 = 14;
+ pub(crate) fn build_stage_tui_line(stage: &BuildStage) -> Option<String> {
+     match stage {
+         BuildStage::RunningGradle => Some("Running gradle assemble".to_string()),
+-        BuildStage::RunningOhpm => Some("Running ohpm install".to_string()),
++        BuildStage::RunningOhpm => {
++            Some("Running ohpm install and hvigorw assembleApp".to_string())
++        }
+         _ => None,
+     }
+ }
+@@ -1151,7 +1153,8 @@ impl std::ops::Drop for Output {
+ mod tests {
+     use super::*;
+ 
+-    /// UT: the OpenHarmony TUI line mentions ohpm instead of Gradle.
++    /// UT: the OpenHarmony TUI line mentions ohpm and hvigorw assembleApp
++    /// instead of Gradle.
+     #[test]
+     fn build_stage_tui_line_uses_ohpm_wording() {
+         let line = build_stage_tui_line(&BuildStage::RunningOhpm)
+@@ -1161,10 +1164,22 @@ mod tests {
+             !line.contains("Gradle") && !line.contains("gradle"),
+             "{line}"
+         );
++        assert_eq!(line, "Running ohpm install and hvigorw assembleApp");
+         assert_eq!(
+             build_stage_tui_line(&BuildStage::RunningGradle).as_deref(),
+             Some("Running gradle assemble")
+         );
+         assert!(build_stage_tui_line(&BuildStage::Linking).is_none());
+     }
++
++    /// UT: both the TUI and log RunningOhpm lines mention hvigorw assembleApp.
++    #[test]
++    fn build_stage_lines_mention_hvigorw_assemble() {
++        let tui = build_stage_tui_line(&BuildStage::RunningOhpm).expect("TUI line");
++        let log = crate::cli::run::build_stage_log_line(&BuildStage::RunningOhpm)
++            .expect("log line");
++        assert!(tui.contains("hvigorw assembleApp"), "{tui}");
++        assert!(log.contains("hvigorw assembleApp"), "{log}");
++        assert_eq!(tui, log);
++    }
+ }

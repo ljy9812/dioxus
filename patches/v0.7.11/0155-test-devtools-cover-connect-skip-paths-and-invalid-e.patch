@@ -1,0 +1,40 @@
+From affb3b625d3da8b5ed377bb5bf75eb2805a48a75 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 19:49:53 +0800
+Subject: [PATCH 155/186] test(devtools): cover connect skip paths and invalid
+ endpoint logging
+
+---
+ packages/devtools/src/lib.rs | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/packages/devtools/src/lib.rs b/packages/devtools/src/lib.rs
+index ebf57824be8f004018d5fc9613b8c2e39278f28e..b84389f158b862a4e53fd45c2840a5349f1d60fb 100644
+--- a/packages/devtools/src/lib.rs
++++ b/packages/devtools/src/lib.rs
+@@ -314,4 +314,25 @@ mod tests {
+             "devtools docs must explain the debug-only HotReloadEvent wiring"
+         );
+     }
++
++    /// UT for connect and connect_subsecond without a configured endpoint.
++    /// # Brief: missing devserver endpoints log and return instead of panicking.
++    #[test]
++    fn ut_connect_without_endpoint_is_noop() {
++        if dioxus_cli_config::devserver_ws_endpoint().is_some() {
++            return;
++        }
++        connect(|_| panic!("no devserver message expected without an endpoint"));
++        connect_subsecond();
++    }
++
++    /// UT for connect_at with an invalid endpoint.
++    /// # Brief: an unreachable or malformed endpoint is logged and the worker thread exits.
++    #[test]
++    fn ut_connect_at_invalid_endpoint_returns_without_panic() {
++        connect_at("not a websocket endpoint".to_string(), |_| {
++            panic!("no devserver message expected for an invalid endpoint")
++        });
++        std::thread::sleep(std::time::Duration::from_millis(200));
++    }
+ }

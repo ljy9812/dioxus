@@ -1,0 +1,414 @@
+From 387ad2c5f22292555cef219c0d8e0c856229e783 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 23:15:15 +0800
+Subject: [PATCH 181/186] feat(cli): prefer configured OHOS app icon and fix
+ empty icon handling (r6 p5 task 8)
+
+---
+ packages/cli/src/build/ohos_project.rs       | 126 +++++++++++-
+ packages/cli/src/build/ohos_project/tests.rs | 202 ++++++++++++++++++-
+ packages/cli/src/build/request.rs            |  13 +-
+ 3 files changed, 321 insertions(+), 20 deletions(-)
+
+diff --git a/packages/cli/src/build/ohos_project.rs b/packages/cli/src/build/ohos_project.rs
+index b24ebf243b5195f1f752be598dd8bcbc9da2b55b..3b41b932f5efc8a85c755420cb8c3e4c2b34fe36 100644
+--- a/packages/cli/src/build/ohos_project.rs
++++ b/packages/cli/src/build/ohos_project.rs
+@@ -270,21 +270,129 @@ pub(crate) const PLACEHOLDER_PNG: &[u8] = &[
+     0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+ ];
+ 
++/// PNG file signature.
++const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
++
++/// Writes the OHOS application icons to the five generated targets.
++///
++/// Targets: `AppScope/resources/base/media/{background,foreground}.png` and
++/// `entry/src/main/resources/base/media/{background,foreground,startIcon}.png`.
++///
++/// When `icon` is `Some(path)`:
++/// - A valid PNG (starts with the PNG signature) is copied byte-for-byte to
++///   all five targets, overwriting any existing content.
++/// - A missing/unreadable path or a file that is empty/not a PNG warns and
++///   falls back to the placeholder PNG on all targets. This intentionally
++///   overwrites any custom PNG already present in the generated directory:
++///   the configured icon is the source of truth.
++///
++/// When `icon` is `None`, each target is handled by
++/// [`write_ohos_placeholder_png`], preserving custom content.
++pub(crate) fn write_ohos_app_icons_with(
++    root: &Path,
++    icon: Option<&Path>,
++    warn: &mut dyn FnMut(&str),
++) -> Result<()> {
++    let targets = [
++        root.join("AppScope")
++            .join("resources")
++            .join("base")
++            .join("media")
++            .join("background.png"),
++        root.join("AppScope")
++            .join("resources")
++            .join("base")
++            .join("media")
++            .join("foreground.png"),
++        root.join("entry")
++            .join("src")
++            .join("main")
++            .join("resources")
++            .join("base")
++            .join("media")
++            .join("background.png"),
++        root.join("entry")
++            .join("src")
++            .join("main")
++            .join("resources")
++            .join("base")
++            .join("media")
++            .join("foreground.png"),
++        root.join("entry")
++            .join("src")
++            .join("main")
++            .join("resources")
++            .join("base")
++            .join("media")
++            .join("startIcon.png"),
++    ];
++
++    if let Some(icon) = icon {
++        match std::fs::read(icon) {
++            Ok(bytes) if bytes.starts_with(PNG_SIGNATURE) => {
++                for target in &targets {
++                    std::fs::write(target, &bytes).with_context(|| {
++                        format!("failed to write OHOS app icon {}", target.display())
++                    })?;
++                }
++                return Ok(());
++            }
++            Ok(_) => {
++                warn(&format!(
++                    "OHOS app icon {} is not a valid PNG; falling back to placeholder",
++                    icon.display()
++                ));
++            }
++            Err(_) => {
++                warn(&format!(
++                    "OHOS app icon {} not found/unreadable; falling back to placeholder",
++                    icon.display()
++                ));
++            }
++        }
++        // A configured but invalid icon intentionally overwrites existing
++        // custom PNGs in the generated directory with the placeholder.
++        for target in &targets {
++            write_placeholder_png(target)?;
++        }
++        return Ok(());
++    }
++
++    for target in &targets {
++        write_ohos_placeholder_png(target)?;
++    }
++    Ok(())
++}
++
+ /// Writes the default 1x1 transparent placeholder icon unless the destination
+ /// already holds custom content.
+ ///
+-/// The default icon is written to `AppScope/resources/base/media/{background,
+-/// foreground}.png` and the entry media folder. A file is written only when it
+-/// is missing or its bytes still equal [`PLACEHOLDER_PNG`]; any other content
+-/// (including an empty file) is custom and preserved on later builds. To
+-/// replace an icon, overwrite the target with any non-placeholder bytes (for
+-/// example a real `background.png` / `foreground.png`).
++/// A file is written when it is missing (`NotFound`), empty (treated as
++/// missing) or its bytes still equal [`PLACEHOLDER_PNG`]. Any other non-empty
++/// content is custom and preserved on later builds. IO errors other than
++/// `NotFound` are propagated. To replace an icon without configuration,
++/// overwrite the target with any non-placeholder bytes (for example a real
++/// `background.png` / `foreground.png`), or configure `[ohos] icon` /
++/// `[bundle] icon`.
+ pub(crate) fn write_ohos_placeholder_png(path: &Path) -> Result<()> {
+-    if let Ok(existing) = std::fs::read(path) {
+-        if existing != PLACEHOLDER_PNG {
+-            return Ok(());
++    match std::fs::read(path) {
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
++            write_placeholder_png(path)
++        }
++        Err(error) => Err(error).with_context(|| {
++            format!(
++                "failed to read OHOS placeholder icon {}",
++                path.display()
++            )
++        }),
++        Ok(bytes) if bytes.is_empty() || bytes == PLACEHOLDER_PNG => {
++            write_placeholder_png(path)
+         }
++        Ok(_) => Ok(()),
+     }
++}
++
++fn write_placeholder_png(path: &Path) -> Result<()> {
+     std::fs::write(path, PLACEHOLDER_PNG)
+         .with_context(|| format!("failed to write placeholder icon {}", path.display()))
+ }
+diff --git a/packages/cli/src/build/ohos_project/tests.rs b/packages/cli/src/build/ohos_project/tests.rs
+index 39ed0a292f9fc127d844999c727b0840a564ea1a..0eefae8e1f2ac2a90350fc894695d8efc581ad1c 100644
+--- a/packages/cli/src/build/ohos_project/tests.rs
++++ b/packages/cli/src/build/ohos_project/tests.rs
+@@ -711,14 +711,18 @@ fn placeholder_icon_preserves_custom_png() {
+     );
+ }
+ 
+-/// UT: an empty custom icon file is preserved instead of being overwritten.
++/// UT: an empty icon file is treated as missing and overwritten with the
++/// placeholder PNG.
+ #[test]
+-fn placeholder_icon_preserves_empty_custom_file() {
++fn placeholder_icon_overwrites_empty_custom_file() {
+     let dir = tempfile::tempdir().expect("tempdir");
+     let custom = dir.path().join("empty.png");
+     fs::write(&custom, b"").expect("write empty custom icon");
+-    write_ohos_placeholder_png(&custom).expect("preserve empty custom icon");
+-    assert!(fs::read(&custom).expect("read custom icon").is_empty());
++    write_ohos_placeholder_png(&custom).expect("overwrite empty custom icon");
++    assert_eq!(
++        fs::read(&custom).expect("read custom icon"),
++        PLACEHOLDER_PNG
++    );
+ }
+ 
+ /// UT: a missing icon file is written with the placeholder PNG bytes.
+@@ -733,3 +737,193 @@ fn placeholder_icon_writes_when_missing() {
+         PLACEHOLDER_PNG
+     );
+ }
++
++const PNG_HEADER: &[u8] = b"\x89PNG\r\n\x1a\n";
++
++fn app_icon_targets(root: &Path) -> Vec<PathBuf> {
++    vec![
++        root.join("AppScope/resources/base/media/background.png"),
++        root.join("AppScope/resources/base/media/foreground.png"),
++        root.join("entry/src/main/resources/base/media/background.png"),
++        root.join("entry/src/main/resources/base/media/foreground.png"),
++        root.join("entry/src/main/resources/base/media/startIcon.png"),
++    ]
++}
++
++fn create_app_icon_dirs(root: &Path) {
++    fs::create_dir_all(root.join("AppScope/resources/base/media")).expect("create app scope media");
++    fs::create_dir_all(root.join("entry/src/main/resources/base/media"))
++        .expect("create entry media");
++}
++
++fn assert_all_targets(root: &Path, expected: &[u8]) {
++    for target in app_icon_targets(root) {
++        assert_eq!(
++            fs::read(&target).unwrap_or_else(|e| panic!("{}: {e}", target.display())),
++            expected,
++            "{}",
++            target.display()
++        );
++    }
++}
++
++/// UT: without a configured icon every target gets the placeholder PNG.
++#[test]
++fn app_icons_missing_writes_placeholder_to_all_targets() {
++    let dir = tempfile::tempdir().expect("tempdir");
++    let root = dir.path();
++    create_app_icon_dirs(root);
++    let mut warnings = Vec::new();
++    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
++        .expect("write placeholders");
++    assert!(warnings.is_empty(), "{warnings:?}");
++    assert_all_targets(root, PLACEHOLDER_PNG);
++}
++
++/// UT: a valid configured PNG is copied byte-for-byte to all five targets.
++#[test]
++fn app_icons_valid_png_copied_to_all_targets() {
++    let dir = tempfile::tempdir().expect("tempdir");
++    let root = dir.path();
++    create_app_icon_dirs(root);
++    let source = dir.path().join("icon.png");
++    let mut bytes = PNG_HEADER.to_vec();
++    bytes.extend_from_slice(b"VALID_ICON_BYTES");
++    fs::write(&source, &bytes).expect("write source icon");
++    let mut warnings = Vec::new();
++    write_ohos_app_icons_with(root, Some(&source), &mut |message| {
++        warnings.push(message.to_string())
++    })
++    .expect("copy configured icon");
++    assert!(warnings.is_empty(), "{warnings:?}");
++    assert_all_targets(root, &bytes);
++}
++
++/// UT: a configured icon path that does not exist warns and falls back to
++/// the placeholder on every target.
++#[test]
++fn app_icons_missing_path_warns_and_falls_back() {
++    let dir = tempfile::tempdir().expect("tempdir");
++    let root = dir.path();
++    create_app_icon_dirs(root);
++    let missing = dir.path().join("missing.png");
++    let mut warnings = Vec::new();
++    write_ohos_app_icons_with(root, Some(&missing), &mut |message| {
++        warnings.push(message.to_string())
++    })
++    .expect("fallback placeholder");
++    assert_eq!(warnings.len(), 1, "{warnings:?}");
++    assert!(warnings[0].contains("OHOS app icon"), "{warnings:?}");
++    assert!(
++        warnings[0].contains("falling back to placeholder"),
++        "{warnings:?}"
++    );
++    assert_all_targets(root, PLACEHOLDER_PNG);
++}
++
++/// UT: an empty configured icon file is rejected as an invalid PNG and falls
++/// back to the placeholder.
++#[test]
++fn app_icons_empty_file_warns_and_falls_back() {
++    let dir = tempfile::tempdir().expect("tempdir");
++    let root = dir.path();
++    create_app_icon_dirs(root);
++    let source = dir.path().join("empty.png");
++    fs::write(&source, b"").expect("write empty icon");
++    let mut warnings = Vec::new();
++    write_ohos_app_icons_with(root, Some(&source), &mut |message| {
++        warnings.push(message.to_string())
++    })
++    .expect("fallback placeholder");
++    assert_eq!(warnings.len(), 1, "{warnings:?}");
++    assert!(
++        warnings[0].contains("is not a valid PNG"),
++        "{warnings:?}"
++    );
++    assert_all_targets(root, PLACEHOLDER_PNG);
++}
++
++/// UT: a non-PNG configured icon warns and falls back to the placeholder,
++/// overwriting existing custom content in the generated directory.
++#[test]
++fn app_icons_invalid_png_warns_and_falls_back() {
++    let dir = tempfile::tempdir().expect("tempdir");
++    let root = dir.path();
++    create_app_icon_dirs(root);
++    let custom = app_icon_targets(root)[0].clone();
++    fs::write(&custom, b"CUSTOM").expect("write custom target");
++    let source = dir.path().join("icon.png");
++    fs::write(&source, b"NOT_A_PNG").expect("write invalid icon");
++    let mut warnings = Vec::new();
++    write_ohos_app_icons_with(root, Some(&source), &mut |message| {
++        warnings.push(message.to_string())
++    })
++    .expect("fallback placeholder");
++    assert_eq!(warnings.len(), 1, "{warnings:?}");
++    assert!(
++        warnings[0].contains("OHOS app icon"),
++        "{warnings:?}"
++    );
++    assert!(
++        warnings[0].contains("is not a valid PNG"),
++        "{warnings:?}"
++    );
++    assert_all_targets(root, PLACEHOLDER_PNG);
++}
++
++/// UT: without a configured icon existing custom icon content is preserved.
++#[test]
++fn app_icons_without_config_preserves_custom_content() {
++    let dir = tempfile::tempdir().expect("tempdir");
++    let root = dir.path();
++    create_app_icon_dirs(root);
++    let custom = app_icon_targets(root)[1].clone();
++    fs::write(&custom, b"CUSTOM_BYTES").expect("write custom target");
++    let mut warnings = Vec::new();
++    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
++        .expect("write placeholders");
++    assert!(warnings.is_empty(), "{warnings:?}");
++    assert_eq!(fs::read(&custom).expect("read custom"), b"CUSTOM_BYTES");
++    for target in app_icon_targets(root) {
++        if target == custom {
++            continue;
++        }
++        assert_eq!(
++            fs::read(&target).expect("read target"),
++            PLACEHOLDER_PNG,
++            "{}",
++            target.display()
++        );
++    }
++}
++
++/// UT: without a configured icon an empty target file is treated as missing
++/// and overwritten with the placeholder.
++#[test]
++fn app_icons_without_config_overwrites_empty_file() {
++    let dir = tempfile::tempdir().expect("tempdir");
++    let root = dir.path();
++    create_app_icon_dirs(root);
++    let empty = app_icon_targets(root)[2].clone();
++    fs::write(&empty, b"").expect("write empty target");
++    let mut warnings = Vec::new();
++    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
++        .expect("write placeholders");
++    assert!(warnings.is_empty(), "{warnings:?}");
++    assert_eq!(fs::read(&empty).expect("read target"), PLACEHOLDER_PNG);
++}
++
++/// UT: build_ohos_app_dir delegates icon writing to write_ohos_app_icons_with.
++#[test]
++fn build_ohos_app_dir_uses_write_ohos_app_icons() {
++    let source = include_str!("../request.rs");
++    let production = source.split("#[cfg(test)]").next().unwrap_or(source);
++    assert!(
++        !production.contains("write_ohos_placeholder_png"),
++        "request.rs must not call write_ohos_placeholder_png directly"
++    );
++    assert!(
++        production.contains("write_ohos_app_icons_with"),
++        "request.rs must use write_ohos_app_icons_with"
++    );
++}
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index e59049411ffb97741596097ed93cb8cffc9647e4..1af402d5aec57e2f5d7ce2fe780f53007b1cfe55 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -3299,7 +3299,7 @@ impl BuildRequest {
+             description,
+             app_name,
+             version_name,
+-            icon: _,
++            icon,
+             request_permissions,
+             permission_reasons,
+             ohos_background_modes,
+@@ -3390,9 +3390,6 @@ impl BuildRequest {
+                 "../../assets/ohos/gen/AppScope/resources/base/media/layered_image.json"
+             ),
+         )?;
+-        super::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("background.png"))?;
+-        super::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("foreground.png"))?;
+-
+         write(
+             entry.join("build-profile.json5"),
+             include_bytes!("../../assets/ohos/gen/entry/build-profile.json5"),
+@@ -3476,9 +3473,11 @@ impl BuildRequest {
+                 "../../assets/ohos/gen/entry/src/main/resources/base/media/layered_image.json"
+             ),
+         )?;
+-        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("background.png"))?;
+-        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("foreground.png"))?;
+-        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("startIcon.png"))?;
++        super::ohos_project::write_ohos_app_icons_with(
++            &root,
++            icon.as_deref(),
++            &mut |message| tracing::warn!("{message}"),
++        )?;
+ 
+         Ok(())
+     }

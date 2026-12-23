@@ -1,0 +1,164 @@
+From 28da5cbd8a279ebddd13736ce8c006664e930a4a Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 21:03:13 +0800
+Subject: [PATCH 164/186] chore(desktop): add renamed OHOS muda/tray-icon path
+ deps and update r6 p2 design (tasks 1.1-1.2)
+
+---
+ Cargo.lock                  | 53 ++++++++++++++++++++++++++++++++++---
+ packages/desktop/Cargo.toml | 11 +++++---
+ 2 files changed, 57 insertions(+), 7 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index ec6c20a6bfd37a90b742e58cdb2dfc1471b9fcfa..8e0d116d323934481997473bb1eed357ba3ccff2 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3556,7 +3556,6 @@ dependencies = [
+  "bytes",
+  "cocoa",
+  "core-foundation 0.10.1",
+- "crossbeam-channel",
+  "dioxus",
+  "dioxus-asset-resolver",
+  "dioxus-cli-config",
+@@ -3583,7 +3582,8 @@ dependencies = [
+  "lazy-js-bundle",
+  "libc",
+  "manganis",
+- "muda",
++ "muda 0.17.2",
++ "muda 0.19.1",
+  "ndk",
+  "ndk-context",
+  "ndk-sys 0.6.0+11769913",
+@@ -3619,7 +3619,8 @@ dependencies = [
+  "thiserror 2.0.18",
+  "tokio",
+  "tracing",
+- "tray-icon",
++ "tray-icon 0.21.3",
++ "tray-icon 0.24.0",
+  "tungstenite 0.28.0",
+  "webbrowser",
+  "wry",
+@@ -8661,6 +8662,27 @@ dependencies = [
+  "windows-sys 0.60.2",
+ ]
+ 
++[[package]]
++name = "muda"
++version = "0.19.1"
++dependencies = [
++ "crossbeam-channel",
++ "dpi",
++ "futures-executor",
++ "keyboard-types",
++ "log",
++ "objc2 0.6.4",
++ "objc2-app-kit 0.3.2",
++ "objc2-core-foundation",
++ "objc2-foundation 0.3.2",
++ "once_cell",
++ "openharmony-ability",
++ "openharmony-ability-plugin-menu",
++ "png 0.18.1",
++ "thiserror 2.0.18",
++ "windows-sys 0.60.2",
++]
++
+ [[package]]
+ name = "multer"
+ version = "3.1.0"
+@@ -14486,7 +14508,7 @@ dependencies = [
+  "crossbeam-channel",
+  "dirs",
+  "libappindicator",
+- "muda",
++ "muda 0.17.2",
+  "objc2 0.6.4",
+  "objc2-app-kit 0.3.2",
+  "objc2-core-foundation",
+@@ -14498,6 +14520,29 @@ dependencies = [
+  "windows-sys 0.60.2",
+ ]
+ 
++[[package]]
++name = "tray-icon"
++version = "0.24.0"
++dependencies = [
++ "crossbeam-channel",
++ "dirs",
++ "futures-executor",
++ "log",
++ "muda 0.19.1",
++ "objc2 0.6.4",
++ "objc2-app-kit 0.3.2",
++ "objc2-core-foundation",
++ "objc2-core-graphics",
++ "objc2-foundation 0.3.2",
++ "once_cell",
++ "openharmony-ability",
++ "openharmony-ability-plugin-menu",
++ "openharmony-ability-plugin-statusbar",
++ "png 0.18.1",
++ "thiserror 2.0.18",
++ "windows-sys 0.60.2",
++]
++
+ [[package]]
+ name = "try-lock"
+ version = "0.2.5"
+diff --git a/packages/desktop/Cargo.toml b/packages/desktop/Cargo.toml
+index 870c7a57b6c66bf25a0e28c994d8e8018cde4983..e438a63ad286551e44d5d1d7aceb80b2b4fcb7b0 100644
+--- a/packages/desktop/Cargo.toml
++++ b/packages/desktop/Cargo.toml
+@@ -40,11 +40,9 @@ async-trait = { workspace = true }
+ tao = { workspace = true }
+ dioxus-history = { workspace = true }
+ base64 = { workspace = true }
+-libc = "0.2.174"
+ rand = { workspace = true, features = ["std_rng"] }
+ subtle = { version = "2.6", features = ["const-generics"] }
+ bytes = { workspace = true }
+-webbrowser = { workspace = true }
+ 
+ [target.'cfg(all(unix, not(target_env = "ohos")))'.dependencies]
+ signal-hook = "0.3.18"
+@@ -61,6 +59,7 @@ tokio = { workspace = true, optional = true, features = [
+   "fs",
+   "io-util",
+ ] }
++webbrowser = { workspace = true }
+ 
+ [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
+ wry = { workspace = true, features = ["os-webview", "protocol", "linux-body"] }
+@@ -70,6 +69,10 @@ wry = { workspace = true, features = ["os-webview", "protocol", "linux-body"] }
+ # works in the local workspace layout. CI and external releases pin the same
+ # crates via the companion repository `ljy9812/dioxus-ohos-deps` and
+ # `patches/upstream/tao-wry-ability.md`; examples-side path layout belongs to p3.
++# `muda_ohos`/`tray_icon_ohos` are renamed keys: Cargo rejects the same
++# dependency key resolving to different source paths per target (registry on
++# desktop, path on OHOS), so OHOS pulls the fork under a distinct key and
++# `lib.rs`/`trayicon.rs` re-export them as `muda`/`tray_icon`.
+ [target.'cfg(target_env = "ohos")'.dependencies]
+ openharmony-ability = { path = "../../../deps-tauri3/openharmony-ability/crates/ability" }
+ openharmony-ability-plugin-app-control = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-app-control" }
+@@ -86,8 +89,9 @@ openharmony-ability-plugin-url = { path = "../../../deps-tauri3/openharmony-abil
+ openharmony-ability-plugin-window = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-window" }
+ ohos-multi-modal-input-binding = { version = "0.1.3", features = ["api-14"] }
+ manganis = { workspace = true }
+-crossbeam-channel = "0.5"
+ futures = { workspace = true }
++muda_ohos = { package = "muda", path = "../../../deps-tauri3/muda", default-features = false }
++tray_icon_ohos = { package = "tray-icon", path = "../../../deps-tauri3/tray-icon", default-features = false }
+ # OHOS uses rustls (ring + tls12 provider via the workspace rustls) instead of
+ # native-tls/OpenSSL; direct dependency pins the provider.
+ tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+@@ -111,6 +115,7 @@ ndk = { version = "0.9.0" }
+ ndk-sys = { version = "0.6.0" }
+ ndk-context = { version = "0.1.1" }
+ tungstenite = { workspace = true }
++libc = "0.2.174"
+ 
+ # Hot reload needs tungstenite everywhere: the desktop process hosts the
+ # ws:// server the webview connects to (edits.rs). Host platforms add

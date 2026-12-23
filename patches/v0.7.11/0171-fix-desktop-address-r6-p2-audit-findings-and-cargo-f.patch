@@ -1,0 +1,490 @@
+From 9c9e69655be675f7ea55b09e8bef26fad3c8d321 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 21:41:30 +0800
+Subject: [PATCH 171/186] fix(desktop): address r6 p2 audit findings and cargo
+ fmt
+
+---
+ examples/08-apis/custom_menu.rs               |  4 +-
+ .../08-apis/multiwindow_with_tray_icon.rs     |  7 +-
+ packages/desktop/src/default_icon.rs          |  5 +-
+ packages/desktop/src/hooks.rs                 | 12 ++-
+ packages/desktop/src/menu_model.rs            |  6 +-
+ packages/desktop/src/menubar.rs               | 84 +++++++++++--------
+ packages/desktop/src/readme.md                |  8 +-
+ packages/desktop/src/trayicon.rs              | 56 +++++++------
+ 8 files changed, 105 insertions(+), 77 deletions(-)
+
+diff --git a/examples/08-apis/custom_menu.rs b/examples/08-apis/custom_menu.rs
+index c23ae417f7d2fc642ae90686153995db0d1b55ac..1fb91669fa43d95ccd7e941f0aa33dacac5b5af5 100644
+--- a/examples/08-apis/custom_menu.rs
++++ b/examples/08-apis/custom_menu.rs
+@@ -3,10 +3,10 @@
+ 
+ use dioxus::prelude::*;
+ 
+-#[cfg(target_env = "ohos")]
+-use dioxus::mobile as platform;
+ #[cfg(not(target_env = "ohos"))]
+ use dioxus::desktop as platform;
++#[cfg(target_env = "ohos")]
++use dioxus::mobile as platform;
+ 
+ use platform::muda::*;
+ use platform::use_muda_event_handler;
+diff --git a/examples/08-apis/multiwindow_with_tray_icon.rs b/examples/08-apis/multiwindow_with_tray_icon.rs
+index 635d6fa0365d93683a36f63dc8fad12ffc9ff834..0b4ed464c4f0fb0471a815797e3f9e57cb7fdc2f 100644
+--- a/examples/08-apis/multiwindow_with_tray_icon.rs
++++ b/examples/08-apis/multiwindow_with_tray_icon.rs
+@@ -8,10 +8,10 @@
+ 
+ use dioxus::prelude::*;
+ 
+-#[cfg(target_env = "ohos")]
+-use dioxus::mobile as platform;
+ #[cfg(not(target_env = "ohos"))]
+ use dioxus::desktop as platform;
++#[cfg(target_env = "ohos")]
++use dioxus::mobile as platform;
+ 
+ use platform::trayicon::{default_tray_icon, init_tray_icon};
+ use platform::use_tray_icon_event_handler;
+@@ -27,8 +27,7 @@ pub fn app() -> Element {
+     use_hook(|| {
+         // Set the close behavior for the main window
+         // This will hide the window instead of closing it when the user clicks the close button
+-        platform::window()
+-            .set_close_behavior(platform::WindowCloseBehaviour::WindowHides);
++        platform::window().set_close_behavior(platform::WindowCloseBehaviour::WindowHides);
+ 
+         // Initialize the tray icon with a default icon and no menu
+         // This will provide the tray into context for the application
+diff --git a/packages/desktop/src/default_icon.rs b/packages/desktop/src/default_icon.rs
+index 1579cea317f9952184a2942962a1035a78fd9af0..fbe0ffd0104736c8031d3feb1157c3cfc6ee9011 100644
+--- a/packages/desktop/src/default_icon.rs
++++ b/packages/desktop/src/default_icon.rs
+@@ -302,7 +302,10 @@ mod tests {
+             );
+             remaining = &remaining[index + "from_resource(".len()..];
+         }
+-        assert_eq!(from_resource, 3, "expected three windows from_resource calls");
++        assert_eq!(
++            from_resource, 3,
++            "expected three windows from_resource calls"
++        );
+         assert!(
+             production.contains("const FALLBACK_ICON_WIDTH: u32 = 460;")
+                 && production.contains("const FALLBACK_ICON_HEIGHT: u32 = 460;"),
+diff --git a/packages/desktop/src/hooks.rs b/packages/desktop/src/hooks.rs
+index e3a05187d1b4bba3602e83c69d344f8eed44ab56..ef06a67661fbf6e214384a3637fc2bc6d9881539 100644
+--- a/packages/desktop/src/hooks.rs
++++ b/packages/desktop/src/hooks.rs
+@@ -113,7 +113,9 @@ pub fn use_tray_menu_event_handler(
+             crate::trayicon::legacy::TrayMenuEvent { menu_code },
+         )) = event
+         {
+-            handler(&crate::menu_model::muda_menu_event_from_id(menu_code.clone()));
++            handler(&crate::menu_model::muda_menu_event_from_id(
++                menu_code.clone(),
++            ));
+         }
+         #[cfg(not(target_env = "ohos"))]
+         if let Event::UserEvent(UserWindowEvent::TrayMenuEvent(event)) = event {
+@@ -293,7 +295,9 @@ mod tests {
+ 
+         let tray_menu_sig = "pub fn use_tray_menu_event_handler(mut handler: impl FnMut(&tray_icon::menu::MenuEvent) + 'static) -> WryEventHandler";
+         assert_eq!(
+-            source.matches("pub fn use_tray_menu_event_handler(").count(),
++            source
++                .matches("pub fn use_tray_menu_event_handler(")
++                .count(),
+             1,
+             "use_tray_menu_event_handler must be defined once"
+         );
+@@ -318,7 +322,9 @@ mod tests {
+ 
+         let tray_icon_sig = "pub fn use_tray_icon_event_handler(mut handler: impl FnMut(&tray_icon::TrayIconEvent) + 'static) -> WryEventHandler";
+         assert_eq!(
+-            source.matches("pub fn use_tray_icon_event_handler(").count(),
++            source
++                .matches("pub fn use_tray_icon_event_handler(")
++                .count(),
+             1,
+             "use_tray_icon_event_handler must be defined once"
+         );
+diff --git a/packages/desktop/src/menu_model.rs b/packages/desktop/src/menu_model.rs
+index 88f8bd097e8f2597dd3f6ba667433f24da16d004..36144c7762bfde06a3d41be863bb49510755a0af 100644
+--- a/packages/desktop/src/menu_model.rs
++++ b/packages/desktop/src/menu_model.rs
+@@ -2,9 +2,9 @@
+ //! and menu events. Compiled for OpenHarmony and host unit tests only.
+ 
+ use crate::accelerator::Accelerator;
+-use crate::window_ops::MAIN_WINDOW_ID;
+ #[cfg(target_env = "ohos")]
+ use crate::muda;
++use crate::window_ops::MAIN_WINDOW_ID;
+ use std::collections::HashSet;
+ use std::fmt;
+ 
+@@ -691,9 +691,7 @@ pub(crate) fn legacy_menu_items_from_snapshot(items: Vec<SnapshotItem>) -> Vec<M
+             checked: item.checked,
+             icon: item.icon,
+             native_icon: item.native_icon,
+-            submenu_items: item
+-                .submenu_items
+-                .map(legacy_menu_items_from_snapshot),
++            submenu_items: item.submenu_items.map(legacy_menu_items_from_snapshot),
+             about_metadata: item.about_metadata,
+         })
+         .collect()
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index ebe4968e903c957c1626bca2ccc146cfe0772230..f5be07094a9b7681928cca0bdcc4892fda0ba8f5 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -3,24 +3,26 @@
+ //! Desktop platforms use `muda` directly. On OHOS the fork is re-exported as
+ //! `dioxus_desktop::muda` (see `lib.rs`) and driven through the shared
+ //! `plugin-menu` client installed by `muda::set_ohos_app`. Menu writes are
+-//! snapshot-based: `set_menubar` and `popup_menu` refresh the native menubar
+-//! and record the resulting items, so callers must re-apply the menu after
+-//! editing it (`set_menubar`/`refresh_menubar`/`popup_menu`). The legacy
++//! snapshot-based: `set_menubar` (and `init_menu_bar`) refresh the native
++//! menubar and record the resulting items, so callers must re-apply the menu
++//! with `set_menubar` after editing it; `popup_menu` and `refresh_menubar`
++//! push the current menu tree without updating the recorded snapshot. The
++//! legacy
+ //! `crate::menu_model::Menu` API stays available as the `dioxus::mobile::menubar`
+ //! compatibility layer. A check item click toggles the shared state and emits
+ //! a `MenuEvent` like regular items, delivered through `use_muda_event_handler`.
+ 
+ use tao::window::Window;
+ 
+-#[cfg(target_env = "ohos")]
+-use crate::muda;
+-#[cfg(target_env = "ohos")]
+-use openharmony_ability_plugin_menu::{MenuPopupRequest, MenuSetMenubarRequest};
+ #[cfg(target_env = "ohos")]
+ pub use crate::menu_model::{
+     default_menu, AboutMetadata, CheckMenuItem, Menu, MenuCommandItem, MenuEntry, MenuError,
+     MenuEvent, MenuItem, MenuItemData, PredefinedMenuItem, PredefinedType, Submenu,
+ };
++#[cfg(target_env = "ohos")]
++use crate::muda;
++#[cfg(target_env = "ohos")]
++use openharmony_ability_plugin_menu::{MenuPopupRequest, MenuSetMenubarRequest};
+ 
+ #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+ pub type DioxusMenu = muda::Menu;
+@@ -200,8 +202,8 @@ mod ohos_platforms {
+     use crate::menu_model::{
+         classify_menu_error, legacy_menu_items_from_snapshot, menu_error_from_muda,
+         menu_event_from_click, menu_event_from_open, snapshot_items_from_ohos,
+-        validate_command_popup, validate_menubar_popup, validate_popup_position, MenuWindowRegistry,
+-        MudaErrorKind,
++        validate_command_popup, validate_menubar_popup, validate_popup_position,
++        MenuWindowRegistry, MudaErrorKind,
+     };
+     use crate::muda;
+     use crate::util::RefreshableSlot;
+@@ -273,7 +275,9 @@ mod ohos_platforms {
+         match muda::dispatch_menu_bridge_call(move || {
+             let _ = tx.send(f());
+         }) {
+-            Ok(()) => Box::pin(async move { rx.await.unwrap_or(Err(MenuError::BridgeUnavailable)) }),
++            Ok(()) => {
++                Box::pin(async move { rx.await.unwrap_or(Err(MenuError::BridgeUnavailable)) })
++            }
+             Err(err) => {
+                 let err = map_muda_error(err);
+                 Box::pin(async move { Err(err) })
+@@ -383,24 +387,18 @@ mod ohos_platforms {
+                         .resolve()
+                         .ok();
+                     let Some(proxy) = EVENT_PROXY.get_cloned() else {
+-                        break;
++                        continue;
+                     };
+                     let menu_event = menu_event_from_click(event.id.0, window_id);
+-                    if proxy
+-                        .send_event(UserWindowEvent::OhosMenuEvent(menu_event))
+-                        .is_err()
+-                    {
+-                        break;
+-                    }
++                    let _ = proxy.send_event(UserWindowEvent::OhosMenuEvent(menu_event));
+                 }
+-                EVENT_THREAD_STARTED.store(false, Ordering::Release);
++                // The receiver is a process-global channel; if it closes it
++                // cannot be reopened, so the started flag stays set.
+             });
+ 
+         if let Err(err) = spawn_result {
+             EVENT_THREAD_STARTED.store(false, Ordering::Release);
+-            return Err(format!(
+-                "failed to spawn the OHOS menu event thread: {err}"
+-            ));
++            return Err(format!("failed to spawn the OHOS menu event thread: {err}"));
+         }
+         Ok(())
+     }
+@@ -421,14 +419,14 @@ mod ohos_platforms {
+         /// Applies the menu as the window's menubar.
+         fn ohos_set_menubar(
+             &self,
+-            window_key: &str
++            window_key: &str,
+         ) -> futures::future::BoxFuture<'static, Result<(), MenuError>>;
+         /// Pops up the menu at the given coordinates.
+         fn ohos_popup(
+             &self,
+             window_key: &str,
+             x: f64,
+-            y: f64
++            y: f64,
+         ) -> futures::future::BoxFuture<'static, Result<(), MenuError>>;
+         /// Returns the legacy snapshot of the menu items.
+         fn ohos_snapshot(&self) -> Result<Vec<MenuItemData>, MenuError>;
+@@ -466,7 +464,7 @@ mod ohos_platforms {
+     /// `set_menubar` again so the native menubar and recorded snapshot match.
+     pub async fn set_menubar<M: MenubarMenu + ?Sized>(
+         menu: &M,
+-        window: &Window
++        window: &Window,
+     ) -> Result<(), MenuError> {
+         let key = window_key_for(window)?;
+         menu.ohos_set_menubar(&key).await?;
+@@ -582,8 +580,7 @@ mod ohos_platforms {
+         menu.refresh_menubar(&key)
+             .map_err(map_muda_error)
+             .map_err(crate::ohos_boot::menu_bar_window_error)?;
+-        let snapshot =
+-            snapshot_muda_menu(menu).map_err(crate::ohos_boot::menu_bar_window_error)?;
++        let snapshot = snapshot_muda_menu(menu).map_err(crate::ohos_boot::menu_bar_window_error)?;
+         let mut guard = SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
+         guard.get_or_insert_with(HashMap::new).insert(key, snapshot);
+         Ok(())
+@@ -806,6 +803,11 @@ mod tests {
+         assert!(body.contains("muda::Menu::new()"), "body: {body}");
+         assert!(body.contains("\"Window\""), "body: {body}");
+         assert!(body.contains("\"Edit\""), "body: {body}");
++        assert!(
++            body.contains("PredefinedMenuItem::fullscreen"),
++            "body: {body}"
++        );
++        assert!(body.contains("PredefinedMenuItem::quit"), "body: {body}");
+         assert!(body.contains("dioxus-toggle-dev-tools"), "body: {body}");
+         assert!(body.contains("dioxus-float-top"), "body: {body}");
+         assert!(body.contains("tracing::warn!"), "body: {body}");
+@@ -832,6 +834,7 @@ mod tests {
+         );
+         assert!(region.contains("window_key_for"), "region: {region}");
+         assert!(region.contains("refresh_menubar"), "region: {region}");
++        assert!(region.contains("map_err"), "region: {region}");
+         assert!(region.contains("menu_bar_window_error"), "region: {region}");
+         assert!(region.contains("SNAPSHOT"), "region: {region}");
+         assert!(!region.contains("spawn"), "region: {region}");
+@@ -875,7 +878,10 @@ mod tests {
+             muda_impl.contains("popup(Some(x), Some(y), window_key)"),
+             "impl: {muda_impl}"
+         );
+-        assert!(muda_impl.contains("snapshot_muda_menu"), "impl: {muda_impl}");
++        assert!(
++            muda_impl.contains("snapshot_muda_menu"),
++            "impl: {muda_impl}"
++        );
+ 
+         let legacy_impl = block_after(ohos, "impl MenubarMenu for Menu");
+         assert!(
+@@ -895,8 +901,7 @@ mod tests {
+             "impl: {legacy_impl}"
+         );
+ 
+-        let set_menubar =
+-            doc_and_block(ohos, "pub async fn set_menubar<M: MenubarMenu + ?Sized>");
++        let set_menubar = doc_and_block(ohos, "pub async fn set_menubar<M: MenubarMenu + ?Sized>");
+         assert!(
+             compact(set_menubar).contains(
+                 "pubasyncfnset_menubar<M:MenubarMenu+?Sized>(menu:&M,window:&Window)->Result<(),MenuError>"
+@@ -911,7 +916,10 @@ mod tests {
+             set_menubar.contains("ohos_snapshot"),
+             "set_menubar: {set_menubar}"
+         );
+-        assert!(set_menubar.contains("SNAPSHOT"), "set_menubar: {set_menubar}");
++        assert!(
++            set_menubar.contains("SNAPSHOT"),
++            "set_menubar: {set_menubar}"
++        );
+ 
+         let popup_menu = doc_and_block(ohos, "pub async fn popup_menu<M: MenubarMenu + ?Sized>");
+         assert!(
+@@ -954,9 +962,9 @@ mod tests {
+     fn ut_ohos_menu_event_routing_source() {
+         let production = production();
+         let ohos = &production[production.find("mod ohos_platforms {").unwrap()..];
+-        assert!(ohos.contains(
+-            "fn init(proxy: EventLoopProxy<UserWindowEvent>) -> Result<(), String>"
+-        ));
++        assert!(
++            ohos.contains("fn init(proxy: EventLoopProxy<UserWindowEvent>) -> Result<(), String>")
++        );
+         assert!(ohos.contains("EVENT_PROXY.replace(proxy)"));
+         assert!(ohos.contains("\"dioxus-menu-events\""));
+         assert!(ohos.contains("muda::MenuEvent::receiver()"));
+@@ -973,11 +981,15 @@ mod tests {
+     #[test]
+     fn ut_ohos_menu_snapshot_docs_source() {
+         let production = production();
++        let docs = &production[..production.find("\nuse ").expect("missing module use")];
+         assert!(production.contains("snapshot"));
+         assert!(production.contains("set_menubar"));
+         assert!(production.contains("re-apply"));
+         assert!(production.contains("dioxus_desktop::muda"));
+         assert!(production.contains("dioxus::mobile::menubar"));
++        assert!(docs.contains("check item click"), "docs: {docs}");
++        assert!(docs.contains("toggles the shared state"), "docs: {docs}");
++        assert!(docs.contains("MenuEvent"), "docs: {docs}");
+     }
+ 
+     /// Source assertion for single-client access in the OHOS menubar.
+@@ -1211,7 +1223,11 @@ mod tests {
+     #[test]
+     fn ut_ci_companion_missing_checks_source() {
+         let host = include_str!("../../../.github/workflows/ohos-host.yml");
+-        assert_eq!(host.matches("muda/Cargo.toml").count(), 1, "ohos-host muda check");
++        assert_eq!(
++            host.matches("muda/Cargo.toml").count(),
++            1,
++            "ohos-host muda check"
++        );
+         assert_eq!(
+             host.matches("tray-icon/Cargo.toml").count(),
+             1,
+diff --git a/packages/desktop/src/readme.md b/packages/desktop/src/readme.md
+index 585c329d69b4768e7ee1922382761ede72365658..aa818ef63bd81292cbaedf690b6d07e7d1a1878b 100644
+--- a/packages/desktop/src/readme.md
++++ b/packages/desktop/src/readme.md
+@@ -65,9 +65,11 @@ available through the same names as desktop builds:
+ ### Menu snapshot semantics
+ 
+ The OHOS menu bridge is snapshot based: the native menu is built from the
+-current menu tree when `set_menubar` is called. After mutating a menu, call
+-`set_menubar` again (or `refresh_menubar`/`popup_menu` for the relevant
+-window) so the new snapshot reaches the system UI. Check item clicks toggle
++current menu tree when `set_menubar` is called and the resulting items are
++recorded for later queries. After mutating a menu, call `set_menubar` again so
++the native menubar and the recorded snapshot match; `popup_menu` and
++`refresh_menubar` push the current menu tree without updating that snapshot.
++Check item clicks toggle
+ their checked state and emit a `MenuEvent`; like normal items the click is
+ delivered through `ItemClick` to `use_muda_event_handler`. Tray menu clicks are
+ delivered through `use_muda_event_handler` as well.
+diff --git a/packages/desktop/src/trayicon.rs b/packages/desktop/src/trayicon.rs
+index 869a2658f0e3e57aebb0a2f4f41cbbae48fe0848..9429e746bf1d9a6dc0e5247c69ac1575730916f0 100644
+--- a/packages/desktop/src/trayicon.rs
++++ b/packages/desktop/src/trayicon.rs
+@@ -8,10 +8,10 @@
+ //! through the `legacy` module and the `dioxus::mobile::trayicon` compatibility
+ //! layer. Tray menu clicks are delivered through `use_muda_event_handler`.
+ 
+-#[cfg(target_env = "ohos")]
+-pub(crate) use tray_icon_ohos as tray_icon;
+ use dioxus_core::{provide_context, try_consume_context, use_hook};
+ pub use tray_icon::*;
++#[cfg(target_env = "ohos")]
++pub(crate) use tray_icon_ohos as tray_icon;
+ 
+ /// Tray icon menu type.
+ pub type DioxusTrayMenu = tray_icon::menu::Menu;
+@@ -1157,8 +1157,8 @@ pub mod legacy {
+ /// `tray_icon::TrayIconEvent`, matching desktop builds.
+ #[cfg(target_env = "ohos")]
+ pub use ohos_model::{
+-    builtin_tray_click_action, TrayAddPayload, TrayClickAction, TrayError, TrayIconImage,
+-    TrayItem, TrayMenuAction, TrayMenuEvent, TrayMenuItem, TrayMenuItemOptions, TrayQuickOperation,
++    builtin_tray_click_action, TrayAddPayload, TrayClickAction, TrayError, TrayIconImage, TrayItem,
++    TrayMenuAction, TrayMenuEvent, TrayMenuItem, TrayMenuItemOptions, TrayQuickOperation,
+     TraySubMenuItem, TrayUpdateIconPayload,
+ };
+ 
+@@ -1205,19 +1205,16 @@ mod ohos_platforms {
+             .name("dioxus-tray-events".to_string())
+             .spawn(move || {
+                 while let Ok(event) = tray_icon::TrayIconEvent::receiver().recv() {
+-                    if let Some(legacy) = tray_icon_event_from_tray_event(&event) {
+-                        let Some(proxy) = EVENT_PROXY.get_cloned() else {
+-                            break;
+-                        };
+-                        if proxy
+-                            .send_event(UserWindowEvent::OhosTrayIconEvent(legacy))
+-                            .is_err()
+-                        {
+-                            break;
+-                        }
+-                    }
++                    let Some(legacy) = tray_icon_event_from_tray_event(&event) else {
++                        continue;
++                    };
++                    let Some(proxy) = EVENT_PROXY.get_cloned() else {
++                        continue;
++                    };
++                    let _ = proxy.send_event(UserWindowEvent::OhosTrayIconEvent(legacy));
+                 }
+-                EVENT_THREAD_STARTED.store(false, Ordering::Release);
++                // The receiver is a process-global channel; if it closes it
++                // cannot be reopened, so the started flag stays set.
+             });
+         if let Err(err) = spawn_result {
+             EVENT_THREAD_STARTED.store(false, Ordering::Release);
+@@ -1638,9 +1635,7 @@ mod tests {
+         );
+ 
+         let use_marker = "pub fn use_tray_icon() -> Option<tray_icon::TrayIcon> {";
+-        let index = production
+-            .find(use_marker)
+-            .expect("missing use_tray_icon");
++        let index = production.find(use_marker).expect("missing use_tray_icon");
+         let header_start = production[..index]
+             .rfind('}')
+             .map(|position| position + 1)
+@@ -1769,10 +1764,7 @@ mod tests {
+             body.contains("tray_icon::statusbar_client()"),
+             "query_statusbar_items client: {body}"
+         );
+-        assert!(
+-            body.contains("ITEM"),
+-            "query_statusbar_items ITEM: {body}"
+-        );
++        assert!(body.contains("ITEM"), "query_statusbar_items ITEM: {body}");
+         assert!(
+             !production.contains("DIOXUS_AUTOTEST"),
+             "production must not mention DIOXUS_AUTOTEST"
+@@ -1870,13 +1862,25 @@ mod tests {
+         );
+         let ohos_section = sections
+             .iter()
+-            .find(|(header, _)| {
+-                header.contains("target_env = \"ohos\"") && header.contains("dependencies")
+-            })
++            .find(|(header, _)| header == "[target.'cfg(target_env = \"ohos\")'.dependencies]")
+             .expect("missing OHOS target dependencies section");
+         assert!(
+             !ohos_section.1.contains("crossbeam-channel"),
+             "OHOS target must not depend on crossbeam-channel"
+         );
++        assert!(
++            ohos_section.1.contains("futures = { workspace = true }"),
++            "OHOS target must keep the futures dependency"
++        );
++        let generic_section = sections
++            .iter()
++            .find(|(header, _)| header == "[dependencies]")
++            .expect("missing generic dependencies section");
++        assert!(
++            generic_section
++                .1
++                .contains("futures-channel = { workspace = true }"),
++            "generic dependencies must keep futures-channel"
++        );
+     }
+ }

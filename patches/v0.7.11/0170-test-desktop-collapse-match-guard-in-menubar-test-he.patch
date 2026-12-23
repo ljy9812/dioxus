@@ -1,0 +1,31 @@
+From d331ceb062253d5ca087995b02a6ddfdb576cdf7 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 21:27:22 +0800
+Subject: [PATCH 170/186] test(desktop): collapse match guard in menubar test
+ helper (r6 p2 task 7.1)
+
+---
+ packages/desktop/src/menubar.rs | 10 ++++------
+ 1 file changed, 4 insertions(+), 6 deletions(-)
+
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index 4b919a773cb25b32fd4c465ac23df34b381d2e13..ebe4968e903c957c1626bca2ccc146cfe0772230 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -712,12 +712,10 @@ mod tests {
+                     depth += 1;
+                     started = true;
+                 }
+-                b'}' => {
+-                    if started {
+-                        depth -= 1;
+-                        if depth == 0 {
+-                            return &source[start..start + idx + 1];
+-                        }
++                b'}' if started => {
++                    depth -= 1;
++                    if depth == 0 {
++                        return &source[start..start + idx + 1];
+                     }
+                 }
+                 _ => {}

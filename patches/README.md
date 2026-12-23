@@ -24,11 +24,17 @@ Excluded from patches: `openspec`, `notes`, `.github`, `scripts`, `patches`,
 `deps-tauri3` source (companion repository `ljy9812/dioxus-ohos-deps`) is also
 never included in `patches/manifest.json` or the patch series; companion changes
 are pinned separately through `OHOS_DEPS_REPO` / `OHOS_DEPS_REF` (or
-`OHOS_DEPS_ARCHIVE_URL`). `ohos-adaptation-fixes-p1` carries local companion
-changes (ability `current_app`, tao fallback, wry `SYNC_APP` refresh) that are
-pending PM sync/push to the companion repository; the main-repo patch series
-only records the `includedPaths` delta and must be regenerated/validated after
-commits with `generate-patches.ps1` / `validate-patches.ps1`.
+`OHOS_DEPS_ARCHIVE_URL`). The current r6 Route A companion state is documented
+in [`UPSTREAM_MATRIX.md`](UPSTREAM_MATRIX.md): `muda/` (0.19.1) and
+`tray-icon/` (0.24.0) come from r6 p1, while r6 p3 lists the `tao/`, `wry/` and
+`openharmony-ability/` sync files. Companion clone/copy/commit/push is a PM
+step; this repository only records the checklist and the "同步后回填" commit
+placeholder. The main-repo patch series records the `includedPaths` delta and
+must be regenerated/validated after commits with `generate-patches.ps1` /
+`validate-patches.ps1`.
+
+Current measured series: `patches/v0.7.11/` contains **186** patch files
+(matching `patches/manifest.json`, `sourceCommit` recorded by the generator).
 
 ## Commands
 

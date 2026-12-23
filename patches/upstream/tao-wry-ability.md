@@ -327,3 +327,12 @@ clippy `-D warnings` 清洁；OHOS-target `cargo check --lib --tests`（tao 与 
 `wry/src/ohos/mod.rs` 20 行，另
 `tao/src/window.rs` 18 行与 `wry/src/lib.rs` 8 行为文档注释（0 插桩行）。真机/ArkTS 项
 见 `../notes/manual-tests-ohos.md` 第十九章（均标注「待真机验证」）。
+
+## r6 p3/p4 companion 记录
+
+r6 p3（`ohos-adaptation-fixes-r6-p3`）继续修改 `deps-tauri3/{tao,wry,openharmony-ability}`
+的 OHOS 运行时行为（主窗 hide/show/close、运行期深链接、通知授权复检、窗口/协议修复），
+文件清单见 `../UPSTREAM_MATRIX.md` 的「r6 phase summary」与 p3 design D15；companion 仓
+commit 为「同步后回填」（由 PM 执行 clone/copy/commit/push，不在本仓伪造已同步状态）。
+r6 p4（`ohos-adaptation-fixes-r6-p4`）不修改 `deps-tauri3`。`rwh_04`/`rwh_05` 限制与
+`rwh_06` 支持不变，见 [`rwh-04-05.md`](rwh-04-05.md)。

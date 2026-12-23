@@ -1,7 +1,7 @@
 From 6748f59510c91058dd07c01c9606020e8aa5c928 Mon Sep 17 00:00:00 2001
 From: richerfu <southorange0929@foxmail.com>
 Date: Mon, 11 Aug 2025 16:51:54 +0800
-Subject: [PATCH 005/143] feat: allow ohos use openssl vendor mode
+Subject: [PATCH 005/186] feat: allow ohos use openssl vendor mode
 
 (cherry picked from commit e346641114efb6c7de5c878d65e593d88eb307b0)
 ---

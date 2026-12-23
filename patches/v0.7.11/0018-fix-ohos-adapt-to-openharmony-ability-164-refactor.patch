@@ -1,7 +1,7 @@
 From 6664fa13161ffe4631718b232fcbd91d7924b4ce Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Thu, 17 Dec 2026 17:34:03 +0800
-Subject: [PATCH 018/143] fix(ohos): adapt to openharmony-ability #164 refactor
+Subject: [PATCH 018/186] fix(ohos): adapt to openharmony-ability #164 refactor
 
 - update tao/wry/ability integration: launch_ohos app accessor patch, webview/window_ops/url API updates, asset-resolver resource manager
 - refresh CLI OHOS templates, vendoring and plugin/version tables for the new ability layout

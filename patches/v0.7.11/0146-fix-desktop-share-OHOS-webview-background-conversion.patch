@@ -1,0 +1,221 @@
+From e11094279e3730581d0a6c55b076c21b400d3fd5 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 19:14:00 +0800
+Subject: [PATCH 146/186] fix(desktop): share OHOS webview background
+ conversion and document devtools/protocol limits
+
+---
+ packages/desktop/src/webview.rs | 157 +++++++++++++++++++++++++++++++-
+ 1 file changed, 155 insertions(+), 2 deletions(-)
+
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index 8e1a906e5541c756f63ae2d79ab6fa0b0365f4f1..c46a7addbba8c922fbada7ce2413b6d7e62c93cc 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -311,6 +311,21 @@ pub(crate) struct WebviewInstance {
+     _menu: Option<DioxusMenu>,
+ }
+ 
++/// Converts the window transparency flag and RGBA background color into the RGBA
++/// color passed to the OHOS window and webview.
++///
++/// Transparent windows always resolve to `(0, 0, 0, 0)`; opaque windows keep the
++/// configured RGBA color, or `None` when no color is configured. This mirrors the
++/// ARGB normalization used for OHOS child windows so root and child windows agree.
++#[cfg(any(target_env = "ohos", test))]
++pub(crate) fn ohos_webview_background_rgba(
++    transparent: bool,
++    background_color: Option<(u8, u8, u8, u8)>,
++) -> Option<(u8, u8, u8, u8)> {
++    crate::window_ops::background_color_argb(transparent, background_color)
++        .map(crate::window_ops::argb_to_rgba)
++}
++
+ /// Normalizes a non-root OHOS child window configuration before building:
+ /// label, kind, physical size/position, defaults and validation. Returns the
+ /// requested visibility so it can be enforced after tao creates the window.
+@@ -369,6 +384,7 @@ impl WebviewInstance {
+         mut cfg: Config,
+         mut dom: VirtualDom,
+         shared: Rc<SharedContext>,
++        // `is_root` is only read on OHOS; other targets keep the cfg_attr allow.
+         #[cfg_attr(not(target_env = "ohos"), allow(unused_variables))] is_root: bool,
+     ) -> Result<WebviewInstance, String> {
+         // On OHOS non-root windows normalize the child window configuration
+@@ -383,6 +399,18 @@ impl WebviewInstance {
+ 
+         let mut window = cfg.window.clone();
+ 
++        // On OHOS, normalize the root window background with the same ARGB->RGBA
++        // conversion used for child windows so both paths agree.
++        #[cfg(target_env = "ohos")]
++        if is_root {
++            if let Some(rgba) = ohos_webview_background_rgba(
++                cfg.window.window.transparent,
++                cfg.background_color,
++            ) {
++                window = window.with_background_color(rgba);
++            }
++        }
++
+         // tao makes small windows for some reason, make them bigger on desktop
+         //
+         // on mobile, we want them to be `None` so tao makes them the size of the screen. Otherwise we
+@@ -596,10 +624,17 @@ impl WebviewInstance {
+             webview = webview.with_drag_drop_handler(file_drop_handler);
+         }
+ 
+-        if let Some(color) = cfg.background_color {
++        #[cfg(target_env = "ohos")]
++        let wry_bg =
++            ohos_webview_background_rgba(cfg.window.window.transparent, cfg.background_color);
++        #[cfg(not(target_env = "ohos"))]
++        let wry_bg = cfg.background_color;
++        if let Some(color) = wry_bg {
+             webview = webview.with_background_color(color);
+         }
+ 
++        // On OHOS `tokio_runtime` is disabled on the launch path, so handlers registered
++        // through `with_custom_protocol` run on the non-tokio path.
+         for (name, handler) in cfg.protocols.drain(..) {
+             #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+             let tokio_rt = tokio::runtime::Handle::current();
+@@ -639,6 +674,8 @@ impl WebviewInstance {
+             webview = webview.with_initialization_script(INITIALIZATION_SCRIPT)
+         } else {
+             // in debug, we are okay with the reload menu showing and dev tool
++            // On OHOS devtools remote debugging is available without a UI panel
++            // (platform limitation: there is no separate devtools window).
+             webview = webview.with_devtools(true);
+         }
+ 
+@@ -832,7 +869,6 @@ pub struct SynchronousEventResponse {
+ 
+ impl SynchronousEventResponse {
+     /// Create a new SynchronousEventResponse
+-    #[allow(unused)]
+     pub fn new(prevent_default: bool) -> Self {
+         Self { prevent_default }
+     }
+@@ -1012,4 +1048,121 @@ mod tests {
+             "bare init_menu_bar call must be removed"
+         );
+     }
++
++    /// UT for `ohos_webview_background_rgba`.
++    /// # Brief: transparent windows force `(0, 0, 0, 0)`; opaque colors pass through as RGBA;
++    /// no color on an opaque window yields `None`.
++    #[test]
++    fn ut_ohos_webview_background_rgba_matrix() {
++        assert_eq!(ohos_webview_background_rgba(true, None), Some((0, 0, 0, 0)));
++        assert_eq!(
++            ohos_webview_background_rgba(true, Some((1, 2, 3, 4))),
++            Some((0, 0, 0, 0))
++        );
++        assert_eq!(
++            ohos_webview_background_rgba(false, Some((10, 20, 30, 40))),
++            Some((10, 20, 30, 40))
++        );
++        assert_eq!(ohos_webview_background_rgba(false, None), None);
++    }
++
++    /// UT source guard for shared OHOS background color handling.
++    /// # Brief: root tao/wry and child windows share the ARGB->RGBA helper under
++    /// `#[cfg(target_env = "ohos")]`, while non-OHOS wry keeps `cfg.background_color`.
++    #[test]
++    fn ut_root_and_child_background_use_same_helper() {
++        let production = include_str!("webview.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .expect("production segment")
++            .replace("\r\n", "\n");
++        let compact: String = production
++            .chars()
++            .filter(|c| !c.is_whitespace())
++            .collect();
++        let root_start = production
++            .find("let mut window = cfg.window.clone();")
++            .expect("root window builder present");
++        let root_end = production[root_start..]
++            .find("let window = Arc::new(")
++            .expect("root window build present")
++            + root_start;
++        let root_compact: String = production[root_start..root_end]
++            .chars()
++            .filter(|c| !c.is_whitespace())
++            .collect();
++        assert!(
++            root_compact.contains("#[cfg(target_env=\"ohos\")]"),
++            "root background must be OHOS-only: {root_compact}"
++        );
++        let call_prefix =
++            "ohos_webview_background_rgba(cfg.window.window.transparent,cfg.background_color";
++        assert!(
++            root_compact.contains(call_prefix),
++            "root tao must use the shared helper: {root_compact}"
++        );
++        assert_eq!(
++            compact.matches(call_prefix).count(),
++            2,
++            "root tao and wry background must both call the shared helper"
++        );
++        assert!(
++            compact.contains("#[cfg(not(target_env=\"ohos\"))]letwry_bg=cfg.background_color;"),
++            "non-OHOS wry background must stay cfg.background_color"
++        );
++        assert!(
++            production.contains("crate::window_ops::ohos_child_background_rgba(&mapped)"),
++            "child windows must keep using ohos_child_background_rgba"
++        );
++    }
++
++    /// UT source guard for stale allows in `webview.rs`.
++    /// # Brief: production code carries no blanket `#[allow(unused)]`.
++    #[test]
++    fn ut_no_stale_unused_allow() {
++        let production = include_str!("webview.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .expect("production segment");
++        assert!(
++            !production.contains("#[allow(unused)]"),
++            "webview.rs production must not contain #[allow(unused)]"
++        );
++    }
++
++    /// UT source guard for devtools and custom protocol docs.
++    /// # Brief: devtools documents the OHOS no-UI remote debugging limitation and custom
++    /// protocols document the non-tokio path on OHOS.
++    #[test]
++    fn ut_devtools_and_protocol_docs() {
++        let production = include_str!("webview.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .expect("production segment")
++            .replace("\r\n", "\n");
++        let devtools = production
++            .find("webview = webview.with_devtools(true);")
++            .expect("devtools call present");
++        let devtools_doc = &production[devtools.saturating_sub(500)..devtools];
++        assert!(devtools_doc.contains("OHOS"), "doc: {devtools_doc}");
++        assert!(devtools_doc.contains("UI"), "doc: {devtools_doc}");
++        assert!(
++            devtools_doc.contains("remote debugging"),
++            "doc: {devtools_doc}"
++        );
++
++        let protocols = production
++            .find("for (name, handler) in cfg.protocols.drain(..)")
++            .expect("custom protocol loop present");
++        let protocol_doc = &production[protocols.saturating_sub(600)..protocols];
++        assert!(protocol_doc.contains("OHOS"), "doc: {protocol_doc}");
++        assert!(
++            protocol_doc.contains("tokio_runtime"),
++            "doc: {protocol_doc}"
++        );
++        assert!(
++            protocol_doc.contains("with_custom_protocol"),
++            "doc: {protocol_doc}"
++        );
++    }
+ }

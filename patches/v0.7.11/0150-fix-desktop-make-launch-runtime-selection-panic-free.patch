@@ -1,0 +1,407 @@
+From 782af60cc858209072aada6206a7b27271388955 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 19:22:40 +0800
+Subject: [PATCH 150/186] fix(desktop): make launch runtime selection
+ panic-free and clean scoped dead-code allows
+
+---
+ packages/desktop/src/ffi_ohos.rs        |  61 +++++++------
+ packages/desktop/src/launch.rs          | 112 +++++++++++++++++++++---
+ packages/desktop/src/mobile.rs          |   3 +-
+ packages/desktop/src/mobile_shortcut.rs |   3 +-
+ packages/desktop/src/shortcut.rs        |  23 +++++
+ packages/desktop/src/url.rs             |  42 ++++++++-
+ packages/desktop/src/util.rs            |  21 +++++
+ 7 files changed, 221 insertions(+), 44 deletions(-)
+
+diff --git a/packages/desktop/src/ffi_ohos.rs b/packages/desktop/src/ffi_ohos.rs
+index 6900d106d5be987f63a7287d14db986fdd0d7476..cfb08ad1bf4af284e86611ea0620a9bda3fff703 100644
+--- a/packages/desktop/src/ffi_ohos.rs
++++ b/packages/desktop/src/ffi_ohos.rs
+@@ -21,7 +21,6 @@ pub(crate) fn ffi_bridge_action(plugin: &str, method: &str) -> String {
+ 
+ /// Build an async invoker from a testable `(action, args_json)` callback.
+ #[cfg(any(target_env = "ohos", test))]
+-#[cfg_attr(not(test), allow(dead_code))]
+ pub(crate) fn build_ohos_ffi_invoker<F, Fut>(call: F) -> Arc<FfiInvoker>
+ where
+     F: Fn(String, String) -> Fut + Send + Sync + 'static,
+@@ -37,7 +36,6 @@ where
+ 
+ /// Install an async invoker built from `(action, args_json)` callback.
+ #[cfg(any(target_env = "ohos", test))]
+-#[cfg_attr(not(test), allow(dead_code))]
+ pub(crate) fn install_ffi_invoker_with<F, Fut>(call: F)
+ where
+     F: Fn(String, String) -> Fut + Send + Sync + 'static,
+@@ -48,14 +46,10 @@ where
+ 
+ #[cfg(target_env = "ohos")]
+ mod imp {
+-    use super::ffi_bridge_action;
+-    use manganis::ohos::FfiInvoker;
++    use super::install_ffi_invoker_with;
+     use openharmony_ability::{
+         AsyncBridge, BridgeCallOptions, BridgeContextRequirement, BridgePlugin, OpenHarmonyApp,
+     };
+-    use std::future::Future;
+-    use std::pin::Pin;
+-    use std::sync::Arc;
+ 
+     /// Bridge plugin id shared with the generated ArkTS `ManganisFfiPlugin`.
+     pub(crate) const OHOS_FFI_BRIDGE_PLUGIN_ID: &str = "ohos.ffi";
+@@ -72,26 +66,22 @@ mod imp {
+ 
+     /// Install (or refresh) the global OHOS FFI invoker bound to `app`.
+     pub(crate) fn install_ohos_ffi_invoker(app: OpenHarmonyApp) {
+-        let invoker: Arc<FfiInvoker> =
+-            Arc::new(move |plugin: &str, method: &str, args_json: &str| {
+-                let action = ffi_bridge_action(plugin, method);
+-                let args_json = args_json.to_string();
+-                let app = app.clone();
+-                Box::pin(async move {
+-                    let bridge = app
+-                        .bridge()
+-                        .map_err(|e| format!("ohos.ffi bridge unavailable for '{action}': {e}"))?;
+-                    bridge
+-                        .call_async::<ManganisFfiBridgePlugin, String, String>(
+-                            action.clone(),
+-                            args_json,
+-                            BridgeCallOptions::default(),
+-                        )
+-                        .await
+-                        .map_err(|e| format!("ohos.ffi bridge call '{action}' failed: {e}"))
+-                }) as Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+-            });
+-        manganis::ohos::set_invoker(invoker);
++        install_ffi_invoker_with(move |action: String, args_json: String| {
++            let app = app.clone();
++            async move {
++                let bridge = app
++                    .bridge()
++                    .map_err(|e| format!("ohos.ffi bridge unavailable for '{action}': {e}"))?;
++                bridge
++                    .call_async::<ManganisFfiBridgePlugin, String, String>(
++                        action.clone(),
++                        args_json,
++                        BridgeCallOptions::default(),
++                    )
++                    .await
++                    .map_err(|e| format!("ohos.ffi bridge call '{action}' failed: {e}"))
++            }
++        });
+     }
+ }
+ 
+@@ -179,4 +169,21 @@ mod tests {
+     fn ffi_bridge_action_mapping() {
+         assert_eq!(ffi_bridge_action("echo", "echo"), "echo.echo");
+     }
++
++    /// Source assertion for ffi_ohos dead-code hygiene.
++    /// # Brief: production has no `allow(dead_code)`, and the OHOS invoker path is built
++    /// through `install_ffi_invoker_with` so the helpers are used in production.
++    #[test]
++    fn ut_ffi_ohos_no_dead_code_allow() {
++        let production = include_str!("ffi_ohos.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!production.contains("allow(dead_code)"), "production: {production}");
++        assert!(!production.contains("#[allow("), "production: {production}");
++        assert!(
++            production.contains("install_ffi_invoker_with(move |action: String, args_json: String|"),
++            "OHOS invoker must use the shared helper"
++        );
++    }
+ }
+diff --git a/packages/desktop/src/launch.rs b/packages/desktop/src/launch.rs
+index 71f795fc9f94c58e87003ae35f9965d7128ef263..5c9e8791e3108ada10c1a758f908a8f249538e12 100644
+--- a/packages/desktop/src/launch.rs
++++ b/packages/desktop/src/launch.rs
+@@ -111,29 +111,37 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+ 
+ /// Launches the WebView and runs the event loop, with configuration and root props.
+ pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) -> ! {
+-    #[cfg(feature = "tokio_runtime")]
++    #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+     {
+         if let std::result::Result::Ok(handle) = tokio::runtime::Handle::try_current() {
+-            assert_ne!(
+-                handle.runtime_flavor(),
+-                tokio::runtime::RuntimeFlavor::CurrentThread,
+-                "The tokio current-thread runtime does not work with dioxus event handling"
+-            );
+-            launch_virtual_dom_blocking(virtual_dom, desktop_config);
++            if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread {
++                tracing::error!(
++                    "the tokio current-thread runtime does not work with dioxus event handling; falling back to blocking desktop launch"
++                );
++                launch_virtual_dom_blocking(virtual_dom, desktop_config);
++            } else {
++                launch_virtual_dom_blocking(virtual_dom, desktop_config);
++            }
+         } else {
+-            tokio::runtime::Builder::new_multi_thread()
++            match tokio::runtime::Builder::new_multi_thread()
+                 .enable_all()
+                 .build()
+-                .unwrap()
+-                .block_on(tokio::task::unconstrained(async move {
++            {
++                std::result::Result::Ok(rt) => rt.block_on(async move {
+                     launch_virtual_dom_blocking(virtual_dom, desktop_config)
+-                }));
+-
+-            unreachable!("The desktop launch function will never exit")
++                }),
++                std::result::Result::Err(err) => {
++                    tracing::error!(
++                        %err,
++                        "failed to build tokio runtime; falling back to blocking desktop launch"
++                    );
++                    launch_virtual_dom_blocking(virtual_dom, desktop_config)
++                }
++            }
+         }
+     }
+ 
+-    #[cfg(not(feature = "tokio_runtime"))]
++    #[cfg(not(all(feature = "tokio_runtime", not(target_env = "ohos"))))]
+     {
+         launch_virtual_dom_blocking(virtual_dom, desktop_config);
+     }
+@@ -158,3 +166,79 @@ pub fn launch(
+ 
+     launch_virtual_dom(virtual_dom, platform_config)
+ }
++
++#[cfg(test)]
++mod tests {
++    /// Source assertion for panic-free `launch_virtual_dom` runtime selection.
++    /// # Brief: the function gates the tokio branch on non-OHOS, falls back to
++    /// `launch_virtual_dom_blocking` on current-thread runtimes and runtime build errors,
++    /// and contains no `.unwrap()`, `unreachable!` or `assert_ne!`.
++    #[test]
++    fn ut_launch_virtual_dom_no_panic() {
++        let source = include_str!("launch.rs");
++        let production = source.split("#[cfg(test)]").next().unwrap();
++        let start = production
++            .find("pub fn launch_virtual_dom(")
++            .expect("launch_virtual_dom present");
++        let end = production[start..]
++            .find("/// Launches the WebView and runs the event loop, with configuration and root props.\npub fn launch(")
++            .map(|offset| start + offset)
++            .expect("launch follows launch_virtual_dom");
++        let body = &production[start..end];
++        assert!(!body.contains(".unwrap()"), "body: {body}");
++        assert!(!body.contains(".expect("), "body: {body}");
++        assert!(!body.contains("unreachable!"), "body: {body}");
++        assert!(!body.contains("assert_ne!"), "body: {body}");
++        assert!(!body.contains("panic!"), "body: {body}");
++        let compact: String = body
++            .chars()
++            .filter(|c| !c.is_whitespace() && *c != '/')
++            .collect();
++        assert!(
++            compact.contains("all(feature=\"tokio_runtime\",not(target_env=\"ohos\"))"),
++            "body: {body}"
++        );
++        assert!(
++            compact.contains("not(all(feature=\"tokio_runtime\",not(target_env=\"ohos\")))"),
++            "body: {body}"
++        );
++        assert!(compact.contains("launch_virtual_dom_blocking"), "body: {body}");
++        assert!(
++            compact.contains("RuntimeFlavor::CurrentThread"),
++            "body: {body}"
++        );
++        assert!(compact.contains("tracing::error!("), "body: {body}");
++        assert!(
++            compact.contains("Builder::new_multi_thread()"),
++            "body: {body}"
++        );
++        assert!(compact.contains("Err(err)=>"), "body: {body}");
++        assert!(
++            compact.contains("failedtobuildtokioruntime;fallingbacktoblockingdesktoplaunch"),
++            "body: {body}"
++        );
++        assert!(
++            compact.contains("fallingbacktoblockingdesktoplaunch"),
++            "body: {body}"
++        );
++    }
++
++    /// Source assertion for the Android entry trampoline in mobile.rs.
++    /// # Brief: a missing `main` symbol logs and aborts instead of panicking across FFI.
++    #[test]
++    fn ut_mobile_start_app_no_panic_source() {
++        let production = include_str!("mobile.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!production.contains("panic!("), "production: {production}");
++        assert!(
++            production.contains("std::process::abort()"),
++            "missing main symbol must abort explicitly"
++        );
++        assert!(
++            production.contains("failed to find the `main` symbol"),
++            "abort path must log a diagnostic"
++        );
++    }
++}
+diff --git a/packages/desktop/src/mobile.rs b/packages/desktop/src/mobile.rs
+index a8c219620fcf0fb03dc92368dead31d9c7671650..10d76ebc9daff9cecda4774c410547c868a85d44 100644
+--- a/packages/desktop/src/mobile.rs
++++ b/packages/desktop/src/mobile.rs
+@@ -38,7 +38,8 @@ pub extern "C" fn start_app() {
+             }
+ 
+             if main_fn_ptr.is_null() {
+-                panic!("Failed to find main symbol");
++                eprintln!("failed to find the `main` symbol in the current process");
++                std::process::abort();
+             }
+ 
+             // Set the env vars that rust code might expect, passed off to us by the android app
+diff --git a/packages/desktop/src/mobile_shortcut.rs b/packages/desktop/src/mobile_shortcut.rs
+index 40d77d4b96cdbc740140dede093cacef0d9afe7c..2b0510e1374c5decd7a5f4ee071502412738f413 100644
+--- a/packages/desktop/src/mobile_shortcut.rs
++++ b/packages/desktop/src/mobile_shortcut.rs
+@@ -1,4 +1,5 @@
+-#![allow(unused)]
++// Mobile-only shortcut stubs: only used when `target_os` is iOS or Android.
++#![cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+ 
+ use super::*;
+ use std::str::FromStr;
+diff --git a/packages/desktop/src/shortcut.rs b/packages/desktop/src/shortcut.rs
+index df4955a780e2f753a9bd1a3c84b3dc3ca326226a..f91303fc5e41f20c787ea12d327aa98c0bbfd959 100644
+--- a/packages/desktop/src/shortcut.rs
++++ b/packages/desktop/src/shortcut.rs
+@@ -2037,6 +2037,29 @@ mod tests {
+         );
+     }
+ 
++    /// Source assertion for mobile_shortcut allow hygiene.
++    /// # Brief: mobile_shortcut.rs replaces module-level `allow(unused)` with a cfg_attr scoped
++    /// to non-mobile targets and documents that the stubs are mobile-only.
++    #[test]
++    fn ut_mobile_shortcut_allow_cfg_source() {
++        let production = include_str!("mobile_shortcut.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!production.contains("#![allow(unused)]"));
++        assert!(!production.contains("#[allow(unused)]"));
++        assert!(
++            production.contains(
++                "#![cfg_attr(not(any(target_os = \"ios\", target_os = \"android\")), allow(dead_code))]"
++            ),
++            "mobile_shortcut allow must be the scoped cfg_attr"
++        );
++        assert!(
++            production.contains("Mobile-only") && production.contains("iOS or Android"),
++            "mobile_shortcut must document that it is mobile-only"
++        );
++    }
++
+     /// UT for the OHOS HotKey repeat flag.
+     /// # Brief: repeat defaults to false and `with_repeat` round-trips both values.
+     #[test]
+diff --git a/packages/desktop/src/url.rs b/packages/desktop/src/url.rs
+index 937fb06584ea05d68457680b6bf418099dc5533c..e45f8e5b31c313feb2c202007ae865512be63b4e 100644
+--- a/packages/desktop/src/url.rs
++++ b/packages/desktop/src/url.rs
+@@ -147,6 +147,10 @@ impl DetachedUrlTask {
+     }
+ 
+     /// Spawns `f` on the named `dioxus-open-url` thread and returns its handle.
++    ///
++    /// Only compiled for OHOS production (where `open_url_detached` spawns the
++    /// bridge future on a thread) and host tests.
++    #[cfg(any(test, target_env = "ohos"))]
+     pub(crate) fn spawn_with_handle<F>(f: F) -> Result<(Self, std::thread::JoinHandle<()>), String>
+     where
+         F: FnOnce() -> Result<(), String> + Send + 'static,
+@@ -168,7 +172,10 @@ impl DetachedUrlTask {
+     }
+ 
+     /// Spawns `f` and drops the join handle; spawn failures resolve to `Err`.
+-    #[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
++    ///
++    /// Only compiled for OHOS production (`open_url_detached` uses it) and host
++    /// tests; other desktop targets open URLs synchronously in `completed`.
++    #[cfg(any(test, target_env = "ohos"))]
+     pub(crate) fn spawn<F>(f: F) -> Self
+     where
+         F: FnOnce() -> Result<(), String> + Send + 'static,
+@@ -359,4 +366,37 @@ mod tests {
+         let err = result.expect_err("canceled task should be an error");
+         assert!(err.contains("canceled"), "unexpected error: {err}");
+     }
++
++    /// Source assertion for `DetachedUrlTask::spawn` and `spawn_with_handle` gating.
++    /// # Brief: production contains no `allow(dead_code)`; the spawn helpers are compiled only
++    /// for OHOS production and host tests via `#[cfg(any(test, target_env = "ohos"))]`.
++    #[test]
++    fn ut_url_spawn_exact_cfg_source() {
++        let production = include_str!("url.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!production.contains("allow(dead_code)"), "production: {production}");
++        assert!(!production.contains("#[allow("), "production: {production}");
++        let spawn = production
++            .find("pub(crate) fn spawn<F>(f: F) -> Self")
++            .expect("spawn present");
++        let spawn_header = &production[spawn.saturating_sub(300)..spawn];
++        assert!(
++            spawn_header.contains("#[cfg(any(test, target_env = \"ohos\"))]"),
++            "spawn header: {spawn_header}"
++        );
++        let spawn_with_handle = production
++            .find("pub(crate) fn spawn_with_handle<F>(f: F)")
++            .expect("spawn_with_handle present");
++        let handle_header = &production[spawn_with_handle.saturating_sub(400)..spawn_with_handle];
++        assert!(
++            handle_header.contains("#[cfg(any(test, target_env = \"ohos\"))]"),
++            "spawn_with_handle header: {handle_header}"
++        );
++        let ohos_branch = production
++            .find("#[cfg(target_env = \"ohos\")]\n    {\n        Ok(DetachedUrlTask::spawn(")
++            .expect("OHOS production call to spawn present");
++        assert!(ohos_branch > 0);
++    }
+ }
+diff --git a/packages/desktop/src/util.rs b/packages/desktop/src/util.rs
+index 3ea3238f659fb4c185995703001d3996ab5a211c..9366b8c339dac54157881e9d8b25510b9e933d65 100644
+--- a/packages/desktop/src/util.rs
++++ b/packages/desktop/src/util.rs
+@@ -176,4 +176,25 @@ mod tests {
+         );
+         assert_eq!(classify_plugin_probe(failed), PluginProbe::ProbeFailed);
+     }
++
++    /// Source assertion for the util.rs module-level allow and OHOS rationale comment.
++    /// # Brief: the cfg_attr is scoped to non-test non-OHOS targets and the comment explains
++    /// that the helpers are used by OHOS production modules and host tests.
++    #[test]
++    fn ut_util_ohos_allow_doc_source() {
++        let production = include_str!("util.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(
++            production.contains(
++                "#![cfg_attr(not(any(test, target_env = \"ohos\")), allow(dead_code))]"
++            ),
++            "util.rs must keep the scoped module-level cfg_attr allow"
++        );
++        assert!(production.contains("OHOS"), "rationale must mention OHOS");
++        assert!(production.contains("host tests"), "rationale must mention host tests");
++        assert!(!production.contains("#![allow(unused)]"));
++        assert!(!production.contains("#[allow(dead_code)]"));
++    }
+ }

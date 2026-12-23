@@ -1,0 +1,435 @@
+From 9e5d8c9b7caa78be721f3b30850aa4d6cb8cb909 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 23:13:10 +0800
+Subject: [PATCH 180/186] feat(cli): resolve OHOS app name, version name and
+ icon metadata (r6 p5 task 7)
+
+---
+ packages/cli/src/build/ohos_manifest.rs | 206 ++++++++++++++++++++++++
+ packages/cli/src/build/request.rs       |  65 ++++++--
+ packages/cli/src/config/manifest.rs     |  46 ++++++
+ 3 files changed, 305 insertions(+), 12 deletions(-)
+
+diff --git a/packages/cli/src/build/ohos_manifest.rs b/packages/cli/src/build/ohos_manifest.rs
+index c4a4354a22e6459809dc44537a76e796fcc4a325..54f4ab3a506f0572c913be20643b6dc454a63d6a 100644
+--- a/packages/cli/src/build/ohos_manifest.rs
++++ b/packages/cli/src/build/ohos_manifest.rs
+@@ -10,6 +10,7 @@
+ //! `Dioxus.toml` fails the build instead of producing a broken manifest.
+ 
+ use std::collections::{BTreeMap, HashSet};
++use std::path::{Path, PathBuf};
+ 
+ use anyhow::{bail, Result};
+ 
+@@ -280,6 +281,72 @@ pub(crate) fn ohos_notification_scheme(config: &DioxusConfig) -> Result<String>
+     Ok(scheme.to_string())
+ }
+ 
++/// Resolves the OHOS application display name.
++///
++/// Precedence: `[ohos] app_name` → `[application] name` → `bundled_app_name`.
++/// Configured values are trimmed and must be non-empty without control
++/// characters; errors name the offending field.
++pub(crate) fn ohos_app_name(config: &DioxusConfig, bundled_app_name: &str) -> Result<String> {
++    if let Some(raw) = config.ohos.app_name.as_deref() {
++        return validate_ohos_metadata_value("ohos.app_name", raw);
++    }
++    if let Some(raw) = config.application.name.as_deref() {
++        return validate_ohos_metadata_value("application.name", raw);
++    }
++    Ok(bundled_app_name.to_string())
++}
++
++/// Resolves the OHOS version name.
++///
++/// Precedence: `[ohos] version_name` → `[bundle] version` → `crate_version`.
++/// Configured values are trimmed and must be non-empty without control
++/// characters; errors name the offending field.
++pub(crate) fn ohos_version_name(config: &DioxusConfig, crate_version: &str) -> Result<String> {
++    if let Some(raw) = config.ohos.version_name.as_deref() {
++        return validate_ohos_metadata_value("ohos.version_name", raw);
++    }
++    if let Some(raw) = config.bundle.version.as_deref() {
++        return validate_ohos_metadata_value("bundle.version", raw);
++    }
++    Ok(crate_version.to_string())
++}
++
++/// Resolves the OHOS application icon source path.
++///
++/// Precedence: `[ohos] icon` → the first `[bundle] icon` entry. Relative paths
++/// are resolved against `crate_dir`; absolute paths are preserved. Configured
++/// values are trimmed and must be non-empty without control characters. PNG
++/// validation happens when the icon is written.
++pub(crate) fn ohos_icon_source(
++    config: &DioxusConfig,
++    crate_dir: &Path,
++) -> Result<Option<PathBuf>> {
++    let (field, raw) = if let Some(raw) = config.ohos.icon.as_deref() {
++        ("ohos.icon", raw)
++    } else if let Some(raw) = config.bundle.icon.as_ref().and_then(|icons| icons.first()) {
++        ("bundle.icon", raw.as_str())
++    } else {
++        return Ok(None);
++    };
++    let value = validate_ohos_metadata_value(field, raw)?;
++    let path = PathBuf::from(value);
++    if path.is_absolute() {
++        Ok(Some(path))
++    } else {
++        Ok(Some(crate_dir.join(path)))
++    }
++}
++
++fn validate_ohos_metadata_value(field: &str, raw: &str) -> Result<String> {
++    let value = raw.trim();
++    if value.is_empty() || value.chars().any(char::is_control) {
++        bail!(
++            "invalid {field}: value must be non-empty and contain no control characters"
++        );
++    }
++    Ok(value.to_string())
++}
++
+ /// Resolves the OHOS shared library name, defaulting to the executable name
+ /// with `-` replaced by `_`.
+ pub(crate) fn resolve_ohos_lib_name(
+@@ -1259,6 +1326,145 @@ mod tests {
+         );
+     }
+ 
++    /// UT: app name precedence: [ohos] app_name -> [application] name -> bundled.
++    #[test]
++    fn ohos_app_name_precedence() {
++        let config = DioxusConfig::default();
++        assert_eq!(ohos_app_name(&config, "MyApp").expect("bundled fallback"), "MyApp");
++
++        let mut config = DioxusConfig::default();
++        config.application.name = Some("Application Name".to_string());
++        assert_eq!(
++            ohos_app_name(&config, "MyApp").expect("application fallback"),
++            "Application Name"
++        );
++
++        config.ohos.app_name = Some("  Ohos Name  ".to_string());
++        assert_eq!(
++            ohos_app_name(&config, "MyApp").expect("ohos override"),
++            "Ohos Name"
++        );
++    }
++
++    /// UT: version name precedence: [ohos] version_name -> [bundle] version -> crate version.
++    #[test]
++    fn ohos_version_name_precedence() {
++        let config = DioxusConfig::default();
++        assert_eq!(
++            ohos_version_name(&config, "0.1.0").expect("crate fallback"),
++            "0.1.0"
++        );
++
++        let mut config = DioxusConfig::default();
++        config.bundle.version = Some("2.0.0".to_string());
++        assert_eq!(
++            ohos_version_name(&config, "0.1.0").expect("bundle fallback"),
++            "2.0.0"
++        );
++
++        config.ohos.version_name = Some(" 3.0.0 ".to_string());
++        assert_eq!(
++            ohos_version_name(&config, "0.1.0").expect("ohos override"),
++            "3.0.0"
++        );
++    }
++
++    /// UT: icon source prefers [ohos] icon, then the first [bundle] icon; relative paths
++    /// resolve against the crate directory and absolute paths are preserved.
++    #[test]
++    fn ohos_icon_prefers_ohos_then_bundle_first() {
++        let crate_dir = Path::new("/crate");
++        let mut config = DioxusConfig::default();
++        assert_eq!(
++            ohos_icon_source(&config, crate_dir).expect("no icon"),
++            None
++        );
++
++        config.bundle.icon = Some(vec![
++            "assets/bundle.png".to_string(),
++            "assets/second.png".to_string(),
++        ]);
++        assert_eq!(
++            ohos_icon_source(&config, crate_dir).expect("bundle icon"),
++            Some(crate_dir.join("assets/bundle.png"))
++        );
++
++        config.ohos.icon = Some("assets/ohos.png".to_string());
++        assert_eq!(
++            ohos_icon_source(&config, crate_dir).expect("ohos icon"),
++            Some(crate_dir.join("assets/ohos.png"))
++        );
++
++        let absolute = std::env::temp_dir().join("ohos_icon.png");
++        config.ohos.icon = Some(absolute.to_string_lossy().to_string());
++        assert_eq!(
++            ohos_icon_source(&config, crate_dir).expect("absolute icon"),
++            Some(absolute)
++        );
++
++        config.ohos.icon = None;
++        config.bundle.icon = Some(Vec::new());
++        assert_eq!(
++            ohos_icon_source(&config, crate_dir).expect("empty bundle icon list"),
++            None
++        );
++    }
++
++    /// UT: blank and control-character metadata is rejected with the field name.
++    #[test]
++    fn ohos_app_metadata_rejects_blank_and_control_chars() {
++        for invalid in ["", "   ", "bad\u{7}name", "line\nbreak"] {
++            let mut config = DioxusConfig::default();
++            config.ohos.app_name = Some(invalid.to_string());
++            let error = ohos_app_name(&config, "MyApp")
++                .expect_err("invalid ohos app name")
++                .to_string();
++            assert!(error.contains("ohos.app_name"), "{invalid:?}: {error}");
++
++            let mut config = DioxusConfig::default();
++            config.application.name = Some(invalid.to_string());
++            let error = ohos_app_name(&config, "MyApp")
++                .expect_err("invalid application name")
++                .to_string();
++            assert!(error.contains("application.name"), "{invalid:?}: {error}");
++
++            let mut config = DioxusConfig::default();
++            config.ohos.version_name = Some(invalid.to_string());
++            let error = ohos_version_name(&config, "0.1.0")
++                .expect_err("invalid ohos version name")
++                .to_string();
++            assert!(error.contains("ohos.version_name"), "{invalid:?}: {error}");
++
++            let mut config = DioxusConfig::default();
++            config.bundle.version = Some(invalid.to_string());
++            let error = ohos_version_name(&config, "0.1.0")
++                .expect_err("invalid bundle version")
++                .to_string();
++            assert!(error.contains("bundle.version"), "{invalid:?}: {error}");
++        }
++
++        let mut config = DioxusConfig::default();
++        config.ohos.icon = Some("   ".to_string());
++        let error = ohos_icon_source(&config, Path::new("crate"))
++            .expect_err("blank icon")
++            .to_string();
++        assert!(error.contains("ohos.icon"), "{error}");
++
++        let mut config = DioxusConfig::default();
++        config.ohos.icon = Some("bad\u{7}.png".to_string());
++        let error = ohos_icon_source(&config, Path::new("crate"))
++            .expect_err("control icon")
++            .to_string();
++        assert!(error.contains("ohos.icon"), "{error}");
++
++        let mut config = DioxusConfig::default();
++        config.bundle.icon = Some(vec!["  ".to_string()]);
++        let error = ohos_icon_source(&config, Path::new("crate"))
++            .expect_err("blank bundle icon")
++            .to_string();
++        assert!(error.contains("bundle.icon"), "{error}");
++    }
++
+     /// UT: [ohos] settings reject backslashes with the field name.
+     #[test]
+     fn ohos_setting_rejects_backslash() {
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 4412a0fabed29c7075ee643536cc6db9746f2bd2..e59049411ffb97741596097ed93cb8cffc9647e4 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -712,6 +712,9 @@ fn platform_exe_name_for(
+ /// Resolved OHOS template fields derived from the config and package metadata.
+ struct OhosManifestFields {
+     description: String,
++    app_name: String,
++    version_name: String,
++    icon: Option<PathBuf>,
+     request_permissions: Vec<super::ohos_manifest::OhosPermissionEntry>,
+     permission_reasons: Vec<super::ohos_manifest::OhosPermissionReason>,
+     ohos_background_modes: Vec<String>,
+@@ -723,12 +726,20 @@ fn resolve_ohos_manifest_fields(
+     config: &DioxusConfig,
+     package_description: Option<&str>,
+     executable_name: &str,
+-    app_name: &str,
++    bundled_app_name: &str,
++    crate_version: &str,
++    crate_dir: &Path,
+ ) -> Result<OhosManifestFields> {
++    let app_name = super::ohos_manifest::ohos_app_name(config, bundled_app_name)?;
++    let version_name = super::ohos_manifest::ohos_version_name(config, crate_version)?;
++    let icon = super::ohos_manifest::ohos_icon_source(config, crate_dir)?;
+     Ok(OhosManifestFields {
+         description: ohos_default_description(package_description, executable_name),
++        app_name: app_name.clone(),
++        version_name,
++        icon,
+         request_permissions: super::ohos_manifest::ohos_permission_entries(config)?,
+-        permission_reasons: super::ohos_manifest::ohos_permission_reasons(config, app_name)?,
++        permission_reasons: super::ohos_manifest::ohos_permission_reasons(config, &app_name)?,
+         ohos_background_modes: super::ohos_manifest::ohos_background_modes(config)?,
+         notification_scheme: super::ohos_manifest::ohos_notification_scheme(config)?,
+     })
+@@ -3281,9 +3292,14 @@ impl BuildRequest {
+         create_dir_all(&entry_profile)?;
+ 
+         let (ability_deps, ability_modules) = Self::ohos_ability_setup(&root)?;
+-        let app_name = self.bundled_app_name();
++        let bundled_app_name = self.bundled_app_name();
++        let crate_version = self.crate_version();
++        let crate_dir = self.crate_dir();
+         let OhosManifestFields {
+             description,
++            app_name,
++            version_name,
++            icon: _,
+             request_permissions,
+             permission_reasons,
+             ohos_background_modes,
+@@ -3292,7 +3308,9 @@ impl BuildRequest {
+             &self.config,
+             self.package().description.as_deref(),
+             self.executable_name(),
+-            &app_name,
++            &bundled_app_name,
++            &crate_version,
++            &crate_dir,
+         )?;
+         let deep_link_skills = super::ohos_deep_link_skills(&self.config)?;
+         let settings = super::ohos_manifest::ohos_template_settings(&self.config)?;
+@@ -3308,7 +3326,7 @@ impl BuildRequest {
+             bundle_name: self.bundle_identifier()?,
+             description,
+             module_name: self.ohos_module_name()?,
+-            version: self.crate_version(),
++            version: version_name,
+             version_code: self.ohos_version_code()?,
+             ability_deps,
+             ability_modules,
+@@ -5770,9 +5788,23 @@ mod tests {
+         config.ohos.permissions = vec!["ohos.permission.CAMERA".to_string()];
+         config.ohos.background_modes = vec!["location".to_string()];
+         config.ohos.notification_scheme = Some("custom".to_string());
+-        let fields = resolve_ohos_manifest_fields(&config, Some("Custom"), "my-app", "MyApp")
+-            .expect("manifest fields");
++        config.ohos.app_name = Some("Ohos App".to_string());
++        config.ohos.version_name = Some("9.9.9".to_string());
++        config.ohos.icon = Some("assets/icon.png".to_string());
++        let crate_dir = Path::new("crate-root");
++        let fields = resolve_ohos_manifest_fields(
++            &config,
++            Some("Custom"),
++            "my-app",
++            "MyApp",
++            "0.1.0",
++            crate_dir,
++        )
++        .expect("manifest fields");
+         assert_eq!(fields.description, "Custom");
++        assert_eq!(fields.app_name, "Ohos App");
++        assert_eq!(fields.version_name, "9.9.9");
++        assert_eq!(fields.icon, Some(crate_dir.join("assets/icon.png")));
+         assert_eq!(fields.notification_scheme, "custom");
+         assert_eq!(fields.ohos_background_modes, vec!["location"]);
+         let names: Vec<&str> = fields
+@@ -5792,14 +5824,23 @@ mod tests {
+             fields
+                 .permission_reasons
+                 .iter()
+-                .any(|reason| reason.value.contains("MyApp")),
+-            "default reason should name the app"
++                .any(|reason| reason.value.contains("Ohos App")),
++            "default reason should name the resolved app"
+         );
+ 
+-        let defaults =
+-            resolve_ohos_manifest_fields(&DioxusConfig::default(), None, "my-app", "MyApp")
+-                .expect("default fields");
++        let defaults = resolve_ohos_manifest_fields(
++            &DioxusConfig::default(),
++            None,
++            "my-app",
++            "MyApp",
++            "0.1.0",
++            crate_dir,
++        )
++        .expect("default fields");
+         assert_eq!(defaults.description, "my-app (Dioxus OHOS app)");
++        assert_eq!(defaults.app_name, "MyApp");
++        assert_eq!(defaults.version_name, "0.1.0");
++        assert_eq!(defaults.icon, None);
+         assert_eq!(defaults.notification_scheme, "dioxus");
+         assert!(defaults.ohos_background_modes.is_empty());
+     }
+diff --git a/packages/cli/src/config/manifest.rs b/packages/cli/src/config/manifest.rs
+index 1b66f1f28a6bd0811a804ef8b359457f27d83f21..b9392b059128066a44ac3a4f997cbeb07f3f0440 100644
+--- a/packages/cli/src/config/manifest.rs
++++ b/packages/cli/src/config/manifest.rs
+@@ -1627,6 +1627,26 @@ pub struct OhosConfig {
+     /// Defaults to `dioxus`.
+     #[serde(default)]
+     pub notification_scheme: Option<String>,
++
++    /// Application icon image used for the generated OHOS app icons.
++    ///
++    /// Relative paths resolve against the crate directory. Falls back to the
++    /// first `[bundle] icon` entry. The file must be a PNG; invalid or missing
++    /// files fall back to the built-in placeholder with a warning.
++    #[serde(default)]
++    pub icon: Option<String>,
++
++    /// Display name written into the generated OHOS app manifest.
++    ///
++    /// Falls back to `[application] name`, then to the bundled app name.
++    #[serde(default)]
++    pub app_name: Option<String>,
++
++    /// Version name written into `app.json5` and `oh-package.json5`.
++    ///
++    /// Falls back to `[bundle] version`, then to the crate version.
++    #[serde(default)]
++    pub version_name: Option<String>,
+ }
+ 
+ #[cfg(test)]
+@@ -1701,6 +1721,32 @@ mod tests {
+         assert!(default.ohos.permission_reasons.is_empty());
+     }
+ 
++    #[test]
++    fn test_parse_ohos_app_metadata_fields() {
++        let toml = r#"
++            [ohos]
++            icon = "assets/icon.png"
++            app_name = "My App"
++            version_name = "1.2.3"
++        "#;
++
++        #[derive(Deserialize)]
++        struct Config {
++            #[serde(default)]
++            ohos: OhosConfig,
++        }
++
++        let config: Config = toml::from_str(toml).unwrap();
++        assert_eq!(config.ohos.icon.as_deref(), Some("assets/icon.png"));
++        assert_eq!(config.ohos.app_name.as_deref(), Some("My App"));
++        assert_eq!(config.ohos.version_name.as_deref(), Some("1.2.3"));
++
++        let default: Config = toml::from_str("").unwrap();
++        assert!(default.ohos.icon.is_none());
++        assert!(default.ohos.app_name.is_none());
++        assert!(default.ohos.version_name.is_none());
++    }
++
+     #[test]
+     fn test_parse_permissions() {
+         let toml = r#"

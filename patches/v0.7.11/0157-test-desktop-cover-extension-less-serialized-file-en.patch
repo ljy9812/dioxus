@@ -1,0 +1,70 @@
+From 2a07a6d920f798044801ce859f2fc48d0efc70a9 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 20:05:21 +0800
+Subject: [PATCH 157/186] test(desktop): cover extension-less serialized file
+ entry MIME fallback
+
+---
+ packages/desktop/src/protocol.rs | 42 +++++++++++++++++++++++++++++++-
+ 1 file changed, 41 insertions(+), 1 deletion(-)
+
+diff --git a/packages/desktop/src/protocol.rs b/packages/desktop/src/protocol.rs
+index cba0f20815c1ffe50ec33dcd5147712e1430b7dc..9b2bc408d7ddb0d1e955e7c497cadd1f728f52f5 100644
+--- a/packages/desktop/src/protocol.rs
++++ b/packages/desktop/src/protocol.rs
+@@ -522,7 +522,8 @@ mod tests {
+     /// (the bundled interpreter still defines the method); enabled edits inject it.
+     #[test]
+     fn ut_module_loader_skips_wait_for_request_when_disabled() {
+-        let occupied = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind holder");
++        let occupied =
++            TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind holder");
+         let addr = occupied.local_addr().expect("holder addr");
+         let disabled = test_edits(&EditWebsocket::start_on(addr));
+         let html = module_loader("main", false, &disabled);
+@@ -793,6 +794,45 @@ mod tests {
+         );
+     }
+ 
++    /// UT for `serialized_file_entry` with and without a file extension.
++    /// # Brief: an extension-less path warns and falls back to the default MIME type,
++    /// while a known extension uses its table MIME type.
++    #[test]
++    fn ut_serialized_file_entry_extensionless_falls_back_to_default_mime() {
++        let stem = format!("dioxus-ohos-no-ext-{}", std::process::id());
++        let extensionless = std::env::temp_dir().join(&stem);
++        let with_ext = std::env::temp_dir().join(format!("{stem}.txt"));
++        std::fs::write(&extensionless, b"plain").expect("extensionless temp file should write");
++        std::fs::write(&with_ext, b"text").expect("extension temp file should write");
++
++        let entry = serialized_file_entry(extensionless.clone(), "upload")
++            .expect("extensionless file should serialize");
++        assert_eq!(entry.key, "upload");
++        assert!(entry.text.is_none());
++        let file = entry.file.expect("serialized file payload");
++        assert_eq!(file.path, extensionless);
++        assert_eq!(file.size, 5);
++        assert_eq!(
++            file.content_type.as_deref(),
++            Some(dioxus_asset_resolver::native::get_mime_from_ext(None))
++        );
++
++        let entry = serialized_file_entry(with_ext.clone(), "upload")
++            .expect("known extension file should serialize");
++        let file = entry.file.expect("serialized file payload");
++        assert_eq!(file.path, with_ext);
++        assert_eq!(file.size, 4);
++        assert_eq!(
++            file.content_type.as_deref(),
++            Some(dioxus_asset_resolver::native::get_mime_from_ext(Some(
++                "txt"
++            )))
++        );
++
++        let _ = std::fs::remove_file(&extensionless);
++        let _ = std::fs::remove_file(&with_ext);
++    }
++
+     /// UT for `append_ohos_file_entries` tolerant insertion.
+     /// # Brief: unreadable paths are skipped while readable ones are kept in order.
+     #[test]
