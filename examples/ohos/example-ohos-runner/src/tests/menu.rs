@@ -12,7 +12,6 @@ use crate::harness::timeout;
 use crate::harness::{TestFuture, TestOutcome};
 
 /// Reason `menu.simulate_click` is skipped, or an empty string when supported.
-#[cfg_attr(all(target_env = "ohos", feature = "autotest"), allow(dead_code))]
 pub(crate) fn menu_simulate_click_skip_reason(is_ohos: bool, autotest: bool) -> &'static str {
     if !is_ohos {
         "menu.simulate_click requires OHOS"
@@ -24,7 +23,6 @@ pub(crate) fn menu_simulate_click_skip_reason(is_ohos: bool, autotest: bool) -> 
 }
 
 /// Reason `menu.visible` is skipped, or an empty string when supported.
-#[cfg_attr(target_env = "ohos", allow(dead_code))]
 pub(crate) fn menu_visible_skip_reason(is_ohos: bool) -> &'static str {
     if !is_ohos {
         "menu.visible requires OHOS"

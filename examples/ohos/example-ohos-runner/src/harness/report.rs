@@ -33,8 +33,12 @@ impl ReportWriter {
     }
 
     pub fn append(&self, result: &TestResult) {
-        let Ok(line) = serde_json::to_string(result) else {
-            return;
+        let line = match serde_json::to_string(result) {
+            Ok(line) => line,
+            Err(error) => {
+                log_serialize_failure(&error);
+                return;
+            }
         };
         let path = self.dir.join(NDJSON_FILE);
         match fs::OpenOptions::new().create(true).append(true).open(&path) {
@@ -55,7 +59,7 @@ impl ReportWriter {
                 .duration_since(UNIX_EPOCH)
                 .map(|elapsed| elapsed.as_secs())
                 .unwrap_or_default(),
-            device: device().clone(),
+            device: device(),
             summary: *summary,
             results,
         };
@@ -70,6 +74,15 @@ impl ReportWriter {
             Err(error) => hilog::warn(&format!("serialize report failed: {error}")),
         }
     }
+}
+
+/// Reports a result serialization failure without panicking or dropping it
+/// silently: hilog on OHOS, stderr on the host.
+fn log_serialize_failure(error: &serde_json::Error) {
+    #[cfg(target_env = "ohos")]
+    hilog::warn(&format!("serialize result failed: {error}"));
+    #[cfg(not(target_env = "ohos"))]
+    eprintln!("[runner:warn] serialize result failed: {error}");
 }
 
 pub fn ensure_dir() -> PathBuf {
@@ -232,5 +245,48 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&line).unwrap()["status"],
             "pass"
         );
+    }
+
+    /// UT for report append serialization failure logging.
+    /// # Brief: serialization failures are logged instead of silently returning, and a valid result still writes one NDJSON line.
+    #[test]
+    fn ut_report_append_no_silent_drop() {
+        let source = include_str!("report.rs");
+        let production = source
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .expect("report production segment");
+        assert!(
+            !production.contains("let Ok(line) = serde_json::to_string"),
+            "append must not silently return on serialization failure"
+        );
+        assert!(
+            production.contains("serialize result failed"),
+            "append must log the serialization error"
+        );
+        assert!(
+            production.contains("eprintln!"),
+            "host builds must report the serialization error on stderr"
+        );
+
+        let dir = temp_dir("append-no-silent-drop");
+        let writer = ReportWriter { dir: dir.clone() };
+        let result = TestResult {
+            id: "core.eval_roundtrip",
+            name: "eval",
+            category: Category::Auto,
+            status: Status::Pass,
+            duration_ms: 1,
+            error: None,
+        };
+        writer.append(&result);
+        let content = fs::read_to_string(dir.join(NDJSON_FILE)).unwrap();
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(lines[0]).unwrap()["id"],
+            "core.eval_roundtrip"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

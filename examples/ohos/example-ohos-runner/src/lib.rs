@@ -1,3 +1,6 @@
+// Host builds compile the whole runner for `cargo test`; OHOS-only entry
+// points and device paths are unused there, so dead-code warnings are allowed
+// only outside the OHOS target.
 #![cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 
 use std::sync::OnceLock;

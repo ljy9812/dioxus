@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::OnceLock;
+use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
 pub mod hilog;
@@ -59,7 +59,7 @@ pub struct TestCase {
 
 impl TestCase {
     /// Default per-test budget; large reads/writes can raise it per case.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 }
 
@@ -136,22 +136,36 @@ impl TestSummary {
     }
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct DeviceInfo {
     pub hap_module: Option<String>,
     pub sdk_api_version: Option<i32>,
     pub platform: &'static str,
 }
 
-static BASE_PATH: OnceLock<PathBuf> = OnceLock::new();
-static DEVICE: OnceLock<DeviceInfo> = OnceLock::new();
+/// Latest base path and device info. Writes replace earlier values so the same
+/// process can be re-initialized (for example by a refreshed ability context
+/// or by tests).
+static BASE_PATH: RwLock<Option<PathBuf>> = RwLock::new(None);
+static DEVICE: RwLock<Option<DeviceInfo>> = RwLock::new(None);
 
 pub fn set_base_path(path: impl Into<PathBuf>) {
-    let _ = BASE_PATH.set(path.into());
+    let mut guard = BASE_PATH
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = Some(path.into());
 }
 
-pub fn device() -> &'static DeviceInfo {
-    DEVICE.get_or_init(|| DeviceInfo {
+/// Latest base path, or `None` when the ability context has not provided one.
+pub fn base_path() -> Option<PathBuf> {
+    BASE_PATH
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+fn default_device() -> DeviceInfo {
+    DeviceInfo {
         hap_module: None,
         sdk_api_version: None,
         platform: if cfg!(target_env = "ohos") {
@@ -159,15 +173,37 @@ pub fn device() -> &'static DeviceInfo {
         } else {
             "desktop"
         },
-    })
+    }
+}
+
+/// Latest device info; the default is stored on first read.
+pub fn device() -> DeviceInfo {
+    {
+        let guard = DEVICE
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(device) = guard.as_ref() {
+            return device.clone();
+        }
+    }
+    let mut guard = DEVICE
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.get_or_insert_with(default_device).clone()
+}
+
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn set_device(info: DeviceInfo) {
+    let mut guard = DEVICE
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = Some(info);
 }
 
 /// Report directory: `{base_path}/ohos-autotest`, or a temp dir when the
 /// ability context was not available (host builds).
 pub fn report_dir() -> PathBuf {
-    BASE_PATH
-        .get()
-        .cloned()
+    base_path()
         .unwrap_or_else(|| std::env::temp_dir().join("example-ohos-runner"))
         .join("ohos-autotest")
 }
@@ -178,7 +214,7 @@ pub fn init_ability_context(app: &openharmony_ability::OpenHarmonyApp) {
         set_base_path(base);
     }
 
-    let _ = DEVICE.set(DeviceInfo {
+    set_device(DeviceInfo {
         hap_module: app.hap_module_name(),
         sdk_api_version: Some(openharmony_ability::version::sdk_api_version()),
         platform: "ohos",
@@ -289,6 +325,9 @@ fn log_result(result: &TestResult) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serializes tests that mutate the process-global base path or device.
+    static GLOBAL_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn case(id: &'static str, category: Category, manual_reason: Option<&'static str>) -> TestCase {
         TestCase {
@@ -409,9 +448,11 @@ mod tests {
     /// directory disappears mid-run.
     #[test]
     fn run_executes_cases_and_writes_reports() {
+        let _guard = GLOBAL_STATE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let base =
             std::env::temp_dir().join(format!("example-ohos-runner-tests-{}", std::process::id()));
-        // First caller wins; only this test sets it.
         set_base_path(&base);
         let dir = base.join("ohos-autotest");
         let _ = std::fs::remove_dir_all(&base);
@@ -512,5 +553,113 @@ mod tests {
         writer.finish(&summary, &[result]);
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// UT for base path and device refresh semantics.
+    /// # Brief: setting the base path or device info again replaces the previous value in-process.
+    #[test]
+    fn ut_base_path_and_device_refresh() {
+        let _guard = GLOBAL_STATE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous_device = device();
+
+        let first = std::env::temp_dir().join(format!("runner-refresh-a-{}", std::process::id()));
+        let second = std::env::temp_dir().join(format!("runner-refresh-b-{}", std::process::id()));
+        set_base_path(&first);
+        assert_eq!(base_path(), Some(first.clone()));
+        assert_eq!(report_dir(), first.join("ohos-autotest"));
+        set_base_path(&second);
+        assert_eq!(base_path(), Some(second.clone()));
+        assert_eq!(report_dir(), second.join("ohos-autotest"));
+
+        let first_device = DeviceInfo {
+            hap_module: Some("module-a".to_string()),
+            sdk_api_version: Some(12),
+            platform: "ohos",
+        };
+        let second_device = DeviceInfo {
+            hap_module: Some("module-b".to_string()),
+            sdk_api_version: Some(13),
+            platform: "ohos",
+        };
+        set_device(first_device.clone());
+        assert_eq!(device(), first_device);
+        set_device(second_device.clone());
+        assert_eq!(device(), second_device);
+
+        set_device(previous_device);
+    }
+
+    /// UT for runner dead-code allow cleanup.
+    /// # Brief: runner allows are removed or narrowed to the exact cfg where an item is unused.
+    #[test]
+    fn ut_runner_allow_cleanup() {
+        let harness_source = include_str!("mod.rs");
+        let harness_prod = harness_source
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .expect("harness production segment");
+        assert!(
+            !harness_prod.contains("#[allow(dead_code)]"),
+            "harness/mod.rs must not keep a bare dead_code allow"
+        );
+        assert!(
+            harness_prod.contains("#[cfg(test)]\n    pub const DEFAULT_TIMEOUT"),
+            "DEFAULT_TIMEOUT must be gated to test builds"
+        );
+
+        let manual_prod = include_str!("../views/manual.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("manual production segment");
+        assert!(
+            manual_prod.contains("not(test)"),
+            "manual panel allow must exclude test builds where the function is used"
+        );
+        let manual_compact: String = manual_prod.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(
+            manual_compact.contains(
+                "all(target_env=\"ohos\",any(feature=\"mobile\",feature=\"desktop\"),not(test))"
+            ),
+            "manual panel allow must use the exact cfg"
+        );
+
+        for (name, source) in [
+            ("tests/menu.rs", include_str!("../tests/menu.rs")),
+            ("tests/tray.rs", include_str!("../tests/tray.rs")),
+        ] {
+            assert!(
+                !source.contains("allow(dead_code)"),
+                "{name} skip helpers are used and must not carry dead_code allows"
+            );
+        }
+
+        let examples = include_str!("../examples/mod.rs");
+        assert!(
+            !examples.contains("#[allow(dead_code)]"),
+            "examples/mod.rs must not keep a bare dead_code allow"
+        );
+        assert_eq!(
+            examples
+                .matches("#[cfg_attr(not(target_env = \"ohos\"), allow(dead_code))]")
+                .count(),
+            17,
+            "every mounted example module must use the host-only dead_code allow"
+        );
+        assert!(
+            examples.contains("Host builds"),
+            "examples/mod.rs must document why the host-only allow exists"
+        );
+
+        let lib_source = include_str!("../lib.rs");
+        assert!(
+            lib_source.contains("#![cfg_attr(not(target_env = \"ohos\"), allow(dead_code))]"),
+            "lib.rs must keep the host-only module-level dead_code allow"
+        );
+        assert!(
+            lib_source.contains("Host builds"),
+            "lib.rs must document why the module-level allow exists"
+        );
     }
 }

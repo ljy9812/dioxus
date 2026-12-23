@@ -6,34 +6,38 @@
 //! hooks order when the selection changes.
 //!
 //! Upstream change required per example: `fn app` -> `pub fn app`.
+//!
+//! Host builds compile these `#[path]` modules without the OHOS device cfg, so
+//! helper items only used on the OHOS target would otherwise be reported as
+//! dead code; the allow is therefore limited to non-OHOS targets.
 
 use dioxus::prelude::*;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/title.rs"]
 pub mod title;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/form.rs"]
 pub mod form;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/scroll_to_top.rs"]
 pub mod scroll_to_top;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/scroll_to_offset.rs"]
 pub mod scroll_to_offset;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/drag_and_drop.rs"]
 pub mod drag_and_drop;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/eval.rs"]
 pub mod eval;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/notification.rs"]
 pub mod notification;
 
@@ -41,46 +45,46 @@ pub mod notification;
 // desktop re-export is only available when the desktop feature is enabled.
 // Host `mobile`/default checks therefore mount it only when the path resolves.
 #[cfg(any(target_env = "ohos", feature = "desktop"))]
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/multiwindow.rs"]
 pub mod multiwindow;
 
 #[cfg(any(target_env = "ohos", feature = "desktop"))]
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/custom_menu.rs"]
 pub mod custom_menu;
 
 #[cfg(any(target_env = "ohos", feature = "desktop"))]
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/shortcut.rs"]
 pub mod shortcut;
 
 #[cfg(any(target_env = "ohos", feature = "desktop"))]
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/multiwindow_with_tray_icon.rs"]
 pub mod multiwindow_with_tray_icon;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/file_upload.rs"]
 pub mod file_upload;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/logging.rs"]
 pub mod logging;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/on_visible.rs"]
 pub mod on_visible;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/read_size.rs"]
 pub mod read_size;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/control_focus.rs"]
 pub mod control_focus;
 
-#[allow(dead_code)]
+#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[path = "../../../../08-apis/on_resize.rs"]
 pub mod on_resize;
 

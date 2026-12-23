@@ -74,6 +74,32 @@ pub fn cookie_roundtrip() -> TestFuture {
     Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
 }
 
+/// Creates the parent directory of `path` when it is missing or not a
+/// directory. Existing directories return `Ok(())`.
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn ensure_parent_dir(path: &std::path::Path) -> std::io::Result<()> {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            if parent.is_dir() {
+                Ok(())
+            } else {
+                std::fs::create_dir_all(parent)
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Failure outcome for a PDF export whose output directory cannot be created;
+/// names the output path and the underlying error.
+#[cfg(any(target_env = "ohos", test))]
+fn pdf_export_dir_error(path: &std::path::Path, error: &std::io::Error) -> TestOutcome {
+    TestOutcome::Fail(format!(
+        "failed to create PDF output directory for {}: {error}",
+        path.display()
+    ))
+}
+
 /// Exports the current page with OHOS `create_pdf`, retrying while the page is
 /// not loaded, then validates the `%PDF-` header and non-empty size.
 #[cfg(target_env = "ohos")]
@@ -87,8 +113,8 @@ pub fn pdf_export() -> TestFuture {
 
         let outcome = timeout::with_timeout(Duration::from_secs(30), async {
             let path = report_dir().join("webview-export.pdf");
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
+            if let Err(error) = ensure_parent_dir(&path) {
+                return pdf_export_dir_error(&path, &error);
             }
             let path_str = path.to_string_lossy().to_string();
 
@@ -180,4 +206,51 @@ pub fn pdf_export() -> TestFuture {
 #[cfg(not(target_env = "ohos"))]
 pub fn pdf_export() -> TestFuture {
     Box::pin(async { TestOutcome::Skip("ohos only".to_string()) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ensure_parent_dir, pdf_export_dir_error};
+    use crate::harness::TestOutcome;
+
+    /// UT for ensure_parent_dir creating a missing parent directory.
+    /// # Brief: a missing parent directory is created and the helper returns Ok.
+    #[test]
+    fn ut_ensure_parent_dir_creates_missing() {
+        let root = std::env::temp_dir().join(format!("runner-webview-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let target = root.join("nested").join("webview-export.pdf");
+        assert!(!target.parent().unwrap().exists());
+        assert!(ensure_parent_dir(&target).is_ok());
+        assert!(target.parent().unwrap().is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// UT for ensure_parent_dir failing when the parent path is a file.
+    /// # Brief: a file at the parent path yields Err and the PDF export failure names the path.
+    #[test]
+    fn ut_ensure_parent_dir_file_path_errors() {
+        let root = std::env::temp_dir().join(format!("runner-webview-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let blocker = root.join("blocked");
+        std::fs::write(&blocker, b"file").unwrap();
+        let target = blocker.join("webview-export.pdf");
+        let error = ensure_parent_dir(&target).expect_err("parent file must fail");
+        let outcome = pdf_export_dir_error(&target, &error);
+        match outcome {
+            TestOutcome::Fail(message) => {
+                assert!(
+                    message.contains(&target.display().to_string()),
+                    "message: {message}"
+                );
+                assert!(
+                    message.contains("create") || message.contains("directory"),
+                    "message: {message}"
+                );
+            }
+            other => panic!("expected Fail, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
