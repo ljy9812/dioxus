@@ -45,8 +45,8 @@
 
 ## 8. 剪贴板启发式边界与 API 13 独立 token 收紧
 
-- [ ] 8.1 Add boundary tests for `read_error_degrades` tokens/case/context and keep existing `read_permission_error_degrades_to_none`/positive/negative tests — anchor: packages/desktop/src/clipboard.rs::ut_clipboard_read_error_degrades_boundary_tokens,::read_permission_error_degrades_to_none,::ut_clipboard_read_error_downcast_positive_and_negative,::ut_201_requires_api13_context
-- [ ] 8.2 Tighten `read_error_degrades` API 13 context to standalone tokens (`api` followed by `13`, or `api13`, split on non-alphanumeric so `API 130` does not match) and update docs to match the standalone-token semantics — anchor: packages/desktop/src/clipboard.rs::read_error_degrades
+- [x] 8.1 Add boundary tests for `read_error_degrades` tokens/case/context and keep existing `read_permission_error_degrades_to_none`/positive/negative tests — anchor: packages/desktop/src/clipboard.rs::ut_clipboard_read_error_degrades_boundary_tokens,::read_permission_error_degrades_to_none,::ut_clipboard_read_error_downcast_positive_and_negative,::ut_201_requires_api13_context
+- [x] 8.2 Tighten `read_error_degrades` API 13 context to standalone tokens (`api` followed by `13`, or `api13`, split on non-alphanumeric so `API 130` does not match) and update docs to match the standalone-token semantics — anchor: packages/desktop/src/clipboard.rs::read_error_degrades
 
 ## 9. `.env` 可观测性与读取 helper
 

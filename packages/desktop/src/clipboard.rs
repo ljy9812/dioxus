@@ -66,8 +66,11 @@ pub fn validate_rgba(rgba: &[u8], width: u32, height: u32) -> Result<(), String>
 /// Matches a `READ_PASTEBOARD` hint, `permission denied`, an `authorization`
 /// error that also mentions `clipboard`/`pasteboard`, or a standalone `201`
 /// token (split on non-digits, so `4201` does not match) accompanied by an
-/// `API 13` / `API-13` context. A bare `authorization` or isolated `201` is
-/// not treated as a permission refusal.
+/// API 13 context. The API 13 context uses standalone tokens split on
+/// non-alphanumeric characters: either `api` immediately followed by `13`
+/// (`API 13`, `API-13`, `API_13`) or the single token `api13`, so `API 130`
+/// does not match. A bare `authorization` or isolated `201` is not treated
+/// as a permission refusal.
 #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn read_error_degrades(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
@@ -78,10 +81,16 @@ pub(crate) fn read_error_degrades(message: &str) -> bool {
     {
         return true;
     }
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .collect();
     let has_201 = lower
         .split(|c: char| !c.is_ascii_digit())
         .any(|token| token == "201");
-    has_201 && (lower.contains("api 13") || lower.contains("api-13"))
+    let has_api_13_context = tokens.windows(2).any(|window| window == ["api", "13"])
+        || tokens.iter().any(|token| *token == "api13");
+    has_201 && has_api_13_context
 }
 
 #[cfg(target_env = "ohos")]
@@ -271,15 +280,50 @@ mod tests {
     }
 
     /// UT for the 201 heuristic requiring API 13 context.
-    /// # Brief: 201 only degrades when an API 13 context is also present.
+    /// # Brief: 201 only degrades when an API 13 context is also present; API 130 is not API 13.
     #[test]
     fn ut_201_requires_api13_context() {
         assert!(read_error_degrades(
             "native clipboard requires OpenHarmony API 13 or later (201)"
         ));
         assert!(read_error_degrades("OpenHarmony API-13 required (201)"));
+        assert!(read_error_degrades("api13 (201)"));
         assert!(!read_error_degrades("OpenHarmony API 18 (201)"));
+        assert!(!read_error_degrades("OpenHarmony API 130 (201)"));
+        assert!(!read_error_degrades("API 130 (201)"));
+        assert!(!read_error_degrades("API 13 without token"));
         assert!(!read_error_degrades("201"));
+    }
+
+    /// UT for `read_error_degrades` token and context boundaries.
+    /// # Brief: API 13 context must be standalone adjacent tokens or `api13`; case and separators normalize; digit boundaries keep 201 exact.
+    #[test]
+    fn ut_clipboard_read_error_degrades_boundary_tokens() {
+        for message in [
+            "API 13 (201)",
+            "OPENHARMONY API 13 (201)",
+            "OpenHarmony API_13 (201)",
+            "OpenHarmony API\t13 (201)",
+            "OpenHarmony api-13 (201)",
+            "api13 (201)",
+            "API 13 (201) trailing text",
+        ] {
+            assert!(read_error_degrades(message), "{message}");
+        }
+        for message in [
+            "OpenHarmony API 130 (201)",
+            "API 130 (201)",
+            "api13x (201)",
+            "api 13 (2010)",
+            "api 1301 (201)",
+            "api 201 13",
+            "api 1 3 (201)",
+            "API 13 without token",
+        ] {
+            assert!(!read_error_degrades(message), "{message}");
+        }
+        assert!(!read_error_degrades("201"));
+        assert!(!read_error_degrades("4201 api 13"));
     }
 
     /// UT for new clipboard API error mapping.
