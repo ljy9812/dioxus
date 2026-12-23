@@ -37,6 +37,11 @@ impl WindowKind {
 }
 
 /// The resolved state of an OpenHarmony window.
+///
+/// This state only describes minimized, maximized and fullscreen flags.
+/// Window visibility is expressed separately through the `Show` and `Hide`
+/// operations (`WindowOp::Show` / `WindowOp::Hide`); hiding the main
+/// UIAbility window routes through app-control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowState {
     /// Neither minimized, maximized nor fullscreen.
@@ -50,6 +55,9 @@ pub enum WindowState {
 }
 
 /// The action required to restore a window from the given state.
+///
+/// Restore actions only clear minimized/maximized/fullscreen flags. Visibility
+/// is not part of this state; use `WindowOp::Show` / `WindowOp::Hide` instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestoreAction {
     /// Nothing to restore.
@@ -91,7 +99,7 @@ pub enum WindowOpSupport {
 }
 
 /// An error returned when a window operation cannot be performed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowOpError {
     /// The operation is not supported for the given window kind.
     Unsupported {
@@ -101,6 +109,16 @@ pub enum WindowOpError {
         kind: WindowKind,
         /// The fixed reason why the operation is unsupported.
         reason: &'static str,
+    },
+    /// The operation failed at runtime (for example app-control rejected it or
+    /// the main-thread `Env` was unavailable).
+    Runtime {
+        /// The failed operation.
+        op: WindowOp,
+        /// The window kind the operation was attempted on.
+        kind: WindowKind,
+        /// The runtime failure reason reported by the platform layer.
+        reason: String,
     },
     /// Setting the window title is not supported (for example, undecorated windows).
     UnsupportedTitle(&'static str),
@@ -114,6 +132,9 @@ impl fmt::Display for WindowOpError {
                     f,
                     "unsupported window operation {op:?} on {kind:?}: {reason}"
                 )
+            }
+            WindowOpError::Runtime { op, kind, reason } => {
+                write!(f, "window operation {op:?} on {kind:?} failed: {reason}")
             }
             WindowOpError::UnsupportedTitle(reason) => {
                 write!(f, "window title operation is unsupported: {reason}")
@@ -169,19 +190,13 @@ pub fn restore_action(state: WindowState) -> RestoreAction {
 
 /// Returns whether `op` is supported for a window of the given `kind`.
 ///
-/// Of the 14 `(WindowKind, WindowOp)` combinations, only `(UiAbility, Hide)`
-/// and `(UiAbility, Close)` are rejected; all `SubWindow` operations and the
-/// remaining `UiAbility` operations are supported.
+/// Every `(WindowKind, WindowOp)` combination is reported as `Supported`.
+/// Main-window `Show`/`Hide`/`Close` are routed by [`perform`] through
+/// app-control (and `Close` sets `ExitWithCode` in the app layer). The
+/// [`WindowOpSupport`] enum is retained for future restrictions.
 pub fn operation_support(kind: WindowKind, op: WindowOp) -> WindowOpSupport {
-    match (kind, op) {
-        (WindowKind::UiAbility, WindowOp::Hide) => {
-            WindowOpSupport::Unsupported("the main UIAbility window has no window-level hide API")
-        }
-        (WindowKind::UiAbility, WindowOp::Close) => WindowOpSupport::Unsupported(
-            "closing the main UIAbility window must go through the app close event path",
-        ),
-        _ => WindowOpSupport::Supported,
-    }
+    let _ = (kind, op);
+    WindowOpSupport::Supported
 }
 
 /// Returns whether setting the window title is supported.
@@ -345,11 +360,12 @@ pub fn state_of(window: &tao::window::Window) -> WindowState {
 
 /// Performs a window operation on an OpenHarmony window.
 ///
-/// Support is checked with [`operation_support`] first, so unsupported
-/// operations return [`WindowOpError::Unsupported`] without touching the
-/// window. The main UIAbility window close is rejected by that matrix and
-/// must go through the app close event path; a sub-window close calls
-/// `window.close()` directly.
+/// Support is checked with [`operation_support`] first (all combinations are
+/// currently supported). `Show`/`Hide` call `set_visible_checked`, which routes
+/// the main UIAbility window through app-control and returns an explicit
+/// runtime error when the platform refuses. `Close` calls `request_close` for
+/// the main UIAbility window (terminate) and `window.close()` for sub-windows
+/// and spawned UIAbility windows.
 #[cfg(target_env = "ohos")]
 pub fn perform(window: &tao::window::Window, op: WindowOp) -> Result<(), WindowOpError> {
     use tao::platform::ohos::WindowExtOpenHarmony as _;
@@ -368,10 +384,23 @@ pub fn perform(window: &tao::window::Window, op: WindowOp) -> Result<(), WindowO
             RestoreAction::ExitFullscreen => window.set_fullscreen(None),
             RestoreAction::None => {}
         },
-        WindowOp::Show => window.set_visible(true),
-        WindowOp::Hide => window.set_visible(false),
+        WindowOp::Show => window
+            .set_visible_checked(true)
+            .map_err(|reason| WindowOpError::Runtime { op, kind, reason })?,
+        WindowOp::Hide => window
+            .set_visible_checked(false)
+            .map_err(|reason| WindowOpError::Runtime { op, kind, reason })?,
         WindowOp::ToggleMaximized => window.set_maximized(!window.is_maximized()),
-        WindowOp::Close => window.close(),
+        WindowOp::Close => {
+            let is_main = kind == WindowKind::UiAbility && is_main_window_id(window.window_id());
+            if is_main {
+                window
+                    .request_close()
+                    .map_err(|reason| WindowOpError::Runtime { op, kind, reason })?;
+            } else {
+                window.close();
+            }
+        }
     }
     Ok(())
 }
@@ -495,8 +524,8 @@ mod tests {
     }
 
     /// UT for `operation_support` full 2x7 matrix.
-    /// # Brief: only hiding the main UIAbility window and closing it through the
-    /// window-level API are rejected; the other 12 combinations are supported.
+    /// # Brief: every `(WindowKind, WindowOp)` combination is supported; main
+    /// window Hide/Show/Close are routed by `perform` to app-control.
     #[test]
     fn ut_operation_support_matrix() {
         let ops = [
@@ -514,22 +543,33 @@ mod tests {
                 WindowOpSupport::Supported,
                 "SubWindow op={op:?}"
             );
-
-            let expected_ui = match op {
-                WindowOp::Hide => WindowOpSupport::Unsupported(
-                    "the main UIAbility window has no window-level hide API",
-                ),
-                WindowOp::Close => WindowOpSupport::Unsupported(
-                    "closing the main UIAbility window must go through the app close event path",
-                ),
-                _ => WindowOpSupport::Supported,
-            };
             assert_eq!(
                 operation_support(WindowKind::UiAbility, op),
-                expected_ui,
+                WindowOpSupport::Supported,
                 "UiAbility op={op:?}"
             );
         }
+    }
+
+    #[test]
+    fn ut_window_op_error_runtime_display() {
+        let runtime = WindowOpError::Runtime {
+            op: WindowOp::Hide,
+            kind: WindowKind::UiAbility,
+            reason: "main-thread Env unavailable".to_string(),
+        };
+        let rendered = runtime.to_string();
+        assert_eq!(
+            rendered,
+            "window operation Hide on UiAbility failed: main-thread Env unavailable"
+        );
+        assert!(rendered.contains("Hide"));
+        assert!(rendered.contains("UiAbility"));
+        assert!(rendered.contains("main-thread Env unavailable"));
+        let cloned = runtime.clone();
+        assert_eq!(cloned, runtime);
+        let as_error: &dyn std::error::Error = &runtime;
+        assert_eq!(as_error.to_string(), rendered);
     }
 
     /// UT for `is_main_window_id` boundaries and the `MAIN_WINDOW_ID` constant.
@@ -562,9 +602,10 @@ mod tests {
         assert!(!menu.contains("Some(0)"));
     }
 
-    /// Source assertion for `perform`/`operation_support` Close consistency.
-    /// # Brief: `perform` checks `operation_support` before matching and the Close
-    /// arm calls `window.close()` directly without an id check; the removed
+    /// Source assertion for `perform`/`operation_support` routing consistency.
+    /// # Brief: `perform` checks `operation_support` before matching; Show/Hide
+    /// call `set_visible_checked`, main-window Close calls `request_close`, and
+    /// sub-window Close calls `window.close()`. The removed
     /// `MainWindowCloseRequiresAppEvent` variant has no leftover references.
     #[test]
     fn ut_window_ops_close_support_consistency_source() {
@@ -582,11 +623,29 @@ mod tests {
         let match_op = body.find("match op {").unwrap();
         assert!(support_check < match_op);
 
-        let close_start = body.find("WindowOp::Close =>").unwrap();
-        let close_end = body[close_start..].find("}\n    Ok(())").unwrap() + close_start;
-        let close_arm = &body[close_start..close_end];
-        assert!(close_arm.contains("window.close()"));
-        assert!(!close_arm.contains("window_id"));
+        assert!(body.contains("set_visible_checked(true)"));
+        assert!(body.contains("set_visible_checked(false)"));
+        assert!(body.contains("request_close()"));
+        assert!(body.contains("window.close()"));
+        assert!(body.contains("is_main_window_id("));
+        assert!(body.contains("WindowOpError::Runtime"));
+        assert!(body.contains(".map_err("));
+    }
+
+    #[test]
+    fn ut_window_state_visibility_semantics_source() {
+        let production = include_str!("window_ops.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let start = production
+            .find("/// The resolved state of an OpenHarmony window.")
+            .unwrap();
+        let end = production.find("pub enum WindowOp").unwrap();
+        let docs = &production[start..end];
+        assert!(docs.contains("visibility"));
+        assert!(docs.contains("`Show`"));
+        assert!(docs.contains("`Hide`"));
     }
 
     /// UT for `title_support` and title error display.

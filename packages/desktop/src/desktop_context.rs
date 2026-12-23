@@ -47,8 +47,17 @@ pub type WeakDesktopContext = Weak<DesktopService>;
 ///
 /// To get a handle to the current window, use the [`window`] function.
 ///
-/// On OpenHarmony, `Window::set_always_on_top` failures for the main window
-/// are reported by tao; callers should not assume the call succeeded.
+/// # OpenHarmony
+///
+/// - `WebView::delete_cookie` and `WebView::focus_parent` return an explicit
+///   `Err` from wry; callers that invoke them through this public field handle
+///   the `Result` directly.
+/// - `Window::set_always_on_top` failures for the main window are reported by
+///   tao; callers should not assume the call succeeded.
+/// - `set_fullscreen` falls back to borderless fullscreen on the primary
+///   display when `current_monitor()` is unavailable.
+/// - Closing the main window routes through app-control terminate; window
+///   state persistence is disabled on OpenHarmony.
 ///
 ///
 /// # Example
@@ -248,12 +257,16 @@ impl DesktopService {
     }
 
     /// change window to fullscreen
+    ///
+    /// # OpenHarmony
+    ///
+    /// When `current_monitor()` is unavailable, entering fullscreen falls back
+    /// to `Borderless(None)` (the platform primary display) instead of a
+    /// silent no-op.
     pub fn set_fullscreen(&self, fullscreen: bool) {
-        if let Some(handle) = &self.window.current_monitor() {
-            self.window.set_fullscreen(
-                fullscreen.then_some(WryFullscreen::Borderless(Some(handle.clone()))),
-            );
-        }
+        let monitor = self.window.current_monitor();
+        self.window
+            .set_fullscreen(fullscreen_target(fullscreen, monitor));
     }
 
     /// launch print modal
@@ -496,6 +509,18 @@ fn drag_outcome(
     }
 }
 
+/// Computes the tao fullscreen target for `fullscreen`.
+///
+/// Entering fullscreen uses the given monitor, or `Borderless(None)` (the
+/// platform primary display) when no monitor is available. Leaving fullscreen
+/// always returns `None`.
+fn fullscreen_target(
+    fullscreen: bool,
+    monitor: Option<tao::monitor::MonitorHandle>,
+) -> Option<WryFullscreen> {
+    fullscreen.then_some(WryFullscreen::Borderless(monitor))
+}
+
 /// Reports the result of sending a window event.
 ///
 /// Returns `true` on success and logs `action` plus the error on failure.
@@ -674,5 +699,39 @@ mod tests {
             poll_once(pending.resolve()),
             Poll::Ready(Err(PendingWindowError::Canceled))
         ));
+    }
+
+    /// UT for `fullscreen_target` without a monitor.
+    /// # Brief: entering fullscreen falls back to borderless on the primary
+    /// display; leaving fullscreen always returns `None`.
+    #[test]
+    fn ut_fullscreen_target_without_monitor_falls_back_to_borderless_none() {
+        assert_eq!(
+            fullscreen_target(true, None),
+            Some(WryFullscreen::Borderless(None))
+        );
+        assert_eq!(fullscreen_target(false, None), None);
+    }
+
+    /// UT for `fullscreen_target` with a real monitor handle when available.
+    #[test]
+    fn ut_fullscreen_target_with_monitor_uses_monitor() {
+        #[cfg(target_os = "windows")]
+        let event_loop = {
+            use tao::platform::windows::EventLoopBuilderExtWindows;
+            tao::event_loop::EventLoopBuilder::<()>::new()
+                .with_any_thread(true)
+                .build()
+        };
+        #[cfg(not(target_os = "windows"))]
+        let event_loop = tao::event_loop::EventLoop::<()>::new();
+        let Some(monitor) = event_loop.primary_monitor() else {
+            return;
+        };
+        assert_eq!(
+            fullscreen_target(true, Some(monitor.clone())),
+            Some(WryFullscreen::Borderless(Some(monitor.clone())))
+        );
+        assert_eq!(fullscreen_target(false, Some(monitor)), None);
     }
 }

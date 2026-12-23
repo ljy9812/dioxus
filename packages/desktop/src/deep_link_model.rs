@@ -31,13 +31,46 @@ impl From<openharmony_ability::WantParameterEntry> for WantParameter {
     }
 }
 
-/// Startup deep-link event: the initial URI plus non-argument want parameters.
+/// Deep-link event delivered at startup (initial want) or runtime (tao
+/// `Event::Opened`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeepLinkEvent {
-    /// Initial deep-link URI, when the ability was started with one.
+    /// Deep-link URI, when present.
     pub uri: Option<String>,
     /// Want parameters excluding the internal `dioxus.args` entry.
     pub parameters: Vec<WantParameter>,
+}
+
+impl DeepLinkEvent {
+    /// Builds a runtime deep-link event from tao `Event::Opened` URLs.
+    ///
+    /// Returns `None` for an empty URL list; otherwise the first URL becomes
+    /// the event URI and `parameters` are attached unchanged.
+    pub fn from_runtime_urls<U: AsRef<str>>(
+        urls: &[U],
+        parameters: Vec<WantParameter>,
+    ) -> Option<DeepLinkEvent> {
+        let first = urls.first()?;
+        Some(DeepLinkEvent {
+            uri: Some(first.as_ref().to_string()),
+            parameters,
+        })
+    }
+}
+
+/// Deduplicates a runtime deep-link event against a pending startup event.
+///
+/// Returns `(new_pending, dispatch)`: when the pending event equals `runtime`,
+/// the pending event is cleared and `dispatch` is `false`; otherwise the
+/// pending event is kept and `dispatch` is `true`.
+pub(crate) fn dedupe_runtime_event(
+    pending: Option<DeepLinkEvent>,
+    runtime: &DeepLinkEvent,
+) -> (Option<DeepLinkEvent>, bool) {
+    match pending {
+        Some(pending) if pending == *runtime => (None, false),
+        other => (other, true),
+    }
 }
 
 /// Splits startup want parameters into the deep-link event and decoded args.
@@ -113,5 +146,67 @@ mod tests {
     fn ut_deep_link_event_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<DeepLinkEvent>();
+    }
+
+    fn runtime_event(uri: &str, parameters: Vec<WantParameter>) -> DeepLinkEvent {
+        DeepLinkEvent {
+            uri: Some(uri.to_string()),
+            parameters,
+        }
+    }
+
+    /// UT for `DeepLinkEvent::from_runtime_urls` with no URLs.
+    /// # Brief: an empty URL list produces no deep-link event.
+    #[test]
+    fn ut_from_runtime_urls_empty_is_none() {
+        let urls: &[String] = &[];
+        assert_eq!(DeepLinkEvent::from_runtime_urls(urls, Vec::new()), None);
+    }
+
+    /// UT for `DeepLinkEvent::from_runtime_urls` with multiple URLs and parameters.
+    /// # Brief: the first URL becomes the event URI and parameters pass through.
+    #[test]
+    fn ut_from_runtime_urls_uses_first_and_parameters() {
+        let urls = vec![
+            "https://first.example/a".to_string(),
+            "https://second.example/b".to_string(),
+        ];
+        let parameters = vec![string_param("foo", "bar")];
+        assert_eq!(
+            DeepLinkEvent::from_runtime_urls(&urls, parameters.clone()),
+            Some(DeepLinkEvent {
+                uri: Some("https://first.example/a".to_string()),
+                parameters,
+            })
+        );
+    }
+
+    /// UT for `dedupe_runtime_event` when the runtime event equals the pending event.
+    /// # Brief: a matching runtime event clears the pending event and is not dispatched.
+    #[test]
+    fn ut_dedupe_runtime_event_equal() {
+        let pending = runtime_event("app://open", vec![string_param("foo", "bar")]);
+        let runtime = pending.clone();
+        assert_eq!(dedupe_runtime_event(Some(pending), &runtime), (None, false));
+    }
+
+    /// UT for `dedupe_runtime_event` when the runtime event differs from pending.
+    /// # Brief: a different runtime event keeps the pending event and is dispatched.
+    #[test]
+    fn ut_dedupe_runtime_event_different() {
+        let pending = runtime_event("app://startup", Vec::new());
+        let runtime = runtime_event("app://runtime", Vec::new());
+        assert_eq!(
+            dedupe_runtime_event(Some(pending.clone()), &runtime),
+            (Some(pending), true)
+        );
+    }
+
+    /// UT for `dedupe_runtime_event` without a pending startup event.
+    /// # Brief: no pending event means the runtime event is dispatched unchanged.
+    #[test]
+    fn ut_dedupe_runtime_event_no_pending() {
+        let runtime = runtime_event("app://runtime", Vec::new());
+        assert_eq!(dedupe_runtime_event(None, &runtime), (None, true));
     }
 }

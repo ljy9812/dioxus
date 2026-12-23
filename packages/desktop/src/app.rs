@@ -11,7 +11,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
-    time::Duration,
 };
 use tao::{
     dpi::PhysicalSize,
@@ -151,6 +150,19 @@ impl App {
     /// `Exit` without touching the consumed config.
     pub fn tick(&mut self, window_event: &Event<'_, UserWindowEvent>) {
         self.control_flow = ControlFlow::Wait;
+        #[cfg(target_env = "ohos")]
+        if let Event::Opened { urls } = window_event {
+            if !urls.is_empty() {
+                let parameters = crate::deep_link::take_want_parameters().unwrap_or_default();
+                if let Some(event) =
+                    crate::deep_link::DeepLinkEvent::from_runtime_urls(urls, parameters)
+                {
+                    if crate::deep_link::note_runtime_opened(&event) {
+                        self.handle_ohos_deep_link(event);
+                    }
+                }
+            }
+        }
         self.shared
             .event_handlers
             .apply_event(window_event, &self.shared.target);
@@ -210,7 +222,9 @@ impl App {
             crate::trayicon::builtin_tray_click_action(event, self.tray_icon_show_window_on_click)
         {
             for webview in self.webviews.values() {
-                webview.desktop_context.window.set_visible(true);
+                if let Err(error) = webview.desktop_context.window.set_visible_checked(true) {
+                    tracing::warn!("failed to show OHOS window from tray: {error}");
+                }
                 webview.desktop_context.window.set_focus();
             }
         }
@@ -322,22 +336,11 @@ impl App {
 
                 #[cfg(target_env = "ohos")]
                 {
-                    use crate::window_ops::{kind_of, perform, WindowKind, WindowOp};
+                    use crate::window_ops::{perform, WindowOp};
 
                     let tao_window = &window.desktop_context.window;
-                    match kind_of(tao_window) {
-                        WindowKind::SubWindow => {
-                            if let Err(error) = perform(tao_window, WindowOp::Hide) {
-                                tracing::warn!(
-                                    "failed to hide OHOS sub-window on close request: {error}"
-                                );
-                            }
-                        }
-                        WindowKind::UiAbility => {
-                            tracing::warn!(
-                                "WindowHides is not supported for the main UIAbility window"
-                            );
-                        }
+                    if let Err(error) = perform(tao_window, WindowOp::Hide) {
+                        tracing::error!("failed to hide OHOS window on close request: {error}");
                     }
                 }
             }
@@ -370,9 +373,9 @@ impl App {
                     self.webviews.remove(&id);
 
                     if is_main {
-                        self.control_flow = ControlFlow::Exit;
+                        self.control_flow = ControlFlow::ExitWithCode(0);
                     } else if self.exit_on_last_window_close && self.webviews.is_empty() {
-                        self.control_flow = ControlFlow::Exit
+                        self.control_flow = ControlFlow::ExitWithCode(0)
                     }
                 }
             }
@@ -383,7 +386,14 @@ impl App {
         self.webviews.remove(&id);
 
         if self.exit_on_last_window_close && self.webviews.is_empty() {
-            self.control_flow = ControlFlow::Exit
+            #[cfg(target_env = "ohos")]
+            {
+                self.control_flow = ControlFlow::ExitWithCode(0);
+            }
+            #[cfg(not(target_env = "ohos"))]
+            {
+                self.control_flow = ControlFlow::Exit;
+            }
         }
     }
 
@@ -394,13 +404,15 @@ impl App {
         if let Some(webview) = self.webviews.get(&id) {
             use wry::Rect;
 
-            _ = webview.desktop_context.webview.set_bounds(Rect {
+            if let Err(error) = webview.desktop_context.webview.set_bounds(Rect {
                 position: wry::dpi::Position::Logical(wry::dpi::LogicalPosition::new(0.0, 0.0)),
                 size: wry::dpi::Size::Physical(wry::dpi::PhysicalSize::new(
                     size.width,
                     size.height,
                 )),
-            });
+            }) {
+                tracing::warn!("failed to resize window {id:?}: {error}");
+            }
         }
     }
 
@@ -673,7 +685,7 @@ impl App {
         header_text: &str,
         message: &str,
         level: &str,
-        duration: Duration,
+        duration: std::time::Duration,
         after_reload: bool,
     ) {
         for webview in self.webviews.values() {
@@ -714,7 +726,9 @@ impl App {
     #[cfg(target_env = "ohos")]
     fn set_ohos_global_hotkey_handler(&self, receiver: EventLoopProxy<UserWindowEvent>) {
         crate::shortcut::GlobalHotKeyEvent::set_event_handler(Some(Box::new(move |event| {
-            _ = receiver.send_event(UserWindowEvent::OhosHotKey(event));
+            if let Err(error) = receiver.send_event(UserWindowEvent::OhosHotKey(event)) {
+                tracing::warn!("failed to deliver OHOS global hotkey event: {error}");
+            }
         })));
     }
 
@@ -772,6 +786,11 @@ impl App {
         self.persist_window_state();
     }
 
+    /// Saves window position/size/monitor for the next debug run.
+    ///
+    /// Disabled on OpenHarmony: `feature_support(StatePersistence)` reports
+    /// `window state persistence is disabled on OHOS` because the platform
+    /// window manager owns window geometry and restoration.
     #[cfg(all(debug_assertions, not(target_env = "ohos")))]
     fn persist_window_state(&self) {
         if let Some(webview) = self.webviews.values().next() {
@@ -824,6 +843,11 @@ impl App {
         }
     }
 
+    /// Restores a saved debug window state from disk when available.
+    ///
+    /// Disabled on OpenHarmony: window state persistence is disabled on OHOS
+    /// (the system window manager owns geometry), so this returns early on
+    /// that target.
     // Write this to the target dir so we can pick back up
     fn resume_from_state(
         &mut self,
@@ -1119,5 +1143,133 @@ mod tests {
         assert!(body.contains("self.persist_window_state()"));
         assert!(!body.contains("persist_window_state_enabled"));
         assert!(production.contains("#[cfg(all(debug_assertions, not(target_env = \"ohos\")))]"));
+    }
+
+    /// Source assertion for OHOS main-window `WindowHides` routing.
+    /// # Brief: both UIAbility and SubWindow hide requests call
+    /// `perform(tao_window, WindowOp::Hide)` and log errors at error level.
+    #[test]
+    fn app_main_window_hides_uses_perform() {
+        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+        let start = production.find("pub fn handle_close_requested").unwrap();
+        let end = production.find("pub fn window_destroyed").unwrap() + start;
+        let body = &production[start..end];
+        assert!(body.contains("perform(tao_window, WindowOp::Hide)"));
+        assert!(body.contains("tracing::error!"));
+        assert!(!body.contains("WindowHides is not supported for the main UIAbility window"));
+    }
+
+    /// Source assertion for OHOS main-window `WindowCloses` routing.
+    /// # Brief: the main window never calls `window.close()`; it sets
+    /// `ControlFlow::ExitWithCode(0)`. Sub-windows keep `window.close()`.
+    #[test]
+    fn app_main_window_closes_sets_exit_with_code() {
+        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+        let start = production.find("pub fn handle_close_requested").unwrap();
+        let end = production.find("pub fn window_destroyed").unwrap() + start;
+        let body = &production[start..end];
+        assert!(body.contains("ControlFlow::ExitWithCode(0)"));
+        let guard = body.find("if !is_main {").unwrap();
+        let close_call = body[guard..]
+            .find("window.desktop_context.window.close();")
+            .unwrap()
+            + guard;
+        assert!(close_call > guard);
+        let window_destroyed_start = production.find("pub fn window_destroyed").unwrap();
+        let window_destroyed_end = production[window_destroyed_start..]
+            .find("pub fn resize_window")
+            .unwrap()
+            + window_destroyed_start;
+        let destroyed = &production[window_destroyed_start..window_destroyed_end];
+        assert!(destroyed.contains("ControlFlow::ExitWithCode(0)"));
+    }
+
+    /// Source assertion that OHOS window errors are logged instead of dropped.
+    #[test]
+    fn app_errors_not_swallowed_source() {
+        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(!production.contains("_ = webview.desktop_context.webview.set_bounds("));
+        assert!(!production.contains("_ = receiver.send_event(UserWindowEvent::OhosHotKey(event))"));
+        let resize_start = production.find("pub fn resize_window").unwrap();
+        let resize_end = production[resize_start..]
+            .find("pub fn handle_start_cause_init")
+            .unwrap()
+            + resize_start;
+        assert!(production[resize_start..resize_end].contains("tracing::warn!"));
+        let hotkey_start = production
+            .find("fn set_ohos_global_hotkey_handler")
+            .unwrap();
+        let hotkey_end = production[hotkey_start..]
+            .find("fn set_menubar_receiver")
+            .unwrap()
+            + hotkey_start;
+        assert!(production[hotkey_start..hotkey_end].contains("tracing::warn!"));
+        let tray_start = production
+            .find("pub fn handle_ohos_tray_icon_event")
+            .unwrap();
+        let tray_end = production[tray_start..]
+            .find("pub fn handle_ohos_tray_menu_event")
+            .unwrap()
+            + tray_start;
+        let tray = &production[tray_start..tray_end];
+        assert!(tray.contains("set_visible_checked(true)"));
+        assert!(tray.contains("tracing::warn!"));
+    }
+
+    /// Source assertion for OHOS state persistence documentation and cfg isolation.
+    #[test]
+    fn app_state_persistence_ohos_documented_source() {
+        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+        let persist_start = production.find("fn persist_window_state").unwrap();
+        let before = &production[persist_start.saturating_sub(160)..persist_start];
+        assert!(before.contains("not(target_env = \"ohos\")"));
+        let persist_end = production[persist_start..]
+            .find("fn resume_from_state")
+            .unwrap()
+            + persist_start;
+        let persist = &production[persist_start..persist_end];
+        assert!(persist.contains("OHOS"));
+        assert!(persist.contains("disabled"));
+        let resume_start = production
+            .find("/// Restores a saved debug window state")
+            .unwrap();
+        let resume_end = production[resume_start..]
+            .find("fn set_sigkill_handler")
+            .map(|offset| resume_start + offset)
+            .unwrap_or(production.len());
+        let resume = &production[resume_start..resume_end];
+        assert!(resume.contains("OHOS"));
+        assert!(resume.contains("disabled"));
+    }
+
+    /// Source assertion for OHOS runtime deep-link handling in `App::tick`.
+    /// # Brief: `tick` matches tao `Event::Opened { urls }`, ignores empty URLs,
+    /// builds a `DeepLinkEvent` from runtime URLs and want parameters, dedupes via
+    /// `note_runtime_opened`, and forwards to `handle_ohos_deep_link` (warn on failure).
+    #[test]
+    fn app_tick_handles_opened_source() {
+        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+        let start = production.find("pub fn tick").unwrap();
+        let end = production[start..]
+            .find("pub fn handle_global_hotkey")
+            .unwrap()
+            + start;
+        let body = &production[start..end];
+        assert!(body.contains("Event::Opened { urls }"), "body: {body}");
+        assert!(body.contains("!urls.is_empty()"));
+        assert!(body.contains("take_want_parameters()"));
+        assert!(body.contains("unwrap_or_default()"));
+        assert!(body.contains("DeepLinkEvent::from_runtime_urls"));
+        assert!(body.contains("note_runtime_opened"));
+        assert!(body.contains("handle_ohos_deep_link"));
+
+        let handler_start = production.find("pub fn handle_ohos_deep_link").unwrap();
+        let handler_end = production[handler_start..]
+            .find("pub fn handle_browser_open")
+            .unwrap()
+            + handler_start;
+        let handler = &production[handler_start..handler_end];
+        assert!(handler.contains("send_event(UserWindowEvent::OhosDeepLink(event))"));
+        assert!(handler.contains("tracing::warn!"));
     }
 }

@@ -47,11 +47,13 @@ pub enum UserWindowEvent {
     #[cfg(target_env = "ohos")]
     OhosHotKey(crate::shortcut::GlobalHotKeyEvent),
 
-    /// An OHOS deep-link startup event, delivered once from the startup want
-    /// before the root window exists.
+    /// An OHOS deep-link event delivered for startup and runtime links.
     ///
-    /// Runtime deep links are not pushed into the event loop on OHOS; use
-    /// `deep_link::latest_uri()` polling instead.
+    /// Startup links come from the initial want via `deep_link::take_pending_event`
+    /// during `Init`. Runtime links arrive as tao `Event::Opened { urls }`,
+    /// are deduplicated by `deep_link::note_runtime_opened`, and are pushed
+    /// from `App::tick`. `deep_link::latest_uri()` polling remains available
+    /// for compatibility.
     #[cfg(target_env = "ohos")]
     OhosDeepLink(crate::deep_link::DeepLinkEvent),
 
@@ -155,9 +157,10 @@ mod tests {
         assert!(!launch.contains("UserWindowEvent::Shutdown"));
     }
 
-    /// Source assertion for startup-only deep-link docs and runtime limitation.
-    /// # Brief: docs describe a startup event, runtime push is documented as
-    /// unavailable, and the OHOS event loop arm documents who delivers the event.
+    /// Source assertion for deep-link docs covering startup and runtime delivery.
+    /// # Brief: docs describe startup and runtime (tao `Event::Opened`) delivery,
+    /// `deep_link.rs` documents `latest_uri` compatibility, and the OHOS event loop
+    /// arm documents who delivers the event.
     #[test]
     fn ut_deep_link_startup_only_docs_source() {
         let ipc = include_str!("ipc.rs").split("#[cfg(test)]").next().unwrap();
@@ -165,15 +168,19 @@ mod tests {
         let doc_end = ipc[doc_start..].find("OhosDeepLink(").unwrap() + doc_start;
         let doc = &ipc[doc_start..doc_end];
         assert!(doc.contains("startup"), "doc: {doc}");
-        assert!(!doc.contains("runtime event"), "doc: {doc}");
+        assert!(doc.contains("runtime"), "doc: {doc}");
+        assert!(doc.contains("Opened"), "doc: {doc}");
+        assert!(doc.contains("latest_uri"), "doc: {doc}");
 
         let deep_link = include_str!("deep_link.rs")
             .split("#[cfg(test)]")
             .next()
             .unwrap();
         assert!(deep_link.contains("latest_uri"));
-        assert!(deep_link.contains("no runtime push subscription"));
-        assert!(deep_link.contains("plugin-deep-link"));
+        assert!(deep_link.contains("compatibility"));
+        assert!(deep_link.contains("startup"));
+        assert!(deep_link.contains("runtime"));
+        assert!(deep_link.contains("Event::Opened"));
         assert!(!deep_link.contains("send_event(UserWindowEvent::OhosDeepLink"));
 
         let launch = include_str!("launch_ohos.rs")
