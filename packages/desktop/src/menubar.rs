@@ -7,10 +7,10 @@
 //! menubar and record the resulting items, so callers must re-apply the menu
 //! with `set_menubar` after editing it; `popup_menu` and `refresh_menubar`
 //! push the current menu tree without updating the recorded snapshot. The
-//! legacy
-//! `crate::menu_model::Menu` API stays available as the `dioxus::mobile::menubar`
-//! compatibility layer. A check item click toggles the shared state and emits
-//! a `MenuEvent` like regular items, delivered through `use_muda_event_handler`.
+//! legacy `crate::menu_model::Menu` API stays available as the
+//! `dioxus::mobile::menubar` compatibility layer. A check item click
+//! toggles the shared state and emits a `MenuEvent` like regular items,
+//! delivered through `use_muda_event_handler`.
 
 use tao::window::Window;
 

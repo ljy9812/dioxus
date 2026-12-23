@@ -108,7 +108,7 @@ pub trait MenubarMenu {
   - `pub use ohos_platforms::{execute_predefined, menubar_visible, popup_commands, popup_menu, popup_menubar, set_menubar, set_menubar_visible, MenubarMenu};`；删除 `register_menu_event_sender` 导出。
 - 错误映射：`map_muda_error(err: muda::Error) -> MenuError`（`#[cfg(target_env = "ohos")]`，因 host `muda::Error` 无 `Ohos` 变体）：`Error::Ohos(ohos)` 按变体映射到中性 `MudaErrorKind` → `menu_error_from_muda(kind, ohos.to_string())`（`BridgeUnavailable`/`ChannelClosed` → `MenuError::BridgeUnavailable`，其余 → `MenuError::Plugin(display)`）；其它错误 → `MenuError::Plugin(err.to_string())`（`Error` 为 `#[non_exhaustive]`，需 `_` 分支）。
 - 删除：`CLIENT` 静态槽、`MENU_CLICK_SENDER`、`WRITE_COORDINATOR`、`MENU_WRITE_LOCK`、`coordinator`、`menu_write_lock`、`reset_session`、`client`、`register_menu_event_sender`、`set_menubar_key`、`impl From<MenuCommandItem> for plugin::MenuCommandItem` 若无引用一并移除（`popup_commands` 直接用 `items.into_iter().map(Into::into)` 保留该 From 或改为显式构造——保留 `From` 以避免额外改动）。`MenuClient` 不再被导入。
-- 文档：`set_menubar`/`popup_menu`/模块文档注明**快照语义**：菜单是快照，修改 `muda::Menu`/legacy `Menu` 后必须重新调用 `set_menubar`/`Menu::refresh_menubar`/`popup_menu`（或 `Menu::popup`）才会生效。
+- 文档：`set_menubar`/`popup_menu`/模块文档注明**快照语义**：`set_menubar`（及 `init_menu_bar`）刷新原生菜单栏并记录结果快照，修改 `muda::Menu`/legacy `Menu` 后必须重新调用 `set_menubar` 才会更新原生菜单栏与记录快照；`popup_menu`/`Menu::refresh_menubar`/`Menu::popup` 直接推送当前菜单树但不更新记录快照。
 
 ### D6 — 菜单事件路由与 autotest
 
@@ -118,7 +118,7 @@ pub trait MenubarMenu {
   1. 清空 `SNAPSHOT` 与 `WINDOW_REGISTRY`；`EVENT_PROXY.replace(proxy)`。
   2. 安装 `muda::set_menu_open_handler(Some(move |event: muda::MenuOpenEvent| { if let Some(proxy) = EVENT_PROXY.get_cloned() { let _ = proxy.send_event(UserWindowEvent::OhosMenuEvent(menu_event_from_open(event.window_id))); } }))`。
   3. 若 `EVENT_THREAD_STARTED.swap(true, AcqRel)` 为 true 直接 `Ok(())`（进程内单线程；旧线程每次事件从 `EVENT_PROXY` 取最新 proxy，天然支持 Ability 重建）。
-  4. 派生线程 `"dioxus-menu-events"`：`while let Ok(event) = muda::MenuEvent::receiver().recv() { let window_id = WINDOW_REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).resolve().ok(); let Some(proxy) = EVENT_PROXY.get_cloned() else { break; }; if proxy.send_event(UserWindowEvent::OhosMenuEvent(menu_event_from_click(event.id.0, window_id))).is_err() { break; } }`；退出时 `EVENT_THREAD_STARTED.store(false, Release)`。
+  4. 派生线程 `"dioxus-menu-events"`：`while let Ok(event) = muda::MenuEvent::receiver().recv() { let window_id = WINDOW_REGISTRY.lock().unwrap_or_else(|e| e.into_inner()).resolve().ok(); let Some(proxy) = EVENT_PROXY.get_cloned() else { continue; }; let _ = proxy.send_event(UserWindowEvent::OhosMenuEvent(menu_event_from_click(event.id.0, window_id))); }`；proxy 缺失或发送失败时 `continue`（不退出线程，后续 `init` 替换 proxy 后继续消费）；`receiver` 是进程级静态通道，关闭后不可重开，因此线程退出不重置 `EVENT_THREAD_STARTED`（避免 `init` 返回成功却无消费线程的竞争）。
   5. spawn 失败：`EVENT_THREAD_STARTED.store(false, Release)` 并返回 `Err(format!("failed to spawn the OHOS menu event thread: {err}"))`。
 - **不得**在 OHOS 调用 `muda::MenuEvent::set_event_handler`（会把事件从 `receiver()` 通道截走；桌面 app.rs 的 `set_menubar_receiver` 仅桌面 cfg）。tray-icon 的托盘菜单点击经 p1 `muda::send_menu_event` 进入同一 `MenuEvent` 通道，因此 OHOS 托盘菜单点击同样经 `use_muda_event_handler` 交付（与桌面 OnceCell 首个 handler 生效的语义一致）。
 - autotest（`#[cfg(all(feature = "autotest", target_env = "ohos"))]`）：
@@ -169,7 +169,7 @@ pub trait MenubarMenu {
 - `pub(crate) fn init(proxy: EventLoopProxy<UserWindowEvent>) -> Result<(), String>`：
   1. `*ITEM.lock().unwrap_or_else(|e| e.into_inner()) = None; EVENT_PROXY.replace(proxy);`
   2. 若 `EVENT_THREAD_STARTED.swap(true, AcqRel)` 为 true → `Ok(())`。
-  3. 派生 `"dioxus-tray-events"` 线程：`while let Ok(event) = tray_icon::TrayIconEvent::receiver().recv() { if let Some(legacy) = tray_icon_event_from_tray_event(&event) { let Some(proxy) = EVENT_PROXY.get_cloned() else { break; }; if proxy.send_event(UserWindowEvent::OhosTrayIconEvent(legacy)).is_err() { break; } } }`；退出时 `EVENT_THREAD_STARTED.store(false, Release)`。
+  3. 派生 `"dioxus-tray-events"` 线程：`while let Ok(event) = tray_icon::TrayIconEvent::receiver().recv() { let Some(legacy) = tray_icon_event_from_tray_event(&event) else { continue; }; let Some(proxy) = EVENT_PROXY.get_cloned() else { continue; }; let _ = proxy.send_event(UserWindowEvent::OhosTrayIconEvent(legacy)); }`；proxy 缺失或发送失败时 `continue`（不退出线程）；`receiver` 是进程级静态通道，关闭后不可重开，线程退出不重置 `EVENT_THREAD_STARTED`。
   4. spawn 失败：重置标志并 `Err(crate::ohos_boot::statusbar_thread_spawn_error(err))`。
 - `map_tray_error(err: tray_icon::Error) -> TrayError`（`#[cfg(target_env = "ohos")]`）：`tray_icon::Error::Ohos(ohos)` 按 6 变体映射 `TrayErrorKind` → `tray_error_from_kind(kind, message)`；其它 → `TrayError::Plugin(err.to_string())`（`Error` 为 `#[non_exhaustive]`，跨 crate 匹配必须保留 `_` 分支）。
 - legacy 操作 `add`/`remove`/`update_icon`/`update_menu`/`update_tips`/`execute_predefined`：把 `client()?` 改为 `tray_icon::statusbar_client().map_err(map_tray_error)?`；插件调用错误继续 `map_plugin_error`（`classify_statusbar_error`）；`ITEM` 影子快照更新逻辑不变。
@@ -259,7 +259,7 @@ use dioxus::desktop as platform;
 
 ### D16 — 文档与注释语义
 
-- `packages/desktop/src/readme.md` 追加 OHOS 章节（无 `rust` 代码块；用 `text` 或纯列表，避免 host doctest 编译 OHOS-only API），必须包含：`dioxus_desktop::muda`、`dioxus_desktop::trayicon` Route A 入口；快照语义（修改菜单后重新 `set_menubar`/`refresh_menubar`/`popup_menu`）；white/black 映射（模板模式 alpha 阈值 128 单色双图，非模板同图）；不按 24vp 固定缩放（`size = min(w, h, 256)` 最近邻，ArkTS 侧按密度缩放）；API 14+ 与 PC/2in1 平台边界；`dioxus::mobile::menubar`/`dioxus::mobile::trayicon` 兼容层与 `trayicon::legacy`；托盘点击归一化；托盘菜单点击经 `use_muda_event_handler`；check 项点击翻转状态并发 `MenuEvent`（同普通项经 `ItemClick` 交付）。
+- `packages/desktop/src/readme.md` 追加 OHOS 章节（无 `rust` 代码块；用 `text` 或纯列表，避免 host doctest 编译 OHOS-only API），必须包含：`dioxus_desktop::muda`、`dioxus_desktop::trayicon` Route A 入口；快照语义（`set_menubar`/`init_menu_bar` 刷新并记录快照，修改菜单后重新 `set_menubar`；`popup_menu`/`refresh_menubar` 推送当前菜单树但不更新记录快照）；white/black 映射（模板模式 alpha 阈值 128 单色双图，非模板同图）；不按 24vp 固定缩放（`size = min(w, h, 256)` 最近邻，ArkTS 侧按密度缩放）；API 14+ 与 PC/2in1 平台边界；`dioxus::mobile::menubar`/`dioxus::mobile::trayicon` 兼容层与 `trayicon::legacy`；托盘点击归一化；托盘菜单点击经 `use_muda_event_handler`；check 项点击翻转状态并发 `MenuEvent`（同普通项经 `ItemClick` 交付）。
 - 模块/函数文档：`menubar`（Route A、快照语义、单 client、init_menu_bar 错误传播、legacy 兼容）、`trayicon`（Route A、legacy 模块、点击归一化、共享 client）、`menu_model`/`ohos_model`（内部适配/测试）、`hooks`（OHOS 桌面同名语义）。
 - 所有新增 `pub` 项必须有文档注释（`#![deny(missing_docs)]`）。
 

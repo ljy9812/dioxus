@@ -69,10 +69,10 @@ current menu tree when `set_menubar` is called and the resulting items are
 recorded for later queries. After mutating a menu, call `set_menubar` again so
 the native menubar and the recorded snapshot match; `popup_menu` and
 `refresh_menubar` push the current menu tree without updating that snapshot.
-Check item clicks toggle
-their checked state and emit a `MenuEvent`; like normal items the click is
-delivered through `ItemClick` to `use_muda_event_handler`. Tray menu clicks are
-delivered through `use_muda_event_handler` as well.
+Check item clicks toggle their checked state and emit a `MenuEvent`; like
+normal items the click is delivered through `ItemClick` to
+`use_muda_event_handler`. Tray menu clicks are delivered through
+`use_muda_event_handler` as well.
 
 ### Tray icon mapping
 
