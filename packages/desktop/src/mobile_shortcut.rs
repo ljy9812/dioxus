@@ -1,4 +1,5 @@
-#![allow(unused)]
+// Mobile-only shortcut stubs: only used when `target_os` is iOS or Android.
+#![cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 
 use super::*;
 use std::str::FromStr;

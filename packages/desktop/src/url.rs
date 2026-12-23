@@ -147,6 +147,10 @@ impl DetachedUrlTask {
     }
 
     /// Spawns `f` on the named `dioxus-open-url` thread and returns its handle.
+    ///
+    /// Only compiled for OHOS production (where `open_url_detached` spawns the
+    /// bridge future on a thread) and host tests.
+    #[cfg(any(test, target_env = "ohos"))]
     pub(crate) fn spawn_with_handle<F>(f: F) -> Result<(Self, std::thread::JoinHandle<()>), String>
     where
         F: FnOnce() -> Result<(), String> + Send + 'static,
@@ -168,7 +172,10 @@ impl DetachedUrlTask {
     }
 
     /// Spawns `f` and drops the join handle; spawn failures resolve to `Err`.
-    #[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
+    ///
+    /// Only compiled for OHOS production (`open_url_detached` uses it) and host
+    /// tests; other desktop targets open URLs synchronously in `completed`.
+    #[cfg(any(test, target_env = "ohos"))]
     pub(crate) fn spawn<F>(f: F) -> Self
     where
         F: FnOnce() -> Result<(), String> + Send + 'static,
@@ -358,5 +365,38 @@ mod tests {
             .expect("canceled task should resolve immediately");
         let err = result.expect_err("canceled task should be an error");
         assert!(err.contains("canceled"), "unexpected error: {err}");
+    }
+
+    /// Source assertion for `DetachedUrlTask::spawn` and `spawn_with_handle` gating.
+    /// # Brief: production contains no `allow(dead_code)`; the spawn helpers are compiled only
+    /// for OHOS production and host tests via `#[cfg(any(test, target_env = "ohos"))]`.
+    #[test]
+    fn ut_url_spawn_exact_cfg_source() {
+        let production = include_str!("url.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains("allow(dead_code)"), "production: {production}");
+        assert!(!production.contains("#[allow("), "production: {production}");
+        let spawn = production
+            .find("pub(crate) fn spawn<F>(f: F) -> Self")
+            .expect("spawn present");
+        let spawn_header = &production[spawn.saturating_sub(300)..spawn];
+        assert!(
+            spawn_header.contains("#[cfg(any(test, target_env = \"ohos\"))]"),
+            "spawn header: {spawn_header}"
+        );
+        let spawn_with_handle = production
+            .find("pub(crate) fn spawn_with_handle<F>(f: F)")
+            .expect("spawn_with_handle present");
+        let handle_header = &production[spawn_with_handle.saturating_sub(400)..spawn_with_handle];
+        assert!(
+            handle_header.contains("#[cfg(any(test, target_env = \"ohos\"))]"),
+            "spawn_with_handle header: {handle_header}"
+        );
+        let ohos_branch = production
+            .find("#[cfg(target_env = \"ohos\")]\n    {\n        Ok(DetachedUrlTask::spawn(")
+            .expect("OHOS production call to spawn present");
+        assert!(ohos_branch > 0);
     }
 }

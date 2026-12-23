@@ -176,4 +176,25 @@ mod tests {
         );
         assert_eq!(classify_plugin_probe(failed), PluginProbe::ProbeFailed);
     }
+
+    /// Source assertion for the util.rs module-level allow and OHOS rationale comment.
+    /// # Brief: the cfg_attr is scoped to non-test non-OHOS targets and the comment explains
+    /// that the helpers are used by OHOS production modules and host tests.
+    #[test]
+    fn ut_util_ohos_allow_doc_source() {
+        let production = include_str!("util.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            production.contains(
+                "#![cfg_attr(not(any(test, target_env = \"ohos\")), allow(dead_code))]"
+            ),
+            "util.rs must keep the scoped module-level cfg_attr allow"
+        );
+        assert!(production.contains("OHOS"), "rationale must mention OHOS");
+        assert!(production.contains("host tests"), "rationale must mention host tests");
+        assert!(!production.contains("#![allow(unused)]"));
+        assert!(!production.contains("#[allow(dead_code)]"));
+    }
 }

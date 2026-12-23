@@ -21,7 +21,6 @@ pub(crate) fn ffi_bridge_action(plugin: &str, method: &str) -> String {
 
 /// Build an async invoker from a testable `(action, args_json)` callback.
 #[cfg(any(target_env = "ohos", test))]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn build_ohos_ffi_invoker<F, Fut>(call: F) -> Arc<FfiInvoker>
 where
     F: Fn(String, String) -> Fut + Send + Sync + 'static,
@@ -37,7 +36,6 @@ where
 
 /// Install an async invoker built from `(action, args_json)` callback.
 #[cfg(any(target_env = "ohos", test))]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn install_ffi_invoker_with<F, Fut>(call: F)
 where
     F: Fn(String, String) -> Fut + Send + Sync + 'static,
@@ -48,14 +46,10 @@ where
 
 #[cfg(target_env = "ohos")]
 mod imp {
-    use super::ffi_bridge_action;
-    use manganis::ohos::FfiInvoker;
+    use super::install_ffi_invoker_with;
     use openharmony_ability::{
         AsyncBridge, BridgeCallOptions, BridgeContextRequirement, BridgePlugin, OpenHarmonyApp,
     };
-    use std::future::Future;
-    use std::pin::Pin;
-    use std::sync::Arc;
 
     /// Bridge plugin id shared with the generated ArkTS `ManganisFfiPlugin`.
     pub(crate) const OHOS_FFI_BRIDGE_PLUGIN_ID: &str = "ohos.ffi";
@@ -72,26 +66,22 @@ mod imp {
 
     /// Install (or refresh) the global OHOS FFI invoker bound to `app`.
     pub(crate) fn install_ohos_ffi_invoker(app: OpenHarmonyApp) {
-        let invoker: Arc<FfiInvoker> =
-            Arc::new(move |plugin: &str, method: &str, args_json: &str| {
-                let action = ffi_bridge_action(plugin, method);
-                let args_json = args_json.to_string();
-                let app = app.clone();
-                Box::pin(async move {
-                    let bridge = app
-                        .bridge()
-                        .map_err(|e| format!("ohos.ffi bridge unavailable for '{action}': {e}"))?;
-                    bridge
-                        .call_async::<ManganisFfiBridgePlugin, String, String>(
-                            action.clone(),
-                            args_json,
-                            BridgeCallOptions::default(),
-                        )
-                        .await
-                        .map_err(|e| format!("ohos.ffi bridge call '{action}' failed: {e}"))
-                }) as Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
-            });
-        manganis::ohos::set_invoker(invoker);
+        install_ffi_invoker_with(move |action: String, args_json: String| {
+            let app = app.clone();
+            async move {
+                let bridge = app
+                    .bridge()
+                    .map_err(|e| format!("ohos.ffi bridge unavailable for '{action}': {e}"))?;
+                bridge
+                    .call_async::<ManganisFfiBridgePlugin, String, String>(
+                        action.clone(),
+                        args_json,
+                        BridgeCallOptions::default(),
+                    )
+                    .await
+                    .map_err(|e| format!("ohos.ffi bridge call '{action}' failed: {e}"))
+            }
+        });
     }
 }
 
@@ -178,5 +168,22 @@ mod tests {
     #[test]
     fn ffi_bridge_action_mapping() {
         assert_eq!(ffi_bridge_action("echo", "echo"), "echo.echo");
+    }
+
+    /// Source assertion for ffi_ohos dead-code hygiene.
+    /// # Brief: production has no `allow(dead_code)`, and the OHOS invoker path is built
+    /// through `install_ffi_invoker_with` so the helpers are used in production.
+    #[test]
+    fn ut_ffi_ohos_no_dead_code_allow() {
+        let production = include_str!("ffi_ohos.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains("allow(dead_code)"), "production: {production}");
+        assert!(!production.contains("#[allow("), "production: {production}");
+        assert!(
+            production.contains("install_ffi_invoker_with(move |action: String, args_json: String|"),
+            "OHOS invoker must use the shared helper"
+        );
     }
 }

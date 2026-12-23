@@ -2037,6 +2037,29 @@ mod tests {
         );
     }
 
+    /// Source assertion for mobile_shortcut allow hygiene.
+    /// # Brief: mobile_shortcut.rs replaces module-level `allow(unused)` with a cfg_attr scoped
+    /// to non-mobile targets and documents that the stubs are mobile-only.
+    #[test]
+    fn ut_mobile_shortcut_allow_cfg_source() {
+        let production = include_str!("mobile_shortcut.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains("#![allow(unused)]"));
+        assert!(!production.contains("#[allow(unused)]"));
+        assert!(
+            production.contains(
+                "#![cfg_attr(not(any(target_os = \"ios\", target_os = \"android\")), allow(dead_code))]"
+            ),
+            "mobile_shortcut allow must be the scoped cfg_attr"
+        );
+        assert!(
+            production.contains("Mobile-only") && production.contains("iOS or Android"),
+            "mobile_shortcut must document that it is mobile-only"
+        );
+    }
+
     /// UT for the OHOS HotKey repeat flag.
     /// # Brief: repeat defaults to false and `with_repeat` round-trips both values.
     #[test]
