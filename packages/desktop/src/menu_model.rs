@@ -2,6 +2,7 @@
 //! and menu events. Compiled for OpenHarmony and host unit tests only.
 
 use crate::accelerator::Accelerator;
+use crate::window_ops::MAIN_WINDOW_ID;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -788,7 +789,7 @@ impl std::error::Error for MenuError {}
 /// Maps a tao window id into the plugin's window key.
 pub(crate) fn window_key(window_id: Option<i64>) -> Result<String, MenuError> {
     match window_id {
-        Some(0) => Ok("main".to_string()),
+        Some(MAIN_WINDOW_ID) => Ok("main".to_string()),
         Some(id) if id > 0 => Ok(id.to_string()),
         _ => Err(MenuError::WindowUnavailable),
     }
@@ -1281,7 +1282,9 @@ mod tests {
     #[test]
     fn ut_window_key_mapping_is_exact() {
         assert_eq!(window_key(Some(0)).unwrap(), "main");
+        assert_eq!(window_key(Some(1)).unwrap(), "1");
         assert_eq!(window_key(Some(5)).unwrap(), "5");
+        assert_eq!(window_key(Some(i64::MAX)).unwrap(), i64::MAX.to_string());
         assert_eq!(window_key(None), Err(MenuError::WindowUnavailable));
         assert_eq!(window_key(Some(-1)), Err(MenuError::WindowUnavailable));
     }

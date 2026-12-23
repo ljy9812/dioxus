@@ -29,6 +29,9 @@ pub(crate) struct App {
 
     // Stuff we need mutable access to
     pub(crate) control_flow: ControlFlow,
+    /// Set when OHOS root window creation failed so later `Init` events exit.
+    #[cfg(target_env = "ohos")]
+    pub(crate) root_window_failed: bool,
     pub(crate) is_visible_before_start: bool,
     pub(crate) exit_on_last_window_close: bool,
     // Only Linux non-OHOS Wayland enables the DMA-BUF workaround.
@@ -73,6 +76,8 @@ impl App {
             is_visible_before_start: true,
             webviews: HashMap::new(),
             control_flow: ControlFlow::Wait,
+            #[cfg(target_env = "ohos")]
+            root_window_failed: false,
             unmounted_dom: Cell::new(Some(virtual_dom)),
             float_all: false,
             show_devtools: false,
@@ -134,6 +139,14 @@ impl App {
         (event_loop, app)
     }
 
+    /// Applies an event to the shared handlers and resets the control flow to
+    /// `ControlFlow::Wait`.
+    ///
+    /// On OHOS a failed root window creation sets `ControlFlow::Exit` during the
+    /// `Init` start cause; the OHOS event loop callback copies `app.control_flow`
+    /// back to tao at the end of that callback. Even though `tick` resets the
+    /// flow to `Wait` for later events, `root_window_failed` makes any repeated
+    /// `Init` decide `Exit` again without touching the consumed config.
     pub fn tick(&mut self, window_event: &Event<'_, UserWindowEvent>) {
         self.control_flow = ControlFlow::Wait;
         self.shared
@@ -346,7 +359,9 @@ impl App {
                 {
                     use tao::platform::ohos::WindowExtOpenHarmony as _;
 
-                    let is_main = window.desktop_context.window.window_id() == Some(0);
+                    let is_main = crate::window_ops::is_main_window_id(
+                        window.desktop_context.window.window_id(),
+                    );
                     if !is_main {
                         window.desktop_context.window.close();
                     }
@@ -387,56 +402,96 @@ impl App {
         }
     }
 
+    /// Handles the event loop's `Init` start cause by creating the root window.
+    ///
+    /// On OpenHarmony the root window creation is fallible. The
+    /// [`next_root_window_init_action`] decision is taken before any `cfg` field
+    /// is read: `Ignore` and `Exit` return without touching `cfg`, and `Create`
+    /// reads the `cfg.window` fields only after the
+    /// `let (Some(virtual_dom), Some(mut cfg))` binding. A `try_new` failure
+    /// records `root_window_failed`, forces `ControlFlow::Exit` via
+    /// [`apply_root_window_failure`], logs the message and returns without
+    /// inserting into `webviews`.
+    ///
+    /// Non-OHOS targets keep the fail-fast `WebviewInstance::new` path.
     pub fn handle_start_cause_init(&mut self) {
-        let virtual_dom = self
-            .unmounted_dom
-            .take()
-            .expect("Virtualdom should be set before initialization");
-        #[allow(unused_mut)]
-        let mut cfg = self
-            .cfg
-            .take()
-            .expect("Config should be set before initialization");
-
-        self.is_visible_before_start = cfg.window.window.visible;
-        #[cfg(any(not(target_os = "linux"), target_env = "ohos"))]
-        {
-            cfg.window = cfg.window.with_visible(false);
-        }
-        let explicit_window_size = cfg.window.window.inner_size;
-        let explicit_window_position = cfg.window.window.position;
-
-        #[cfg(not(target_env = "ohos"))]
-        let webview = WebviewInstance::new(cfg, virtual_dom, self.shared.clone());
+        let virtual_dom = self.unmounted_dom.take();
+        let cfg = self.cfg.take();
 
         #[cfg(target_env = "ohos")]
-        let mut webview =
-            match WebviewInstance::try_new(cfg, virtual_dom, self.shared.clone(), true) {
-                Ok(webview) => webview,
-                Err(err) => {
-                    tracing::error!("{}", root_window_error_message(&err));
+        {
+            match next_root_window_init_action(
+                virtual_dom.is_some(),
+                cfg.is_some(),
+                self.root_window_failed,
+            ) {
+                RootWindowInitAction::Ignore => return,
+                RootWindowInitAction::Exit => {
+                    self.control_flow = ControlFlow::Exit;
                     return;
                 }
+                RootWindowInitAction::Create => {}
+            }
+
+            // Only after the `Create` decision are the `cfg.window` fields read.
+            let (Some(virtual_dom), Some(mut cfg)) = (virtual_dom, cfg) else {
+                return;
             };
 
-        // The root window is created hidden and made visible once the WebView
-        // reports initialization, matching `is_visible_before_start`.
-        #[cfg(target_env = "ohos")]
-        {
+            self.is_visible_before_start = cfg.window.window.visible;
+            cfg.window = cfg.window.with_visible(false);
+            let explicit_window_size = cfg.window.window.inner_size;
+            let explicit_window_position = cfg.window.window.position;
+
+            let mut webview =
+                match WebviewInstance::try_new(cfg, virtual_dom, self.shared.clone(), true) {
+                    Ok(webview) => webview,
+                    Err(err) => {
+                        self.root_window_failed = true;
+                        let message = apply_root_window_failure(&mut self.control_flow, &err);
+                        tracing::error!("{message}");
+                        return;
+                    }
+                };
+
+            // The root window is created hidden and made visible once the WebView
+            // reports initialization, matching `is_visible_before_start`.
             webview.visibility_after_init = self.is_visible_before_start;
+
+            // And then attempt to resume from state
+            self.resume_from_state(&webview, explicit_window_size, explicit_window_position);
+
+            let id = webview.desktop_context.window.id();
+            self.webviews.insert(id, webview);
+
+            // Deliver a startup deep-link event through the event loop so window
+            // event handlers registered during the first render can observe it.
+            if let Some(event) = crate::deep_link::take_pending_event() {
+                self.handle_ohos_deep_link(event);
+            }
         }
 
-        // And then attempt to resume from state
-        self.resume_from_state(&webview, explicit_window_size, explicit_window_position);
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let virtual_dom = virtual_dom.expect("Virtualdom should be set before initialization");
+            #[allow(unused_mut)]
+            let mut cfg = cfg.expect("Config should be set before initialization");
 
-        let id = webview.desktop_context.window.id();
-        self.webviews.insert(id, webview);
+            self.is_visible_before_start = cfg.window.window.visible;
+            #[cfg(not(target_os = "linux"))]
+            {
+                cfg.window = cfg.window.with_visible(false);
+            }
+            let explicit_window_size = cfg.window.window.inner_size;
+            let explicit_window_position = cfg.window.window.position;
 
-        // Deliver a startup deep-link event through the event loop so window
-        // event handlers registered during the first render can observe it.
-        #[cfg(target_env = "ohos")]
-        if let Some(event) = crate::deep_link::take_pending_event() {
-            self.handle_ohos_deep_link(event);
+            let webview = WebviewInstance::new(cfg, virtual_dom, self.shared.clone());
+
+            // And then attempt to resume from state
+            self.resume_from_state(&webview, explicit_window_size, explicit_window_position);
+
+            let id = webview.desktop_context.window.id();
+            self.webviews.insert(id, webview);
         }
     }
 
@@ -705,13 +760,11 @@ impl App {
     /// closing. This way, when the app is restarted, it can attempt to restore the window to the same
     /// position and size it was in before, making a better DX.
     ///
-    /// Disabled on OpenHarmony (window state persistence is not supported there;
-    /// see [`persist_window_state_enabled`]).
+    /// Disabled on OpenHarmony: window state persistence is not supported there,
+    /// so this handler and `persist_window_state` are not compiled on that target.
     #[cfg(all(debug_assertions, not(target_env = "ohos")))]
     pub(crate) fn handle_loop_destroyed(&self) {
-        if persist_window_state_enabled(false, cfg!(debug_assertions)) {
-            self.persist_window_state();
-        }
+        self.persist_window_state();
     }
 
     #[cfg(all(debug_assertions, not(target_env = "ohos")))]
@@ -885,13 +938,45 @@ fn root_window_error_message(err: &str) -> String {
     format!("failed to create the root window: {err}")
 }
 
-/// Returns whether window state persistence is enabled for the given target.
+/// The decision for handling an `Init` start cause when creating the root window.
+#[cfg(any(target_env = "ohos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RootWindowInitAction {
+    /// Both the virtual DOM and config are present; create the root window.
+    Create,
+    /// Inputs are missing and no failure was recorded; ignore the `Init`.
+    Ignore,
+    /// A previous root window creation failed; keep the event loop exiting.
+    Exit,
+}
+
+/// Decides how an `Init` start cause should handle the root window.
 ///
-/// Persistence is a debug-only desktop feature; OpenHarmony has no window
-/// state restore path, so it is disabled there even in debug builds.
-#[cfg_attr(not(test), allow(dead_code))]
-fn persist_window_state_enabled(target_ohos: bool, debug: bool) -> bool {
-    debug && !target_ohos
+/// A recorded failure always wins, so a repeated `Init` after a failed
+/// creation exits again without touching the already-consumed `cfg`.
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn next_root_window_init_action(
+    has_dom: bool,
+    has_cfg: bool,
+    root_window_failed: bool,
+) -> RootWindowInitAction {
+    if root_window_failed {
+        RootWindowInitAction::Exit
+    } else if has_dom && has_cfg {
+        RootWindowInitAction::Create
+    } else {
+        RootWindowInitAction::Ignore
+    }
+}
+
+/// Forces the event loop to exit and formats the root window failure message.
+///
+/// Idempotent: when the control flow is already `Exit` it stays `Exit` and the
+/// same message is returned.
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn apply_root_window_failure(control_flow: &mut ControlFlow, err: &str) -> String {
+    *control_flow = ControlFlow::Exit;
+    root_window_error_message(err)
 }
 
 /// Return the location of a tempfile with our window state in it such that we can restore it later
@@ -905,22 +990,131 @@ mod tests {
     use super::*;
 
     /// UT for `root_window_error_message`.
-    /// # Brief: the root window failure message prefixes the underlying error.
+    /// # Brief: the root window failure message prefixes the underlying error and
+    /// the OHOS-only `WebviewInstance::new` fallback stays gated to non-OHOS targets.
     #[test]
     fn ut_root_window_error_message() {
         assert_eq!(
             root_window_error_message("boom"),
             "failed to create the root window: boom"
         );
+        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+        let new_idx = production.find("let webview = WebviewInstance::new(").unwrap();
+        let gate_idx = production[..new_idx]
+            .rfind("#[cfg(not(target_env = \"ohos\"))]")
+            .unwrap();
+        let between = &production[gate_idx..new_idx];
+        assert!(
+            !between.contains("#[cfg(target_env = \"ohos\")]"),
+            "WebviewInstance::new must stay inside the non-OHOS branch: {between}"
+        );
     }
 
-    /// UT for `persist_window_state_enabled` truth table.
-    /// # Brief: persistence is enabled only for debug non-OHOS targets.
+    /// UT for `next_root_window_init_action` full truth table.
+    /// # Brief: failure wins over everything, Create only when both inputs exist, else Ignore.
     #[test]
-    fn ut_persist_window_state_enabled_matrix() {
-        assert!(!persist_window_state_enabled(true, true));
-        assert!(!persist_window_state_enabled(true, false));
-        assert!(!persist_window_state_enabled(false, false));
-        assert!(persist_window_state_enabled(false, true));
+    fn ut_next_root_window_init_action_matrix() {
+        let cases = [
+            ((false, false, false), RootWindowInitAction::Ignore),
+            ((false, true, false), RootWindowInitAction::Ignore),
+            ((true, false, false), RootWindowInitAction::Ignore),
+            ((true, true, false), RootWindowInitAction::Create),
+            ((false, false, true), RootWindowInitAction::Exit),
+            ((false, true, true), RootWindowInitAction::Exit),
+            ((true, false, true), RootWindowInitAction::Exit),
+            ((true, true, true), RootWindowInitAction::Exit),
+        ];
+        for ((has_dom, has_cfg, failed), expected) in cases {
+            assert_eq!(
+                next_root_window_init_action(has_dom, has_cfg, failed),
+                expected,
+                "has_dom={has_dom} has_cfg={has_cfg} failed={failed}"
+            );
+        }
+    }
+
+    /// UT for `apply_root_window_failure`.
+    /// # Brief: failure forces `ControlFlow::Exit` and formats the error, idempotently.
+    #[test]
+    fn ut_apply_root_window_failure_sets_exit_and_message() {
+        let mut flow = ControlFlow::Wait;
+        assert_eq!(
+            apply_root_window_failure(&mut flow, "boom"),
+            "failed to create the root window: boom"
+        );
+        assert!(matches!(flow, ControlFlow::Exit));
+
+        assert_eq!(
+            apply_root_window_failure(&mut flow, "boom"),
+            "failed to create the root window: boom"
+        );
+        assert!(matches!(flow, ControlFlow::Exit));
+    }
+
+    /// Source assertion for the root window failure wiring and cfg read ordering.
+    /// # Brief: decision happens before any cfg read, cfg fields are read only after the
+    /// `Create` binding, the failure branch exits without inserting a webview, and the
+    /// OHOS event loop propagates `app.control_flow`.
+    #[test]
+    fn ut_root_window_failure_path_source() {
+        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+        let start = production
+            .find("pub fn handle_start_cause_init")
+            .unwrap();
+        let end = production[start..]
+            .find("pub fn handle_ohos_deep_link")
+            .unwrap()
+            + start;
+        let body = &production[start..end];
+
+        let decision = body.find("next_root_window_init_action(").unwrap();
+        let binding = body
+            .find("let (Some(virtual_dom), Some(mut cfg))")
+            .unwrap();
+        let visible = body.find("self.is_visible_before_start =").unwrap();
+        let with_visible = body.find("with_visible(false)").unwrap();
+        let explicit_size = body.find("explicit_window_size =").unwrap();
+        let explicit_position = body.find("explicit_window_position =").unwrap();
+        assert!(
+            decision < binding
+                && binding < visible
+                && visible < with_visible
+                && with_visible < explicit_size
+                && explicit_size < explicit_position,
+            "decision={decision} binding={binding} visible={visible} with_visible={with_visible} size={explicit_size} position={explicit_position}"
+        );
+
+        let error_start = body.find("Err(err) =>").unwrap();
+        let error_end = body[error_start..].find("return;").unwrap() + error_start;
+        let error_branch = &body[error_start..error_end];
+        assert!(error_branch.contains("root_window_failed = true"));
+        assert!(error_branch.contains("apply_root_window_failure"));
+        assert!(error_branch.contains("tracing::error!"));
+        assert!(!error_branch.contains("webviews.insert"));
+
+        assert!(body.contains("self.webviews.insert(id, webview)"));
+        assert!(body.contains("WebviewInstance::new"));
+        let launch = include_str!("launch_ohos.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(launch.contains("*control_flow = app.control_flow"));
+    }
+
+    /// Source assertion for the removed persistence helper.
+    /// # Brief: `persist_window_state_enabled` is gone and `handle_loop_destroyed`
+    /// calls `persist_window_state` directly behind the debug/non-OHOS cfg.
+    #[test]
+    fn ut_persist_window_state_helper_removed_source() {
+        let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(!production.contains("persist_window_state_enabled"));
+        let start = production
+            .find("pub(crate) fn handle_loop_destroyed")
+            .unwrap();
+        let end = production[start..].find("fn persist_window_state").unwrap() + start;
+        let body = &production[start..end];
+        assert!(body.contains("self.persist_window_state()"));
+        assert!(!body.contains("persist_window_state_enabled"));
+        assert!(production.contains("#[cfg(all(debug_assertions, not(target_env = \"ohos\")))]"));
     }
 }

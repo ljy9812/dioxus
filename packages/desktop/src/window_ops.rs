@@ -1,13 +1,21 @@
 //! OHOS window operation mapping and window state conversion.
 //!
-//! The pure types and conversion functions compile on every platform so they
-//! can be unit tested on the host. The runtime glue (`kind_of`, `state_of`,
-//! `perform`, `set_title`) is only compiled for OpenHarmony and drives the
-//! tao window API and `WindowExtOpenHarmony`.
+//! This module is compiled for OpenHarmony and host unit tests. The pure types
+//! and conversion functions can be unit tested on the host. The runtime glue
+//! (`kind_of`, `state_of`, `perform`, `set_title`) is only compiled for
+//! OpenHarmony and drives the tao window API and `WindowExtOpenHarmony`.
 
 use std::fmt;
 
 use tao::window::WindowAttributes;
+
+/// The tao window id of the main UIAbility window.
+pub(crate) const MAIN_WINDOW_ID: i64 = 0;
+
+/// Returns whether `window_id` identifies the main UIAbility window.
+pub(crate) fn is_main_window_id(window_id: Option<i64>) -> bool {
+    window_id == Some(MAIN_WINDOW_ID)
+}
 
 /// The OpenHarmony window kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,8 +104,6 @@ pub enum WindowOpError {
     },
     /// Setting the window title is not supported (for example, undecorated windows).
     UnsupportedTitle(&'static str),
-    /// Closing the main window must go through the app close event path.
-    MainWindowCloseRequiresAppEvent,
 }
 
 impl fmt::Display for WindowOpError {
@@ -111,12 +117,6 @@ impl fmt::Display for WindowOpError {
             }
             WindowOpError::UnsupportedTitle(reason) => {
                 write!(f, "window title operation is unsupported: {reason}")
-            }
-            WindowOpError::MainWindowCloseRequiresAppEvent => {
-                write!(
-                    f,
-                    "main window close must be routed through the app close event path"
-                )
             }
         }
     }
@@ -168,11 +168,18 @@ pub fn restore_action(state: WindowState) -> RestoreAction {
 }
 
 /// Returns whether `op` is supported for a window of the given `kind`.
+///
+/// Of the 14 `(WindowKind, WindowOp)` combinations, only `(UiAbility, Hide)`
+/// and `(UiAbility, Close)` are rejected; all `SubWindow` operations and the
+/// remaining `UiAbility` operations are supported.
 pub fn operation_support(kind: WindowKind, op: WindowOp) -> WindowOpSupport {
     match (kind, op) {
         (WindowKind::UiAbility, WindowOp::Hide) => {
             WindowOpSupport::Unsupported("the main UIAbility window has no window-level hide API")
         }
+        (WindowKind::UiAbility, WindowOp::Close) => WindowOpSupport::Unsupported(
+            "closing the main UIAbility window must go through the app close event path",
+        ),
         _ => WindowOpSupport::Supported,
     }
 }
@@ -216,7 +223,6 @@ pub fn background_color_argb(transparent: bool, bg: Option<(u8, u8, u8, u8)>) ->
 }
 
 /// Converts an OHOS ARGB color into RGBA components.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn argb_to_rgba(argb: u32) -> (u8, u8, u8, u8) {
     let a = (argb >> 24) as u8;
     let r = ((argb >> 16) & 0xFF) as u8;
@@ -226,13 +232,11 @@ pub(crate) fn argb_to_rgba(argb: u32) -> (u8, u8, u8, u8) {
 }
 
 /// Returns the RGBA background color of an OHOS child window, if one is set.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn ohos_child_background_rgba(cfg: &SubWindowConfig) -> Option<(u8, u8, u8, u8)> {
     cfg.background_color.map(argb_to_rgba)
 }
 
 /// The normalized configuration used to create an OHOS sub-window.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SubWindowConfig {
     pub name: String,
@@ -255,7 +259,6 @@ pub(crate) struct SubWindowConfig {
 ///
 /// Only used for non-root windows. Validation order and error messages are
 /// fixed: scale factor, window name, dimensions.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn map_child_window_config(
     attrs: &WindowAttributes,
     scale_factor: f64,
@@ -341,6 +344,12 @@ pub fn state_of(window: &tao::window::Window) -> WindowState {
 }
 
 /// Performs a window operation on an OpenHarmony window.
+///
+/// Support is checked with [`operation_support`] first, so unsupported
+/// operations return [`WindowOpError::Unsupported`] without touching the
+/// window. The main UIAbility window close is rejected by that matrix and
+/// must go through the app close event path; a sub-window close calls
+/// `window.close()` directly.
 #[cfg(target_env = "ohos")]
 pub fn perform(window: &tao::window::Window, op: WindowOp) -> Result<(), WindowOpError> {
     use tao::platform::ohos::WindowExtOpenHarmony as _;
@@ -362,12 +371,7 @@ pub fn perform(window: &tao::window::Window, op: WindowOp) -> Result<(), WindowO
         WindowOp::Show => window.set_visible(true),
         WindowOp::Hide => window.set_visible(false),
         WindowOp::ToggleMaximized => window.set_maximized(!window.is_maximized()),
-        WindowOp::Close => {
-            if window.window_id() == Some(0) {
-                return Err(WindowOpError::MainWindowCloseRequiresAppEvent);
-            }
-            window.close();
-        }
+        WindowOp::Close => window.close(),
     }
     Ok(())
 }
@@ -437,10 +441,15 @@ mod tests {
              decorations are disabled"
         );
 
-        let close = WindowOpError::MainWindowCloseRequiresAppEvent;
+        let close = WindowOpError::Unsupported {
+            op: WindowOp::Close,
+            kind: WindowKind::UiAbility,
+            reason: "closing the main UIAbility window must go through the app close event path",
+        };
         assert_eq!(
             close.to_string(),
-            "main window close must be routed through the app close event path"
+            "unsupported window operation Close on UiAbility: closing the main UIAbility window \
+             must go through the app close event path"
         );
 
         let as_error: &dyn std::error::Error = &close;
@@ -485,10 +494,11 @@ mod tests {
         );
     }
 
-    /// UT for `operation_support`.
-    /// # Brief: only hiding the main UIAbility window is rejected with the fixed reason message.
+    /// UT for `operation_support` full 2x7 matrix.
+    /// # Brief: only hiding the main UIAbility window and closing it through the
+    /// window-level API are rejected; the other 12 combinations are supported.
     #[test]
-    fn ut_operation_support_rejects_main_hide() {
+    fn ut_operation_support_matrix() {
         let ops = [
             WindowOp::Minimize,
             WindowOp::Maximize,
@@ -505,12 +515,14 @@ mod tests {
                 "SubWindow op={op:?}"
             );
 
-            let expected_ui = if op == WindowOp::Hide {
-                WindowOpSupport::Unsupported(
+            let expected_ui = match op {
+                WindowOp::Hide => WindowOpSupport::Unsupported(
                     "the main UIAbility window has no window-level hide API",
-                )
-            } else {
-                WindowOpSupport::Supported
+                ),
+                WindowOp::Close => WindowOpSupport::Unsupported(
+                    "closing the main UIAbility window must go through the app close event path",
+                ),
+                _ => WindowOpSupport::Supported,
             };
             assert_eq!(
                 operation_support(WindowKind::UiAbility, op),
@@ -518,10 +530,63 @@ mod tests {
                 "UiAbility op={op:?}"
             );
         }
-        assert_eq!(
-            operation_support(WindowKind::UiAbility, WindowOp::Hide),
-            WindowOpSupport::Unsupported("the main UIAbility window has no window-level hide API")
-        );
+    }
+
+    /// UT for `is_main_window_id` boundaries and the `MAIN_WINDOW_ID` constant.
+    /// # Brief: only `Some(0)` is the main window; extremes and `None` are not.
+    #[test]
+    fn ut_is_main_window_id_matrix() {
+        assert_eq!(MAIN_WINDOW_ID, 0);
+        assert!(is_main_window_id(Some(MAIN_WINDOW_ID)));
+        assert!(is_main_window_id(Some(0)));
+        assert!(!is_main_window_id(Some(1)));
+        assert!(!is_main_window_id(Some(-1)));
+        assert!(!is_main_window_id(Some(i64::MAX)));
+        assert!(!is_main_window_id(Some(i64::MIN)));
+        assert!(!is_main_window_id(None));
+    }
+
+    /// Source assertion that the main window id is centralized.
+    /// # Brief: app.rs uses `is_main_window_id` and neither app.rs nor menu_model.rs
+    /// hardcodes `Some(0)` for the main window id.
+    #[test]
+    fn ut_main_window_id_references_centralized_source() {
+        let app = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(app.contains("is_main_window_id("));
+        assert!(!app.contains("window_id() == Some(0)"));
+        let menu = include_str!("menu_model.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(menu.contains("Some(MAIN_WINDOW_ID)"));
+        assert!(!menu.contains("Some(0)"));
+    }
+
+    /// Source assertion for `perform`/`operation_support` Close consistency.
+    /// # Brief: `perform` checks `operation_support` before matching and the Close
+    /// arm calls `window.close()` directly without an id check; the removed
+    /// `MainWindowCloseRequiresAppEvent` variant has no leftover references.
+    #[test]
+    fn ut_window_ops_close_support_consistency_source() {
+        let production = include_str!("window_ops.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains("MainWindowCloseRequiresAppEvent"));
+        assert!(!production.contains("main window close must be routed"));
+
+        let start = production.find("pub fn perform(").unwrap();
+        let end = production.find("pub fn set_title(").unwrap();
+        let body = &production[start..end];
+        let support_check = body.find("operation_support(kind, op)").unwrap();
+        let match_op = body.find("match op {").unwrap();
+        assert!(support_check < match_op);
+
+        let close_start = body.find("WindowOp::Close =>").unwrap();
+        let close_end = body[close_start..].find("}\n    Ok(())").unwrap() + close_start;
+        let close_arm = &body[close_start..close_end];
+        assert!(close_arm.contains("window.close()"));
+        assert!(!close_arm.contains("window_id"));
     }
 
     /// UT for `title_support` and title error display.
