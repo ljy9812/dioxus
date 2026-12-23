@@ -926,10 +926,7 @@ mod tests {
         ];
         assert_eq!(
             map_ohos_file_selection(&mixed),
-            Ok(vec![
-                PathBuf::from("/a/b.txt"),
-                PathBuf::from("/c d.txt"),
-            ])
+            Ok(vec![PathBuf::from("/a/b.txt"), PathBuf::from("/c d.txt"),])
         );
 
         let all_bad = vec!["file://media/x".to_string(), "http://x".to_string()];
@@ -1012,10 +1009,7 @@ mod tests {
             .unwrap();
         assert!(!production.contains("fn get_file_event_async(&self, parent_window_id: i32)"));
         assert!(production.contains("map_ohos_file_selection"));
-        let app = include_str!("app.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
+        let app = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
         assert!(!app.contains("fn persist_window_state_enabled"));
     }
 
@@ -1032,9 +1026,8 @@ mod tests {
             let header = &production[index.saturating_sub(200)..index];
             assert!(
                 header.contains("cfg_attr(")
-                    && header.contains(
-                        "all(not(target_env = \"ohos\"), feature = \"tokio_runtime\")"
-                    ),
+                    && header
+                        .contains("all(not(target_env = \"ohos\"), feature = \"tokio_runtime\")"),
                 "unscoped allow(dead_code): {header}"
             );
         }

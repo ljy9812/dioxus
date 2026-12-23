@@ -774,13 +774,8 @@ mod tests {
         let _ = std::fs::remove_file(&missing_b);
 
         let mut values = vec![form_entry("keep", "/keep")];
-        let err = append_ohos_file_entries(
-            &mut values,
-            "upload",
-            0,
-            vec![missing_a, missing_b],
-        )
-        .expect_err("all unreadable entries should fail");
+        let err = append_ohos_file_entries(&mut values, "upload", 0, vec![missing_a, missing_b])
+            .expect_err("all unreadable entries should fail");
         assert!(
             err.starts_with("failed to read any OHOS file selection entry: "),
             "err: {err}"
@@ -840,7 +835,9 @@ mod tests {
             "ohos: {ohos}"
         );
         assert!(
-            ohos.contains("tracing::error!(\"failed to spawn the OHOS file dialog thread: {err}\")"),
+            ohos.contains(
+                "tracing::error!(\"failed to spawn the OHOS file dialog thread: {err}\")"
+            ),
             "ohos: {ohos}"
         );
         assert!(

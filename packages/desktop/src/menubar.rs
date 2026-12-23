@@ -620,7 +620,9 @@ mod tests {
             + ohos_start;
         let ohos = &production[ohos_start..ohos_end];
         assert!(
-            ohos.contains("pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String>"),
+            ohos.contains(
+                "pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String>"
+            ),
             "OHOS init_menu_bar must return Result: {ohos}"
         );
         assert!(ohos.contains("menu_bar_window_error"), "ohos: {ohos}");

@@ -1008,7 +1008,9 @@ mod tests {
             "failed to create the root window: boom"
         );
         let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
-        let new_idx = production.find("let webview = WebviewInstance::new(").unwrap();
+        let new_idx = production
+            .find("let webview = WebviewInstance::new(")
+            .unwrap();
         let gate_idx = production[..new_idx]
             .rfind("#[cfg(not(target_env = \"ohos\"))]")
             .unwrap();
@@ -1067,9 +1069,7 @@ mod tests {
     #[test]
     fn ut_root_window_failure_path_source() {
         let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
-        let start = production
-            .find("pub fn handle_start_cause_init")
-            .unwrap();
+        let start = production.find("pub fn handle_start_cause_init").unwrap();
         let end = production[start..]
             .find("pub fn handle_ohos_deep_link")
             .unwrap()
@@ -1077,9 +1077,7 @@ mod tests {
         let body = &production[start..end];
 
         let decision = body.find("next_root_window_init_action(").unwrap();
-        let binding = body
-            .find("let (Some(virtual_dom), Some(mut cfg))")
-            .unwrap();
+        let binding = body.find("let (Some(virtual_dom), Some(mut cfg))").unwrap();
         let visible = body.find("self.is_visible_before_start =").unwrap();
         let with_visible = body.find("with_visible(false)").unwrap();
         let explicit_size = body.find("explicit_window_size =").unwrap();

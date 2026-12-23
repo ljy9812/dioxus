@@ -449,7 +449,10 @@ mod tests {
             assert!(!signature.contains("-> !"), "{name}: {signature}");
         }
 
-        let desktop = include_str!("launch.rs").split("#[cfg(test)]").next().unwrap();
+        let desktop = include_str!("launch.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         for name in [
             "pub fn launch_virtual_dom_blocking(",
             "pub fn launch_virtual_dom(",
@@ -487,7 +490,10 @@ mod tests {
             .next()
             .unwrap();
         let start = launch.find("fn load_debug_env_file()").unwrap();
-        let end = launch[start..].find("/// Registers a bridge plugin").unwrap() + start;
+        let end = launch[start..]
+            .find("/// Registers a bridge plugin")
+            .unwrap()
+            + start;
         let body = &launch[start..end];
         assert!(body.contains("read_env_file(&env_file)"));
         assert!(body.contains("parse_env_file_error(&env_file"));

@@ -1296,7 +1296,9 @@ mod tests {
         let source = include_str!("trayicon.rs");
         let production = source.split("#[cfg(test)]").next().unwrap();
         let block_before = |needle: &str| -> String {
-            let index = production.find(needle).unwrap_or_else(|| panic!("missing: {needle}"));
+            let index = production
+                .find(needle)
+                .unwrap_or_else(|| panic!("missing: {needle}"));
             let start = production[..index]
                 .rfind("\n\n")
                 .map(|position| position + 2)
@@ -1310,7 +1312,10 @@ mod tests {
         ] {
             let block = block_before(needle);
             assert!(block.contains("Placeholder"), "{needle}: {block}");
-            assert!(block.contains("API name compatibility"), "{needle}: {block}");
+            assert!(
+                block.contains("API name compatibility"),
+                "{needle}: {block}"
+            );
             assert!(block.contains("OHOS"), "{needle}: {block}");
             assert!(block.contains(model_hint), "{needle}: {block}");
         }
@@ -1332,7 +1337,9 @@ mod tests {
             "init_tray_icon OHOS branch: {body}"
         );
         assert!(
-            body.contains("#[cfg(any(target_os = \"ios\", target_os = \"android\", target_env = \"ohos\"))]"),
+            body.contains(
+                "#[cfg(any(target_os = \"ios\", target_os = \"android\", target_env = \"ohos\"))]"
+            ),
             "init_tray_icon mobile/OHOS cfg: {body}"
         );
 

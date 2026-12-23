@@ -88,8 +88,8 @@ pub(crate) fn read_error_degrades(message: &str) -> bool {
     let has_201 = lower
         .split(|c: char| !c.is_ascii_digit())
         .any(|token| token == "201");
-    let has_api_13_context = tokens.windows(2).any(|window| window == ["api", "13"])
-        || tokens.iter().any(|token| *token == "api13");
+    let has_api_13_context =
+        tokens.windows(2).any(|window| window == ["api", "13"]) || tokens.contains(&"api13");
     has_201 && has_api_13_context
 }
 
