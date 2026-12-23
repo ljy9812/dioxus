@@ -416,7 +416,9 @@ fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
     #[cfg(debug_assertions)]
     {
         let override_root = dioxus_cli_config::ohos_asset_override_dir();
-        if let Some(bytes) = read_ohos_debug_override(&override_root, &normalized, |msg| tracing::warn!("{msg}")) {
+        if let Some(bytes) =
+            read_ohos_debug_override(&override_root, &normalized, |msg| tracing::warn!("{msg}"))
+        {
             return Some(bytes);
         }
     }
@@ -573,9 +575,8 @@ mod tests {
         let dir = temp_test_dir("missing");
 
         let mut warnings: Vec<String> = Vec::new();
-        let bytes = read_ohos_debug_override(&dir, "hello.txt", |msg| {
-            warnings.push(msg.to_string())
-        });
+        let bytes =
+            read_ohos_debug_override(&dir, "hello.txt", |msg| warnings.push(msg.to_string()));
         assert_eq!(bytes, None);
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
 
@@ -591,9 +592,8 @@ mod tests {
         std::fs::create_dir_all(&override_path).expect("create directory at override path");
 
         let mut warnings: Vec<String> = Vec::new();
-        let bytes = read_ohos_debug_override(&dir, "hello.txt", |msg| {
-            warnings.push(msg.to_string())
-        });
+        let bytes =
+            read_ohos_debug_override(&dir, "hello.txt", |msg| warnings.push(msg.to_string()));
         assert_eq!(bytes, None);
         assert_eq!(warnings.len(), 1, "warnings: {warnings:?}");
         let message = &warnings[0];
@@ -675,7 +675,8 @@ mod tests {
         );
 
         for helper in ["normalize_ohos_asset_path", "find_rawfile_candidate"] {
-            let needle = format!("#[cfg(any(target_env = \"ohos\", test))]\npub(crate) fn {helper}(");
+            let needle =
+                format!("#[cfg(any(target_env = \"ohos\", test))]\npub(crate) fn {helper}(");
             assert!(native.contains(&needle), "native.rs {helper} cfg missing");
         }
     }

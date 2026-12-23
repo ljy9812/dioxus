@@ -682,8 +682,14 @@ fn ohos_plugin_hash_length_prefix_unambiguous() {
 #[test]
 fn ohos_plugin_hash_doc_and_no_default_hasher() {
     let source = include_str!("../ohos.rs");
-    assert!(!source.contains("DefaultHasher"), "DefaultHasher still present");
-    assert!(!source.contains("std::hash::Hash"), "std::hash::Hash still present");
+    assert!(
+        !source.contains("DefaultHasher"),
+        "DefaultHasher still present"
+    );
+    assert!(
+        !source.contains("std::hash::Hash"),
+        "std::hash::Hash still present"
+    );
     for needle in ["FNV-1a", "deterministic", "not cryptographic"] {
         assert!(source.contains(needle), "missing doc phrase: {needle}");
     }
@@ -709,7 +715,9 @@ fn ohos_plugin_hash_shared_across_platform_prefixes() {
     let ohos_hash = ohos.strip_prefix("__ffi_ohos_").expect("ohos prefix");
     assert_eq!(
         ohos_hash,
-        android.strip_prefix("__ffi_android_").expect("android prefix")
+        android
+            .strip_prefix("__ffi_android_")
+            .expect("android prefix")
     );
     assert_eq!(
         ohos_hash,

@@ -93,7 +93,10 @@ mod tests {
             output.contains("export_name = \"__MANGANIS__deadbeef\""),
             "missing __MANGANIS__ symbol: {output}"
         );
-        assert!(!output.contains("used"), "unexpected used attribute: {output}");
+        assert!(
+            !output.contains("used"),
+            "unexpected used attribute: {output}"
+        );
     }
 
     /// UT for the generic link section helper.
@@ -121,7 +124,10 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .expect("production segment");
-        assert!(!production.contains("if false"), "dead branch still present");
+        assert!(
+            !production.contains("if false"),
+            "dead branch still present"
+        );
         assert!(!production.contains("used_attr"), "used_attr still present");
     }
 }
