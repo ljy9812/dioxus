@@ -304,7 +304,13 @@ pub fn visible() -> TestFuture {
             );
         }
         match window_ops::perform(main, WindowOp::Close) {
-            Err(WindowOpError::MainWindowCloseRequiresAppEvent) => {}
+            Err(WindowOpError::Unsupported {
+                op: WindowOp::Close,
+                kind: WindowKind::UiAbility,
+                reason,
+            }) if reason
+                == "closing the main UIAbility window must go through the app close event path" => {
+            }
             other => {
                 return TestOutcome::Fail(format!(
                     "perform(main, Close) returned unexpected result: {other:?}"
