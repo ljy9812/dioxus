@@ -712,12 +712,10 @@ mod tests {
                     depth += 1;
                     started = true;
                 }
-                b'}' => {
-                    if started {
-                        depth -= 1;
-                        if depth == 0 {
-                            return &source[start..start + idx + 1];
-                        }
+                b'}' if started => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &source[start..start + idx + 1];
                     }
                 }
                 _ => {}
