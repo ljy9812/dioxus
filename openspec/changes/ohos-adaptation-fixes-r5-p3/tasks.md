@@ -38,8 +38,8 @@
 
 ## 4. linker.rs 死分支清理（T11–T13）
 
-- [ ] 4.1 在 `packages/manganis/manganis-macro/src/linker.rs` 新增 `#[cfg(test)] mod tests`：`linker_asset_section_output_unchanged`（hash `deadbeef` 输出含 `export_name = "__ASSETS__deadbeef"` 与 `export_name = "__MANGANIS__deadbeef"`，不含 `used`）、`linker_inner_section_keeps_used`（`generate_link_section_inner` 输出 `# [used]` 出现 2 次）、`linker_source_has_no_dead_branch`（`include_str!("linker.rs")` 取 `split("#[cfg(test)]").next()` 生产段，不含 `if false` 与 `used_attr`）；验证红灯 — anchor: packages/manganis/manganis-macro/src/linker.rs::generate_link_section
-- [ ] 4.2 删除 `used_attr` 定义（`if false { ... } else { ... }`）与两处 `#used_attr` 插值，保持 `generate_link_section` 输出 token 不变；验证 `cargo test -p manganis-macro` 绿灯 — anchor: packages/manganis/manganis-macro/src/linker.rs::generate_link_section
+- [x] 4.1 在 `packages/manganis/manganis-macro/src/linker.rs` 新增 `#[cfg(test)] mod tests`：`linker_asset_section_output_unchanged`（hash `deadbeef` 输出含 `export_name = "__ASSETS__deadbeef"` 与 `export_name = "__MANGANIS__deadbeef"`，不含 `used`）、`linker_inner_section_keeps_used`（`generate_link_section_inner` 输出 `# [used]` 出现 2 次）、`linker_source_has_no_dead_branch`（`include_str!("linker.rs")` 取 `split("#[cfg(test)]").next()` 生产段，不含 `if false` 与 `used_attr`）；验证红灯 — anchor: packages/manganis/manganis-macro/src/linker.rs::generate_link_section
+- [x] 4.2 删除 `used_attr` 定义（`if false { ... } else { ... }`）与两处 `#used_attr` 插值，保持 `generate_link_section` 输出 token 不变；验证 `cargo test -p manganis-macro` 绿灯 — anchor: packages/manganis/manganis-macro/src/linker.rs::generate_link_section
 
 ## 5. manganis-core 平台模型清理（T14）
 

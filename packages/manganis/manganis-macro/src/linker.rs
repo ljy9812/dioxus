@@ -51,12 +51,6 @@ pub fn generate_link_section(asset: impl ToTokens, asset_hash: &str) -> TokenStr
     let export_name = syn::LitStr::new(&format!("{}{}", prefix_current, hash), position);
     let legacy_export_name = syn::LitStr::new(&format!("{}{}", prefix_legacy, hash), position);
 
-    let used_attr = if false {
-        quote! { #[used] }
-    } else {
-        quote! {}
-    };
-
     quote! {
         // We bundle both the legacy and new link sections for compatibility.
         static __LEGACY_LINK_SECTION: &'static [u8] = {
@@ -64,7 +58,6 @@ pub fn generate_link_section(asset: impl ToTokens, asset_hash: &str) -> TokenStr
             const __BYTES: &[u8] = __BUFFER.as_ref();
             const __LEN: usize = __BYTES.len();
 
-            #used_attr
             #[unsafe(export_name = #legacy_export_name)]
             static __LINK_SECTION: [u8; __LEN] = #copy_bytes_fn(__BYTES);
             &__LINK_SECTION
@@ -75,10 +68,60 @@ pub fn generate_link_section(asset: impl ToTokens, asset_hash: &str) -> TokenStr
             const __BYTES: &[u8] = __BUFFER.as_ref();
             const __LEN: usize = __BYTES.len();
 
-            #used_attr
             #[unsafe(export_name = #export_name)]
             static __LINK_SECTION: [u8; __LEN] = #copy_bytes_fn(__BYTES);
             &__LINK_SECTION
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quote::quote;
+
+    /// UT for asset link section output.
+    /// # Brief: both export symbols are emitted without `#[used]`.
+    #[test]
+    fn linker_asset_section_output_unchanged() {
+        let output = generate_link_section(quote! { MANGANIS_ASSET }, "deadbeef").to_string();
+        assert!(
+            output.contains("export_name = \"__ASSETS__deadbeef\""),
+            "missing __ASSETS__ symbol: {output}"
+        );
+        assert!(
+            output.contains("export_name = \"__MANGANIS__deadbeef\""),
+            "missing __MANGANIS__ symbol: {output}"
+        );
+        assert!(!output.contains("used"), "unexpected used attribute: {output}");
+    }
+
+    /// UT for the generic link section helper.
+    /// # Brief: the inner helper keeps both `#[used]` attributes.
+    #[test]
+    fn linker_inner_section_keeps_used() {
+        let output = generate_link_section_inner(
+            quote! { ITEM },
+            "deadbeef",
+            "__ASSETS__",
+            quote! { serialize_item },
+            quote! { copy_bytes },
+            quote! { Buffer },
+        )
+        .to_string();
+        assert_eq!(output.matches("# [used]").count(), 2, "output: {output}");
+    }
+
+    /// UT for the linker source guard.
+    /// # Brief: the production segment has no `if false` dead branch or `used_attr` binding.
+    #[test]
+    fn linker_source_has_no_dead_branch() {
+        let source = include_str!("linker.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment");
+        assert!(!production.contains("if false"), "dead branch still present");
+        assert!(!production.contains("used_attr"), "used_attr still present");
     }
 }
