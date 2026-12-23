@@ -115,7 +115,7 @@ pub(crate) fn apply_root_window_failure(control_flow: &mut ControlFlow, err: &st
   - OHOS：`ohos_platforms::init_menu_bar(menu, window)` 返回 `Result<(), String>`。
   - iOS/Android：`let _ = (menu, window); Ok(())`（`DioxusMenu = ()`）。
 - 桌面实现：
-  - Windows：`menu.init_for_hwnd(window.hwnd()); Ok(())`。
+  - Windows：`menu.init_for_hwnd(window.hwnd()).map_err(|err| format!("failed to initialize the Windows menu bar: {err}"))?; Ok(())`。
   - macOS：`menu.init_for_nsapp(); Ok(())`。
   - Linux：`menu.init_for_gtk_window(window.gtk_window(), window.default_vbox()).map_err(|err| format!("failed to initialize the GTK menu bar: {err}"))?; Ok(())`（消除 `.unwrap()` panic）。
 - OHOS 实现：
@@ -163,7 +163,7 @@ pub(crate) fn apply_root_window_failure(control_flow: &mut ControlFlow, err: &st
 - `spawn_blocking_io` 用 `#[cfg(any(target_env = "ohos", test, not(feature = "tokio_runtime")))]` 取代 `#[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]`。
 
 **协议响应（`protocol.rs`）**：
-- `empty_file_dialog_response()` 保留为 `#[cfg(test)]` 测试 helper，固化 200 与精确 body `{"event":"","target":0,"bubbles":false,"target_name":"","values":[]}`；OHOS 取消路径经 `respond_to_file_dialog(file_dialog, Vec::new(), responder)` 序列化同一结构。
+- `empty_file_dialog_response()` 保留为 `#[cfg(test)]` 测试 helper，固化 200 与精确 body `{"event":"","target":0,"bubbles":false,"target_name":"","values":[]}`；OHOS 取消路径经 `respond_to_file_dialog(file_dialog, Vec::new(), responder)` 序列化同一请求对象且 `values` 为空列表。
 - 新增 `file_dialog_error_response(message: &str) -> Response<Vec<u8>>`：
   - 状态 `500 INTERNAL_SERVER_ERROR`，`Content-Type: application/json`。
   - body 为 JSON 对象：`event: ""`、`target: 0`、`bubbles: false`、`target_name: ""`、`values: []`、`error: message`（`serde_json` 转义；`values: []` 保证前端 `resp.values` 不触发 TypeError；不 panic，序列化失败回退固定 JSON）。
@@ -465,7 +465,7 @@ has_201 && has_api_13_context
 
 - 使用各文件既有 `#[cfg(test)] mod tests`；不新增 crate 依赖。若 `dioxus-desktop` 已有 `tempfile` dev 依赖则复用，否则用 `std::env::temp_dir().join(format!("dioxus-ohos-{name}-{pid}-{counter}"))` 并在测试结束清理（helper 放测试模块内）。
 - 源码断言统一用 `include_str!("...")` + `split("#[cfg(test)]").next()` 取生产段，断言关键调用/常量/文案/禁止字符串；对 `packages/dioxus/Cargo.toml` 用 `include_str!("../Cargo.toml")`。
-- 环境变量测试（`resolve_devserver_url`）使用静态 `Mutex` 串行化，保存并恢复 `DIOXUS_DEVSERVER_IP`/`DIOXUS_DEVSERVER_PORT`（含 `remove_var` 恢复未设置状态），避免并行测试污染；edition 2021 下 `std::env::set_var`/`remove_var` 为安全函数，集中在 `DevserverEnvGuard::set` 并注释调用方需持有 `ENV_LOCK`。
+- 环境变量测试（`resolve_devserver_url`）使用静态 `Mutex` 串行化，保存并恢复 `DIOXUS_DEVSERVER_IP`/`DIOXUS_DEVSERVER_PORT`（含 `remove_var` 恢复未设置状态），避免并行测试污染；edition 2021 下 `std::env::set_var`/`remove_var` 为安全函数，集中在 `DevserverEnvGuard`（`set`/`Drop`，Drop 在持有 `ENV_LOCK` 期间执行）并注释调用方需持有 `ENV_LOCK`。
 - `append_ohos_file_entries` 测试用 `std::env::temp_dir()` 临时文件（可读）与不存在的唯一路径（不可读），测试后删除临时文件。
 - `DesktopFileData` metadata 测试用临时文件内容 `b"hello"` 与 `std::fs::metadata` 对照；缺失路径用唯一不存在路径。
 - OHOS cfg 代码由 `scripts/host-check.ps1` 的 `runner ohos target` 检查编译；执行前加载 `env.ps1` 并设置 `DIOXUS_OHOS_ABILITY_SRC`；同一时刻仅运行一条 cargo/dx 命令。

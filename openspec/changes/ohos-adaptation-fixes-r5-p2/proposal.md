@@ -40,7 +40,7 @@
 - `packages/desktop/src/menubar.rs`
   - `pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) -> Result<(), String>`；移除该函数上的 `#[allow(unused)]` 与桌面内部 `desktop_platforms::init_menu_bar` 的无依据 `#[allow(unused)]`。
   - OHOS `init_menu_bar`：`window_key_for` 失败返回 `Err(ohos_boot::menu_bar_window_error(err))`；线程 spawn 失败返回 `Err(ohos_boot::menu_bar_spawn_error(err))`；异步 `set_menubar_key` 失败保持 `tracing::error!("failed to set the OHOS menu bar: {err}")` 并在函数文档中说明非阻塞初始化无法传播异步失败。
-  - 桌面 `desktop_platforms::init_menu_bar` 返回 `Result<(), String>`：Windows/macOS 返回 `Ok(())`；Linux `init_for_gtk_window(...).map_err(|err| format!("failed to initialize the GTK menu bar: {err}"))?`（消除 `.unwrap()` panic）；iOS/Android 用 `let _ = (menu, window); Ok(())`。
+  - 桌面 `desktop_platforms::init_menu_bar` 返回 `Result<(), String>`：Windows `init_for_hwnd(...).map_err(|err| format!("failed to initialize the Windows menu bar: {err}"))?`；macOS 返回 `Ok(())`；Linux `init_for_gtk_window(...).map_err(|err| format!("failed to initialize the GTK menu bar: {err}"))?`（消除 `.unwrap()` panic）；iOS/Android 用 `let _ = (menu, window); Ok(())`。
 - `packages/desktop/src/webview.rs`
   - `try_new` 中 `crate::menubar::init_menu_bar(menu, &window).map_err(|err| format!("failed to initialize the menu bar: {err}"))?`，使菜单栏失败沿窗口创建错误传播（OHOS 根窗口失败进入退出路径；非 OHOS 根窗口 `new` 保持 fail-fast panic，子窗口向上传播）。
 - `packages/desktop/src/ohos_boot.rs`（+ 测试）

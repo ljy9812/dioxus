@@ -665,6 +665,10 @@ mod tests {
         );
         assert!(body.contains("map_err"), "body: {body}");
         assert!(body.contains("init_for_hwnd"), "body: {body}");
+        assert!(
+            body.contains("failed to initialize the Windows menu bar: {err}"),
+            "body: {body}"
+        );
         assert!(body.contains("init_for_nsapp"), "body: {body}");
         assert!(!body.contains(".unwrap()"), "body: {body}");
     }

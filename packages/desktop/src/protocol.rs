@@ -876,9 +876,16 @@ mod tests {
             respond.contains("failed to read the selected file metadata"),
             "respond: {respond}"
         );
-        assert!(
-            respond.contains("responder.respond(file_dialog_error_response(&message))"),
-            "respond: {respond}"
-        );
+        let non_ohos_start = respond.find("#[cfg(not(target_env = \"ohos\"))]").unwrap();
+        let non_ohos = &respond[non_ohos_start..];
+        let metadata_pos = non_ohos
+            .find("failed to read the selected file metadata")
+            .unwrap();
+        let respond_pos = non_ohos[metadata_pos..]
+            .find("responder.respond(file_dialog_error_response(&message))")
+            .unwrap()
+            + metadata_pos;
+        let return_pos = non_ohos[respond_pos..].find("return Err(err);").unwrap() + respond_pos;
+        assert!(metadata_pos < respond_pos && respond_pos < return_pos);
     }
 }

@@ -7,9 +7,9 @@ OHOS 文件对话框请求解析失败 SHALL 记录错误并向 responder 返回
 
 #### Scenario: 空响应结构
 - **WHEN** 检查测试 helper `empty_file_dialog_response()` 与取消路径的响应
-- **THEN** 状态为 200，`Content-Type` 为 `application/json`
-- **AND** body 为 `{"event":"","target":0,"bubbles":false,"target_name":"","values":[]}`
-- **AND** `empty_file_dialog_response()` 位于 `#[cfg(test)]` 测试模块，仅用于固化响应结构；OHOS 取消路径通过 `respond_to_file_dialog(file_dialog, Vec::new(), responder)` 序列化同一空列表结构
+- **THEN** helper 返回状态 200，`Content-Type` 为 `application/json`
+- **AND** helper body 精确为 `{"event":"","target":0,"bubbles":false,"target_name":"","values":[]}`
+- **AND** `empty_file_dialog_response()` 位于 `#[cfg(test)]` 测试模块，仅用于固化响应结构；OHOS 取消路径通过 `respond_to_file_dialog(file_dialog, Vec::new(), responder)` 序列化完整请求对象（含原请求字段与 `accept`/`multiple`/`directory`）且 `values` 为空列表，状态 200、`Content-Type` 为 `application/json`
 
 #### Scenario: 解析失败
 - **WHEN** 请求缺少注入 header 或 header JSON 非法
