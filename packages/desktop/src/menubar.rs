@@ -27,8 +27,10 @@ pub type DioxusMenuIcon = ();
 
 /// Initializes the menu bar for the window.
 ///
-/// Returns an error when the platform menu bar initialization fails so the
-/// caller can abort window creation.
+/// Returns an error when synchronous platform menu bar initialization fails so
+/// the caller can abort window creation. On OHOS the native menu is set on a
+/// worker thread, so an asynchronous failure cannot be propagated and is only
+/// logged as an error (see `ohos_platforms::init_menu_bar`).
 pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) -> Result<(), String> {
     #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
     {

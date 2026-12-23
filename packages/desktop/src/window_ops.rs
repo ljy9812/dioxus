@@ -858,4 +858,22 @@ mod tests {
             Some((0xFF, 0x80, 0x00, 0xC8))
         );
     }
+
+    /// Source assertion for allow hygiene in window_ops.rs.
+    /// # Brief: the module is compiled only for OHOS or tests, so no allow(dead_code)/allow(unused) attributes remain.
+    #[test]
+    fn ut_no_unjustified_allow_in_p2_scope_source() {
+        let production = include_str!("window_ops.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            !production.contains("allow(dead_code)"),
+            "window_ops.rs still has allow(dead_code)"
+        );
+        assert!(
+            !production.contains("allow(unused)"),
+            "window_ops.rs still has allow(unused)"
+        );
+    }
 }

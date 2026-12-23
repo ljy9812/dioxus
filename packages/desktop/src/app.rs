@@ -147,6 +147,15 @@ impl App {
     /// back to tao at the end of that callback. Even though `tick` resets the
     /// flow to `Wait` for later events, `root_window_failed` makes any repeated
     /// `Init` decide `Exit` again without touching the consumed config.
+    /// Resets `control_flow` to `Wait` for the current event and dispatches the
+    /// event to handlers.
+    ///
+    /// The reset is intentional: on OHOS a root window creation failure sets
+    /// `ControlFlow::Exit` for that callback via [`apply_root_window_failure`],
+    /// and the event loop copies `app.control_flow` after every callback. If
+    /// the platform delivers another `Init` later, `tick` resets to `Wait`
+    /// first and [`next_root_window_init_action`] sees `root_window_failed`
+    /// and re-enters `Exit`.
     pub fn tick(&mut self, window_event: &Event<'_, UserWindowEvent>) {
         self.control_flow = ControlFlow::Wait;
         self.shared

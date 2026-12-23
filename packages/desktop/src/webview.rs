@@ -645,6 +645,10 @@ impl WebviewInstance {
         let menu = if cfg!(not(any(target_os = "android", target_os = "ios"))) {
             let menu_option = cfg.menu.into();
             if let Some(menu) = &menu_option {
+                // Menu bar init errors abort this window's creation and are
+                // returned from `try_new`: on OHOS the root window path records
+                // `root_window_failed` and exits the event loop, while a child
+                // window surfaces the error to `try_create_window`'s caller.
                 crate::menubar::init_menu_bar(menu, &window)
                     .map_err(|err| format!("failed to initialize the menu bar: {err}"))?;
             }

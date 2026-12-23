@@ -1002,6 +1002,44 @@ mod tests {
         assert!(!production.contains("#[allow(unused)]\nimpl FileDialogRequest"));
     }
 
+    /// Source assertion for removed dead wrapper and helper.
+    /// # Brief: the OHOS-only get_file_event_async(parent_window_id) wrapper and persist_window_state_enabled are gone; map_ohos_file_selection is present.
+    #[test]
+    fn ut_dead_wrapper_and_helper_removed_source() {
+        let production = include_str!("file_upload.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains("fn get_file_event_async(&self, parent_window_id: i32)"));
+        assert!(production.contains("map_ohos_file_selection"));
+        let app = include_str!("app.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!app.contains("fn persist_window_state_enabled"));
+    }
+
+    /// Source assertion for allow hygiene in file_upload.rs.
+    /// # Brief: remaining allow(dead_code) attributes are scoped cfg_attr for non-OHOS tokio builds, not bare allows.
+    #[test]
+    fn ut_no_unjustified_allow_in_p2_scope_source() {
+        let production = include_str!("file_upload.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains("#[allow(unused)]"));
+        for (index, _) in production.match_indices("allow(dead_code)") {
+            let header = &production[index.saturating_sub(200)..index];
+            assert!(
+                header.contains("cfg_attr(")
+                    && header.contains(
+                        "all(not(target_env = \"ohos\"), feature = \"tokio_runtime\")"
+                    ),
+                "unscoped allow(dead_code): {header}"
+            );
+        }
+    }
+
     /// Source assertion for `try_get_file_event_async` error prefixes and URI mapping.
     /// # Brief: option and picker failures use distinct prefixes and the selection is
     /// mapped through `map_ohos_file_selection` without inline filter_map.

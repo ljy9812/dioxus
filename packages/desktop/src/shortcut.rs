@@ -2283,4 +2283,38 @@ mod tests {
         assert!(doc.contains("validate()"), "doc: {doc}");
         assert!(doc.contains("HotKeyParseError"), "doc: {doc}");
     }
+
+    /// Source assertion for allow hygiene in shortcut.rs.
+    /// # Brief: only the documented ohos_model host-test cfg_attr allow(dead_code) remains; ShortcutInner has no allow.
+    #[test]
+    fn ut_no_unjustified_allow_in_p2_scope_source() {
+        let production = include_str!("shortcut.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains("#[allow(unused)]"));
+        let mut allowed = 0;
+        for (index, _) in production.match_indices("allow(dead_code)") {
+            let header = &production[index.saturating_sub(260)..index];
+            assert!(
+                header.contains("#[cfg_attr(not(target_env = \"ohos\"), "),
+                "unexpected allow(dead_code): {header}"
+            );
+            assert!(
+                header.contains("runtime-only"),
+                "ohos_model allow must stay documented: {header}"
+            );
+            allowed += 1;
+        }
+        assert_eq!(
+            allowed, 1,
+            "only the documented ohos_model allow should remain"
+        );
+        let inner_start = production.find("struct ShortcutInner").unwrap();
+        let inner_header = &production[inner_start.saturating_sub(120)..inner_start];
+        assert!(
+            !inner_header.contains("allow("),
+            "ShortcutInner: {inner_header}"
+        );
+    }
 }

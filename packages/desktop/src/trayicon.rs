@@ -39,8 +39,12 @@ pub type DioxusTray = tray_icon::TrayIcon;
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub type DioxusTray = ();
 
-/// initializes a tray icon
-#[allow(unused)]
+/// Initializes a desktop tray icon and provides it as context.
+///
+/// On desktop non-OHOS targets this builds the `tray-icon` handle from `menu`
+/// and `icon`. On iOS/Android/OHOS there is no desktop tray API: the
+/// parameters are consumed and ignored, and the placeholder `()` handle is
+/// returned (the OHOS status bar tray uses the `TrayItem` model instead).
 pub fn init_tray_icon(menu: DioxusTrayMenu, icon: Option<DioxusTrayIcon>) -> DioxusTray {
     #[cfg(all(
         any(target_os = "windows", target_os = "linux", target_os = "macos"),
@@ -62,6 +66,12 @@ pub fn init_tray_icon(menu: DioxusTrayMenu, icon: Option<DioxusTrayIcon>) -> Dio
         };
 
         provide_context(tray.build().expect("tray icon builder failed"))
+    }
+    #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+    {
+        // Desktop tray icons are unavailable on mobile/OHOS; the OHOS status
+        // bar tray is managed through the `TrayItem` model instead.
+        let _ = (menu, icon);
     }
 }
 
@@ -1276,3 +1286,71 @@ pub(crate) use ohos_platforms::init;
 pub use ohos_platforms::query_statusbar_items;
 #[cfg(target_env = "ohos")]
 pub use ohos_platforms::{add, execute_predefined, remove, update_icon, update_menu, update_tips};
+
+#[cfg(test)]
+mod tests {
+    /// Source assertion for placeholder type docs and OHOS tray parameter consumption.
+    /// # Brief: DioxusTrayMenu/TrayIcon/Tray placeholders document API compatibility and the status bar model; DioxusMenuIcon documents MenuItemData bytes rather than muda Icon; init_tray_icon has no allow(unused) and consumes params on OHOS.
+    #[test]
+    fn ut_placeholder_types_documented_source() {
+        let source = include_str!("trayicon.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        let block_before = |needle: &str| -> String {
+            let index = production.find(needle).unwrap_or_else(|| panic!("missing: {needle}"));
+            let start = production[..index]
+                .rfind("\n\n")
+                .map(|position| position + 2)
+                .unwrap_or(0);
+            production[start..index].to_string()
+        };
+        for (needle, model_hint) in [
+            ("pub type DioxusTrayMenu = ();", "TrayItem"),
+            ("pub type DioxusTrayIcon = ();", "TrayIconImage"),
+            ("pub type DioxusTray = ();", "status bar item"),
+        ] {
+            let block = block_before(needle);
+            assert!(block.contains("Placeholder"), "{needle}: {block}");
+            assert!(block.contains("API name compatibility"), "{needle}: {block}");
+            assert!(block.contains("OHOS"), "{needle}: {block}");
+            assert!(block.contains(model_hint), "{needle}: {block}");
+        }
+
+        let fn_start = production
+            .find("pub fn init_tray_icon(")
+            .expect("init_tray_icon present");
+        let header = &production[fn_start.saturating_sub(200)..fn_start];
+        assert!(
+            !header.contains("allow(unused)"),
+            "init_tray_icon header: {header}"
+        );
+        let fn_end = production
+            .find("/// Returns a default tray icon menu")
+            .expect("default_tray_icon doc present");
+        let body = &production[fn_start..fn_end];
+        assert!(
+            body.contains("let _ = (menu, icon);"),
+            "init_tray_icon OHOS branch: {body}"
+        );
+        assert!(
+            body.contains("#[cfg(any(target_os = \"ios\", target_os = \"android\", target_env = \"ohos\"))]"),
+            "init_tray_icon mobile/OHOS cfg: {body}"
+        );
+
+        let menubar = include_str!("menubar.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let icon_index = menubar
+            .find("pub type DioxusMenuIcon = ();")
+            .expect("DioxusMenuIcon placeholder present");
+        let icon_start = menubar[..icon_index]
+            .rfind("\n\n")
+            .map(|position| position + 2)
+            .unwrap_or(0);
+        let icon_block = &menubar[icon_start..icon_index];
+        assert!(icon_block.contains("Placeholder"), "{icon_block}");
+        assert!(icon_block.contains("MenuItemData"), "{icon_block}");
+        assert!(icon_block.contains("muda"), "{icon_block}");
+        assert!(icon_block.contains("not through"), "{icon_block}");
+    }
+}
