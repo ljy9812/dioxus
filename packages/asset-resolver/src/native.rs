@@ -686,20 +686,13 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for (ext, expected) in table {
             assert!(seen.insert(*ext), "duplicate extension: {ext}");
-            assert_eq!(
-                get_mime_from_ext(Some(ext)),
-                *expected,
-                "extension: {ext}"
-            );
+            assert_eq!(get_mime_from_ext(Some(ext)), *expected, "extension: {ext}");
         }
         assert_eq!(
             get_mime_from_ext(Some("unknownext")),
             "application/octet-stream"
         );
-        assert_eq!(
-            get_mime_from_ext(Some("com")),
-            "application/octet-stream"
-        );
+        assert_eq!(get_mime_from_ext(Some("com")), "application/octet-stream");
         assert_eq!(get_mime_from_ext(None), "application/octet-stream");
     }
 
@@ -725,18 +718,11 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, contents).expect("write fixture");
             let ext = path.extension().and_then(|ext| ext.to_str());
-            assert_eq!(
-                mime(&path),
-                get_mime_from_ext(ext),
-                "fixture: {name}"
-            );
+            assert_eq!(mime(&path), get_mime_from_ext(ext), "fixture: {name}");
         }
         assert_eq!(mime(&dir.join("a.png")), "image/png");
         assert_eq!(mime(&dir.join("a.unknownext")), "application/octet-stream");
-        assert_eq!(
-            mime(&dir.join("a.svg")),
-            "image/svg+xml; charset=utf-8"
-        );
+        assert_eq!(mime(&dir.join("a.svg")), "image/svg+xml; charset=utf-8");
 
         let noext_png = dir.join("noext_png");
         std::fs::write(&noext_png, png_bytes).expect("write png fixture");

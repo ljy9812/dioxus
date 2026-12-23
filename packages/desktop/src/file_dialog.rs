@@ -596,15 +596,16 @@ mod tests {
             .replace("\r\n", "\n");
         assert!(!production.contains("#[allow(dead_code)]"));
         assert!(!production.contains("#[allow(unused)]"));
-        let occurrences: Vec<usize> = production.match_indices("allow(dead_code)").map(|(i, _)| i).collect();
+        let occurrences: Vec<usize> = production
+            .match_indices("allow(dead_code)")
+            .map(|(i, _)| i)
+            .collect();
         assert_eq!(occurrences.len(), 3, "unexpected allow(dead_code) count");
         for index in occurrences {
             let header = &production[index.saturating_sub(400)..index];
             assert!(
                 header.contains("#[cfg_attr(not(target_env = \"ohos\"), ")
-                    || header.contains(
-                        "#[cfg_attr(not(any(test, target_env = \"ohos\")), "
-                    ),
+                    || header.contains("#[cfg_attr(not(any(test, target_env = \"ohos\")), "),
                 "allow(dead_code) must be precisely gated: {header}"
             );
             assert!(

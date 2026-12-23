@@ -14,8 +14,9 @@ use openharmony_ability_plugin_autostart::{AutostartClient, AutostartExt};
 fn client() -> anyhow::Result<AutostartClient> {
     let app = crate::launch::ohos_app()
         .ok_or_else(|| anyhow::anyhow!("OHOS ability runtime is not initialized"))?;
-    app.autostart()
-        .map_err(|error| anyhow::Error::new(error).context("failed to create OHOS autostart client"))
+    app.autostart().map_err(|error| {
+        anyhow::Error::new(error).context("failed to create OHOS autostart client")
+    })
 }
 
 /// Reports whether the platform supports toggling autostart programmatically.
@@ -32,13 +33,10 @@ pub fn supports_programmatic_toggle() -> bool {
 /// the system UI.
 #[cfg(target_env = "ohos")]
 pub async fn enable() -> anyhow::Result<()> {
-    client()?
-        .enable()
-        .await
-        .map_err(|error| {
-            anyhow::Error::new(error)
-                .context("failed to open OHOS autostart settings to enable autostart")
-        })
+    client()?.enable().await.map_err(|error| {
+        anyhow::Error::new(error)
+            .context("failed to open OHOS autostart settings to enable autostart")
+    })
 }
 
 /// Opens the system autostart settings page to disable autostart.
@@ -47,13 +45,10 @@ pub async fn enable() -> anyhow::Result<()> {
 /// the system UI.
 #[cfg(target_env = "ohos")]
 pub async fn disable() -> anyhow::Result<()> {
-    client()?
-        .disable()
-        .await
-        .map_err(|error| {
-            anyhow::Error::new(error)
-                .context("failed to open OHOS autostart settings to disable autostart")
-        })
+    client()?.disable().await.map_err(|error| {
+        anyhow::Error::new(error)
+            .context("failed to open OHOS autostart settings to disable autostart")
+    })
 }
 
 /// Reports whether autostart is currently enabled (`false` below API 21).

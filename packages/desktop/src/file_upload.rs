@@ -1047,7 +1047,10 @@ mod tests {
             mtime_docs.contains("missing") && mtime_docs.contains("unreadable"),
             "last_modified docs: {mtime_docs}"
         );
-        assert!(mtime_docs.contains("`0`"), "last_modified docs: {mtime_docs}");
+        assert!(
+            mtime_docs.contains("`0`"),
+            "last_modified docs: {mtime_docs}"
+        );
     }
 
     /// Source assertion for file upload module hygiene.
@@ -1108,7 +1111,10 @@ mod tests {
             count += 1;
             let header = &production[..index];
             let attr_start = header.rfind("#[cfg_attr(").unwrap_or_else(|| {
-                panic!("unscoped allow(dead_code): {}", &header[header.len().saturating_sub(200)..])
+                panic!(
+                    "unscoped allow(dead_code): {}",
+                    &header[header.len().saturating_sub(200)..]
+                )
             });
             let attr_end = production[attr_start..]
                 .find(")]")
@@ -1129,7 +1135,10 @@ mod tests {
                 &after_attr[..after_attr.len().min(120)]
             );
         }
-        assert_eq!(count, 3, "expected exactly three scoped allow(dead_code) attrs");
+        assert_eq!(
+            count, 3,
+            "expected exactly three scoped allow(dead_code) attrs"
+        );
     }
 
     /// Source assertion for `try_get_file_event_async` error prefixes and URI mapping.

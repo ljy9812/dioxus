@@ -465,10 +465,7 @@ mod tests {
             !production.contains("auto_subscribe"),
             "auto-subscribe must stay disabled"
         );
-        let compact: String = production
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect();
+        let compact: String = production.chars().filter(|c| !c.is_whitespace()).collect();
         assert!(compact.contains("onNewWant"), "docs must mention onNewWant");
         assert!(compact.contains("p3designD13"), "docs must cite p3 D13");
         assert!(

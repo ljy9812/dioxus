@@ -403,10 +403,9 @@ impl WebviewInstance {
         // conversion used for child windows so both paths agree.
         #[cfg(target_env = "ohos")]
         if is_root {
-            if let Some(rgba) = ohos_webview_background_rgba(
-                cfg.window.window.transparent,
-                cfg.background_color,
-            ) {
+            if let Some(rgba) =
+                ohos_webview_background_rgba(cfg.window.window.transparent, cfg.background_color)
+            {
                 window = window.with_background_color(rgba);
             }
         }
@@ -787,9 +786,7 @@ impl WebviewInstance {
                         _ = self.desktop_context.webview.evaluate_script(&script);
                     }
                     None => {
-                        tracing::debug!(
-                            "edits disabled; skipping waitForRequest re-injection"
-                        );
+                        tracing::debug!("edits disabled; skipping waitForRequest re-injection");
                     }
                 }
             }
@@ -1076,10 +1073,7 @@ mod tests {
             .next()
             .expect("production segment")
             .replace("\r\n", "\n");
-        let compact: String = production
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect();
+        let compact: String = production.chars().filter(|c| !c.is_whitespace()).collect();
         let root_start = production
             .find("let mut window = cfg.window.clone();")
             .expect("root window builder present");

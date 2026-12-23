@@ -372,11 +372,11 @@ mod tests {
     /// for OHOS production and host tests via `#[cfg(any(test, target_env = "ohos"))]`.
     #[test]
     fn ut_url_spawn_exact_cfg_source() {
-        let production = include_str!("url.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
-        assert!(!production.contains("allow(dead_code)"), "production: {production}");
+        let production = include_str!("url.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(
+            !production.contains("allow(dead_code)"),
+            "production: {production}"
+        );
         assert!(!production.contains("#[allow("), "production: {production}");
         let spawn = production
             .find("pub(crate) fn spawn<F>(f: F) -> Self")

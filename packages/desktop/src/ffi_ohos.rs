@@ -179,10 +179,14 @@ mod tests {
             .split("#[cfg(test)]")
             .next()
             .unwrap();
-        assert!(!production.contains("allow(dead_code)"), "production: {production}");
+        assert!(
+            !production.contains("allow(dead_code)"),
+            "production: {production}"
+        );
         assert!(!production.contains("#[allow("), "production: {production}");
         assert!(
-            production.contains("install_ffi_invoker_with(move |action: String, args_json: String|"),
+            production
+                .contains("install_ffi_invoker_with(move |action: String, args_json: String|"),
             "OHOS invoker must use the shared helper"
         );
     }

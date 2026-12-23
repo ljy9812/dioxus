@@ -127,9 +127,11 @@ pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) -> ! 
                 .enable_all()
                 .build()
             {
-                std::result::Result::Ok(rt) => rt.block_on(async move {
-                    launch_virtual_dom_blocking(virtual_dom, desktop_config)
-                }),
+                std::result::Result::Ok(rt) => {
+                    rt.block_on(
+                        async move { launch_virtual_dom_blocking(virtual_dom, desktop_config) },
+                    )
+                }
                 std::result::Result::Err(err) => {
                     tracing::error!(
                         %err,
@@ -202,7 +204,10 @@ mod tests {
             compact.contains("not(all(feature=\"tokio_runtime\",not(target_env=\"ohos\")))"),
             "body: {body}"
         );
-        assert!(compact.contains("launch_virtual_dom_blocking"), "body: {body}");
+        assert!(
+            compact.contains("launch_virtual_dom_blocking"),
+            "body: {body}"
+        );
         assert!(
             compact.contains("RuntimeFlavor::CurrentThread"),
             "body: {body}"

@@ -288,12 +288,10 @@ mod tests {
     /// `all(feature = "web", target_arch = "wasm32")`.
     #[test]
     fn ut_read_asset_bytes_web_branch_requires_wasm32() {
-        let production = include_str!("lib.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
+        let production = include_str!("lib.rs").split("#[cfg(test)]").next().unwrap();
         assert!(
-            production.contains("#[cfg(all(feature = \"web\", target_arch = \"wasm32\"))]\nmod web;"),
+            production
+                .contains("#[cfg(all(feature = \"web\", target_arch = \"wasm32\"))]\nmod web;"),
             "mod web must require wasm32"
         );
         let start = production
@@ -323,10 +321,7 @@ mod tests {
     /// `all(feature = "web", target_arch = "wasm32")` and returns `CannotRepresentAsPath`.
     #[test]
     fn ut_asset_path_web_branch_requires_wasm32() {
-        let production = include_str!("lib.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
+        let production = include_str!("lib.rs").split("#[cfg(test)]").next().unwrap();
         let start = production
             .find("pub fn asset_path(")
             .expect("asset_path present");
@@ -350,10 +345,7 @@ mod tests {
     /// and that `CannotRepresentAsPath` is returned.
     #[test]
     fn ut_asset_path_rawfile_doc() {
-        let production = include_str!("lib.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
+        let production = include_str!("lib.rs").split("#[cfg(test)]").next().unwrap();
         let start = production
             .find("/// Tries to resolve the path of an asset from a given URI path.")
             .expect("asset_path docs present");
@@ -372,10 +364,7 @@ mod tests {
     /// # Brief: web.rs production contains no `unwrap()` or `unreachable!`.
     #[test]
     fn ut_web_source_no_panic() {
-        let production = include_str!("web.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
+        let production = include_str!("web.rs").split("#[cfg(test)]").next().unwrap();
         assert!(!production.contains(".unwrap()"), "web.rs: {production}");
         assert!(!production.contains("unreachable!"), "web.rs: {production}");
         assert!(!production.contains("expect("), "web.rs: {production}");

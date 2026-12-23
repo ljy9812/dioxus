@@ -233,9 +233,7 @@ pub(crate) fn start_server() -> std::io::Result<(ServerLocation, TcpListener)> {
 }
 
 /// Start a new server bound to `addr`. Return the server location and the bound TCP listener.
-pub(crate) fn start_server_on(
-    addr: SocketAddr,
-) -> std::io::Result<(ServerLocation, TcpListener)> {
+pub(crate) fn start_server_on(addr: SocketAddr) -> std::io::Result<(ServerLocation, TcpListener)> {
     let client_key = create_secure_key();
     let server_key = create_secure_key();
     let server = TcpListener::bind(addr)?;
@@ -367,9 +365,8 @@ impl EditWebsocket {
         use tungstenite::handshake::server::Request;
         use tungstenite::http::StatusCode;
 
-        let current_server_location = {
-            *server_location.lock().unwrap_or_else(|e| e.into_inner())
-        };
+        let current_server_location =
+            { *server_location.lock().unwrap_or_else(|e| e.into_inner()) };
         let hex_encoded_client_key = encode_key_string(&current_server_location.client_key);
         let hex_encoded_server_key = encode_key_string(&current_server_location.server_key);
         let mut location = None;
@@ -428,8 +425,7 @@ impl EditWebsocket {
         };
 
         // Immediately send the key to authenticate the server
-        if let Err(err) =
-            websocket.send(tungstenite::Message::Text(hex_encoded_server_key.into()))
+        if let Err(err) = websocket.send(tungstenite::Message::Text(hex_encoded_server_key.into()))
         {
             tracing::warn!(%err, "failed to send server key; closing edit connection");
             return;

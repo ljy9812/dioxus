@@ -187,13 +187,15 @@ mod tests {
             .next()
             .unwrap();
         assert!(
-            production.contains(
-                "#![cfg_attr(not(any(test, target_env = \"ohos\")), allow(dead_code))]"
-            ),
+            production
+                .contains("#![cfg_attr(not(any(test, target_env = \"ohos\")), allow(dead_code))]"),
             "util.rs must keep the scoped module-level cfg_attr allow"
         );
         assert!(production.contains("OHOS"), "rationale must mention OHOS");
-        assert!(production.contains("host tests"), "rationale must mention host tests");
+        assert!(
+            production.contains("host tests"),
+            "rationale must mention host tests"
+        );
         assert!(!production.contains("#![allow(unused)]"));
         assert!(!production.contains("#[allow(dead_code)]"));
     }
