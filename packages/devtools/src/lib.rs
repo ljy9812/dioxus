@@ -314,4 +314,25 @@ mod tests {
             "devtools docs must explain the debug-only HotReloadEvent wiring"
         );
     }
+
+    /// UT for connect and connect_subsecond without a configured endpoint.
+    /// # Brief: missing devserver endpoints log and return instead of panicking.
+    #[test]
+    fn ut_connect_without_endpoint_is_noop() {
+        if dioxus_cli_config::devserver_ws_endpoint().is_some() {
+            return;
+        }
+        connect(|_| panic!("no devserver message expected without an endpoint"));
+        connect_subsecond();
+    }
+
+    /// UT for connect_at with an invalid endpoint.
+    /// # Brief: an unreachable or malformed endpoint is logged and the worker thread exits.
+    #[test]
+    fn ut_connect_at_invalid_endpoint_returns_without_panic() {
+        connect_at("not a websocket endpoint".to_string(), |_| {
+            panic!("no devserver message expected for an invalid endpoint")
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
