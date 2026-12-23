@@ -402,7 +402,9 @@
 - **决策**：按「先写测试（红灯）→ 实现 → 绿灯」组织任务；除 happy-path 外必须包含反例/守卫：
   - 源码守卫统一约定：`include_str!` 读取源码后先 `split("#[cfg(test)]").next()` 只取生产段（沿用
     `packages/desktop/src/ffi_ohos.rs:162` 先例），避免测试代码中的断言字面量被自匹配；读取文档
-    或测试文件自身时同样取生产段，或在测试中拼装 needle。
+    或测试文件自身时同样取生产段，或在测试中拼装 needle。例外：`ffi/ohos.rs` 顶部有 `#[cfg(test)]`
+    条件导入而非尾部 `mod tests`，按首个 `#[cfg(test)]` 切分会截断生产段，T13 改为截取到测试专用
+    helper 块 `#[cfg(test)]\nstruct ArktsInput` 之前并在测试内注明原因。
   - 宏展开快照：`ohos_ffi_macro_only_ohos_cfg`（2 处 cfg）、`ohos_ffi_macro_no_host_code_tokens`、
     `ohos_ffi_non_ohos_generates_no_items`。
   - 错误文案精确测试：`ohos_invoker_missing_error_message_is_stable`；ArkTS 拒绝矩阵断言错误文本。
@@ -495,11 +497,11 @@
 | T20 | asset-resolution: 覆盖读取失败告警并回落 | UT | `ut_read_ohos_debug_override_read_error_warns_and_falls_back` | 覆盖路径为目录 → `None`；warn 1 次；消息含 `failed to read OHOS asset override`、覆盖路径、`falling back to rawfile` |
 | T21 | asset-resolution: OHOS 读取路径使用告警 helper | 源码守卫 UT | `ut_ohos_load_asset_uses_debug_override_helper` | `include_str!("native.rs")` 生产段中 `to_ohos_load_asset` 含 `read_ohos_debug_override`、`tracing::warn!`、`ohos_resource::read_rawfile` |
 | T22 | asset-resolution: slot 仅保留生产方法语义 | UT | `asset-resolver/src/util.rs` `ut_refreshable_slot_replace_with` + `ut_refreshable_slot_non_clone_provider` | `new` 后 `with==None`；`replace(1)`→`Some(1)`；`replace(2)`→`Some(2)`；非 Clone provider 第二次 replace 后 `with` 返回 `101` |
-| T23 | asset-resolution: 模块 cfg 门控且无 allow(dead_code) | 源码守卫 UT + 命令 | `ut_asset_resolver_has_no_dead_code_allow`；`cargo test -p dioxus-asset-resolver --features native`；`cargo check -p dioxus-asset-resolver --features native` | `lib.rs`/`util.rs`/`native.rs` 生产段不含 `allow(dead_code)`；`mod util` 为 `#[cfg(all(feature = "native", any(target_env = "ohos", test)))]`；两 helper 为 `#[cfg(any(target_env = "ohos", test))]`；测试通过且无 dead_code 警告 |
+| T23 | asset-resolution: 模块 cfg 门控且无 allow(dead_code) | 源码守卫 UT + 命令 | `ut_asset_resolver_has_no_dead_code_allow`；`cargo test -p dioxus-asset-resolver --features native`；`cargo check -p dioxus-asset-resolver --features native` | `lib.rs`/`util.rs`/`native.rs` 生产段不含 `allow(dead_code)`；`mod util` 为 `#[cfg(all(feature = "native", any(target_env = "ohos", test)))]`；两 helper 为 `#[cfg(any(target_env = "ohos", test))]`；`read_ohos_debug_override` 为 `#[cfg(any(all(target_env = "ohos", debug_assertions), test))]`；测试通过且无 dead_code 警告 |
 | T24 | asset-resolution: OHOS provider 刷新仍可用 | OHOS 编译检查 + 既有设备用例 | `host-check.ps1` `runner ohos target`；既有 `set_ohos_resource_manager_provider` 用例 | `cargo check -p example-ohos-runner --target aarch64-unknown-linux-ohos --features "mobile autotest"` exit 0；设备项「待真机验证」 |
 | T25 | native: 所有 hot-reload cfg 含 not(target_env = "ohos") | 源码守卫 UT | `packages/native/src/lib.rs` `hot_reload_cfg_excludes_ohos_target_env` | `lib.rs` 与 `dioxus_application.rs` 生产段中 `feature = "hot-reload"` 计数分别 == 1 与 == 3，每处 cfg 均含 `not(target_env = "ohos")` |
 | T26 | native: 目标组合求值排除 OHOS | UT | `hot_reload_enabled_predicate_matches_target_combinations`（谓词定义于 `#[cfg(test)] mod tests`） | `(linux,ohos,true,true)=false`、`(linux,"",true,true)=true`、`(android,"",true,true)=false`、`(ios,"",true,true)=false`、`(windows,"",true,true)=true`、`(windows,"",false,true)=false`、`(windows,"",true,false)=false` |
-| T27 | native: 文档说明无 OHOS 后端 | 文档守卫 UT | `docs_describe_missing_ohos_native_backend` | `lib.rs` 生产段（含模块文档）含 `no OpenHarmony backend` 与 `target_env = "ohos"` |
+| T27 | native: 文档说明无 OHOS 后端 | 文档守卫 UT | `docs_describe_missing_ohos_native_backend` | `lib.rs` 生产段中存在以 `//!` 开头且含 `no OpenHarmony backend` 的文档行，且该行含 `target_env = "ohos"` |
 | T28 | native: host 构建与测试不受影响 | 命令验证 | `cargo check -p dioxus-native`、`cargo test -p dioxus-native --lib`、`cargo clippy -p dioxus-native --all-targets -- -D warnings` | 全部 exit 0；3 个守卫 UT 通过（host 构建受阻时按 D8 记录边界并运行脚本守卫） |
 | T29 | examples-feature-gating: 根 Cargo.toml 注释说明配置漂移 | 文件检查 + TOML 解析 | 根 `Cargo.toml` 中 `[features]` 上方与 08-apis `[[example]]` 段首新增的连续 `#` 注释块；`cargo metadata --no-deps` | 新增注释块合起来含 `default = ["desktop"]`、`--no-default-features --features mobile`、`required-features`、`裸 cargo`；26 个 08-apis 示例仍无 `required-features`；metadata exit 0 |
 | T30 | examples-feature-gating: 占位示例模块文档说明平台支持 | 文件检查 | 8 个 `examples/08-apis/*.rs` | 每个 `//!` 含 `desktop`、`OpenHarmony`（或 `OHOS`）、`example-ohos-runner`；`wgpu_child_window` 含 `gpu` |
