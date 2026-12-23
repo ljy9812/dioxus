@@ -645,7 +645,8 @@ impl WebviewInstance {
         let menu = if cfg!(not(any(target_os = "android", target_os = "ios"))) {
             let menu_option = cfg.menu.into();
             if let Some(menu) = &menu_option {
-                crate::menubar::init_menu_bar(menu, &window);
+                crate::menubar::init_menu_bar(menu, &window)
+                    .map_err(|err| format!("failed to initialize the menu bar: {err}"))?;
             }
             menu_option
         } else {
@@ -975,5 +976,31 @@ mod tests {
         });
         let value = serde_json::to_value(response).expect("response should serialize");
         assert_eq!(value["preventDefault"], serde_json::json!(false));
+    }
+
+    /// Source assertion for menu bar error propagation in `try_new`.
+    /// # Brief: `init_menu_bar` errors abort window creation with a prefixed message
+    /// and no bare call ignoring the result remains.
+    #[test]
+    fn ut_init_menu_bar_result_and_propagation_source() {
+        let production = include_str!("webview.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let idx = production
+            .find("crate::menubar::init_menu_bar(menu, &window)")
+            .unwrap();
+        let end = production[idx..].find("menu_option").unwrap() + idx;
+        let snippet = &production[idx..end];
+        assert!(
+            snippet.contains("failed to initialize the menu bar: {err}"),
+            "snippet: {snippet}"
+        );
+        assert!(snippet.contains("map_err"), "snippet: {snippet}");
+        assert!(snippet.contains('?'), "snippet: {snippet}");
+        assert!(
+            !production.contains("crate::menubar::init_menu_bar(menu, &window);"),
+            "bare init_menu_bar call must be removed"
+        );
     }
 }

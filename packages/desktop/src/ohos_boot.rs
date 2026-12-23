@@ -414,6 +414,20 @@ mod tests {
         );
     }
 
+    /// UT for OHOS menu bar initialization error formatting.
+    /// # Brief: window lookup and thread spawn failures keep their exact prefixes.
+    #[test]
+    fn ut_menu_bar_error_messages() {
+        assert_eq!(
+            menu_bar_window_error("boom"),
+            "failed to initialize the OHOS menu bar: boom"
+        );
+        assert_eq!(
+            menu_bar_spawn_error("boom"),
+            "failed to spawn the OHOS menu init thread: boom"
+        );
+    }
+
     /// Source assertion for OHOS launch signatures and the non-OHOS `-> !` contract.
     /// # Brief: OHOS launch entry points declare no explicit `-> ()` or `-> !`, while
     /// the non-OHOS entry points keep `-> !`.
