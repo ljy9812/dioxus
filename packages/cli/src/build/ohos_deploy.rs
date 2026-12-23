@@ -14,6 +14,8 @@ use super::ohos::ohos_hdc_target_args;
 
 /// Port used by the device-side `bftpd` process serving the staging directory.
 pub(crate) const OHOS_BFTPD_PORT: u16 = 9021;
+/// Environment variable overriding the device-side `bftpd` port.
+pub(crate) const DIOXUS_OHOS_BFTPD_PORT: &str = "DIOXUS_OHOS_BFTPD_PORT";
 /// Default total timeout waiting for `bftpd` to appear in `ps -ef`.
 pub(crate) const OHOS_BFTPD_START_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default initial polling interval for bftpd startup confirmation.
@@ -26,10 +28,75 @@ pub(crate) const OHOS_BFTPD_TIMEOUT_ENV: &str = "DIOXUS_OHOS_BFTPD_TIMEOUT_MS";
 pub(crate) const OHOS_WANT_ARGS_KEY: &str = "dioxus.args";
 /// Host and device port forwarded with `hdc fport` for the OpenHarmony debugger.
 pub(crate) const OHOS_DEBUGGER_HOST_PORT: u16 = 10086;
+/// Environment variable overriding the debugger host/device port.
+pub(crate) const DIOXUS_OHOS_DEBUGGER_HOST_PORT: &str = "DIOXUS_OHOS_DEBUGGER_HOST_PORT";
 /// Device directory holding the pushed `lldb-server` binary.
 pub(crate) const OHOS_DEBUGGER_DEVICE_DIR: &str = "/data/local/tmp/dx";
 /// Device path of the pushed `lldb-server` binary.
 pub(crate) const OHOS_DEBUGGER_DEVICE_LLDB_SERVER: &str = "/data/local/tmp/dx/lldb-server";
+
+/// Resolve a port from an environment variable with a default fallback.
+///
+/// `None` or a blank value returns `default` silently. A trimmed value in
+/// `1..=65535` is used as the port. Anything else (zero, negative, overflow
+/// or non-numeric) emits `invalid {env_name}={raw}; using default {default}`
+/// through `warn` and returns `default`.
+pub(crate) fn resolve_ohos_port_with(
+    default: u16,
+    env_name: &str,
+    get: &dyn Fn(&str) -> Option<String>,
+    warn: &mut dyn FnMut(&str),
+) -> u16 {
+    let Some(raw) = get(env_name) else {
+        return default;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return default;
+    }
+    match trimmed.parse::<u16>() {
+        Ok(port) if port != 0 => port,
+        _ => {
+            warn(&format!(
+                "invalid {env_name}={raw}; using default {default}"
+            ));
+            default
+        }
+    }
+}
+
+/// Resolve the device-side `bftpd` port using the provided environment lookup.
+pub(crate) fn ohos_bftpd_port_with(
+    get: &dyn Fn(&str) -> Option<String>,
+    warn: &mut dyn FnMut(&str),
+) -> u16 {
+    resolve_ohos_port_with(OHOS_BFTPD_PORT, DIOXUS_OHOS_BFTPD_PORT, get, warn)
+}
+
+/// Resolve the OpenHarmony debugger host/device port from the environment.
+pub(crate) fn ohos_debugger_host_port_with(
+    get: &dyn Fn(&str) -> Option<String>,
+    warn: &mut dyn FnMut(&str),
+) -> u16 {
+    resolve_ohos_port_with(
+        OHOS_DEBUGGER_HOST_PORT,
+        DIOXUS_OHOS_DEBUGGER_HOST_PORT,
+        get,
+        warn,
+    )
+}
+
+/// Resolve the device-side `bftpd` port from the process environment.
+pub(crate) fn ohos_bftpd_port() -> u16 {
+    let mut warn = |message: &str| tracing::warn!("{message}");
+    ohos_bftpd_port_with(&|key| std::env::var(key).ok(), &mut warn)
+}
+
+/// Resolve the debugger host/device port from the process environment.
+pub(crate) fn ohos_debugger_host_port() -> u16 {
+    let mut warn = |message: &str| tracing::warn!("{message}");
+    ohos_debugger_host_port_with(&|key| std::env::var(key).ok(), &mut warn)
+}
 
 /// Normalize a host-style directory and a device-relative name into a device
 /// path using `/` separators.
@@ -206,9 +273,9 @@ pub(crate) fn ohos_port_forward_cleanup_plan(
     ]
 }
 
-/// Check whether `ps -ef` output contains a `bftpd` process on the default port.
+/// Check whether `ps -ef` output contains a `bftpd` process on the resolved port.
 pub(crate) fn ohos_bftpd_process_running(ps_output: &str) -> bool {
-    ohos_bftpd_process_running_for_port(ps_output, OHOS_BFTPD_PORT)
+    ohos_bftpd_process_running_for_port(ps_output, ohos_bftpd_port())
 }
 
 /// `ps -ef` failed when the command failed or reported an error marker.
@@ -403,13 +470,30 @@ pub(crate) fn parse_ohos_pidof_output(output: &str) -> Result<u32> {
 ///
 /// The setup commands first create [`OHOS_DEBUGGER_DEVICE_DIR`] (`mkdir -p`),
 /// then push the device-ABI `lldb_server` binary to
-/// [`OHOS_DEBUGGER_DEVICE_LLDB_SERVER`], `chmod 755` it and forward
-/// [`OHOS_DEBUGGER_HOST_PORT`] with `fport`.
+/// [`OHOS_DEBUGGER_DEVICE_LLDB_SERVER`], `chmod 755` it and forward the
+/// resolved debugger host port with `fport`.
 pub(crate) fn ohos_debugger_attach_plan(
     url_scheme: &str,
     device: Option<&str>,
     pid: u32,
     lldb_server: &Path,
+) -> OhosDebuggerPlan {
+    ohos_debugger_attach_plan_with_port(
+        url_scheme,
+        device,
+        pid,
+        lldb_server,
+        ohos_debugger_host_port(),
+    )
+}
+
+/// Build the debugger attach plan using an explicit host port.
+pub(crate) fn ohos_debugger_attach_plan_with_port(
+    url_scheme: &str,
+    device: Option<&str>,
+    pid: u32,
+    lldb_server: &Path,
+    host_port: u16,
 ) -> OhosDebuggerPlan {
     let prefix = ohos_hdc_target_args(device);
     let command = |parts: &[String]| {
@@ -417,7 +501,7 @@ pub(crate) fn ohos_debugger_attach_plan(
         args.extend(parts.iter().cloned());
         args
     };
-    let port = OHOS_DEBUGGER_HOST_PORT;
+    let port = host_port;
 
     let setup_commands = vec![
         command(&[
@@ -549,20 +633,44 @@ pub(crate) async fn copy_ohos_staged_file_to_sandbox(
     staged_source: &Path,
     sandbox_target: &Path,
 ) -> Result<()> {
-    ensure_ohos_bftpd(hdc, device, application_id).await?;
+    copy_ohos_staged_file_to_sandbox_with_port(
+        hdc,
+        device,
+        application_id,
+        staged_source,
+        sandbox_target,
+        ohos_bftpd_port(),
+    )
+    .await
+}
+
+/// Copy a staged file into the app sandbox using an explicit bftpd port.
+pub(crate) async fn copy_ohos_staged_file_to_sandbox_with_port(
+    hdc: &Path,
+    device: Option<&str>,
+    application_id: &str,
+    staged_source: &Path,
+    sandbox_target: &Path,
+    bftpd_port: u16,
+) -> Result<()> {
+    let config = OhosBftpdPollConfig {
+        bftpd_port,
+        ..OhosBftpdPollConfig::from_env(|key| std::env::var(key).ok())
+    };
+    ensure_ohos_bftpd_with(hdc, device, application_id, config).await?;
     let target_args = ohos_hdc_target_args(device);
 
     let parent = sandbox_target
         .parent()
         .context("Missing OHOS sandbox asset parent directory")?;
-    ensure_ohos_sandbox_dir(hdc, device, parent).await?;
+    ensure_ohos_sandbox_dir_with_port(hdc, device, parent, bftpd_port).await?;
 
     let copy = Command::new(hdc)
         .args(&target_args)
         .arg("shell")
         .arg("ftpget")
         .arg("-p")
-        .arg(OHOS_BFTPD_PORT.to_string())
+        .arg(bftpd_port.to_string())
         .arg("-P")
         .arg("guest")
         .arg("-u")
@@ -616,7 +724,7 @@ pub(crate) async fn stage_ohos_file_to_sandbox(
 ///
 /// Defaults to a 5 second total timeout with exponential backoff from 200ms up
 /// to 1 second; [`OhosBftpdPollConfig::from_env`] can override the timeout via
-/// [`OHOS_BFTPD_TIMEOUT_ENV`].
+/// [`OHOS_BFTPD_TIMEOUT_ENV`] and the port via [`DIOXUS_OHOS_BFTPD_PORT`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OhosBftpdPollConfig {
     /// Total time to wait for `bftpd` to appear in `ps -ef`.
@@ -625,6 +733,8 @@ pub(crate) struct OhosBftpdPollConfig {
     pub(crate) initial_interval: Duration,
     /// Upper bound for the backoff interval.
     pub(crate) max_interval: Duration,
+    /// Device-side port `bftpd` listens on and `ftpget` connects to.
+    pub(crate) bftpd_port: u16,
 }
 
 impl Default for OhosBftpdPollConfig {
@@ -633,18 +743,23 @@ impl Default for OhosBftpdPollConfig {
             total_timeout: OHOS_BFTPD_START_TIMEOUT,
             initial_interval: OHOS_BFTPD_POLL_INTERVAL,
             max_interval: OHOS_BFTPD_POLL_MAX_INTERVAL,
+            bftpd_port: OHOS_BFTPD_PORT,
         }
     }
 }
 
 impl OhosBftpdPollConfig {
-    /// Read the bftpd startup timeout from the environment using `get`.
+    /// Read the bftpd startup timeout and port from the environment using `get`.
     ///
     /// A trimmed positive millisecond value for [`OHOS_BFTPD_TIMEOUT_ENV`]
     /// overrides `total_timeout`; empty, whitespace, zero, negative, overflow
-    /// or unparseable values fall back to the defaults. Intervals stay at
-    /// their defaults.
-    pub(crate) fn from_env(get: impl Fn(&str) -> Option<String>) -> Self {
+    /// or unparseable values fall back to the defaults. The port is resolved
+    /// through [`ohos_bftpd_port_with`] (invalid values warn through `warn`).
+    /// Intervals stay at their defaults.
+    pub(crate) fn from_env_with(
+        get: impl Fn(&str) -> Option<String>,
+        warn: &mut dyn FnMut(&str),
+    ) -> Self {
         let mut config = Self::default();
         if let Some(value) = get(OHOS_BFTPD_TIMEOUT_ENV) {
             if let Ok(millis) = value.trim().parse::<u64>() {
@@ -653,7 +768,14 @@ impl OhosBftpdPollConfig {
                 }
             }
         }
+        config.bftpd_port = ohos_bftpd_port_with(&get, warn);
         config
+    }
+
+    /// Read the bftpd startup timeout and port from the environment.
+    pub(crate) fn from_env(get: impl Fn(&str) -> Option<String>) -> Self {
+        let mut warn = |message: &str| tracing::warn!("{message}");
+        Self::from_env_with(get, &mut warn)
     }
 }
 
@@ -691,7 +813,7 @@ pub(crate) async fn ensure_ohos_bftpd_with(
     if ohos_ps_output_is_error(success, &last_output) {
         bail!("Failed to inspect OpenHarmony processes: {stdout}{stderr}");
     }
-    if ohos_bftpd_process_running(&last_output) {
+    if ohos_bftpd_process_running_for_port(&last_output, config.bftpd_port) {
         return Ok(());
     }
 
@@ -705,7 +827,7 @@ pub(crate) async fn ensure_ohos_bftpd_with(
         .arg("-a")
         .arg("EntryAbility")
         .arg("-p")
-        .arg(format!("/system/bin/bftpd -D -p {OHOS_BFTPD_PORT}"))
+        .arg(format!("/system/bin/bftpd -D -p {}", config.bftpd_port))
         .arg("-S")
         .output()
         .await
@@ -729,7 +851,7 @@ pub(crate) async fn ensure_ohos_bftpd_with(
         let (success, stdout, stderr) = check_ps().await?;
         last_output = format!("{stdout}{stderr}");
         if !ohos_ps_output_is_error(success, &last_output)
-            && ohos_bftpd_process_running(&last_output)
+            && ohos_bftpd_process_running_for_port(&last_output, config.bftpd_port)
         {
             return Ok(());
         }
@@ -758,13 +880,22 @@ pub(crate) async fn ensure_ohos_sandbox_dir(
     device: Option<&str>,
     dir: &Path,
 ) -> Result<()> {
+    ensure_ohos_sandbox_dir_with_port(hdc, device, dir, ohos_bftpd_port()).await
+}
+
+pub(crate) async fn ensure_ohos_sandbox_dir_with_port(
+    hdc: &Path,
+    device: Option<&str>,
+    dir: &Path,
+    bftpd_port: u16,
+) -> Result<()> {
     let target_args = ohos_hdc_target_args(device);
     let create = Command::new(hdc)
         .args(&target_args)
         .arg("shell")
         .arg("ftpget")
         .arg("-p")
-        .arg(OHOS_BFTPD_PORT.to_string())
+        .arg(bftpd_port.to_string())
         .arg("-P")
         .arg("guest")
         .arg("-u")
@@ -932,6 +1063,7 @@ mod tests {
         assert_eq!(defaults.total_timeout, OHOS_BFTPD_START_TIMEOUT);
         assert_eq!(defaults.initial_interval, OHOS_BFTPD_POLL_INTERVAL);
         assert_eq!(defaults.max_interval, OHOS_BFTPD_POLL_MAX_INTERVAL);
+        assert_eq!(defaults.bftpd_port, OHOS_BFTPD_PORT);
         assert_eq!(OHOS_BFTPD_START_TIMEOUT, Duration::from_secs(5));
         assert_eq!(OHOS_BFTPD_POLL_INTERVAL, Duration::from_millis(200));
         assert_eq!(OHOS_BFTPD_POLL_MAX_INTERVAL, Duration::from_secs(1));
@@ -1663,7 +1795,7 @@ mod tests {
             .map(|index| index + 7)
             .unwrap_or(rest.len());
         let body = &rest[..end];
-        assert!(body.contains("OHOS_DEBUGGER_HOST_PORT"), "{body}");
+        assert!(body.contains("ohos_debugger_host_port("), "{body}");
         assert!(!body.contains("10086"), "{body}");
     }
 
@@ -2077,6 +2209,7 @@ exit 0
             total_timeout: Duration::from_millis(300),
             initial_interval: Duration::from_millis(10),
             max_interval: Duration::from_millis(20),
+            bftpd_port: OHOS_BFTPD_PORT,
         };
 
         ensure_ohos_bftpd(&hdc, Some("ok"), "com.example.app")
@@ -2124,6 +2257,7 @@ exit 0
             total_timeout: Duration::from_millis(500),
             initial_interval: Duration::from_millis(10),
             max_interval: Duration::from_millis(20),
+            bftpd_port: OHOS_BFTPD_PORT,
         };
         ensure_ohos_bftpd_with(&hdc, Some("ps_start"), "com.example.app", config)
             .await
@@ -2142,6 +2276,7 @@ exit 0
             total_timeout: Duration::from_millis(100),
             initial_interval: Duration::from_millis(10),
             max_interval: Duration::from_millis(20),
+            bftpd_port: OHOS_BFTPD_PORT,
         };
         let error = ensure_ohos_bftpd_with(&hdc, Some("ps_missing"), "com.example.app", config)
             .await
@@ -2160,6 +2295,7 @@ exit 0
             total_timeout: Duration::ZERO,
             initial_interval: Duration::from_millis(10),
             max_interval: Duration::from_millis(20),
+            bftpd_port: OHOS_BFTPD_PORT,
         };
         let started = std::time::Instant::now();
         let error = ensure_ohos_bftpd_with(&hdc, Some("ps_missing"), "com.example.app", config)
@@ -2184,6 +2320,7 @@ exit 0
             total_timeout: Duration::from_millis(200),
             initial_interval: Duration::from_millis(10),
             max_interval: Duration::from_millis(20),
+            bftpd_port: OHOS_BFTPD_PORT,
         };
         let error = ensure_ohos_bftpd_with(&hdc, Some("ps_poll_fail"), "com.example.app", config)
             .await
@@ -2237,6 +2374,184 @@ exit 0
             copy_error.contains("Failed to copy OHOS staged asset"),
             "{copy_error}"
         );
+    }
+
+    /// UT: unset or blank port environment values fall back to the default.
+    #[test]
+    fn resolve_ohos_port_with_defaults_on_none_and_empty() {
+        let mut warnings = Vec::new();
+        let mut warn = |message: &str| warnings.push(message.to_string());
+
+        assert_eq!(
+            resolve_ohos_port_with(9021, DIOXUS_OHOS_BFTPD_PORT, &|_| None, &mut warn),
+            9021
+        );
+        assert_eq!(
+            resolve_ohos_port_with(9021, DIOXUS_OHOS_BFTPD_PORT, &|_| Some(String::new()), &mut warn),
+            9021
+        );
+        assert_eq!(
+            resolve_ohos_port_with(9021, DIOXUS_OHOS_BFTPD_PORT, &|_| Some("   ".into()), &mut warn),
+            9021
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    /// UT: valid port environment values override the default without warnings.
+    #[test]
+    fn resolve_ohos_port_with_accepts_valid_port() {
+        let mut warnings = Vec::new();
+        let mut warn = |message: &str| warnings.push(message.to_string());
+        for (raw, expected) in [("1", 1), ("9022", 9022), (" 65535 ", 65535)] {
+            assert_eq!(
+                resolve_ohos_port_with(
+                    9021,
+                    DIOXUS_OHOS_BFTPD_PORT,
+                    &|_| Some(raw.to_string()),
+                    &mut warn
+                ),
+                expected,
+                "{raw:?}"
+            );
+        }
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    /// UT: zero and non-numeric port values warn and fall back to the default.
+    #[test]
+    fn resolve_ohos_port_with_rejects_zero_and_non_numeric_with_warning() {
+        for raw in ["0", "abc", "-1", "65536"] {
+            let mut warnings = Vec::new();
+            let mut warn = |message: &str| warnings.push(message.to_string());
+            assert_eq!(
+                resolve_ohos_port_with(
+                    10086,
+                    DIOXUS_OHOS_DEBUGGER_HOST_PORT,
+                    &|_| Some(raw.to_string()),
+                    &mut warn
+                ),
+                10086,
+                "{raw:?}"
+            );
+            assert_eq!(warnings.len(), 1, "{raw:?}");
+            assert!(
+                warnings[0].contains(&format!("invalid {DIOXUS_OHOS_DEBUGGER_HOST_PORT}={raw}"))
+                    && warnings[0].contains("using default 10086"),
+                "{warnings:?}"
+            );
+        }
+    }
+
+    /// UT: the bftpd poll config reads the port environment variable.
+    #[test]
+    fn ohos_bftpd_poll_config_reads_port_env() {
+        let mut warnings = Vec::new();
+        let config = OhosBftpdPollConfig::from_env_with(
+            |key| match key {
+                DIOXUS_OHOS_BFTPD_PORT => Some("9022".to_string()),
+                OHOS_BFTPD_TIMEOUT_ENV => Some("1500".to_string()),
+                _ => None,
+            },
+            &mut |message| warnings.push(message.to_string()),
+        );
+        assert_eq!(config.bftpd_port, 9022);
+        assert_eq!(config.total_timeout, Duration::from_millis(1500));
+        assert_eq!(config.initial_interval, OHOS_BFTPD_POLL_INTERVAL);
+        assert_eq!(config.max_interval, OHOS_BFTPD_POLL_MAX_INTERVAL);
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let mut warnings = Vec::new();
+        let config = OhosBftpdPollConfig::from_env_with(
+            |key| (key == DIOXUS_OHOS_BFTPD_PORT).then(|| "not-a-port".to_string()),
+            &mut |message| warnings.push(message.to_string()),
+        );
+        assert_eq!(config.bftpd_port, OHOS_BFTPD_PORT);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains(DIOXUS_OHOS_BFTPD_PORT), "{warnings:?}");
+        assert_eq!(OhosBftpdPollConfig::from_env(|_| None).bftpd_port, OHOS_BFTPD_PORT);
+    }
+
+    /// UT: bftpd process matching uses the requested port token.
+    #[test]
+    fn ohos_bftpd_process_running_for_port_matrix() {
+        assert!(ohos_bftpd_process_running_for_port("bftpd -p 9022", 9022));
+        assert!(!ohos_bftpd_process_running_for_port("bftpd -p 9022", 9021));
+        assert!(!ohos_bftpd_process_running_for_port("bftpd -p 90210", 9022));
+        assert!(ohos_bftpd_process_running_for_port(
+            "root 1 /system/bin/bftpd -D -p 9022 -S\n",
+            9022
+        ));
+    }
+
+    /// UT: the debugger attach plan uses the resolved host port everywhere.
+    #[test]
+    fn ohos_debugger_attach_plan_uses_resolved_host_port() {
+        let mut warnings = Vec::new();
+        let port = ohos_debugger_host_port_with(
+            &|key| (key == DIOXUS_OHOS_DEBUGGER_HOST_PORT).then(|| "10087".to_string()),
+            &mut |message| warnings.push(message.to_string()),
+        );
+        assert_eq!(port, 10087);
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let lldb =
+            Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
+        let plan = ohos_debugger_attach_plan_with_port("vscode", Some("SERIAL"), 4321, lldb, port);
+        assert_eq!(
+            plan.setup_commands[3],
+            vec!["-t", "SERIAL", "fport", "tcp:10087", "tcp:10087"]
+        );
+        assert!(
+            plan.server_command
+                .last()
+                .is_some_and(|arg| arg.contains("'*:10087'")),
+            "{:?}",
+            plan.server_command
+        );
+        assert!(plan.attach_url.contains("localhost:10087"), "{}", plan.attach_url);
+        assert!(!plan.attach_url.contains("10086"), "{}", plan.attach_url);
+    }
+
+    /// UT: the port forward cleanup plan uses the resolved debugger port.
+    #[test]
+    fn cleanup_plan_uses_resolved_debugger_port() {
+        let mut warnings = Vec::new();
+        let port = ohos_debugger_host_port_with(
+            &|key| (key == DIOXUS_OHOS_DEBUGGER_HOST_PORT).then(|| "10087".to_string()),
+            &mut |message| warnings.push(message.to_string()),
+        );
+        assert_eq!(port, 10087);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let plan = ohos_port_forward_cleanup_plan(Some("SERIAL"), 8080, port);
+        assert!(
+            plan.iter().flatten().any(|arg| arg == "tcp:10087"),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().flatten().any(|arg| arg == "tcp:10086"),
+            "{plan:?}"
+        );
+    }
+
+    /// UT (source): ftpget helpers consume the `bftpd_port` parameter rather
+    /// than the default constant.
+    #[test]
+    fn ohos_deploy_ftpget_uses_port_param() {
+        let source = include_str!("ohos_deploy.rs").replace("\r\n", "\n");
+        let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
+        for signature in [
+            "async fn copy_ohos_staged_file_to_sandbox_with_port(",
+            "async fn ensure_ohos_sandbox_dir_with_port(",
+        ] {
+            let start = production
+                .find(signature)
+                .unwrap_or_else(|| panic!("missing {signature}"));
+            let rest = &production[start..];
+            let end = rest.find("\n}\n").map(|index| index + 3).unwrap_or(rest.len());
+            let body = &rest[..end];
+            assert!(body.contains("bftpd_port"), "{body}");
+            assert!(!body.contains("OHOS_BFTPD_PORT"), "{body}");
+        }
     }
 
     /// UT (source): the want-args decoder helpers stay inside the test module.

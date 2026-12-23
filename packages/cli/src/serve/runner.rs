@@ -1,6 +1,6 @@
 use super::{AppBuilder, ServeUpdate, WebServer};
 use crate::build::ohos_deploy::{
-    ensure_hdc_success, ohos_port_forward_cleanup_plan, OHOS_DEBUGGER_HOST_PORT,
+    ensure_hdc_success, ohos_debugger_host_port, ohos_port_forward_cleanup_plan,
 };
 use crate::{
     platform_override::CommandWithPlatformOverrides, BuildArtifacts, BuildId, BuildMode,
@@ -822,6 +822,12 @@ impl AppServer {
 
     /// Remove the OpenHarmony devserver/debugger port forwardings best-effort.
     async fn cleanup_ohos_port_forwards(&self) {
+        self.cleanup_ohos_port_forwards_with(ohos_debugger_host_port())
+            .await;
+    }
+
+    /// Remove the OpenHarmony port forwardings using an explicit debugger port.
+    async fn cleanup_ohos_port_forwards_with(&self, debugger_host_port: u16) {
         let hdc = match self.workspace.ohos_tools().and_then(|tools| tools.hdc()) {
             Ok(hdc) => hdc,
             Err(err) => {
@@ -832,7 +838,7 @@ impl AppServer {
         let plan = ohos_port_forward_cleanup_plan(
             self.client.build.device_name.as_deref(),
             self.devserver_port,
-            OHOS_DEBUGGER_HOST_PORT,
+            debugger_host_port,
         );
         for command in plan {
             let label = format!("hdc {}", command.join(" "));
@@ -1828,7 +1834,7 @@ mod tests {
         );
     }
 
-    /// UT (source): runner shutdown uses the shared debugger port constant.
+    /// UT (source): runner shutdown uses the resolved debugger host port.
     #[test]
     fn runner_shutdown_uses_debugger_port_constant() {
         const SOURCE: &str = include_str!("runner.rs");
@@ -1842,7 +1848,40 @@ mod tests {
             .map(|index| index + 7)
             .unwrap_or(rest.len());
         let body = &rest[..end];
-        assert!(body.contains("OHOS_DEBUGGER_HOST_PORT"), "{body}");
+        assert!(body.contains("ohos_debugger_host_port("), "{body}");
+        assert!(!body.contains("10086"), "{body}");
+        assert!(
+            !prod.contains("OHOS_DEBUGGER_HOST_PORT"),
+            "runner must not import the default constant directly"
+        );
+    }
+
+    /// UT: the cleanup helper accepts an injected debugger host port.
+    #[test]
+    fn cleanup_ohos_port_forwards_with_uses_given_port() {
+        let plan = ohos_port_forward_cleanup_plan(Some("SERIAL"), 8080, 10087);
+        assert!(
+            plan.iter().flatten().any(|arg| arg == "tcp:10087"),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().flatten().any(|arg| arg == "tcp:10086"),
+            "{plan:?}"
+        );
+
+        const SOURCE: &str = include_str!("runner.rs");
+        let prod = SOURCE.split("#[cfg(test)]").next().unwrap_or(SOURCE);
+        let start = prod
+            .find("async fn cleanup_ohos_port_forwards_with(")
+            .expect("cleanup_ohos_port_forwards_with must exist");
+        let rest = &prod[start..];
+        let end = rest
+            .find("\n    }\n")
+            .map(|index| index + 7)
+            .unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(body.contains("ohos_port_forward_cleanup_plan("), "{body}");
+        assert!(body.contains("debugger_host_port"), "{body}");
         assert!(!body.contains("10086"), "{body}");
     }
 }
