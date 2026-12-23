@@ -13,8 +13,9 @@ pub type DioxusTrayMenu = tray_icon::menu::Menu;
 ///
 /// Placeholder kept only for API name compatibility with desktop builds. On
 /// OHOS use `TrayItem`/`TrayIconImage` with `add`/`remove`/`update_*` instead;
-/// `init_tray_icon` and `default_tray_icon` are compiled only for desktop
-/// non-OHOS targets.
+/// `init_tray_icon` and `default_tray_icon` compile on all targets, with the
+/// desktop non-OHOS branch building the real tray and the iOS/Android/OHOS
+/// branch consuming the placeholder.
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub type DioxusTrayMenu = ();
 

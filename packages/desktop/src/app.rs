@@ -142,20 +142,13 @@ impl App {
     /// Applies an event to the shared handlers and resets the control flow to
     /// `ControlFlow::Wait`.
     ///
-    /// On OHOS a failed root window creation sets `ControlFlow::Exit` during the
-    /// `Init` start cause; the OHOS event loop callback copies `app.control_flow`
-    /// back to tao at the end of that callback. Even though `tick` resets the
-    /// flow to `Wait` for later events, `root_window_failed` makes any repeated
-    /// `Init` decide `Exit` again without touching the consumed config.
-    /// Resets `control_flow` to `Wait` for the current event and dispatches the
-    /// event to handlers.
-    ///
-    /// The reset is intentional: on OHOS a root window creation failure sets
-    /// `ControlFlow::Exit` for that callback via [`apply_root_window_failure`],
-    /// and the event loop copies `app.control_flow` after every callback. If
-    /// the platform delivers another `Init` later, `tick` resets to `Wait`
-    /// first and [`next_root_window_init_action`] sees `root_window_failed`
-    /// and re-enters `Exit`.
+    /// The reset is intentional: on OHOS a failed root window creation sets
+    /// `ControlFlow::Exit` during the `Init` start cause via
+    /// `apply_root_window_failure`, and the OHOS event loop callback copies
+    /// `app.control_flow` back to tao after every callback. Even though `tick`
+    /// resets the flow to `Wait` for later events, `root_window_failed` makes
+    /// any repeated `Init` call `next_root_window_init_action` and re-enter
+    /// `Exit` without touching the consumed config.
     pub fn tick(&mut self, window_event: &Event<'_, UserWindowEvent>) {
         self.control_flow = ControlFlow::Wait;
         self.shared
@@ -414,12 +407,12 @@ impl App {
     /// Handles the event loop's `Init` start cause by creating the root window.
     ///
     /// On OpenHarmony the root window creation is fallible. The
-    /// [`next_root_window_init_action`] decision is taken before any `cfg` field
+    /// `next_root_window_init_action` decision is taken before any `cfg` field
     /// is read: `Ignore` and `Exit` return without touching `cfg`, and `Create`
     /// reads the `cfg.window` fields only after the
     /// `let (Some(virtual_dom), Some(mut cfg))` binding. A `try_new` failure
     /// records `root_window_failed`, forces `ControlFlow::Exit` via
-    /// [`apply_root_window_failure`], logs the message and returns without
+    /// `apply_root_window_failure`, logs the message and returns without
     /// inserting into `webviews`.
     ///
     /// Non-OHOS targets keep the fail-fast `WebviewInstance::new` path.
@@ -482,6 +475,9 @@ impl App {
 
         #[cfg(not(target_env = "ohos"))]
         {
+            // PANIC-SAFETY: the non-OHOS `Init` handler runs after `App::new`
+            // has stored the VirtualDom and Config; missing inputs are a
+            // fail-fast contract inherited from the previous implementation.
             let virtual_dom = virtual_dom.expect("Virtualdom should be set before initialization");
             #[allow(unused_mut)]
             let mut cfg = cfg.expect("Config should be set before initialization");

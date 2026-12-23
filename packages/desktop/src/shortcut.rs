@@ -460,7 +460,7 @@ pub mod ohos_model {
         /// Successful entries are removed; failed or missing entries stay and
         /// the first error is returned.
         ///
-        /// Only host tests call this directly: the OHOS
+        /// Only host tests call this directly; on OHOS the production
         /// `GlobalHotKeyManager::unregister_all` validates hotkeys first through
         /// `unregister_all_hotkeys`.
         #[cfg(any(test, not(target_env = "ohos")))]

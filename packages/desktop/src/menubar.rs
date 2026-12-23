@@ -73,6 +73,9 @@ mod desktop_platforms {
     pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String> {
         #[cfg(target_os = "windows")]
         unsafe {
+            // SAFETY: `window.hwnd()` is valid for the live tao window on the
+            // main thread during window creation, and `init_for_hwnd` requires
+            // that HWND for this window.
             use tao::platform::windows::WindowExtWindows;
             menu.init_for_hwnd(window.hwnd())
                 .map_err(|err| format!("failed to initialize the Windows menu bar: {err}"))?;

@@ -367,7 +367,15 @@ fn respond_to_file_dialog(
 
     #[cfg(not(target_env = "ohos"))]
     for path in file_list {
-        let entry = serialized_file_entry(path, &file_dialog.target_name)?;
+        let entry = match serialized_file_entry(path, &file_dialog.target_name) {
+            Ok(entry) => entry,
+            Err(err) => {
+                let message = format!("failed to read the selected file metadata: {err:?}");
+                tracing::error!("{message}");
+                responder.respond(file_dialog_error_response(&message));
+                return Err(err);
+            }
+        };
         file_dialog.values.insert(position_of_entry, entry);
     }
 
@@ -862,6 +870,14 @@ mod tests {
         );
         assert!(
             respond.contains("failed to build the file dialog response"),
+            "respond: {respond}"
+        );
+        assert!(
+            respond.contains("failed to read the selected file metadata"),
+            "respond: {respond}"
+        );
+        assert!(
+            respond.contains("responder.respond(file_dialog_error_response(&message))"),
             "respond: {respond}"
         );
     }

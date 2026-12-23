@@ -451,6 +451,8 @@ mod tests {
         Some(addr.parse().expect("test socket address should parse"))
     }
 
+    /// UT for `server_url_from_devserver`.
+    /// # Brief: IPv4, IPv6 and default fallback URLs are formatted from optional socket addresses.
     #[test]
     fn ut_server_url_from_devserver_matrix() {
         assert_eq!(
@@ -468,6 +470,8 @@ mod tests {
         assert_eq!(server_url_from_devserver(None), "http://127.0.0.1:8080");
     }
 
+    /// UT for `server_url_from_env`.
+    /// # Brief: all IP/port presence combinations use defaults independently.
     #[test]
     fn ut_server_url_from_env_matrix() {
         assert_eq!(
@@ -526,6 +530,8 @@ mod tests {
         }
     }
 
+    /// UT for `resolve_devserver_url`.
+    /// # Brief: env combinations are serialized and restored, with cli-config fallback behavior.
     #[test]
     fn ut_resolve_devserver_url_env_combinations() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -557,6 +563,8 @@ mod tests {
         assert_eq!(resolve_devserver_url(), "http://not-an-ip:9123");
     }
 
+    /// UT for `packages/dioxus/Cargo.toml` feature and target dependency comments.
+    /// # Brief: comments cover non-OHOS/no cfg guard/mobile/default/--no-default-features/tokio_runtime and feature lists stay unchanged.
     #[test]
     fn ut_dioxus_cargo_desktop_feature_comment_source() {
         let cargo = include_str!("../Cargo.toml");
@@ -606,6 +614,8 @@ mod tests {
         assert!(desktop_section.contains("features = [\"tokio_runtime\"]"));
     }
 
+    /// UT for fullstack server URL wiring and launch docs.
+    /// # Brief: production uses devserver_raw_addr via resolve_devserver_url, documents the OHOS NAPI unit return, and has no file-level allow(unused).
     #[test]
     fn ut_launch_fullstack_url_and_docs_source() {
         let production = include_str!("launch.rs")

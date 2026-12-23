@@ -71,7 +71,6 @@ pub fn validate_rgba(rgba: &[u8], width: u32, height: u32) -> Result<(), String>
 /// (`API 13`, `API-13`, `API_13`) or the single token `api13`, so `API 130`
 /// does not match. A bare `authorization` or isolated `201` is not treated
 /// as a permission refusal.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
 pub(crate) fn read_error_degrades(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     if lower.contains("read_pasteboard")

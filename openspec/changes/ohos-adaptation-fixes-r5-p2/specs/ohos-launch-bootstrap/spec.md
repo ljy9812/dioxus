@@ -42,17 +42,17 @@ OHOS `launch`/`launch_virtual_dom`/`launch_virtual_dom_blocking` SHALL 不再声
 ## ADDED Requirements
 
 ### Requirement: 菜单栏初始化失败可传播
-OHOS 与桌面菜单栏初始化 SHALL 返回 `Result<(), String>`：OHOS 窗口 key 解析失败 SHALL 返回 `"failed to initialize the OHOS menu bar: {err}"`，线程 spawn 失败 SHALL 返回 `"failed to spawn the OHOS menu init thread: {err}"`；桌面 Linux GTK 初始化失败 SHALL 返回 `"failed to initialize the GTK menu bar: {err}"` 而非 panic；窗口创建 SHALL 传播菜单栏初始化错误；OHOS 线程内异步设置失败 SHALL 保持 error 日志并在文档中说明非阻塞限制。
+OHOS 与桌面菜单栏初始化 SHALL 返回 `Result<(), String>`：OHOS 窗口 key 解析失败 SHALL 返回 `"failed to initialize the OHOS menu bar: {err}"`，线程 spawn 失败 SHALL 返回 `"failed to spawn the OHOS menu init thread: {err}"`；桌面 Windows `init_for_hwnd` 失败 SHALL 返回 `"failed to initialize the Windows menu bar: {err}"`，Linux GTK 初始化失败 SHALL 返回 `"failed to initialize the GTK menu bar: {err}"` 而非 panic；窗口创建 SHALL 传播菜单栏初始化错误；OHOS 线程内异步设置失败 SHALL 保持 error 日志并在文档中说明非阻塞限制。
 
 #### Scenario: OHOS 菜单栏初始化失败返回 Err
 - **WHEN** 以 `"boom"` 调用 `menu_bar_window_error` 与 `menu_bar_spawn_error`，并检查 OHOS `init_menu_bar` 源码
 - **THEN** 分别返回 `"failed to initialize the OHOS menu bar: boom"` 与 `"failed to spawn the OHOS menu init thread: boom"`
 - **AND** OHOS `init_menu_bar` 返回 `Result<(), String>`，窗口 key 与 spawn 失败返回对应 `Err`
 
-#### Scenario: 桌面 Linux GTK 初始化失败返回 Err 不 panic
+#### Scenario: 桌面菜单栏初始化失败返回 Err 不 panic
 - **WHEN** 检查 `desktop_platforms::init_menu_bar` 生产源码
-- **THEN** 返回 `Result<(), String>`；Linux 分支对 `init_for_gtk_window` 使用 `map_err` 并返回 `"failed to initialize the GTK menu bar: {err}"`
-- **AND** 不存在 `.unwrap()`；Windows/macOS 返回 `Ok(())`
+- **THEN** 返回 `Result<(), String>`；Windows 分支对 `init_for_hwnd` 使用 `map_err` 并返回 `"failed to initialize the Windows menu bar: {err}"`，Linux 分支对 `init_for_gtk_window` 使用 `map_err` 并返回 `"failed to initialize the GTK menu bar: {err}"`
+- **AND** 不存在 `.unwrap()`；macOS 返回 `Ok(())`
 
 #### Scenario: 窗口创建传播菜单栏错误
 - **WHEN** 检查 `webview.rs::try_new` 生产源码

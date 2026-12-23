@@ -163,7 +163,7 @@ pub(crate) fn apply_root_window_failure(control_flow: &mut ControlFlow, err: &st
 - `spawn_blocking_io` 用 `#[cfg(any(target_env = "ohos", test, not(feature = "tokio_runtime")))]` 取代 `#[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]`。
 
 **协议响应（`protocol.rs`）**：
-- `empty_file_dialog_response()` 保持 200 与精确 body `{"event":"","target":0,"bubbles":false,"target_name":"","values":[]}`。
+- `empty_file_dialog_response()` 保留为 `#[cfg(test)]` 测试 helper，固化 200 与精确 body `{"event":"","target":0,"bubbles":false,"target_name":"","values":[]}`；OHOS 取消路径经 `respond_to_file_dialog(file_dialog, Vec::new(), responder)` 序列化同一结构。
 - 新增 `file_dialog_error_response(message: &str) -> Response<Vec<u8>>`：
   - 状态 `500 INTERNAL_SERVER_ERROR`，`Content-Type: application/json`。
   - body 为 JSON 对象：`event: ""`、`target: 0`、`bubbles: false`、`target_name: ""`、`values: []`、`error: message`（`serde_json` 转义；`values: []` 保证前端 `resp.values` 不触发 TypeError；不 panic，序列化失败回退固定 JSON）。
@@ -177,7 +177,7 @@ pub(crate) fn apply_root_window_failure(control_flow: &mut ControlFlow, err: &st
 - `respond_to_file_dialog`：
   - `append_ohos_file_entries` 返回 `Err(err)` → `responder.respond(file_dialog_error_response(&err)); return Err(...)`。
   - JSON 序列化或响应构建失败 → 先 `responder.respond(file_dialog_error_response(&message))` 再返回 `Err`。
-  - 非 OHOS 路径行为保持（除错误响应兜底）。
+  - 非 OHOS 路径行为保持（除错误响应兜底：`serialized_file_entry` 失败时先返回 500 错误响应再返回 `Err`，避免 responder 未消费）。
 - 非 OHOS tokio/sync 分支不变。
 
 ### D9 不可读条目语义（`protocol.rs::append_ohos_file_entries`）
@@ -331,7 +331,7 @@ has_201 && has_api_13_context
 1. 根窗口失败：`(has_dom, has_cfg, failed)` 全 8 组合；失败后再次 `Init` 仍 `Exit`；`apply_root_window_failure` 对 `Wait`/`Exit` 幂等；源码断言 `Ignore`/`Exit` 路径在 cfg 读取之前返回、`is_visible_before_start`/`with_visible(false)`/`explicit_window_size`/`explicit_window_position` 仅在 `let (Some(virtual_dom), Some(mut cfg))` 之后；错误分支无 `webviews.insert`；正常 `Create` 路径仍创建并插入；非 OHOS `new` 不变。
 2. `operation_support`/`perform`：2×7 全矩阵；`(UiAbility, Close)` `perform` 返回 `Unsupported` 且不调用 `window.close()`（源码断言）；子窗口 `Close` 直接调用；无 `MainWindowCloseRequiresAppEvent`；`is_main_window_id` 边界（`Some(0)`、`Some(1)`、`Some(-1)`、`Some(i64::MAX)`、`Some(i64::MIN)`、`None`）。
 3. launch：无 `-> !`/`-> ()`；文档含 NAPI 契约；非 OHOS 保持 `-> !`；OHOS 目标编译通过；调用方核对清单。
-4. `init_menu_bar`：窗口 key 失败、spawn 失败、Linux GTK 失败均返回 `Err` 精确文案；iOS/Android 返回 `Ok(())`；webview `?` 传播；异步失败日志保留；无 `.unwrap()`。
+4. `init_menu_bar`：窗口 key 失败、spawn 失败、Windows `init_for_hwnd` 失败、Linux GTK 失败均返回 `Err` 精确文案；iOS/Android 返回 `Ok(())`；webview `?` 传播；异步失败日志保留；无 `.unwrap()`。
 5. 未装饰标题：`title_support(true/false)` 正反；warn 文案；文档一致。
 6. 深链：启动事件仍投递；文档不含 "runtime event"；`latest_uri` 轮询说明；无运行期推送发送点；空臂注释。
 7. `Shutdown`：非 OHOS 构造/匹配；OHOS 源码无变体与匹配臂；OHOS 目标编译。
@@ -452,7 +452,7 @@ has_201 && has_api_13_context
 | launch-bootstrap / 返回类型漂移消除 | `ut_launch_signatures_no_explicit_unit_and_non_ohos_bang_source` + `host-check.ps1` | source + cfg check | `launch_ohos.rs` 三个入口声明无 `-> ()` 且无 `-> !`；`launch.rs` 的 `launch_virtual_dom_blocking`/`launch_virtual_dom`/`launch` 声明为 `-> !`；OHOS 与 host 编译通过 |
 | launch-bootstrap / NAPI 回调返回契约文档 | `ut_launch_ohos_docs_document_napi_contract_source` | source | `launch_ohos.rs` 生产段不含 `design D12`；文档含 `create_lifecycle_handle`（或 NAPI init 同步调用）与 `returns`/`return unit`；`packages/dioxus/src/launch.rs` 的 `launch` 文档含 OHOS 返回模型说明 |
 | launch-bootstrap / OHOS 菜单栏初始化失败返回 Err | `ut_menu_bar_error_messages`、`ut_init_menu_bar_result_and_propagation_source` | unit + source | `menu_bar_window_error("boom") == "failed to initialize the OHOS menu bar: boom"`；`menu_bar_spawn_error("boom") == "failed to spawn the OHOS menu init thread: boom"`；OHOS `init_menu_bar` 返回 `Result<(), String>` 并对 window_key/spawn 失败返回对应 `Err`；异步失败仍 `tracing::error!("failed to set the OHOS menu bar: {err}")` |
-| launch-bootstrap / 桌面 Linux GTK 初始化失败返回 Err 不 panic | `ut_init_menu_bar_linux_maps_gtk_error_source` | source | `desktop_platforms::init_menu_bar` 返回 `Result<(), String>`；Linux 分支含 `init_for_gtk_window` + `map_err` + `"failed to initialize the GTK menu bar: {err}"`，不含 `.unwrap()`；Windows/macOS 返回 `Ok(())` |
+| launch-bootstrap / 桌面 Linux GTK 初始化失败返回 Err 不 panic | `ut_init_menu_bar_linux_maps_gtk_error_source` | source | `desktop_platforms::init_menu_bar` 返回 `Result<(), String>`；Windows 分支含 `init_for_hwnd` + `map_err` + `"failed to initialize the Windows menu bar: {err}"`，Linux 分支含 `init_for_gtk_window` + `map_err` + `"failed to initialize the GTK menu bar: {err}"`，不含 `.unwrap()`；macOS 返回 `Ok(())` |
 | launch-bootstrap / 窗口创建传播菜单栏错误 | `ut_init_menu_bar_result_and_propagation_source` | source | `webview.rs` 生产段含 `init_menu_bar(menu, &window)` 且以 `map_err`/`?` 传播（含 `"failed to initialize the menu bar: {err}"`）；不再有忽略返回值的裸调用 |
 | launch-bootstrap / 异步设置菜单栏失败仍记录日志 | `ut_init_menu_bar_result_and_propagation_source` | source | OHOS `init_menu_bar` 线程闭包含 `tracing::error!("failed to set the OHOS menu bar: {err}")`；函数文档说明非阻塞初始化无法传播异步失败 |
 | dioxus-facade / 解析地址存在时格式化 | `ut_server_url_from_devserver_matrix` | unit | `Some("192.168.1.5:9123".parse())` → `"http://192.168.1.5:9123"`；`Some("[::1]:8080".parse())` → `"http://[::1]:8080"`；`Some("127.0.0.1:8080".parse())` → `"http://127.0.0.1:8080"` |
@@ -465,7 +465,7 @@ has_201 && has_api_13_context
 
 - 使用各文件既有 `#[cfg(test)] mod tests`；不新增 crate 依赖。若 `dioxus-desktop` 已有 `tempfile` dev 依赖则复用，否则用 `std::env::temp_dir().join(format!("dioxus-ohos-{name}-{pid}-{counter}"))` 并在测试结束清理（helper 放测试模块内）。
 - 源码断言统一用 `include_str!("...")` + `split("#[cfg(test)]").next()` 取生产段，断言关键调用/常量/文案/禁止字符串；对 `packages/dioxus/Cargo.toml` 用 `include_str!("../Cargo.toml")`。
-- 环境变量测试（`resolve_devserver_url`）使用静态 `Mutex` 串行化，保存并恢复 `DIOXUS_DEVSERVER_IP`/`DIOXUS_DEVSERVER_PORT`（含 `remove_var` 恢复未设置状态），避免并行测试污染；`unsafe { std::env::set_var }` 在测试中集中一处并注释。
+- 环境变量测试（`resolve_devserver_url`）使用静态 `Mutex` 串行化，保存并恢复 `DIOXUS_DEVSERVER_IP`/`DIOXUS_DEVSERVER_PORT`（含 `remove_var` 恢复未设置状态），避免并行测试污染；edition 2021 下 `std::env::set_var`/`remove_var` 为安全函数，集中在 `DevserverEnvGuard::set` 并注释调用方需持有 `ENV_LOCK`。
 - `append_ohos_file_entries` 测试用 `std::env::temp_dir()` 临时文件（可读）与不存在的唯一路径（不可读），测试后删除临时文件。
 - `DesktopFileData` metadata 测试用临时文件内容 `b"hello"` 与 `std::fs::metadata` 对照；缺失路径用唯一不存在路径。
 - OHOS cfg 代码由 `scripts/host-check.ps1` 的 `runner ohos target` 检查编译；执行前加载 `env.ps1` 并设置 `DIOXUS_OHOS_ABILITY_SRC`；同一时刻仅运行一条 cargo/dx 命令。

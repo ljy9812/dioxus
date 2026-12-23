@@ -89,6 +89,6 @@
 ### Impact
 
 - 调用方：`webview.rs::try_new` 传播菜单栏初始化错误；`dioxus-desktop` OHOS 启动路径根窗口失败会设置 `ControlFlow::Exit` 并停止；非 OHOS 启动/关闭路径不变。
-- 公共 API：`menubar::init_menu_bar` 返回类型由 `()` 改为 `Result<(), String>`；`window_ops::WindowOpError::MainWindowCloseRequiresAppEvent` 移除（OHOS 专用模块）；`UserWindowEvent::Shutdown` 在 OHOS 目标不再编译；`HotKey::try_id`/`INVALID_HOTKEY_ID` 新增。
+- 公共 API：`menubar::init_menu_bar` 返回类型由 `()` 改为 `Result<(), String>`；`window_ops::WindowOpError::MainWindowCloseRequiresAppEvent` 移除（OHOS 专用模块）；`UserWindowEvent::Shutdown` 在 OHOS 目标不再编译；`HotKey::try_id` 新增；`INVALID_HOTKEY_ID` 为私有 `accelerator` 模块内常量，不扩大外部公共 API。
 - 只读消费：`packages/cli-config` 的 `session_cache_dir()`、`devserver_raw_addr()` 签名与语义按 p1 交接接口使用，不修改该 crate。
 - 平台限制项（`WindowHides` warn、持久化禁用、debug 置顶跳过、`feature_support` Unsupported、`Released` 不合成、自启动仅设置页、`try_drag`/`delete_cookie`/`focus_parent` 显式 Err、深链运行期无推送）保持并在 design 中记录，p3 汇总写入 `notes/manual-tests-ohos.md`；p2 不修改 notes/README。

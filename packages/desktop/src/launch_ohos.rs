@@ -66,6 +66,9 @@ fn load_debug_env_file() {
     };
 
     for (key, value) in entries {
+        // SAFETY: startup runs on the single NAPI main thread before any app
+        // threads or windows are created, so no other thread reads the
+        // environment while these variables are set.
         unsafe { std::env::set_var(key, value) };
     }
 }
@@ -262,10 +265,10 @@ fn setup_ohos_runtime(desktop_config: &mut Config) -> Result<(), String> {
 ///
 /// OHOS's tao `EventLoop::run` registers a platform callback and returns
 /// immediately, so this entry point returns unit instead of `!`. The NAPI
-/// `#[ability]` init callback calls this function synchronously and then
-/// installs the lifecycle callback via `create_lifecycle_handle`; the Ability
-/// lifecycle drives the app through that callback channel after this function
-/// has returned.
+/// `#[ability]` init callback calls this function synchronously and installs
+/// the lifecycle handle via `create_lifecycle_handle`; the Ability lifecycle
+/// drives the app through that callback channel after this function has
+/// returned.
 pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) {
     load_debug_env_file();
 
@@ -349,8 +352,9 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
 /// Launches the WebView and runs the event loop, with configuration and root props.
 ///
 /// OHOS's `EventLoop::run` registers a platform callback and returns
-/// immediately, so this entry point returns unit. The NAPI init callback has
-/// already installed the lifecycle handle via `create_lifecycle_handle`.
+/// immediately, so this entry point returns unit. The NAPI `#[ability]` init
+/// callback calls this function synchronously and installs the lifecycle handle
+/// via `create_lifecycle_handle`.
 pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) {
     {
         launch_virtual_dom_blocking(virtual_dom, desktop_config);
@@ -360,8 +364,9 @@ pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) {
 /// Launches the WebView and runs the event loop, with configuration and root props.
 ///
 /// OHOS's `EventLoop::run` registers a platform callback and returns
-/// immediately, so this entry point returns unit. The NAPI init callback has
-/// already installed the lifecycle handle via `create_lifecycle_handle`.
+/// immediately, so this entry point returns unit. The NAPI `#[ability]` init
+/// callback calls this function synchronously and installs the lifecycle handle
+/// via `create_lifecycle_handle`.
 pub fn launch(
     root: fn() -> Element,
     contexts: Vec<Box<dyn Fn() -> Box<dyn Any> + Send + Sync>>,
