@@ -80,3 +80,9 @@ fn MyComponent(name: String) -> Element {
 3. Each renderer implements `WriteMutations` differently - see `06-RENDERERS.md`
 4. Hot-reload has two systems: RSX template diffing (fast) and Subsecond code patching (full Rust)
 5. Assets use link sections and binary patching - the `asset!()` macro creates symbols the CLI processes
+
+## OpenHarmony
+
+- OpenHarmony builds use the sibling `deps-tauri3` checkout (`../deps-tauri3`) for `tao`, `wry`, and `openharmony-ability`; see `README.md` ("OpenHarmony workspace dependencies") for local prerequisites and the CI dependency contract.
+- Build OpenHarmony targets with the `mobile` feature, not `desktop` (`cargo check --no-default-features --features mobile --example <name> --target aarch64-unknown-linux-ohos`); the workspace default feature is `desktop`.
+- OpenHarmony examples and their layout are documented in `examples/ohos/README.md`.

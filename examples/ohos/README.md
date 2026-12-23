@@ -56,3 +56,13 @@ and uncommitted.
   stage the ArkTS/HAR sources.
 - Signing material is only for local device debugging and must not be
   committed or referenced by absolute paths in repository files.
+
+## CI dependency contract
+
+CI (`.github/workflows/ohos-host.yml` and `.github/workflows/ohos-release.yml`)
+materializes the sibling checkout into `ws/deps-tauri3` from repository
+variables: `OHOS_DEPS_REPO` (with optional `OHOS_DEPS_REF`) clones a pinned
+`deps-tauri3` repository, or `OHOS_DEPS_ARCHIVE_URL` unpacks a pinned archive.
+When neither is set the workflow fails with `OHOS sibling deps are missing`.
+See the "OpenHarmony workspace dependencies" section of the repository root
+`README.md` for the full contract.

@@ -239,6 +239,26 @@ Dioxus has grown from a side project to a small team of fulltime engineers. Than
 
 The OpenHarmony targets depend on crates that live in a sibling checkout outside this repository. `dioxus-desktop`, `dioxus-asset-resolver`, and the OpenHarmony examples reference them through relative path dependencies such as `../deps-tauri3/tao`, `../deps-tauri3/wry`, and `../deps-tauri3/openharmony-ability`. Clone `deps-tauri3` as a sibling directory next to this workspace (or provide a Cargo `[patch]` / path override pointing at your own checkout) before building for OpenHarmony.
 
+### Local build prerequisites
+
+- Check out the `deps-tauri3` repository as a sibling of this workspace (`../deps-tauri3`).
+- Set `DIOXUS_OHOS_ABILITY_SRC` to the `openharmony-ability` directory inside that checkout; `dx build --platform ohos` uses it to stage the ArkTS/HAR sources.
+- Signing material is only for local device debugging and must not be committed to this repository.
+
+### CI dependency contract
+
+`.github/workflows/ohos-host.yml` and `.github/workflows/ohos-release.yml` materialize the sibling checkout into `ws/deps-tauri3` from repository variables:
+
+- `OHOS_DEPS_REPO` (with optional `OHOS_DEPS_REF`) clones a pinned `deps-tauri3` repository.
+- `OHOS_DEPS_ARCHIVE_URL` unpacks a pinned `deps-tauri3` archive when `OHOS_DEPS_REPO` is unset.
+- If neither is configured, the workflow fails with `OHOS sibling deps are missing` and verifies that `ws/deps-tauri3` contains `tao/Cargo.toml`, `wry/Cargo.toml`, `openharmony-ability/crates/ability/Cargo.toml`, and `openharmony-ability/crates/derive/Cargo.toml`.
+
+The workspace default feature is `desktop`, so check the OpenHarmony examples explicitly with:
+
+```sh
+cargo check --no-default-features --features mobile --example <name> --target aarch64-unknown-linux-ohos
+```
+
 ## Running the examples
 
 > The examples in the main branch of this repository target the git version of dioxus and the CLI. If you are looking for examples that work with the latest stable release of dioxus, check out the [0.6 branch](https://github.com/DioxusLabs/dioxus/tree/v0.6/examples).

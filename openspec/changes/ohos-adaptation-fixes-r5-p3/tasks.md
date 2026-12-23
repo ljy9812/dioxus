@@ -72,10 +72,10 @@
 
 ## 10. README / AGENTS / 外部依赖与 CI 契约（T32–T34）
 
-- [ ] 10.1 更新 `README.md` 的 `## OpenHarmony workspace dependencies`：保留同级 `../deps-tauri3` 与 `[patch]`/path override 说明；补充 CI 契约（`OHOS_DEPS_REPO` 可选 `OHOS_DEPS_REF` 或 `OHOS_DEPS_ARCHIVE_URL` 物化 `ws/deps-tauri3`，缺失时工作流报错退出 `OHOS sibling deps are missing`）、本地 `DIOXUS_OHOS_ABILITY_SRC` 前置、08-apis 示例构建命令；不写个人绝对路径/`signing/` — anchor: README.md
-- [ ] 10.2 更新 `examples/ohos/README.md` 指向 CI 契约（`OHOS_DEPS_REPO`/`OHOS_DEPS_ARCHIVE_URL`）；核对三个 `examples/ohos/{hello-ohos,example-ohos-runner,ohos-ffi-demo}/Cargo.toml` 既有注释含 `deps-tauri3` 与 `examples/ohos/README.md`（基线已有，保留；如缺 CI 指引可补一行注释，不改依赖声明）；文件检查无个人路径/`signing/` — anchor: examples/ohos/README.md, examples/ohos/hello-ohos/Cargo.toml, examples/ohos/example-ohos-runner/Cargo.toml, examples/ohos/ohos-ffi-demo/Cargo.toml
-- [ ] 10.3 在 `AGENTS.md` 添加最小 OpenHarmony 说明：同级 `deps-tauri3` 依赖、OHOS 使用 `mobile` 而非 `desktop` feature、参考 `README.md` 与 `examples/ohos/README.md`；不写个人绝对路径/`signing/` — anchor: AGENTS.md
-- [ ] 10.4 运行文件检查（T32–T34）：README/AGENTS/examples README/三份 examples/ohos Cargo.toml 关键字存在，且反例断言不含 `D:\`、`C:\Users`、`/home/`、`signing/` — anchor: README.md, AGENTS.md
+- [x] 10.1 更新 `README.md` 的 `## OpenHarmony workspace dependencies`：保留同级 `../deps-tauri3` 与 `[patch]`/path override 说明；补充 CI 契约（`OHOS_DEPS_REPO` 可选 `OHOS_DEPS_REF` 或 `OHOS_DEPS_ARCHIVE_URL` 物化 `ws/deps-tauri3`，缺失时工作流报错退出 `OHOS sibling deps are missing`）、本地 `DIOXUS_OHOS_ABILITY_SRC` 前置、08-apis 示例构建命令；不写个人绝对路径/`signing/` — anchor: README.md
+- [x] 10.2 更新 `examples/ohos/README.md` 指向 CI 契约（`OHOS_DEPS_REPO`/`OHOS_DEPS_ARCHIVE_URL`）；核对三个 `examples/ohos/{hello-ohos,example-ohos-runner,ohos-ffi-demo}/Cargo.toml` 既有注释含 `deps-tauri3` 与 `examples/ohos/README.md`（基线已有，保留；如缺 CI 指引可补一行注释，不改依赖声明）；文件检查无个人路径/`signing/` — anchor: examples/ohos/README.md, examples/ohos/hello-ohos/Cargo.toml, examples/ohos/example-ohos-runner/Cargo.toml, examples/ohos/ohos-ffi-demo/Cargo.toml
+- [x] 10.3 在 `AGENTS.md` 添加最小 OpenHarmony 说明：同级 `deps-tauri3` 依赖、OHOS 使用 `mobile` 而非 `desktop` feature、参考 `README.md` 与 `examples/ohos/README.md`；不写个人绝对路径/`signing/` — anchor: AGENTS.md
+- [x] 10.4 运行文件检查（T32–T34）：README/AGENTS/examples README/三份 examples/ohos Cargo.toml 关键字存在，且反例断言不含 `D:\`、`C:\Users`、`/home/`、`signing/` — anchor: README.md, AGENTS.md
 
 ## 11. 仓外 notes 记录更新（T35–T38）
 
