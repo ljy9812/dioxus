@@ -289,14 +289,33 @@ async fn execute_ohos_open_commands_spawn_failure_propagates() {
     assert!(error.contains("hdc shell aa"), "{error}");
 }
 
-/// UT: a non-zero lldb-server exit is logged through the warning branch.
+/// UT: lldb-server exit logs route success to debug and failure to warn without panicking.
 #[test]
 fn log_ohos_lldb_exit_handles_failure() {
+    log_ohos_lldb_exit(LldbServerExit {
+        success: true,
+        summary: "OpenHarmony lldb-server exited with status 0".to_string(),
+        stderr: String::new(),
+    });
     log_ohos_lldb_exit(LldbServerExit {
         success: false,
         summary: "OpenHarmony lldb-server exited with status 1".to_string(),
         stderr: "boom".to_string(),
     });
+
+    let source = include_str!("../builder.rs").replace("\r\n", "\n");
+    let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
+    let start = production
+        .find("fn log_ohos_lldb_exit(")
+        .expect("log_ohos_lldb_exit must exist in production source");
+    let rest = &production[start..];
+    let end = rest
+        .find("\n}\n")
+        .map(|index| index + 3)
+        .unwrap_or(rest.len());
+    let body = &rest[..end];
+    assert!(body.contains("tracing::debug!"));
+    assert!(body.contains("tracing::warn!"));
 }
 
 /// UT: a mid-plan failure runs the rollback commands after the failing command.

@@ -38,11 +38,19 @@ fn ohos_dirs_return_documented_constants() {
     );
     let session_env = std::env::var(OHOS_SESSION_CACHE_DIR_ENV).ok();
     let resolved = ohos_session_cache_dir();
-    assert_eq!(
-        resolved,
-        resolve_ohos_planned_session_cache_dir(session_env.as_deref()),
-        "unexpected session cache dir: {resolved:?}"
-    );
+    if cfg!(target_env = "ohos") {
+        assert_eq!(
+            resolved,
+            resolve_ohos_session_cache_dir(session_env.as_deref(), probe_writable_dir),
+            "unexpected session cache dir: {resolved:?}"
+        );
+    } else {
+        assert_eq!(
+            resolved,
+            resolve_ohos_planned_session_cache_dir(session_env.as_deref()),
+            "unexpected session cache dir: {resolved:?}"
+        );
+    }
     let asset_env = std::env::var(OHOS_ASSET_OVERRIDE_DIR_ENV).ok();
     let override_dir = ohos_asset_override_dir();
     assert_eq!(
@@ -383,7 +391,19 @@ fn ut_probe_writable_dir_removal_failure_is_still_writable() {
 #[test]
 fn ut_probe_writable_dir_write_failure_is_not_writable() {
     let dir = unique_temp_dir("probe_write_failure");
-    assert!(!probe_writable_dir_with(&dir, |_| false, |_| true));
+    let remove_called = std::sync::atomic::AtomicBool::new(false);
+    assert!(!probe_writable_dir_with(
+        &dir,
+        |_| false,
+        |_| {
+            remove_called.store(true, Ordering::Relaxed);
+            true
+        }
+    ));
+    assert!(
+        remove_called.load(Ordering::Relaxed),
+        "a failed write must still attempt to remove the probe file"
+    );
     let leftovers: Vec<_> = std::fs::read_dir(&dir)
         .map(|entries| {
             entries

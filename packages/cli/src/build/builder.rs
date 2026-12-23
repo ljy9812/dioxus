@@ -249,8 +249,10 @@ impl OhosLldbServerHandle {
     /// Signal the monitor task to stop the child and wait for it to finish.
     pub(crate) async fn stop(mut self) {
         if let Some(stop) = self.stop.take() {
+            // The receiver is gone when the monitor task already exited; nothing left to signal.
             let _ = stop.send(());
         }
+        // The monitor task handles its own errors; awaiting only waits for it to finish.
         let _ = (&mut self.task).await;
     }
 }
@@ -258,6 +260,7 @@ impl OhosLldbServerHandle {
 impl Drop for OhosLldbServerHandle {
     fn drop(&mut self) {
         if let Some(stop) = self.stop.take() {
+            // Best-effort signal: the receiver may already be gone, and Drop cannot await.
             let _ = stop.send(());
         }
     }

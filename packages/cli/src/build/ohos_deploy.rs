@@ -301,11 +301,11 @@ pub(crate) fn ohos_asset_push_outcome(bundled_name: &Path, result: Result<PathBu
 
 /// Build the ordered list of `hdc` commands used to launch an OpenHarmony app.
 ///
-/// The plan establishes the devserver `rport`, then for every directory in
+/// The plan establishes the devserver `rport`, then for every non-empty directory in
 /// `remote_env_dirs` creates it with `mkdir -p` and sends `env_file` to its
-/// `.env`; device paths are normalized with [`ohos_device_path`]. Finally it
-/// force-stops the app, installs the HAP and starts the ability with any
-/// encoded want args.
+/// `.env`; device paths are normalized with [`ohos_device_path`] and empty
+/// directory entries are skipped. Finally it force-stops the app, installs the
+/// HAP and starts the ability with any encoded want args.
 pub(crate) fn ohos_open_command_plan(
     device: Option<&str>,
     application_id: &str,
@@ -344,8 +344,11 @@ pub(crate) fn ohos_open_command_plan(
     ])];
     let env_source = env_file.display().to_string();
     for dir in remote_env_dirs {
-        let env_target = ohos_device_path(dir, ".env");
         let dir = ohos_device_path(dir, "");
+        if dir.is_empty() {
+            continue;
+        }
+        let env_target = ohos_device_path(Path::new(&dir), ".env");
         commands.push(command(&[
             "shell".to_string(),
             "mkdir".to_string(),
@@ -730,7 +733,7 @@ pub(crate) async fn ensure_ohos_bftpd_with(
         {
             return Ok(());
         }
-        interval = (interval * 2).min(max_interval);
+        interval = interval.saturating_mul(2).min(max_interval);
     }
     bail!("bftpd did not start in time; ps output: {last_output}");
 }
@@ -1157,10 +1160,10 @@ mod tests {
             &[PathBuf::from("/"), PathBuf::from("")],
             &[],
         );
+        assert_eq!(boundary.len(), 6);
         assert_eq!(boundary[1], vec!["shell", "mkdir", "-p", "/"]);
         assert_eq!(boundary[2], vec!["file", "send", "/tmp/.env", "/.env"]);
-        assert_eq!(boundary[3], vec!["shell", "mkdir", "-p", ""]);
-        assert_eq!(boundary[4], vec!["file", "send", "/tmp/.env", ".env"]);
+        assert!(boundary.iter().flatten().all(|arg| !arg.is_empty()));
         assert!(boundary.iter().flatten().all(|arg| !arg.contains("//")));
     }
 
