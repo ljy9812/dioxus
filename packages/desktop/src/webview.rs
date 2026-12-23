@@ -602,9 +602,12 @@ impl WebviewInstance {
             use wry::WebViewBuilderExtOhos as _;
 
             let window_id = ohos_window_id(window.window_id())?;
+            let runtime = window
+                .try_bridge_runtime()
+                .map_err(|err| format!("failed to acquire OHOS bridge runtime: {err}"))?;
             webview = webview
                 .with_window_id(window_id)
-                .with_bridge_runtime(window.bridge_runtime());
+                .with_bridge_runtime(runtime);
         }
 
         // Disable the webview default shortcuts to disable the reload shortcut
@@ -1157,6 +1160,33 @@ mod tests {
         assert!(
             protocol_doc.contains("with_custom_protocol"),
             "doc: {protocol_doc}"
+        );
+    }
+
+    /// Source guard for fallible OHOS bridge runtime acquisition.
+    /// # Brief: production uses `try_bridge_runtime` with an explicit error mapping and
+    /// never calls the panicking legacy `bridge_runtime`.
+    #[test]
+    fn ut_bridge_runtime_uses_fallible_accessor() {
+        let production = include_str!("webview.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment");
+        assert!(
+            !production.contains(".bridge_runtime()"),
+            "production must not call the panicking bridge_runtime accessor"
+        );
+        let idx = production
+            .find(".try_bridge_runtime()")
+            .expect("fallible bridge runtime accessor present");
+        let end = production[idx..]
+            .find(".with_bridge_runtime(")
+            .expect("with_bridge_runtime call present")
+            + idx;
+        let snippet = &production[idx..end];
+        assert!(
+            snippet.contains("map_err") && snippet.contains('?'),
+            "bridge runtime errors must map to the caller's Err: {snippet}"
         );
     }
 }

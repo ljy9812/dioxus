@@ -13,11 +13,12 @@
 //! * Auto-subscribe is not supported on OpenHarmony (p3 design D13): the ArkTS
 //!   publish path requests authorization explicitly and re-checks it, and this
 //!   module never auto-subscribes or silently enables notifications.
-//! * Explicit authorization is handled by the bridge publish path; when
-//!   authorization has not been granted, `show` returns an explicit error.
-//! * An explicit authorization request / status query API requires the
-//!   p3-owned `plugin-notification` client to expose it, so it is tracked as a
-//!   PM handoff item for a follow-up phase.
+//! * Explicit authorization is exposed through [`is_enabled`] and
+//!   [`request_enable`]; a `false` bridge result is mapped to an explicit
+//!   authorization-not-granted error and bridge errors keep their context.
+//! * `show` never calls `is_enabled` or `request_enable` implicitly: it posts
+//!   through the bridge publish path, which returns an explicit error when
+//!   authorization has not been granted.
 
 /// Maximum image, avatar or icon size accepted by the notification bridge (16 MiB).
 const MAX_ICON_BYTES: usize = 16 * 1024 * 1024;
@@ -236,8 +237,9 @@ mod imp {
         /// Posts the notification and waits for the system acknowledgement.
         ///
         /// Does not auto-subscribe or request authorization silently (p3 design
-        /// D13): explicit authorization is handled by the bridge publish path,
-        /// and posting without authorization returns an explicit error.
+        /// D13): callers request authorization explicitly with
+        /// [`request_enable`] and query status with [`is_enabled`]; posting
+        /// without authorization returns an explicit error.
         pub async fn show(&self) -> anyhow::Result<bool> {
             self.validate().map_err(anyhow::Error::msg)?;
             let mut request = ShowNotificationRequest::new(&self.tag, &self.title, &self.body);
@@ -303,12 +305,58 @@ mod imp {
             .await?)
     }
 
+    /// Queries whether notification authorization is currently granted.
+    ///
+    /// Returns `Ok(true)` when enabled. A `false` result from the bridge is
+    /// mapped to an explicit authorization-not-granted error so callers do not
+    /// silently continue; bridge errors keep their context.
+    pub async fn is_enabled() -> anyhow::Result<bool> {
+        let enabled = client()
+            .map_err(anyhow::Error::msg)?
+            .is_enabled()
+            .await
+            .map_err(|error| {
+                anyhow::Error::new(error).context("failed to query OHOS notification authorization")
+            })?;
+        if enabled {
+            Ok(true)
+        } else {
+            Err(anyhow::anyhow!(
+                "notification authorization has not been granted"
+            ))
+        }
+    }
+
+    /// Explicitly requests notification authorization from the user.
+    ///
+    /// Returns `Ok(true)` when authorization is granted. A `false` result
+    /// (for example when the user denies the prompt) is mapped to an explicit
+    /// authorization-not-granted error. Never called implicitly by
+    /// [`Notification::show`].
+    pub async fn request_enable() -> anyhow::Result<bool> {
+        let enabled = client()
+            .map_err(anyhow::Error::msg)?
+            .request_enable()
+            .await
+            .map_err(|error| {
+                anyhow::Error::new(error)
+                    .context("failed to request OHOS notification authorization")
+            })?;
+        if enabled {
+            Ok(true)
+        } else {
+            Err(anyhow::anyhow!(
+                "notification authorization was not granted"
+            ))
+        }
+    }
+
     /// Resolves a response URI (delivered through `onNewWant`) back to the
     /// notification tag and action that produced it.
     ///
-    /// Auto-subscribe is not supported on OpenHarmony (p3 design D13); the
-    /// explicit authorization request / status query API is a PM handoff item
-    /// pending p3 exposing it in `plugin-notification`.
+    /// Auto-subscribe is not supported on OpenHarmony (p3 design D13);
+    /// authorization is queried with [`is_enabled`] and requested explicitly
+    /// with [`request_enable`].
     pub async fn parse_response(uri: impl Into<String>) -> anyhow::Result<NotificationResponse> {
         let response = client()
             .map_err(anyhow::Error::msg)?
@@ -446,8 +494,8 @@ mod tests {
     }
 
     /// Source assertion for notification authorization documentation and no auto-subscribe.
-    /// # Brief: production never references auto-subscription or notification permission APIs,
-    /// and docs cite `onNewWant`, p3 D13, and the no auto-subscribe decision.
+    /// # Brief: production exposes explicit authorization wrappers, never references
+    /// auto-subscription, and `show` never implicitly queries or requests authorization.
     #[test]
     fn ut_notification_no_auto_subscribe_doc() {
         let production = include_str!("notification.rs")
@@ -458,12 +506,37 @@ mod tests {
         assert!(!production.contains("isNotificationEnabled"));
         assert!(!production.contains("auto_subscribe"));
         assert!(
-            !production.contains("request_enable"),
-            "no explicit authorization API is exposed in this phase"
+            production.contains("pub async fn is_enabled() -> anyhow::Result<bool>"),
+            "explicit authorization status query must be exposed"
         );
         assert!(
-            !production.contains("auto_subscribe"),
-            "auto-subscribe must stay disabled"
+            production.contains("pub async fn request_enable() -> anyhow::Result<bool>"),
+            "explicit authorization request must be exposed"
+        );
+        assert!(
+            production.contains("notification authorization has not been granted")
+                && production.contains("notification authorization was not granted"),
+            "false bridge results must map to explicit authorization-not-granted errors"
+        );
+        assert!(
+            production.contains("failed to query OHOS notification authorization")
+                && production.contains("failed to request OHOS notification authorization"),
+            "bridge errors must keep context"
+        );
+        let show_start = production
+            .find("pub async fn show(&self)")
+            .expect("show implementation present");
+        let show_end = production[show_start..]
+            .find("/// Dismisses the notification")
+            .expect("dismiss boundary present")
+            + show_start;
+        let show_code: String = production[show_start..show_end]
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        assert!(
+            !show_code.contains("request_enable") && !show_code.contains("is_enabled"),
+            "show must not query or request authorization automatically"
         );
         let compact: String = production.chars().filter(|c| !c.is_whitespace()).collect();
         assert!(compact.contains("onNewWant"), "docs must mention onNewWant");
@@ -473,8 +546,9 @@ mod tests {
             "docs must state auto-subscribe is unsupported"
         );
         assert!(
-            compact.contains("Explicitauthorizationishandledbythebridgepublishpath"),
-            "docs must state explicit authorization is handled by the bridge publish path"
+            compact.contains("Explicitauthorizationisexposedthrough[`is_enabled`]")
+                && compact.contains("[`request_enable`]"),
+            "docs must describe explicit authorization wrappers"
         );
         assert!(
             compact.contains("debug_assert!(image.len()<=MAX_ICON_BYTES)"),
