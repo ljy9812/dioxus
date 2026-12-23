@@ -65,9 +65,11 @@ available through the same names as desktop builds:
 ### Menu snapshot semantics
 
 The OHOS menu bridge is snapshot based: the native menu is built from the
-current menu tree when `set_menubar` is called. After mutating a menu, call
-`set_menubar` again (or `refresh_menubar`/`popup_menu` for the relevant
-window) so the new snapshot reaches the system UI. Check item clicks toggle
+current menu tree when `set_menubar` is called and the resulting items are
+recorded for later queries. After mutating a menu, call `set_menubar` again so
+the native menubar and the recorded snapshot match; `popup_menu` and
+`refresh_menubar` push the current menu tree without updating that snapshot.
+Check item clicks toggle
 their checked state and emit a `MenuEvent`; like normal items the click is
 delivered through `ItemClick` to `use_muda_event_handler`. Tray menu clicks are
 delivered through `use_muda_event_handler` as well.

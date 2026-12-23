@@ -3,10 +3,10 @@
 
 use dioxus::prelude::*;
 
-#[cfg(target_env = "ohos")]
-use dioxus::mobile as platform;
 #[cfg(not(target_env = "ohos"))]
 use dioxus::desktop as platform;
+#[cfg(target_env = "ohos")]
+use dioxus::mobile as platform;
 
 use platform::muda::*;
 use platform::use_muda_event_handler;

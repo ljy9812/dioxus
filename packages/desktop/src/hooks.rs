@@ -113,7 +113,9 @@ pub fn use_tray_menu_event_handler(
             crate::trayicon::legacy::TrayMenuEvent { menu_code },
         )) = event
         {
-            handler(&crate::menu_model::muda_menu_event_from_id(menu_code.clone()));
+            handler(&crate::menu_model::muda_menu_event_from_id(
+                menu_code.clone(),
+            ));
         }
         #[cfg(not(target_env = "ohos"))]
         if let Event::UserEvent(UserWindowEvent::TrayMenuEvent(event)) = event {
@@ -293,7 +295,9 @@ mod tests {
 
         let tray_menu_sig = "pub fn use_tray_menu_event_handler(mut handler: impl FnMut(&tray_icon::menu::MenuEvent) + 'static) -> WryEventHandler";
         assert_eq!(
-            source.matches("pub fn use_tray_menu_event_handler(").count(),
+            source
+                .matches("pub fn use_tray_menu_event_handler(")
+                .count(),
             1,
             "use_tray_menu_event_handler must be defined once"
         );
@@ -318,7 +322,9 @@ mod tests {
 
         let tray_icon_sig = "pub fn use_tray_icon_event_handler(mut handler: impl FnMut(&tray_icon::TrayIconEvent) + 'static) -> WryEventHandler";
         assert_eq!(
-            source.matches("pub fn use_tray_icon_event_handler(").count(),
+            source
+                .matches("pub fn use_tray_icon_event_handler(")
+                .count(),
             1,
             "use_tray_icon_event_handler must be defined once"
         );

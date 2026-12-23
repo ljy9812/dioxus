@@ -8,10 +8,10 @@
 //! through the `legacy` module and the `dioxus::mobile::trayicon` compatibility
 //! layer. Tray menu clicks are delivered through `use_muda_event_handler`.
 
-#[cfg(target_env = "ohos")]
-pub(crate) use tray_icon_ohos as tray_icon;
 use dioxus_core::{provide_context, try_consume_context, use_hook};
 pub use tray_icon::*;
+#[cfg(target_env = "ohos")]
+pub(crate) use tray_icon_ohos as tray_icon;
 
 /// Tray icon menu type.
 pub type DioxusTrayMenu = tray_icon::menu::Menu;
@@ -1157,8 +1157,8 @@ pub mod legacy {
 /// `tray_icon::TrayIconEvent`, matching desktop builds.
 #[cfg(target_env = "ohos")]
 pub use ohos_model::{
-    builtin_tray_click_action, TrayAddPayload, TrayClickAction, TrayError, TrayIconImage,
-    TrayItem, TrayMenuAction, TrayMenuEvent, TrayMenuItem, TrayMenuItemOptions, TrayQuickOperation,
+    builtin_tray_click_action, TrayAddPayload, TrayClickAction, TrayError, TrayIconImage, TrayItem,
+    TrayMenuAction, TrayMenuEvent, TrayMenuItem, TrayMenuItemOptions, TrayQuickOperation,
     TraySubMenuItem, TrayUpdateIconPayload,
 };
 
@@ -1205,19 +1205,16 @@ mod ohos_platforms {
             .name("dioxus-tray-events".to_string())
             .spawn(move || {
                 while let Ok(event) = tray_icon::TrayIconEvent::receiver().recv() {
-                    if let Some(legacy) = tray_icon_event_from_tray_event(&event) {
-                        let Some(proxy) = EVENT_PROXY.get_cloned() else {
-                            break;
-                        };
-                        if proxy
-                            .send_event(UserWindowEvent::OhosTrayIconEvent(legacy))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
+                    let Some(legacy) = tray_icon_event_from_tray_event(&event) else {
+                        continue;
+                    };
+                    let Some(proxy) = EVENT_PROXY.get_cloned() else {
+                        continue;
+                    };
+                    let _ = proxy.send_event(UserWindowEvent::OhosTrayIconEvent(legacy));
                 }
-                EVENT_THREAD_STARTED.store(false, Ordering::Release);
+                // The receiver is a process-global channel; if it closes it
+                // cannot be reopened, so the started flag stays set.
             });
         if let Err(err) = spawn_result {
             EVENT_THREAD_STARTED.store(false, Ordering::Release);
@@ -1638,9 +1635,7 @@ mod tests {
         );
 
         let use_marker = "pub fn use_tray_icon() -> Option<tray_icon::TrayIcon> {";
-        let index = production
-            .find(use_marker)
-            .expect("missing use_tray_icon");
+        let index = production.find(use_marker).expect("missing use_tray_icon");
         let header_start = production[..index]
             .rfind('}')
             .map(|position| position + 1)
@@ -1769,10 +1764,7 @@ mod tests {
             body.contains("tray_icon::statusbar_client()"),
             "query_statusbar_items client: {body}"
         );
-        assert!(
-            body.contains("ITEM"),
-            "query_statusbar_items ITEM: {body}"
-        );
+        assert!(body.contains("ITEM"), "query_statusbar_items ITEM: {body}");
         assert!(
             !production.contains("DIOXUS_AUTOTEST"),
             "production must not mention DIOXUS_AUTOTEST"
@@ -1870,13 +1862,25 @@ mod tests {
         );
         let ohos_section = sections
             .iter()
-            .find(|(header, _)| {
-                header.contains("target_env = \"ohos\"") && header.contains("dependencies")
-            })
+            .find(|(header, _)| header == "[target.'cfg(target_env = \"ohos\")'.dependencies]")
             .expect("missing OHOS target dependencies section");
         assert!(
             !ohos_section.1.contains("crossbeam-channel"),
             "OHOS target must not depend on crossbeam-channel"
+        );
+        assert!(
+            ohos_section.1.contains("futures = { workspace = true }"),
+            "OHOS target must keep the futures dependency"
+        );
+        let generic_section = sections
+            .iter()
+            .find(|(header, _)| header == "[dependencies]")
+            .expect("missing generic dependencies section");
+        assert!(
+            generic_section
+                .1
+                .contains("futures-channel = { workspace = true }"),
+            "generic dependencies must keep futures-channel"
         );
     }
 }

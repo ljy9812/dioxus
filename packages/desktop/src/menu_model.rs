@@ -2,9 +2,9 @@
 //! and menu events. Compiled for OpenHarmony and host unit tests only.
 
 use crate::accelerator::Accelerator;
-use crate::window_ops::MAIN_WINDOW_ID;
 #[cfg(target_env = "ohos")]
 use crate::muda;
+use crate::window_ops::MAIN_WINDOW_ID;
 use std::collections::HashSet;
 use std::fmt;
 
@@ -691,9 +691,7 @@ pub(crate) fn legacy_menu_items_from_snapshot(items: Vec<SnapshotItem>) -> Vec<M
             checked: item.checked,
             icon: item.icon,
             native_icon: item.native_icon,
-            submenu_items: item
-                .submenu_items
-                .map(legacy_menu_items_from_snapshot),
+            submenu_items: item.submenu_items.map(legacy_menu_items_from_snapshot),
             about_metadata: item.about_metadata,
         })
         .collect()

@@ -8,10 +8,10 @@
 
 use dioxus::prelude::*;
 
-#[cfg(target_env = "ohos")]
-use dioxus::mobile as platform;
 #[cfg(not(target_env = "ohos"))]
 use dioxus::desktop as platform;
+#[cfg(target_env = "ohos")]
+use dioxus::mobile as platform;
 
 use platform::trayicon::{default_tray_icon, init_tray_icon};
 use platform::use_tray_icon_event_handler;
@@ -27,8 +27,7 @@ pub fn app() -> Element {
     use_hook(|| {
         // Set the close behavior for the main window
         // This will hide the window instead of closing it when the user clicks the close button
-        platform::window()
-            .set_close_behavior(platform::WindowCloseBehaviour::WindowHides);
+        platform::window().set_close_behavior(platform::WindowCloseBehaviour::WindowHides);
 
         // Initialize the tray icon with a default icon and no menu
         // This will provide the tray into context for the application

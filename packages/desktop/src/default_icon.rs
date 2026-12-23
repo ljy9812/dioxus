@@ -302,7 +302,10 @@ mod tests {
             );
             remaining = &remaining[index + "from_resource(".len()..];
         }
-        assert_eq!(from_resource, 3, "expected three windows from_resource calls");
+        assert_eq!(
+            from_resource, 3,
+            "expected three windows from_resource calls"
+        );
         assert!(
             production.contains("const FALLBACK_ICON_WIDTH: u32 = 460;")
                 && production.contains("const FALLBACK_ICON_HEIGHT: u32 = 460;"),
