@@ -717,10 +717,7 @@ impl BuildRequest {
 
         let target_kinds = if args.example.is_some() {
             vec![TargetKind::Example]
-        } else if matches!(
-            platform,
-            Platform::Ios | Platform::Android | Platform::Ohos
-        ) {
+        } else if matches!(platform, Platform::Ios | Platform::Android | Platform::Ohos) {
             vec![TargetKind::CDyLib, TargetKind::Bin]
         } else {
             vec![TargetKind::Bin]
@@ -737,10 +734,7 @@ impl BuildRequest {
                     return Some(default_run.to_string());
                 }
 
-                if matches!(
-                    platform,
-                    Platform::Ios | Platform::Android | Platform::Ohos
-                ) {
+                if matches!(platform, Platform::Ios | Platform::Android | Platform::Ohos) {
                     let mobile_libraries = main_package
                         .targets
                         .iter()
@@ -4169,9 +4163,7 @@ impl BuildRequest {
     /// cdylib links against, so a path-pinned tao/wry needs the matching
     /// checkout here as well.
     fn ohos_ability_setup(root: &Path) -> Result<(Vec<OhosAbilityDep>, Vec<OhosAbilityModule>)> {
-        let Some(source) =
-            std::env::var_os(super::OHOS_ABILITY_SRC_ENV).map(PathBuf::from)
-        else {
+        let Some(source) = std::env::var_os(super::OHOS_ABILITY_SRC_ENV).map(PathBuf::from) else {
             return Ok((
                 OHOS_ABILITY_PACKAGES
                     .iter()
@@ -5222,9 +5214,7 @@ mod tests {
         let source = SOURCE.replace("\r\n", "\n");
         let prod = source.split("#[cfg(test)]").next().unwrap();
         let signature = "pub(crate) async fn new(args: &TargetArgs, workspace: Arc<Workspace>) -> Result<Self> {";
-        let start = prod
-            .find(signature)
-            .expect("BuildRequest::new must exist");
+        let start = prod.find(signature).expect("BuildRequest::new must exist");
         let rest = &prod[start..];
         let end = rest
             .find("\n    }\n")
@@ -6365,14 +6355,8 @@ mod tests {
         );
         assert!(rewrite_doc.contains("workspace:*"), "{rewrite_doc}");
         let hap_doc = doc_block_before(production, "resolve_ohos_hap_path");
-        assert!(
-            hap_doc.contains("Resolve the final HAP path"),
-            "{hap_doc}"
-        );
-        assert!(
-            !hap_doc.contains("Upstream plugin packages"),
-            "{hap_doc}"
-        );
+        assert!(hap_doc.contains("Resolve the final HAP path"), "{hap_doc}");
+        assert!(!hap_doc.contains("Upstream plugin packages"), "{hap_doc}");
     }
 
     /// UT: default description uses a neutral suffix and never a placeholder sentence.

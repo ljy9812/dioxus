@@ -450,12 +450,7 @@ impl OhosTools {
     /// candidates and the HMS fallback candidate is still appended.
     pub(crate) fn lldb_server_candidates(&self, triple: &Triple) -> Result<Vec<PathBuf>> {
         let clang_versions = list_versions_desc(&self.native_root.join(LLDB_CLANG_RESOURCE_ROOT));
-        ohos_lldb_server_candidates_with(
-            &self.native_root,
-            &self.sdk_root,
-            triple,
-            &clang_versions,
-        )
+        ohos_lldb_server_candidates_with(&self.native_root, &self.sdk_root, triple, &clang_versions)
     }
 
     /// Resolve the device `lldb-server` binary for `triple`.

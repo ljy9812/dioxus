@@ -921,8 +921,7 @@ fn ability_src_env_constant_is_used() {
     let ohos = include_str!("../../build/ohos.rs").replace("\r\n", "\n");
     let ohos_production = ohos.split("#[cfg(test)]").next().unwrap_or(&ohos);
     assert!(
-        ohos_production
-            .contains("const OHOS_ABILITY_SRC_ENV: &str = \"DIOXUS_OHOS_ABILITY_SRC\";"),
+        ohos_production.contains("const OHOS_ABILITY_SRC_ENV: &str = \"DIOXUS_OHOS_ABILITY_SRC\";"),
         "ohos.rs must define OHOS_ABILITY_SRC_ENV with the env name"
     );
 

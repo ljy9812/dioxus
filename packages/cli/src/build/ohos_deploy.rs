@@ -99,10 +99,7 @@ pub(crate) fn ohos_env_with_override_dirs(
     let mut result = envs.to_vec();
     let key = dioxus_cli_config::OHOS_ASSET_OVERRIDE_DIR_ENV;
     if !result.iter().any(|(name, _)| name == key) {
-        result.push((
-            key.to_string(),
-            ohos_device_path(asset_override_dir, ""),
-        ));
+        result.push((key.to_string(), ohos_device_path(asset_override_dir, "")));
     }
     result
 }
@@ -947,7 +944,14 @@ mod tests {
         let config = OhosBftpdPollConfig::from_env(|_| Some(" 250 ".to_string()));
         assert_eq!(config.total_timeout, Duration::from_millis(250));
 
-        for invalid in ["", "   ", "0", "-5", "abc", "999999999999999999999999999999"] {
+        for invalid in [
+            "",
+            "   ",
+            "0",
+            "-5",
+            "abc",
+            "999999999999999999999999999999",
+        ] {
             let config = OhosBftpdPollConfig::from_env(|_| Some(invalid.to_string()));
             assert_eq!(
                 config.total_timeout, OHOS_BFTPD_START_TIMEOUT,
@@ -1094,7 +1098,12 @@ mod tests {
         assert_eq!(plan.len(), 8);
         assert_eq!(
             plan[1],
-            vec!["shell", "mkdir", "-p", "/data/storage/el2/base/files/dx/session"]
+            vec![
+                "shell",
+                "mkdir",
+                "-p",
+                "/data/storage/el2/base/files/dx/session"
+            ]
         );
         assert_eq!(
             plan[2],
@@ -1110,10 +1119,7 @@ mod tests {
             plan[4],
             vec!["file", "send", "/tmp/.env", "/data/local/tmp/dx/.env"]
         );
-        assert_eq!(
-            plan[5].join(" "),
-            "shell aa force-stop com.example.app"
-        );
+        assert_eq!(plan[5].join(" "), "shell aa force-stop com.example.app");
         assert_eq!(plan[6].join(" "), "install -r /tmp/app.hap");
         assert_eq!(
             plan[7].join(" "),
@@ -1172,10 +1178,7 @@ mod tests {
         assert_eq!(ohos_device_path(Path::new("/a//b"), "x"), "/a/b/x");
         assert_eq!(ohos_device_path(Path::new("/a/b/"), ""), "/a/b");
         assert_eq!(ohos_device_path(Path::new("/"), ""), "/");
-        assert_eq!(
-            ohos_device_path(Path::new("/a"), r"\b\c.so"),
-            "/a/b/c.so"
-        );
+        assert_eq!(ohos_device_path(Path::new("/a"), r"\b\c.so"), "/a/b/c.so");
         assert_eq!(ohos_device_path(Path::new(""), "x"), "x");
         assert_eq!(ohos_device_path(Path::new(""), ""), "");
     }
@@ -1208,10 +1211,8 @@ mod tests {
     /// UT: asset override env injection adds only the missing key.
     #[test]
     fn ohos_env_with_override_dirs_injects_missing_keys_only() {
-        let injected = ohos_env_with_override_dirs(
-            &[],
-            Path::new("/data/storage/el2/base/files/dx/"),
-        );
+        let injected =
+            ohos_env_with_override_dirs(&[], Path::new("/data/storage/el2/base/files/dx/"));
         assert_eq!(
             injected,
             vec![(
@@ -1219,9 +1220,9 @@ mod tests {
                 "/data/storage/el2/base/files/dx".to_string()
             )]
         );
-        assert!(injected.iter().all(|(key, _)| {
-            key != dioxus_cli_config::OHOS_SESSION_CACHE_DIR_ENV
-        }));
+        assert!(injected
+            .iter()
+            .all(|(key, _)| { key != dioxus_cli_config::OHOS_SESSION_CACHE_DIR_ENV }));
 
         let existing = vec![
             (
@@ -1255,7 +1256,10 @@ mod tests {
     fn ohos_staged_patch_target_uses_asset_override_dir() {
         assert_eq!(
             ohos_staged_patch_target("libfoo-patch.so"),
-            ohos_device_path(&dioxus_cli_config::ohos_asset_override_dir(), "libfoo-patch.so")
+            ohos_device_path(
+                &dioxus_cli_config::ohos_asset_override_dir(),
+                "libfoo-patch.so"
+            )
         );
         assert_eq!(
             ohos_device_path(
@@ -1527,7 +1531,8 @@ mod tests {
     /// UT: a valid pid and lldb-server produce the attach plan without errors.
     #[test]
     fn ohos_debugger_attach_plan_or_err_returns_plan_on_success() {
-        let server = Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
+        let server =
+            Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
         let plan = ohos_debugger_attach_plan_or_err(
             "vscode",
             Some("SERIAL"),
@@ -1555,9 +1560,8 @@ mod tests {
             "/data/local/tmp/dx/lldb-server"
         );
 
-        let lldb = Path::new(
-            "/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server",
-        );
+        let lldb =
+            Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
         let plan = ohos_debugger_attach_plan("vscode", Some("SERIAL"), 4321, lldb);
         assert_eq!(plan.setup_commands.len(), 4);
         assert_eq!(
@@ -1621,12 +1625,10 @@ mod tests {
     #[test]
     fn ohos_debugger_plan_uses_single_host_port_constant() {
         assert_eq!(OHOS_DEBUGGER_HOST_PORT, 10086);
-        let lldb = Path::new(
-            "/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server",
-        );
+        let lldb =
+            Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
         let plan = ohos_debugger_attach_plan("vscode", None, 4321, lldb);
-        assert!(plan.setup_commands[3]
-            .contains(&format!("tcp:{}", OHOS_DEBUGGER_HOST_PORT)));
+        assert!(plan.setup_commands[3].contains(&format!("tcp:{}", OHOS_DEBUGGER_HOST_PORT)));
         assert!(plan
             .attach_url
             .contains(&format!("localhost:{}", OHOS_DEBUGGER_HOST_PORT)));
@@ -1653,7 +1655,10 @@ mod tests {
             .find("async fn cleanup_ohos_port_forwards(")
             .expect("cleanup_ohos_port_forwards must exist");
         let rest = &runner[start..];
-        let end = rest.find("\n    }\n").map(|index| index + 7).unwrap_or(rest.len());
+        let end = rest
+            .find("\n    }\n")
+            .map(|index| index + 7)
+            .unwrap_or(rest.len());
         let body = &rest[..end];
         assert!(body.contains("OHOS_DEBUGGER_HOST_PORT"), "{body}");
         assert!(!body.contains("10086"), "{body}");
@@ -1684,16 +1689,11 @@ mod tests {
             );
         }
 
-        let server = Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
-        let error = ohos_debugger_attach_plan_or_err(
-            "vscode",
-            None,
-            "com.example.app",
-            "",
-            server,
-        )
-        .expect_err("empty pid output must fail")
-        .to_string();
+        let server =
+            Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
+        let error = ohos_debugger_attach_plan_or_err("vscode", None, "com.example.app", "", server)
+            .expect_err("empty pid output must fail")
+            .to_string();
         assert!(error.contains("com.example.app"), "{error}");
     }
 
@@ -2101,10 +2101,11 @@ exit 0
             "{start_error}"
         );
 
-        let not_started = ensure_ohos_bftpd_with(&hdc, Some("ps_missing"), "com.example.app", config)
-            .await
-            .expect_err("missing bftpd should time out")
-            .to_string();
+        let not_started =
+            ensure_ohos_bftpd_with(&hdc, Some("ps_missing"), "com.example.app", config)
+                .await
+                .expect_err("missing bftpd should time out")
+                .to_string();
         assert!(
             not_started.contains("bftpd did not start in time"),
             "{not_started}"
@@ -2186,7 +2187,10 @@ exit 0
             .expect_err("polling ps failure must time out")
             .to_string();
         assert!(error.contains("bftpd did not start in time"), "{error}");
-        assert!(!error.contains("Failed to inspect OpenHarmony processes"), "{error}");
+        assert!(
+            !error.contains("Failed to inspect OpenHarmony processes"),
+            "{error}"
+        );
     }
 
     #[tokio::test]

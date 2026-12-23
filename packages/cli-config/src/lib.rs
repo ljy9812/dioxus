@@ -599,7 +599,10 @@ mod tests {
             .find(signature)
             .unwrap_or_else(|| panic!("missing function `{signature}` in source"));
         let rest = &source[start..];
-        let end = rest.find("\n}\n").map(|index| index + 3).unwrap_or(rest.len());
+        let end = rest
+            .find("\n}\n")
+            .map(|index| index + 3)
+            .unwrap_or(rest.len());
         &rest[..end]
     }
 
@@ -786,13 +789,7 @@ mod tests {
         let android = PathBuf::from("/android");
         let ohos = PathBuf::from("/ohos");
         assert_eq!(
-            session_cache_dir_from(
-                true,
-                false,
-                Some("/x"),
-                android.clone(),
-                ohos.clone()
-            ),
+            session_cache_dir_from(true, false, Some("/x"), android.clone(), ohos.clone()),
             Some(android.clone())
         );
         assert_eq!(
@@ -818,13 +815,7 @@ mod tests {
             Some(PathBuf::from("/x"))
         );
         assert_eq!(
-            session_cache_dir_from(
-                false,
-                false,
-                None,
-                PathBuf::from("/a"),
-                PathBuf::from("/b")
-            ),
+            session_cache_dir_from(false, false, None, PathBuf::from("/a"), PathBuf::from("/b")),
             None
         );
     }
@@ -848,10 +839,7 @@ mod tests {
                 .filter(|value| !value.is_empty())
                 .is_none()
             {
-                assert_eq!(
-                    resolved,
-                    PathBuf::from(OHOS_SESSION_CACHE_FALLBACK_DIR)
-                );
+                assert_eq!(resolved, PathBuf::from(OHOS_SESSION_CACHE_FALLBACK_DIR));
             }
             if !existed_before {
                 assert!(

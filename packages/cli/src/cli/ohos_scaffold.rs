@@ -270,8 +270,9 @@ fn update_ohos_cargo_toml_with_env(
 
     let sibling_crates = match options.dioxus_path.as_deref() {
         Some(path) => find_sibling_ability_crates(path),
-        None => env_ability_src
-            .and_then(|src| ability_crates_in(&src.join(OHOS_ABILITY_CRATES_SUBDIR))),
+        None => {
+            env_ability_src.and_then(|src| ability_crates_in(&src.join(OHOS_ABILITY_CRATES_SUBDIR)))
+        }
     };
     let target = ensure_table(&mut doc["target"])?;
     let ohos_target = ensure_child_table(target, r#"cfg(target_env = "ohos")"#)?;

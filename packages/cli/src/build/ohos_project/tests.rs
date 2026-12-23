@@ -728,5 +728,8 @@ fn placeholder_icon_writes_when_missing() {
     let missing = dir.path().join("missing.png");
     assert!(!missing.exists());
     write_ohos_placeholder_png(&missing).expect("write placeholder");
-    assert_eq!(fs::read(&missing).expect("read placeholder"), PLACEHOLDER_PNG);
+    assert_eq!(
+        fs::read(&missing).expect("read placeholder"),
+        PLACEHOLDER_PNG
+    );
 }

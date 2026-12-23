@@ -216,10 +216,7 @@ async fn open_ohos_propagates_hdc_failure() {
         !open_body.contains("execute_ohos_open_commands("),
         "{open_body}"
     );
-    assert!(
-        open_body.contains("ohos_planned_env_dirs"),
-        "{open_body}"
-    );
+    assert!(open_body.contains("ohos_planned_env_dirs"), "{open_body}");
     assert!(
         open_body.contains("ohos_env_with_override_dirs"),
         "{open_body}"
@@ -348,7 +345,10 @@ async fn execute_ohos_open_commands_skips_rollback_on_first_failure() {
     let calls = read_hdc_log(&log);
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert!(calls[0].contains("cmd1"), "{calls:?}");
-    assert!(!calls.iter().any(|call| call.contains("rport")), "{calls:?}");
+    assert!(
+        !calls.iter().any(|call| call.contains("rport")),
+        "{calls:?}"
+    );
 }
 
 /// UT: rollback failures are merged into the original launch error.
@@ -398,7 +398,10 @@ async fn execute_ohos_open_commands_success_runs_no_rollback() {
         .expect("successful plan must pass without rollback");
     let calls = read_hdc_log(&log);
     assert_eq!(calls.len(), 2, "{calls:?}");
-    assert!(!calls.iter().any(|call| call.contains("rport")), "{calls:?}");
+    assert!(
+        !calls.iter().any(|call| call.contains("rport")),
+        "{calls:?}"
+    );
 }
 
 /// UT: soft_kill force-stop failures return an error naming the bundle.
@@ -585,11 +588,17 @@ fn open_debugger_uses_lldb_server_resolution_and_kills_child() {
             .find("\n            }\n        };")
             .expect("OHOS arm must end");
     let arm = &production[ohos_arm_start..ohos_arm_end];
-    assert!(arm.contains("tools.lldb_server(&self.build.triple)?"), "{arm}");
+    assert!(
+        arm.contains("tools.lldb_server(&self.build.triple)?"),
+        "{arm}"
+    );
     assert!(arm.contains(".kill_on_drop(true)"), "{arm}");
     assert!(!arm.contains(".kill_on_drop(false)"), "{arm}");
     assert!(arm.contains("spawn_ohos_lldb_server(child)"), "{arm}");
-    assert!(arm.contains("self.ohos_lldb_server = Some(handle)"), "{arm}");
+    assert!(
+        arm.contains("self.ohos_lldb_server = Some(handle)"),
+        "{arm}"
+    );
     let stop_call = arm
         .find("self.stop_ohos_lldb_server().await;")
         .expect("OHOS arm must stop the previous lldb-server");
