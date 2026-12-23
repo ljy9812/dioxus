@@ -22,10 +22,7 @@ pub trait DioxusIconTrait {
         Self: Sized;
 }
 
-#[cfg(all(
-    any(target_os = "linux", target_os = "macos", target_os = "windows"),
-    not(target_env = "ohos")
-))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::trayicon::DioxusTrayIcon;
 
 fn load_image_from_memory(value: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
@@ -67,10 +64,7 @@ fn resize_rgba_image(
     }
 }
 
-#[cfg(all(
-    any(target_os = "linux", target_os = "macos", target_os = "windows"),
-    not(target_env = "ohos")
-))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl DioxusIconTrait for DioxusTrayIcon {
     fn get_icon() -> Result<Self>
     where
@@ -105,10 +99,10 @@ impl DioxusIconTrait for DioxusTrayIcon {
     }
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use crate::menubar::DioxusMenuIcon;
 
-#[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl DioxusIconTrait for DioxusMenuIcon {
     fn get_icon() -> Result<Self>
     where
@@ -270,5 +264,53 @@ mod tests {
         // Cleanup must happen even if the file was already removed by another test run.
         let missing = std::env::temp_dir().join("dioxus-default-icon-missing-file.png");
         assert!(load_image_from_path(&missing, None).is_err());
+    }
+
+    /// Source assertion for OHOS tray and menu icon trait impls.
+    /// # Brief: D12 keeps DioxusTrayIcon behind the linux/macos/windows cfg (OHOS reports target_os = "linux") and DioxusMenuIcon behind not(ios, android); production never mentions target_env = "ohos" and from_resource stays windows-only.
+    #[test]
+    fn ut_ohos_icon_impls_source() {
+        let production = include_str!("default_icon.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("default_icon source has production code");
+        assert!(
+            production.contains(
+                "#[cfg(any(target_os = \"linux\", target_os = \"macos\", target_os = \"windows\"))]\nimpl DioxusIconTrait for DioxusTrayIcon {"
+            ),
+            "DioxusTrayIcon impl cfg must cover OHOS via target_os = \"linux\""
+        );
+        assert!(
+            production.contains(
+                "#[cfg(not(any(target_os = \"ios\", target_os = \"android\")))]\nimpl DioxusIconTrait for DioxusMenuIcon {"
+            ),
+            "DioxusMenuIcon impl cfg must cover OHOS"
+        );
+        assert!(
+            !production.contains("target_env = \"ohos\""),
+            "default_icon production must not mention target_env = \"ohos\""
+        );
+        let mut remaining = production;
+        let mut from_resource = 0;
+        while let Some(index) = remaining.find("from_resource(") {
+            from_resource += 1;
+            let start = index.saturating_sub(160);
+            let context = &remaining[start..index];
+            assert!(
+                context.contains("#[cfg(target_os = \"windows\")]"),
+                "from_resource must stay windows-only: {context}"
+            );
+            remaining = &remaining[index + "from_resource(".len()..];
+        }
+        assert_eq!(from_resource, 3, "expected three windows from_resource calls");
+        assert!(
+            production.contains("const FALLBACK_ICON_WIDTH: u32 = 460;")
+                && production.contains("const FALLBACK_ICON_HEIGHT: u32 = 460;"),
+            "fallback icon dimensions must stay 460x460"
+        );
+        assert!(
+            production.contains("fn resize_rgba_image("),
+            "resize_rgba_image must stay available"
+        );
     }
 }
