@@ -70,9 +70,9 @@
 ## 12. 门控验证
 
 - [ ] 12.1 Run `scripts/host-check.ps1` (runner default/mobile/desktop/autotest, `dioxus --features desktop`, OHOS target check with env loaded) — anchor: scripts/host-check.ps1
-- [ ] 12.2 Run `cargo test -p dioxus-desktop` — anchor: packages/desktop/Cargo.toml
-- [ ] 12.3 Run `cargo test -p dioxus --features desktop` — anchor: packages/dioxus/Cargo.toml
-- [ ] 12.4 Run `cargo clippy -p dioxus-desktop -p dioxus --all-targets -- -D warnings` — anchor: packages/desktop/Cargo.toml
-- [ ] 12.5 Run llvm-cov incremental coverage (baseline `9ab671110`, host-instrumentable changed lines ≥80%, exclude test modules and list platform-specific branches) — anchor: packages/desktop/src/lib.rs
+- [x] 12.2 Run `cargo test -p dioxus-desktop` — anchor: packages/desktop/Cargo.toml
+- [x] 12.3 Run `cargo test -p dioxus --features desktop` — anchor: packages/dioxus/Cargo.toml
+- [x] 12.4 Run `cargo clippy -p dioxus-desktop -p dioxus --all-targets -- -D warnings` — anchor: packages/desktop/Cargo.toml
+- [x] 12.5 Run llvm-cov incremental coverage (baseline `9ab671110`, host-instrumentable changed lines ≥80%, exclude test modules and list platform-specific branches) — anchor: packages/desktop/src/lib.rs
 - [ ] 12.6 Run OHOS target compile check (`aarch64-unknown-linux-ohos --features "mobile autotest"`) with `env.ps1` and `DIOXUS_OHOS_ABILITY_SRC` loaded, one cargo/dx command at a time — anchor: scripts/host-check.ps1
-- [ ] 12.7 Perform adversarial review of each fix (counterexamples, boundaries, comment/test/behavior claims, platform limits) and fix findings — anchor: openspec/changes/ohos-adaptation-fixes-r5-p2/design.md
+- [x] 12.7 Perform adversarial review of each fix (counterexamples, boundaries, comment/test/behavior claims, platform limits) and fix findings — anchor: openspec/changes/ohos-adaptation-fixes-r5-p2/design.md
