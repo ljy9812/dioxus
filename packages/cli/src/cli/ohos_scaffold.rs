@@ -19,6 +19,16 @@ pub(crate) const OHOS_ABILITY_REV: &str = "2a74f81d";
 /// This must match the napi version used by openharmony-ability itself, or the
 /// scaffolded cdylib links a second, incompatible napi runtime.
 pub(crate) const OHOS_NAPI_VERSION: &str = "=1.2.0";
+/// Ancestor directory holding the synced ability source snapshot.
+pub(crate) const OHOS_ABILITY_DEPS_TAURI_DIR: &str = "deps-tauri3";
+/// Repository directory name of the OpenHarmony ability crates.
+pub(crate) const OHOS_ABILITY_CRATES_DIR: &str = "openharmony-ability";
+/// Subdirectory inside the ability repository holding the Rust crates.
+pub(crate) const OHOS_ABILITY_CRATES_SUBDIR: &str = "crates";
+/// Crate member providing the OpenHarmony runtime entrypoint.
+pub(crate) const OHOS_ABILITY_MEMBER: &str = "ability";
+/// Crate member providing the `#[ability]` attribute macro.
+pub(crate) const OHOS_ABILITY_DERIVE_MEMBER: &str = "derive";
 pub(crate) const OHOS_README_SECTION: &str = r#"
 ## OpenHarmony
 
@@ -36,14 +46,17 @@ dx bundle --platform ohos
 
 Pass `--ohos` to `dx new` / `dx init` to opt into the OpenHarmony scaffold.
 Placeholder icons live under `AppScope/resources/base/media/` and
-`entry/src/main/resources/base/media/` and are only written when absent, so
+`entry/src/main/resources/base/media/`. The built-in placeholder PNG is
+written when a file is missing or still contains the placeholder bytes, so
 custom `background.png` / `foreground.png` (and `startIcon.png`) files are
 preserved.
 
-Debugger attachment depends on `lldb-server` shipped with the OpenHarmony SDK
-native toolchain (`llvm/bin/lldb-server`). On a device, the CLI forwards port
-10086 with `hdc fport` and opens a CodeLLDB attach URL; device side execution
-from `/data/local/tmp/dx` must be verified manually.
+Debugger attachment uses the device `lldb-server` shipped with the OpenHarmony
+SDK native toolchain, selected for the build target ABI from
+`native/llvm/lib/clang/<version>/bin/<abi>-linux-ohos/lldb-server` (or the
+`hms/native/lldb/<abi>-linux-ohos/lldb-server` fallback). On a device, the CLI
+pushes it to `/data/local/tmp/dx/lldb-server`, forwards port 10086 with
+`hdc fport`, and opens a CodeLLDB attach URL.
 "#;
 pub(crate) const OHOS_LIB_BEGIN: &str = "// >>> dioxus ohos scaffold (managed block) >>>";
 pub(crate) const OHOS_LIB_END: &str = "// <<< dioxus ohos scaffold <<<";
@@ -227,7 +240,7 @@ pub(crate) fn adapt_ohos_scaffold_with_options_and_env(
 }
 
 fn ability_src_from_env() -> Option<PathBuf> {
-    std::env::var_os("DIOXUS_OHOS_ABILITY_SRC").map(PathBuf::from)
+    std::env::var_os(crate::build::OHOS_ABILITY_SRC_ENV).map(PathBuf::from)
 }
 
 fn update_ohos_cargo_toml_with_env(
@@ -257,7 +270,8 @@ fn update_ohos_cargo_toml_with_env(
 
     let sibling_crates = match options.dioxus_path.as_deref() {
         Some(path) => find_sibling_ability_crates(path),
-        None => env_ability_src.and_then(|src| ability_crates_in(&src.join("crates"))),
+        None => env_ability_src
+            .and_then(|src| ability_crates_in(&src.join(OHOS_ABILITY_CRATES_SUBDIR))),
     };
     let target = ensure_table(&mut doc["target"])?;
     let ohos_target = ensure_child_table(target, r#"cfg(target_env = "ohos")"#)?;
@@ -776,9 +790,12 @@ fn upsert_inline_dep(
 }
 
 /// Locate the `ability` and `derive` crates inside a `crates` directory.
+///
+/// Both `<crates>/ability/Cargo.toml` and `<crates>/derive/Cargo.toml` must
+/// exist for the layout to be accepted.
 pub(crate) fn ability_crates_in(crates_dir: &Path) -> Option<AbilityCrates> {
-    let ability = crates_dir.join("ability");
-    let derive = crates_dir.join("derive");
+    let ability = crates_dir.join(OHOS_ABILITY_MEMBER);
+    let derive = crates_dir.join(OHOS_ABILITY_DERIVE_MEMBER);
     (ability.join("Cargo.toml").is_file() && derive.join("Cargo.toml").is_file())
         .then_some(AbilityCrates { ability, derive })
 }
@@ -787,26 +804,31 @@ pub(crate) fn ability_crates_in(crates_dir: &Path) -> Option<AbilityCrates> {
 ///
 /// The explicit `DIOXUS_OHOS_ABILITY_SRC` override comes first, then
 /// `deps-tauri3/openharmony-ability/crates` under every ancestor, then a
-/// sibling `openharmony-ability/crates` under every ancestor.
+/// sibling `openharmony-ability/crates` under every ancestor. An override that
+/// does not contain both crates is skipped in favour of the later candidates.
 pub(crate) fn ability_crates_candidates(
     dioxus_path: &Path,
     env_src: Option<&Path>,
 ) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(env_src) = env_src {
-        candidates.push(env_src.join("crates"));
+        candidates.push(env_src.join(OHOS_ABILITY_CRATES_SUBDIR));
     }
     let ancestors: Vec<&Path> = dioxus_path.ancestors().collect();
     for ancestor in &ancestors {
         candidates.push(
             ancestor
-                .join("deps-tauri3")
-                .join("openharmony-ability")
-                .join("crates"),
+                .join(OHOS_ABILITY_DEPS_TAURI_DIR)
+                .join(OHOS_ABILITY_CRATES_DIR)
+                .join(OHOS_ABILITY_CRATES_SUBDIR),
         );
     }
     for ancestor in &ancestors {
-        candidates.push(ancestor.join("openharmony-ability").join("crates"));
+        candidates.push(
+            ancestor
+                .join(OHOS_ABILITY_CRATES_DIR)
+                .join(OHOS_ABILITY_CRATES_SUBDIR),
+        );
     }
     candidates
 }
@@ -821,7 +843,7 @@ fn find_sibling_ability_crates_with(
 }
 
 pub(crate) fn find_sibling_ability_crates(dioxus_path: &Path) -> Option<AbilityCrates> {
-    let env_src = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC").map(PathBuf::from);
+    let env_src = std::env::var_os(crate::build::OHOS_ABILITY_SRC_ENV).map(PathBuf::from);
     find_sibling_ability_crates_with(dioxus_path, env_src.as_deref())
 }
 

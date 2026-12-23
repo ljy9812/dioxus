@@ -818,6 +818,12 @@ fn scaffold_uses_synced_ability_rev_and_layout_candidates() -> Result<()> {
         find_sibling_ability_crates_with(&dioxus_dir, Some(&env_root)).context("preferred")?;
     assert_eq!(preferred.ability, env_root.join("crates").join("ability"));
 
+    // Env override pointing at an invalid directory falls back to ancestor deps-tauri3.
+    let invalid_env = root.join("missing-ability");
+    let from_invalid_env = find_sibling_ability_crates_with(&dioxus_dir, Some(&invalid_env))
+        .context("invalid env fallback")?;
+    assert_eq!(from_invalid_env.ability, deps_crates.join("ability"));
+
     // Sibling layout hits when no env or deps-tauri3 candidate exists.
     let dir = TempDir::new()?;
     let root = dir.path();
@@ -829,4 +835,101 @@ fn scaffold_uses_synced_ability_rev_and_layout_candidates() -> Result<()> {
         find_sibling_ability_crates_with(&dioxus_dir, None).context("sibling layout")?;
     assert_eq!(from_sibling.ability, sibling_crates.join("ability"));
     Ok(())
+}
+
+/// UT: scaffold README documents device ABI lldb-server and icon semantics.
+#[test]
+fn scaffold_readme_documents_device_abi_lldb_server_and_icon_semantics() -> Result<()> {
+    for needle in [
+        "native/llvm/lib/clang/",
+        "hms/native/lldb/",
+        "/data/local/tmp/dx",
+        "fport",
+        "10086",
+        "placeholder",
+        "custom",
+    ] {
+        assert!(
+            OHOS_README_SECTION.contains(needle),
+            "OHOS_README_SECTION missing {needle}: {OHOS_README_SECTION}"
+        );
+    }
+    for forbidden in ["llvm/bin/lldb-server", "only written when absent"] {
+        assert!(
+            !OHOS_README_SECTION.contains(forbidden),
+            "OHOS_README_SECTION must not contain {forbidden}: {OHOS_README_SECTION}"
+        );
+    }
+
+    let (_dir, app) = scaffold_fixture()?;
+    adapt_ohos_scaffold_with_options(&app, &OhosScaffoldOptions::default())?;
+    let readme = fs::read_to_string(app.join("README.md"))?;
+    assert!(readme.contains(OHOS_README_SECTION.trim()), "{readme}");
+    for needle in [
+        "native/llvm/lib/clang/",
+        "hms/native/lldb/",
+        "/data/local/tmp/dx",
+        "fport",
+        "10086",
+        "placeholder",
+        "custom",
+    ] {
+        assert!(readme.contains(needle), "generated README missing {needle}");
+    }
+    for forbidden in ["llvm/bin/lldb-server", "only written when absent"] {
+        assert!(
+            !readme.contains(forbidden),
+            "generated README must not contain {forbidden}"
+        );
+    }
+    Ok(())
+}
+
+/// UT (source): the ability source env var has a single constant definition
+/// and no production file repeats the literal.
+#[test]
+fn ability_src_env_constant_is_used() {
+    let scaffold = include_str!("../ohos_scaffold.rs").replace("\r\n", "\n");
+    let scaffold_production = scaffold.split("#[cfg(test)]").next().unwrap_or(&scaffold);
+    assert!(
+        !scaffold_production.contains("\"DIOXUS_OHOS_ABILITY_SRC\""),
+        "ohos_scaffold.rs must not repeat the ability src env literal"
+    );
+    assert!(
+        scaffold_production.contains("OHOS_ABILITY_SRC_ENV"),
+        "ohos_scaffold.rs must reference OHOS_ABILITY_SRC_ENV"
+    );
+
+    let request = include_str!("../../build/request.rs").replace("\r\n", "\n");
+    let request_production = request.split("#[cfg(test)]").next().unwrap_or(&request);
+    assert!(
+        !request_production.contains("\"DIOXUS_OHOS_ABILITY_SRC\""),
+        "request.rs must not repeat the ability src env literal"
+    );
+    assert!(
+        request_production.contains("OHOS_ABILITY_SRC_ENV"),
+        "request.rs must reference OHOS_ABILITY_SRC_ENV"
+    );
+
+    let manifest = include_str!("../../build/ohos_manifest.rs").replace("\r\n", "\n");
+    let manifest_production = manifest.split("#[cfg(test)]").next().unwrap_or(&manifest);
+    assert!(
+        !manifest_production.contains("\"DIOXUS_OHOS_ABILITY_SRC\""),
+        "ohos_manifest.rs must not repeat the ability src env literal"
+    );
+
+    let ohos = include_str!("../../build/ohos.rs").replace("\r\n", "\n");
+    let ohos_production = ohos.split("#[cfg(test)]").next().unwrap_or(&ohos);
+    assert!(
+        ohos_production
+            .contains("const OHOS_ABILITY_SRC_ENV: &str = \"DIOXUS_OHOS_ABILITY_SRC\";"),
+        "ohos.rs must define OHOS_ABILITY_SRC_ENV with the env name"
+    );
+
+    let build_mod = include_str!("../../build/mod.rs").replace("\r\n", "\n");
+    let build_production = build_mod.split("#[cfg(test)]").next().unwrap_or(&build_mod);
+    assert!(
+        build_production.contains("OHOS_ABILITY_SRC_ENV"),
+        "build/mod.rs must re-export OHOS_ABILITY_SRC_ENV"
+    );
 }

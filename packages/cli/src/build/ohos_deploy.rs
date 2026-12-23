@@ -612,6 +612,10 @@ pub(crate) async fn stage_ohos_file_to_sandbox(
 }
 
 /// Polling configuration for confirming that `bftpd` has started.
+///
+/// Defaults to a 5 second total timeout with exponential backoff from 200ms up
+/// to 1 second; [`OhosBftpdPollConfig::from_env`] can override the timeout via
+/// [`OHOS_BFTPD_TIMEOUT_ENV`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct OhosBftpdPollConfig {
     /// Total time to wait for `bftpd` to appear in `ps -ef`.
@@ -2183,5 +2187,20 @@ exit 0
             copy_error.contains("Failed to copy OHOS staged asset"),
             "{copy_error}"
         );
+    }
+
+    /// UT (source): the want-args decoder helpers stay inside the test module.
+    #[test]
+    fn decode_ohos_want_args_stays_test_only() {
+        let source = include_str!("ohos_deploy.rs").replace("\r\n", "\n");
+        let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
+        assert!(!production.contains("decode_ohos_want_args"));
+        assert!(!production.contains("hex_nibble"));
+        let tests = source
+            .split_once("#[cfg(test)]")
+            .map(|(_, tests)| tests)
+            .unwrap_or("");
+        assert!(tests.contains("fn decode_ohos_want_args("));
+        assert!(tests.contains("fn hex_nibble("));
     }
 }

@@ -233,11 +233,9 @@ fn permission_reason_value(
         .unwrap_or_else(|| format!("{app_name} needs this permission to run"))
 }
 
-/// Resolves requested permissions together with their reason string resources.
-pub(crate) fn ohos_permission_entries(
-    config: &DioxusConfig,
-    _app_name: &str,
-) -> Result<Vec<OhosPermissionEntry>> {
+/// Resolves requested permissions as `OhosPermissionEntry { name, reason_resource }`
+/// pairs; the human-readable reason text is produced by [`ohos_permission_reasons`].
+pub(crate) fn ohos_permission_entries(config: &DioxusConfig) -> Result<Vec<OhosPermissionEntry>> {
     resolve_permission_reason_map(config)?;
     let permissions = ohos_request_permissions(config)?;
     Ok(permissions
@@ -1057,7 +1055,7 @@ mod tests {
             "Camera needed".to_string(),
         );
 
-        let entries = ohos_permission_entries(&config, "Demo").expect("permission entries");
+        let entries = ohos_permission_entries(&config).expect("permission entries");
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].name, "ohos.permission.INTERNET");
         assert_eq!(
@@ -1135,7 +1133,7 @@ mod tests {
             .ohos
             .permission_reasons
             .insert("ohos.permission.CAMERA".to_string(), "   ".to_string());
-        let error = ohos_permission_entries(&config, "Demo")
+        let error = ohos_permission_entries(&config)
             .expect_err("empty reason must fail")
             .to_string();
         assert!(error.contains("ohos.permission.CAMERA"), "{error}");
@@ -1145,7 +1143,7 @@ mod tests {
             "ohos.permission.CAMERA".to_string(),
             "line\nbreak".to_string(),
         );
-        let error = ohos_permission_entries(&config, "Demo")
+        let error = ohos_permission_entries(&config)
             .expect_err("control char reason must fail")
             .to_string();
         assert!(error.contains("ohos.permission.CAMERA"), "{error}");
@@ -1155,7 +1153,7 @@ mod tests {
             .ohos
             .permission_reasons
             .insert("bad-name".to_string(), "Reason".to_string());
-        let error = ohos_permission_entries(&config, "Demo")
+        let error = ohos_permission_entries(&config)
             .expect_err("invalid key must fail")
             .to_string();
         assert!(error.contains("bad-name"), "{error}");
@@ -1165,7 +1163,7 @@ mod tests {
             "ohos.permission.MICROPHONE".to_string(),
             "Mic needed".to_string(),
         );
-        let entries = ohos_permission_entries(&config, "Demo").expect("entries");
+        let entries = ohos_permission_entries(&config).expect("entries");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "ohos.permission.INTERNET");
         let reasons = ohos_permission_reasons(&config, "Demo").expect("reasons");
@@ -1174,6 +1172,42 @@ mod tests {
             reasons[0].name,
             "permission_reason_ohos_permission_internet"
         );
+    }
+
+    /// UT: permission entries need only the config and document their shape.
+    #[test]
+    fn ohos_permission_entries_requires_no_app_name() {
+        let config = config_with_permissions(&["ohos.permission.INTERNET"]);
+        let entries = ohos_permission_entries(&config).expect("permission entries");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "ohos.permission.INTERNET");
+        assert_eq!(
+            entries[0].reason_resource,
+            "permission_reason_ohos_permission_internet"
+        );
+
+        let source = include_str!("ohos_manifest.rs").replace("\r\n", "\n");
+        let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
+        let start = production
+            .find("pub(crate) fn ohos_permission_entries(")
+            .expect("ohos_permission_entries must exist");
+        let signature_end = production[start..]
+            .find('{')
+            .map(|offset| start + offset)
+            .expect("signature end");
+        let signature = &production[start..signature_end];
+        assert!(!signature.contains("app_name"), "{signature}");
+        let doc_end = production[..start].trim_end().len();
+        let doc_start = production[..doc_end]
+            .rfind("\n\n")
+            .map(|index| index + 2)
+            .unwrap_or(0);
+        let doc = &production[doc_start..doc_end];
+        assert!(
+            doc.contains("OhosPermissionEntry { name, reason_resource }"),
+            "{doc}"
+        );
+        assert!(!doc.contains("reason string resources"), "{doc}");
     }
 
     /// UT: notification scheme defaults to `dioxus` and rejects invalid values.
@@ -1257,10 +1291,11 @@ mod tests {
     /// returns instead of failing.
     #[test]
     fn vendored_plugins_do_not_declare_request_permissions() {
-        let Some(source) = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC") else {
+        let Some(source) = std::env::var_os(crate::build::OHOS_ABILITY_SRC_ENV) else {
             eprintln!(
                 "skipping vendored_plugins_do_not_declare_request_permissions: \
-                 DIOXUS_OHOS_ABILITY_SRC is not set"
+                 {} is not set",
+                crate::build::OHOS_ABILITY_SRC_ENV
             );
             return;
         };

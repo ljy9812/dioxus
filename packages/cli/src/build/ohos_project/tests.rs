@@ -710,3 +710,23 @@ fn placeholder_icon_preserves_custom_png() {
         PLACEHOLDER_PNG
     );
 }
+
+/// UT: an empty custom icon file is preserved instead of being overwritten.
+#[test]
+fn placeholder_icon_preserves_empty_custom_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let custom = dir.path().join("empty.png");
+    fs::write(&custom, b"").expect("write empty custom icon");
+    write_ohos_placeholder_png(&custom).expect("preserve empty custom icon");
+    assert!(fs::read(&custom).expect("read custom icon").is_empty());
+}
+
+/// UT: a missing icon file is written with the placeholder PNG bytes.
+#[test]
+fn placeholder_icon_writes_when_missing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let missing = dir.path().join("missing.png");
+    assert!(!missing.exists());
+    write_ohos_placeholder_png(&missing).expect("write placeholder");
+    assert_eq!(fs::read(&missing).expect("read placeholder"), PLACEHOLDER_PNG);
+}

@@ -686,7 +686,7 @@ fn resolve_ohos_manifest_fields(
 ) -> Result<OhosManifestFields> {
     Ok(OhosManifestFields {
         description: ohos_default_description(package_description, executable_name),
-        request_permissions: super::ohos_manifest::ohos_permission_entries(config, app_name)?,
+        request_permissions: super::ohos_manifest::ohos_permission_entries(config)?,
         permission_reasons: super::ohos_manifest::ohos_permission_reasons(config, app_name)?,
         ohos_background_modes: super::ohos_manifest::ohos_background_modes(config)?,
         notification_scheme: super::ohos_manifest::ohos_notification_scheme(config)?,
@@ -4158,36 +4158,6 @@ pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// ArkTS factory names paired with the package that provides them. The
-/// `EntryAbility.ets.hbs` template must register each factory exactly once in
-/// `bridgePlugins`; the CLI tests walk this table.
-#[cfg(test)]
-const OHOS_PLUGIN_FACTORIES: &[(&str, &str)] = &[
-    ("@ohos-rs/ability-plugin-window", "new WindowPlugin()"),
-    (
-        "@ohos-rs/ability-plugin-app-control",
-        "new AppControlPlugin()",
-    ),
-    ("@ohos-rs/ability-plugin-webview", "new WebviewPlugin()"),
-    ("@ohos-rs/ability-plugin-webview", "new WebviewSyncPlugin()"),
-    ("@ohos-rs/ability-plugin-resource", "new ResourcePlugin()"),
-    (
-        "@ohos-rs/ability-plugin-notification",
-        "new NotificationPlugin(",
-    ),
-    ("@ohos-rs/ability-plugin-files", "new FilesPlugin()"),
-    ("@ohos-rs/ability-plugin-menu", "new MenuPlugin()"),
-    ("@ohos-rs/ability-plugin-clipboard", "new ClipboardPlugin()"),
-    ("@ohos-rs/ability-plugin-statusbar", "new StatusbarPlugin()"),
-    ("@ohos-rs/ability-plugin-url", "new UrlPlugin()"),
-    ("@ohos-rs/ability-plugin-deep-link", "new DeepLinkPlugin()"),
-    ("@ohos-rs/ability-plugin-autostart", "new AutostartPlugin()"),
-    (
-        "@ohos-rs/ability-plugin-permission",
-        "new PermissionPlugin()",
-    ),
-];
-
 impl BuildRequest {
     /// Dependencies and local source modules for the generated ability.
     ///
@@ -4199,7 +4169,9 @@ impl BuildRequest {
     /// cdylib links against, so a path-pinned tao/wry needs the matching
     /// checkout here as well.
     fn ohos_ability_setup(root: &Path) -> Result<(Vec<OhosAbilityDep>, Vec<OhosAbilityModule>)> {
-        let Some(source) = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC").map(PathBuf::from) else {
+        let Some(source) =
+            std::env::var_os(super::OHOS_ABILITY_SRC_ENV).map(PathBuf::from)
+        else {
             return Ok((
                 OHOS_ABILITY_PACKAGES
                     .iter()
@@ -4214,7 +4186,8 @@ impl BuildRequest {
 
         anyhow::ensure!(
             source.join("native_ability").is_dir(),
-            "DIOXUS_OHOS_ABILITY_SRC={} does not contain `native_ability`",
+            "{}={} does not contain `native_ability`",
+            super::OHOS_ABILITY_SRC_ENV,
             source.display()
         );
 
@@ -4251,10 +4224,6 @@ impl BuildRequest {
     }
 }
 
-/// Upstream plugin packages declare their `@ohos-rs/ability` dependency as
-/// `workspace:*` (an ohpm-workspace protocol older checkouts resolve via
-/// `file:` specs). The generated project has no workspace, so rewrite it to
-/// the sibling path inside `vendor/`.
 /// Resolve the final HAP path, preferring the signed artifact and failing when
 /// neither candidate exists.
 fn resolve_ohos_hap_path(entry_dir: &Path) -> Result<PathBuf> {
@@ -4289,12 +4258,19 @@ fn encode_ohos_version_code(major: u64, minor: u64, patch: u64) -> Result<u64> {
 }
 
 /// Default app description used when `[package] description` is unset.
+///
+/// The executable name with the neutral `(Dioxus OHOS app)` suffix is the only
+/// default; when a package description exists it is used verbatim.
 pub(crate) fn ohos_default_description(description: Option<&str>, executable_name: &str) -> String {
     description
         .map(str::to_string)
         .unwrap_or_else(|| format!("{executable_name} (Dioxus OHOS app)"))
 }
 
+/// Upstream plugin packages declare their `@ohos-rs/ability` dependency as
+/// `workspace:*` (an ohpm-workspace protocol older checkouts resolve via
+/// `file:` specs). The generated project has no workspace, so rewrite it to
+/// the sibling path inside `vendor/`.
 fn rewrite_ohos_workspace_spec(module_dir: &Path) -> Result<()> {
     let manifest = module_dir.join("oh-package.json5");
     let source = match std::fs::read_to_string(&manifest) {
@@ -4668,6 +4644,35 @@ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// Test-only registry of bridge plugin factories used by
+    /// `every_bridge_factory_is_registered`. The `EntryAbility.ets.hbs`
+    /// template must register each factory exactly once in `bridgePlugins`.
+    const OHOS_PLUGIN_FACTORIES: &[(&str, &str)] = &[
+        ("@ohos-rs/ability-plugin-window", "new WindowPlugin()"),
+        (
+            "@ohos-rs/ability-plugin-app-control",
+            "new AppControlPlugin()",
+        ),
+        ("@ohos-rs/ability-plugin-webview", "new WebviewPlugin()"),
+        ("@ohos-rs/ability-plugin-webview", "new WebviewSyncPlugin()"),
+        ("@ohos-rs/ability-plugin-resource", "new ResourcePlugin()"),
+        (
+            "@ohos-rs/ability-plugin-notification",
+            "new NotificationPlugin(",
+        ),
+        ("@ohos-rs/ability-plugin-files", "new FilesPlugin()"),
+        ("@ohos-rs/ability-plugin-menu", "new MenuPlugin()"),
+        ("@ohos-rs/ability-plugin-clipboard", "new ClipboardPlugin()"),
+        ("@ohos-rs/ability-plugin-statusbar", "new StatusbarPlugin()"),
+        ("@ohos-rs/ability-plugin-url", "new UrlPlugin()"),
+        ("@ohos-rs/ability-plugin-deep-link", "new DeepLinkPlugin()"),
+        ("@ohos-rs/ability-plugin-autostart", "new AutostartPlugin()"),
+        (
+            "@ohos-rs/ability-plugin-permission",
+            "new PermissionPlugin()",
+        ),
+    ];
+
     const ENTRY_ABILITY_TEMPLATE: &str =
         include_str!("../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs");
 
@@ -4767,7 +4772,7 @@ mod tests {
     /// snapshot used by the workspace. Returns `None` when neither exists
     /// (e.g. Linux CI without the dependency archive).
     fn ohos_ability_source_for_test() -> Option<PathBuf> {
-        if let Some(source) = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC") {
+        if let Some(source) = std::env::var_os(crate::build::OHOS_ABILITY_SRC_ENV) {
             return Some(PathBuf::from(source));
         }
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -6311,5 +6316,71 @@ mod tests {
                 "missing {needle} in bridge plugin template"
             );
         }
+    }
+
+    /// UT (source): the bridge factory registry is test-only and lives in `mod tests`.
+    #[test]
+    fn ohos_plugin_factories_in_test_module() {
+        let source = include_str!("request.rs").replace("\r\n", "\n");
+        let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
+        assert!(
+            !production.contains("OHOS_PLUGIN_FACTORIES"),
+            "production request.rs must not contain OHOS_PLUGIN_FACTORIES"
+        );
+        let tests = source
+            .split_once("mod tests {")
+            .map(|(_, tests)| tests)
+            .unwrap_or("");
+        assert!(
+            tests.contains("const OHOS_PLUGIN_FACTORIES"),
+            "OHOS_PLUGIN_FACTORIES must live inside mod tests"
+        );
+        assert!(tests.contains("fn every_bridge_factory_is_registered("));
+    }
+
+    fn doc_block_before<'a>(source: &'a str, fn_name: &str) -> &'a str {
+        let marker = format!("fn {fn_name}(");
+        let pos = source.find(&marker).expect("function must exist");
+        let prefix = &source[..pos];
+        let mut start = prefix.len();
+        for line in prefix.split_inclusive('\n').rev() {
+            if line.trim_start().starts_with("///") {
+                start -= line.len();
+            } else {
+                break;
+            }
+        }
+        &source[start..pos]
+    }
+
+    /// UT (source): doc comments sit on the functions they describe.
+    #[test]
+    fn rewrite_ohos_workspace_spec_doc_matches_function() {
+        let source = include_str!("request.rs").replace("\r\n", "\n");
+        let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
+        let rewrite_doc = doc_block_before(production, "rewrite_ohos_workspace_spec");
+        assert!(
+            rewrite_doc.contains("Upstream plugin packages declare"),
+            "{rewrite_doc}"
+        );
+        assert!(rewrite_doc.contains("workspace:*"), "{rewrite_doc}");
+        let hap_doc = doc_block_before(production, "resolve_ohos_hap_path");
+        assert!(
+            hap_doc.contains("Resolve the final HAP path"),
+            "{hap_doc}"
+        );
+        assert!(
+            !hap_doc.contains("Upstream plugin packages"),
+            "{hap_doc}"
+        );
+    }
+
+    /// UT: default description uses a neutral suffix and never a placeholder sentence.
+    #[test]
+    fn ohos_default_description_keeps_neutral_suffix() {
+        let value = ohos_default_description(None, "my-app");
+        assert_eq!(value, "my-app (Dioxus OHOS app)");
+        assert!(!value.contains("Please describe the basic information."));
+        assert_eq!(ohos_default_description(Some("Custom"), "my-app"), "Custom");
     }
 }

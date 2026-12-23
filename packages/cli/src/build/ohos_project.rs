@@ -274,9 +274,11 @@ pub(crate) const PLACEHOLDER_PNG: &[u8] = &[
 /// already holds custom content.
 ///
 /// The default icon is written to `AppScope/resources/base/media/{background,
-/// foreground}.png` and the entry media folder. Replacing those files (for
-/// example with `background.png` / `foreground.png`) is preserved on later
-/// builds; only the placeholder bytes are ever overwritten.
+/// foreground}.png` and the entry media folder. A file is written only when it
+/// is missing or its bytes still equal [`PLACEHOLDER_PNG`]; any other content
+/// (including an empty file) is custom and preserved on later builds. To
+/// replace an icon, overwrite the target with any non-placeholder bytes (for
+/// example a real `background.png` / `foreground.png`).
 pub(crate) fn write_ohos_placeholder_png(path: &Path) -> Result<()> {
     if let Ok(existing) = std::fs::read(path) {
         if existing != PLACEHOLDER_PNG {
