@@ -887,14 +887,17 @@ mod tests {
         let id = segments[0];
         let key = segments[1];
         let invalid_paths = [
-            format!("/not-a-number/{key}"),
-            format!("/{id}"),
-            format!("/{id}/wrong-key"),
+            (format!("/not-a-number/{key}"), "400"),
+            (format!("/{id}"), "400"),
+            (format!("/{id}/wrong-key"), "403"),
         ];
-        for invalid in invalid_paths {
+        for (invalid, expected_status) in invalid_paths {
+            let error = connect_with_timeout(addr, &invalid)
+                .err()
+                .unwrap_or_else(|| panic!("handshake must reject {invalid}"));
             assert!(
-                connect_with_timeout(addr, &invalid).is_err(),
-                "handshake must reject {invalid}"
+                error.contains(expected_status),
+                "expected {expected_status} for {invalid}, got: {error}"
             );
         }
     }
