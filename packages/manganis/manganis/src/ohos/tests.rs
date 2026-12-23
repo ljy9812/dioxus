@@ -61,6 +61,28 @@ impl Future for PendingThenReady {
     }
 }
 
+const EXPECTED_MISSING_ERROR: &str = "manganis OHOS FFI invoker is not available; install one via `set_invoker` from the desktop runtime";
+
+/// UT for the missing invoker error message.
+/// # Brief: both entry points return the exact message pointing at the public `set_invoker`.
+#[test]
+fn ohos_invoker_missing_error_message_is_stable() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_invoker();
+
+    let ensure_err = ensure_available().expect_err("invoker should be missing");
+    assert_eq!(ensure_err, EXPECTED_MISSING_ERROR);
+    assert!(ensure_err.contains("`set_invoker`"));
+    assert!(!ensure_err.contains("install_ohos_ffi_invoker"));
+
+    let invoke_err = block_on_ready(invoke_plugin_method("echo", "echo", &[]))
+        .expect_err("invoker should be missing");
+    assert_eq!(invoke_err, EXPECTED_MISSING_ERROR);
+    assert!(!invoke_err.contains("install_ohos_ffi_invoker"));
+
+    clear_invoker();
+}
+
 #[test]
 fn ohos_invoker_set_replace_clear() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -68,6 +90,7 @@ fn ohos_invoker_set_replace_clear() {
 
     install_ffi_invoker_with(|_plugin, _method, _args| async { Ok("A".to_string()) });
     assert!(is_available());
+    assert_eq!(ensure_available(), Ok(()));
     assert_eq!(
         block_on_ready(invoke_plugin_method("echo", "echo", &[])),
         Ok("A".to_string())
@@ -81,9 +104,9 @@ fn ohos_invoker_set_replace_clear() {
 
     clear_invoker();
     assert!(!is_available());
-    assert_eq!(ensure_available(), Err(not_available_error()));
+    assert_eq!(ensure_available(), Err(EXPECTED_MISSING_ERROR.to_string()));
     let err = block_on_ready(invoke_plugin_method("echo", "echo", &[])).unwrap_err();
-    assert!(err.contains("not available"), "unexpected error: {err}");
+    assert_eq!(err, EXPECTED_MISSING_ERROR);
     clear_invoker();
 }
 

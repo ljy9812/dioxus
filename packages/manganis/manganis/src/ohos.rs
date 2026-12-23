@@ -23,7 +23,7 @@ pub type FfiInvoker = dyn Fn(&str, &str, &str) -> Pin<Box<dyn Future<Output = Re
 static INVOKER: RwLock<Option<Arc<FfiInvoker>>> = RwLock::new(None);
 
 fn not_available_error() -> String {
-    "manganis OHOS FFI invoker is not available; call `install_ohos_ffi_invoker` from the desktop runtime".to_string()
+    "manganis OHOS FFI invoker is not available; install one via `set_invoker` from the desktop runtime".to_string()
 }
 
 /// Install or replace the global OHOS FFI invoker.

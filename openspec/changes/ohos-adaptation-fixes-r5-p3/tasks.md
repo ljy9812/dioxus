@@ -33,8 +33,8 @@
 
 ## 3. manganis OHOS invoker 错误文案（T9–T10）
 
-- [ ] 3.1 在 `packages/manganis/manganis/src/ohos/tests.rs` 先写 `ohos_invoker_missing_error_message_is_stable`：无 invoker 时 `ensure_available()` 与 `invoke_plugin_method("echo", "echo", &[])` 错误文本精确等于 ``manganis OHOS FFI invoker is not available; install one via `set_invoker` from the desktop runtime``，含 `` `set_invoker` ``，不含 `install_ohos_ffi_invoker`；扩展 `ohos_invoker_set_replace_clear` 断言 `set_invoker` 后 `Ok(())`、`clear_invoker` 后返回同一错误文本；验证红灯 — anchor: packages/manganis/manganis/src/ohos/tests.rs::ohos_invoker_missing_error_message_is_stable
-- [ ] 3.2 修改 `packages/manganis/manganis/src/ohos.rs` 的 `not_available_error()` 为上述精确文案；验证 `cargo test -p manganis` 绿灯；grep 确认 `install_ohos_ffi_invoker` 仅保留在 `packages/desktop/src/ffi_ohos.rs`（p2 范围，不改） — anchor: packages/manganis/manganis/src/ohos.rs::not_available_error
+- [x] 3.1 在 `packages/manganis/manganis/src/ohos/tests.rs` 先写 `ohos_invoker_missing_error_message_is_stable`：无 invoker 时 `ensure_available()` 与 `invoke_plugin_method("echo", "echo", &[])` 错误文本精确等于 ``manganis OHOS FFI invoker is not available; install one via `set_invoker` from the desktop runtime``，含 `` `set_invoker` ``，不含 `install_ohos_ffi_invoker`；扩展 `ohos_invoker_set_replace_clear` 断言 `set_invoker` 后 `Ok(())`、`clear_invoker` 后返回同一错误文本；验证红灯 — anchor: packages/manganis/manganis/src/ohos/tests.rs::ohos_invoker_missing_error_message_is_stable
+- [x] 3.2 修改 `packages/manganis/manganis/src/ohos.rs` 的 `not_available_error()` 为上述精确文案；验证 `cargo test -p manganis` 绿灯；grep 确认 `install_ohos_ffi_invoker` 仅保留在 `packages/desktop/src/ffi_ohos.rs`（p2 范围，不改） — anchor: packages/manganis/manganis/src/ohos.rs::not_available_error
 
 ## 4. linker.rs 死分支清理（T11–T13）
 
