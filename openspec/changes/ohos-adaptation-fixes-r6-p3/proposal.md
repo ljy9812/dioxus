@@ -37,5 +37,5 @@ R6 审计（`notes/ohos-adaptation-code-audit-2026-12-23.md` §3 与 §1）在 d
   - HTTPS 拦截未处理请求统一返回 404（不再 passthrough 到网络）。
   - `custom_protocol_workaround` 仅匹配 `<protocol>.localhost`（拒绝 `https://tauri.com`）。
   - `plugin-notification` 新增 `is-enabled`/`request-enable` action 与 `NotificationClient::{is_enabled, request_enable}`（p3→p4 交接）。
-- **文件范围**：`../deps-tauri3/{tao,wry,openharmony-ability}/**` 与 `packages/desktop/src/{app.rs,window_ops.rs,desktop_context.rs,deep_link.rs,deep_link_model.rs,ohos_boot.rs,ipc.rs}`；不修改 `launch_ohos.rs` 等 p2/p4 文件（唯一跨文件依赖：`WindowExtOpenHarmony::bridge_runtime` 签名变化需要 p4 拥有的 `packages/desktop/src/webview.rs:574-581` 一行适配，见 design.md D1 与 Open Questions 章节）。
+- **文件范围**：`../deps-tauri3/{tao,wry,openharmony-ability}/**` 与 `packages/desktop/src/{app.rs,window_ops.rs,desktop_context.rs,deep_link.rs,deep_link_model.rs,ohos_boot.rs,ipc.rs}`；不修改 `launch_ohos.rs` 等 p2/p4 文件。PM 裁决采用 fallback：`WindowExtOpenHarmony::bridge_runtime` 旧签名保留 deprecated，新增 `try_bridge_runtime` 返回 `Result`，p4 拥有的 `packages/desktop/src/webview.rs:574-581` 不改即可编译；旧 expect 消除与 `webview.rs` 适配及 p4 `notification.rs` 薄封装列为交接项（见 design.md D1/D17 与 Open Questions 章节）。
 - **非目标**：不实现 `delete_cookie`、窗口状态持久化、notification 自动订阅（评估结论见 design.md D11/D12/D13）；不改 p1 的 muda/tray-icon；不引入 tokio；不新增 panic 面。
