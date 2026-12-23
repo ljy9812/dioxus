@@ -344,6 +344,8 @@ winnow = "0.7.14"
 
 # desktop
 # OHOS stack: Tauri 3.0 checkouts (tao/wry/openharmony-ability; see deps-tauri3/).
+# The sibling deps-tauri3 checkout is materialized in CI via OHOS_DEPS_REPO (optional
+# OHOS_DEPS_REF) or OHOS_DEPS_ARCHIVE_URL; see README.md "OpenHarmony workspace dependencies".
 wry = { path = "../deps-tauri3/wry", default-features = false }
 tao = { path = "../deps-tauri3/tao", features = ["rwh_06"] }
 
@@ -523,6 +525,9 @@ tokio = { version = "1.48", features = ["full"] }
 
 # To make most examples faster to compile, we split out assets and http-related stuff
 # This trims off like 270 dependencies, leading to a significant speedup in compilation time
+# `default = ["desktop"]` targets desktop only. OHOS builds must pass
+# `--no-default-features --features mobile` (dx already does); 裸 cargo (bare cargo) on an
+# OHOS target falls back to the `desktop` default feature and pulls in the desktop runtime.
 [features]
 default = ["desktop"]
 desktop = ["dioxus/desktop"]
@@ -941,6 +946,12 @@ name = "websocket"
 path = "examples/07-fullstack/websocket.rs"
 doc-scrape-examples = true
 
+# The 26 examples under examples/08-apis intentionally have no `required-features` (removed in
+# r4, because it made dx `--no-default-features --features mobile` fail with
+# "requires the features: 'desktop'"). As a result, 裸 cargo (bare cargo) on an OHOS target
+# falls back to the default `desktop` feature, and the 8 desktop-only examples compile to
+# their fallback `main`. Use the explicit command instead:
+# `cargo check --no-default-features --features mobile --example <name> --target aarch64-unknown-linux-ohos`
 [[example]]
 name = "drag_and_drop"
 path = "examples/08-apis/drag_and_drop.rs"

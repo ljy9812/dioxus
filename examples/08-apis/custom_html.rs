@@ -1,5 +1,13 @@
 //! This example shows how to use a custom index.html and custom <HEAD> extensions
 //! to add things like stylesheets, scripts, and third-party JS libraries.
+//!
+//! # Platform support
+//!
+//! This example is desktop-only: it requires the `desktop` feature and prints a fallback
+//! hint when run without it. It is not mounted in `example-ohos-runner`, so OpenHarmony
+//! builds only verify compilation with
+//! `cargo check --no-default-features --features mobile --example custom_html --target aarch64-unknown-linux-ohos`.
+//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
 
 #[cfg(feature = "desktop")]
 mod desktop_app {

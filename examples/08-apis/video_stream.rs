@@ -1,6 +1,14 @@
 //! Using `wry`'s http module, we can stream a video file from the local file system.
 //!
 //! You could load in any file type, but this example uses a video file.
+//!
+//! # Platform support
+//!
+//! This example is desktop-only: it requires the `desktop` feature and prints a fallback
+//! hint when run without it. It is not mounted in `example-ohos-runner`, so OpenHarmony
+//! builds only verify compilation with
+//! `cargo check --no-default-features --features mobile --example video_stream --target aarch64-unknown-linux-ohos`.
+//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
 
 #[cfg(feature = "desktop")]
 mod desktop_app {

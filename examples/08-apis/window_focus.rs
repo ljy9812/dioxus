@@ -4,6 +4,14 @@
 //! We can intercept any Wry event, but in this case we're only interested in the WindowEvent::Focused event.
 //!
 //! This lets you do things like backgrounding tasks, pausing animations, or changing the UI when the window is focused or not.
+//!
+//! # Platform support
+//!
+//! This example is desktop-only: it requires the `desktop` feature and prints a fallback
+//! hint when run without it. It is not mounted in `example-ohos-runner`, so OpenHarmony
+//! builds only verify compilation with
+//! `cargo check --no-default-features --features mobile --example window_focus --target aarch64-unknown-linux-ohos`.
+//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
 
 #[cfg(feature = "desktop")]
 mod desktop_app {
