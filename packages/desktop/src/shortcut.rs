@@ -26,6 +26,7 @@ pub use crate::mobile_shortcut::*;
 pub mod ohos_model {
     use crate::accelerator::{
         Accelerator, AcceleratorError, AcceleratorKey, AcceleratorModifiers, ShortcutFailure,
+        INVALID_HOTKEY_ID,
     };
     use dioxus_html::input_data::keyboard_types::Modifiers;
     use std::collections::HashMap;
@@ -133,12 +134,21 @@ pub mod ohos_model {
             Ok(())
         }
 
-        /// Returns the stable hotkey id, or 0 for invalid carriers and
-        /// unmappable keys.
-        pub fn id(&self) -> u32 {
+        /// Validates the hotkey and returns its stable id.
+        ///
+        /// Returns `None` for invalid carriers, chords outside the 1-2
+        /// modifier limit and keys without an OHOS keycode (such as `Clear`).
+        pub fn try_id(&self) -> Option<u32> {
+            self.validate().ok()?;
             self.accelerator()
                 .and_then(|accelerator| accelerator.try_hotkey_id())
-                .unwrap_or(0)
+        }
+
+        /// Returns the stable hotkey id, or [`INVALID_HOTKEY_ID`] (`0`) for
+        /// invalid carriers, out-of-range modifier counts and unmappable keys
+        /// such as `Clear`.
+        pub fn id(&self) -> u32 {
+            self.try_id().unwrap_or(INVALID_HOTKEY_ID)
         }
 
         /// Returns the accelerator for valid hotkeys.
@@ -153,13 +163,29 @@ pub mod ohos_model {
         }
     }
 
-    /// Parses a shortcut string, keeping the parse error in an invalid carrier
-    /// when parsing fails.
-    pub fn parse_or_invalid(input: &str) -> HotKey {
+    /// Parses a shortcut string into a lazily validated hotkey carrier.
+    ///
+    /// Parse failures are kept as invalid carriers that retain the parse error
+    /// message; calling `validate()` on the result returns `HotKeyParseError`
+    /// with that message. Validation is deferred so callers can convert the
+    /// carrier into a backend error later.
+    pub(crate) fn parse_or_invalid(input: &str) -> HotKey {
         match input.parse::<HotKey>() {
             Ok(hotkey) => hotkey,
             Err(err) => HotKey::invalid(err.to_string()),
         }
+    }
+
+    /// Validates `hotkey` and returns its stable OHOS hotkey id.
+    ///
+    /// Validation errors are returned unchanged (for example `Unsupported`
+    /// for `Clear` or `HotKeyParseError` for invalid carriers); `Invalid` is
+    /// returned if validation passed but no id could be derived.
+    pub(crate) fn validated_shortcut_id(hotkey: &HotKey) -> Result<u32, HotkeyError> {
+        hotkey.validate()?;
+        hotkey
+            .try_id()
+            .ok_or_else(|| HotkeyError::Invalid("hotkey has no valid OHOS id".to_string()))
     }
 
     impl FromStr for HotKey {
@@ -399,9 +425,9 @@ pub mod ohos_model {
             }
         }
 
-        /// Registers `hotkey`, inserting it only after the backend succeeds.
+        /// Validates and registers `hotkey`, inserting it only after the backend succeeds.
         pub fn register(&mut self, hotkey: HotKey) -> Result<(), HotkeyError> {
-            let id = hotkey.id();
+            let id = validated_shortcut_id(&hotkey)?;
             if self.active.contains_key(&id) {
                 return Err(HotkeyError::AlreadyRegistered(id));
             }
@@ -421,8 +447,12 @@ pub mod ohos_model {
         }
 
         /// Unregisters the hotkey identified by `hotkey`.
+        ///
+        /// The hotkey is validated before its id is used, so invalid hotkeys
+        /// return their validation error instead of `NotRegistered(0)`.
         pub fn unregister_hotkey(&mut self, hotkey: &HotKey) -> Result<(), HotkeyError> {
-            self.unregister(hotkey.id())
+            let id = validated_shortcut_id(hotkey)?;
+            self.unregister(id)
         }
 
         /// Unregisters every id in `ids` without stopping at the first error.
@@ -447,6 +477,30 @@ pub mod ohos_model {
         /// Returns whether `id` is currently active in the table.
         pub fn contains(&self, id: u32) -> bool {
             self.active.contains_key(&id)
+        }
+    }
+
+    /// Unregisters every hotkey in `hotkeys`, continuing past failures and
+    /// returning the first error in input order.
+    ///
+    /// Each hotkey is validated before its id is used, so invalid hotkeys are
+    /// reported as validation errors instead of `NotRegistered(0)`.
+    pub(crate) fn unregister_all_hotkeys<B: HotkeyBackend>(
+        table: &mut HotkeyTable<B>,
+        hotkeys: &[HotKey],
+    ) -> Result<(), HotkeyError> {
+        let mut first_error = None;
+        for hotkey in hotkeys {
+            let result = validated_shortcut_id(hotkey).and_then(|id| table.unregister(id));
+            if let Err(err) = result {
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+            }
+        }
+        match first_error {
+            Some(err) => Err(err),
+            None => Ok(()),
         }
     }
 
@@ -639,8 +693,9 @@ mod ohos_impls {
 #[cfg(target_env = "ohos")]
 mod ohos_runtime {
     use super::ohos_model::{
-        hotkey_error_from_failure, release_entry_with_rollback, GlobalHotKeyEvent, HotKey,
-        HotKeyState, HotkeyBackend, HotkeyError, HotkeyTable, PendingMonitor,
+        hotkey_error_from_failure, release_entry_with_rollback, unregister_all_hotkeys,
+        GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyBackend, HotkeyError, HotkeyTable,
+        PendingMonitor,
     };
     use crate::accelerator::{failure_from_input_error, HotkeySpecData};
     use ohos_multi_modal_input_binding::{HotkeyMonitor, HotkeySpec};
@@ -726,9 +781,8 @@ mod ohos_runtime {
         /// Unregisters all given hotkeys, continuing past failures and returning
         /// the first error.
         pub fn unregister_all(&self, hotkeys: &[HotKey]) -> Result<(), HotkeyError> {
-            let ids: Vec<u32> = hotkeys.iter().map(HotKey::id).collect();
             let mut table = self.table.lock().unwrap_or_else(|e| e.into_inner());
-            table.unregister_all(&ids)
+            unregister_all_hotkeys(&mut table, hotkeys)
         }
 
         /// Returns whether the given hotkey id is still registered.
@@ -799,7 +853,6 @@ pub(crate) struct ShortcutRegistry {
 }
 
 struct ShortcutInner {
-    #[allow(unused)]
     shortcut: HotKey,
     callbacks: Slab<Box<dyn FnMut(HotKeyState)>>,
 }
@@ -907,6 +960,10 @@ impl ShortcutRegistry {
         hotkey: HotKey,
         callback: Box<dyn FnMut(HotKeyState)>,
     ) -> Result<ShortcutHandle, ShortcutRegistryError> {
+        #[cfg(target_env = "ohos")]
+        let accelerator_id = ohos_model::validated_shortcut_id(&hotkey)
+            .map_err(|e| ShortcutRegistryError::InvalidShortcut(e.to_string()))?;
+        #[cfg(not(target_env = "ohos"))]
         let accelerator_id = hotkey.id();
 
         let mut shortcuts = self.shortcuts.borrow_mut();
@@ -917,11 +974,6 @@ impl ShortcutRegistry {
                 number: callbacks.callbacks.insert(callback),
             });
         };
-
-        #[cfg(target_env = "ohos")]
-        hotkey
-            .validate()
-            .map_err(|e| ShortcutRegistryError::InvalidShortcut(e.to_string()))?;
 
         #[cfg(target_env = "ohos")]
         let register_hotkey = hotkey.clone();
@@ -1195,14 +1247,15 @@ impl IntoKeyCode for dioxus_html::KeyCode {
 #[cfg(test)]
 mod tests {
     use super::ohos_model::{
-        hotkey_error_from_failure, hotkey_parse_error, key_from_dioxus,
-        release_entry_with_rollback, GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyBackend,
-        HotkeyError, HotkeyTable, PendingMonitor,
+        hotkey_error_from_failure, hotkey_parse_error, key_from_dioxus, parse_or_invalid,
+        release_entry_with_rollback, unregister_all_hotkeys, validated_shortcut_id,
+        GlobalHotKeyEvent, HotKey, HotKeyState, HotkeyBackend, HotkeyError, HotkeyTable,
+        PendingMonitor,
     };
     use super::{remove_all_shortcut_entries, remove_shortcut_entry, ShortcutRegistryError};
     use crate::accelerator::{
         classify_common_input_error, classify_input_error_code, ohos_keycode, Accelerator,
-        AcceleratorKey, AcceleratorModifiers,
+        AcceleratorKey, AcceleratorModifiers, INVALID_HOTKEY_ID,
     };
     use std::collections::HashMap;
     use std::str::FromStr;
@@ -1976,5 +2029,258 @@ mod tests {
     fn ut_global_hotkey_manager_new_is_infallible() {
         let manager = super::GlobalHotKeyManager::new();
         assert!(!manager.contains(0));
+    }
+
+    /// UT for `HotKey::try_id` and the 0 sentinel.
+    /// # Brief: valid hotkeys expose a non-zero id; Clear, invalid carriers, zero modifiers and three modifiers return None/0.
+    #[test]
+    fn ut_hotkey_try_id_and_sentinel() {
+        assert_eq!(INVALID_HOTKEY_ID, 0);
+        let valid = HotKey::from_str("ctrl+a").unwrap();
+        let valid_id = valid.try_id().expect("valid hotkey has an id");
+        assert_ne!(valid_id, INVALID_HOTKEY_ID);
+        assert_eq!(valid.id(), valid_id);
+
+        let clear = HotKey::from_str("ctrl+clear").unwrap();
+        assert_eq!(clear.try_id(), None);
+        assert_eq!(clear.id(), INVALID_HOTKEY_ID);
+
+        let invalid = parse_or_invalid("ctrl+notakey");
+        assert_eq!(invalid.try_id(), None);
+        assert_eq!(invalid.id(), INVALID_HOTKEY_ID);
+        assert_eq!(
+            invalid.validate(),
+            Err(HotkeyError::HotKeyParseError(
+                "unsupported key 'notakey'".to_string()
+            ))
+        );
+
+        let no_modifiers = HotKey::new(None, AcceleratorKey::A);
+        assert_eq!(no_modifiers.try_id(), None);
+        assert_eq!(no_modifiers.id(), INVALID_HOTKEY_ID);
+        let no_modifiers_error = no_modifiers.validate().unwrap_err().to_string();
+        assert!(
+            no_modifiers_error.contains("shortcut requires at least 1 modifier"),
+            "unexpected: {no_modifiers_error}"
+        );
+
+        let three_modifiers = HotKey::from_parts(
+            AcceleratorModifiers {
+                ctrl: true,
+                shift: true,
+                alt: true,
+                super_key: false,
+            },
+            AcceleratorKey::A,
+        );
+        assert_eq!(three_modifiers.try_id(), None);
+        assert_eq!(three_modifiers.id(), INVALID_HOTKEY_ID);
+        let three_modifiers_error = three_modifiers.validate().unwrap_err().to_string();
+        assert!(
+            three_modifiers_error.contains("shortcut supports at most 2 modifiers"),
+            "unexpected: {three_modifiers_error}"
+        );
+    }
+
+    /// UT for `validated_shortcut_id`.
+    /// # Brief: valid chords return their id; Clear returns Unsupported mentioning Clear/2108; invalid carriers keep HotKeyParseError.
+    #[test]
+    fn ut_validated_shortcut_id_rejects_invalid() {
+        let valid = HotKey::from_str("ctrl+shift+a").unwrap();
+        let id = validated_shortcut_id(&valid).expect("valid shortcut id");
+        assert_ne!(id, INVALID_HOTKEY_ID);
+        assert_eq!(id, valid.id());
+
+        let clear = HotKey::from_str("ctrl+clear").unwrap();
+        match validated_shortcut_id(&clear) {
+            Err(HotkeyError::Unsupported(message)) => {
+                assert!(message.contains("Clear"), "unexpected: {message}");
+                assert!(message.contains("2108"), "unexpected: {message}");
+            }
+            other => panic!("expected Unsupported, got {other:?}"),
+        }
+
+        let invalid = parse_or_invalid("ctrl+notakey");
+        match validated_shortcut_id(&invalid) {
+            Err(HotkeyError::HotKeyParseError(message)) => {
+                assert!(
+                    message.contains("unsupported key 'notakey'"),
+                    "unexpected: {message}"
+                );
+            }
+            other => panic!("expected HotKeyParseError, got {other:?}"),
+        }
+    }
+
+    /// UT for rejecting invalid hotkeys before backend registration.
+    /// # Brief: Clear is rejected with Unsupported and never reaches the backend or table.
+    #[test]
+    fn ut_hotkey_table_register_rejects_invalid_without_backend_call() {
+        let (backend, state) = MockBackend::new();
+        let mut table = HotkeyTable::new(backend);
+        let clear = HotKey::from_str("ctrl+clear").unwrap();
+        match table.register(clear) {
+            Err(HotkeyError::Unsupported(message)) => {
+                assert!(message.contains("Clear"), "unexpected: {message}");
+            }
+            other => panic!("expected Unsupported, got {other:?}"),
+        }
+        assert!(!table.contains(INVALID_HOTKEY_ID));
+        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(state.registered.is_empty());
+    }
+
+    /// UT for rejecting invalid hotkeys in `unregister_hotkey`.
+    /// # Brief: Clear returns Unsupported without a release call and keeps valid entries active.
+    #[test]
+    fn ut_hotkey_table_unregister_hotkey_rejects_invalid() {
+        let (backend, state) = MockBackend::new();
+        let mut table = HotkeyTable::new(backend);
+        let valid = HotKey::from_str("ctrl+a").unwrap();
+        assert!(table.register(valid.clone()).is_ok());
+        let clear = HotKey::from_str("ctrl+clear").unwrap();
+        match table.unregister_hotkey(&clear) {
+            Err(HotkeyError::Unsupported(message)) => {
+                assert!(message.contains("Clear"), "unexpected: {message}");
+            }
+            other => panic!("expected Unsupported, got {other:?}"),
+        }
+        assert!(table.contains(valid.id()));
+        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(state.released.is_empty());
+    }
+
+    /// UT for `unregister_all_hotkeys` continuing past an invalid hotkey.
+    /// # Brief: Clear returns Unsupported while valid hotkeys before and after it are released and removed.
+    #[test]
+    fn ut_unregister_all_hotkeys_continues_past_invalid() {
+        let (backend, state) = MockBackend::new();
+        let mut table = HotkeyTable::new(backend);
+        let first = HotKey::from_str("ctrl+a").unwrap();
+        let second = HotKey::from_str("ctrl+b").unwrap();
+        assert!(table.register(first.clone()).is_ok());
+        assert!(table.register(second.clone()).is_ok());
+        let clear = HotKey::from_str("ctrl+clear").unwrap();
+        let result = unregister_all_hotkeys(&mut table, &[first.clone(), clear, second.clone()]);
+        match result {
+            Err(HotkeyError::Unsupported(message)) => {
+                assert!(message.contains("Clear"), "unexpected: {message}");
+            }
+            other => panic!("expected Unsupported, got {other:?}"),
+        }
+        assert!(!table.contains(first.id()));
+        assert!(!table.contains(second.id()));
+        assert!(!table.contains(INVALID_HOTKEY_ID));
+        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(state.released.len(), 2);
+        assert!(state.released.contains(&first.id()));
+        assert!(state.released.contains(&second.id()));
+    }
+
+    /// UT for `unregister_all_hotkeys` first-error ordering.
+    /// # Brief: the first error in input order is returned even when later entries also fail.
+    #[test]
+    fn ut_unregister_all_hotkeys_returns_first_error_in_input_order() {
+        let (backend, state) = MockBackend::new();
+        let mut table = HotkeyTable::new(backend);
+        let unregistered = HotKey::from_str("ctrl+a").unwrap();
+        let clear = HotKey::from_str("ctrl+clear").unwrap();
+        let result = unregister_all_hotkeys(&mut table, &[unregistered.clone(), clear.clone()]);
+        assert_eq!(result, Err(HotkeyError::NotRegistered(unregistered.id())));
+
+        let invalid = parse_or_invalid("ctrl+notakey");
+        let result = unregister_all_hotkeys(&mut table, &[clear, invalid]);
+        match result {
+            Err(HotkeyError::Unsupported(message)) => {
+                assert!(message.contains("Clear"), "unexpected: {message}");
+            }
+            other => panic!("expected Unsupported, got {other:?}"),
+        }
+        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(state.released.is_empty());
+    }
+
+    /// UT for ShortcutRegistry validation order and manager unregister_all wiring.
+    /// # Brief: OHOS add_shortcut validates before the shortcuts lookup and removes the later validate call; manager unregister_all delegates to unregister_all_hotkeys without mapping ids.
+    #[test]
+    fn ut_shortcut_registry_validates_before_id_lookup_source() {
+        let source = include_str!("shortcut.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production slice");
+        let add_start = production
+            .find("pub(crate) fn add_shortcut(")
+            .expect("add_shortcut present");
+        let add_end = production
+            .find("pub(crate) fn remove_shortcut(")
+            .expect("remove_shortcut present");
+        let add = &production[add_start..add_end];
+        let validate_pos = add
+            .find("validated_shortcut_id(&hotkey)")
+            .expect("add_shortcut validates via validated_shortcut_id");
+        let lookup_pos = add
+            .find("shortcuts.get_mut(&accelerator_id)")
+            .expect("add_shortcut looks up shortcuts");
+        assert!(
+            validate_pos < lookup_pos,
+            "validated_shortcut_id must run before the shortcuts lookup"
+        );
+        assert!(
+            !add.contains(".validate()"),
+            "add_shortcut should validate only via validated_shortcut_id"
+        );
+        assert!(
+            add.contains("#[cfg(target_env = \"ohos\")]"),
+            "OHOS branch guard missing"
+        );
+
+        let unregister_start = production
+            .find("pub fn unregister_all(&self, hotkeys: &[HotKey])")
+            .expect("manager unregister_all present");
+        let unregister_end = production
+            .find("pub(crate) fn contains(&self, id: u32)")
+            .expect("manager contains present");
+        let unregister_all = &production[unregister_start..unregister_end];
+        assert!(
+            unregister_all.contains("unregister_all_hotkeys(&mut table, hotkeys)"),
+            "manager unregister_all must delegate to unregister_all_hotkeys"
+        );
+        assert!(
+            !unregister_all.contains("map(HotKey::id)"),
+            "manager unregister_all must not map ids before validation"
+        );
+    }
+
+    /// UT for `parse_or_invalid` deferred validation.
+    /// # Brief: parse failures stay as invalid carriers that validate with the parse error; valid strings validate cleanly; helper is crate-private with documented deferred validation.
+    #[test]
+    fn ut_parse_or_invalid_defers_validation() {
+        let bad = parse_or_invalid("ctrl+notakey");
+        let message = bad.validate().unwrap_err().to_string();
+        assert!(message.contains("unsupported key"), "unexpected: {message}");
+        assert_eq!(bad.try_id(), None);
+        assert_eq!(bad.id(), 0);
+
+        let good = parse_or_invalid("ctrl+a");
+        assert_eq!(good.validate(), Ok(()));
+
+        let source = include_str!("shortcut.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production slice");
+        let fn_start = production
+            .find("pub(crate) fn parse_or_invalid(input: &str) -> HotKey")
+            .expect("crate-private parse_or_invalid present");
+        assert!(!production.contains("pub fn parse_or_invalid("));
+        let lines: Vec<&str> = production[..fn_start].trim_end().lines().collect();
+        let mut doc_start = lines.len();
+        while doc_start > 0 && lines[doc_start - 1].trim_start().starts_with("///") {
+            doc_start -= 1;
+        }
+        let doc = lines[doc_start..].join("\n");
+        assert!(doc.contains("validate()"), "doc: {doc}");
+        assert!(doc.contains("HotKeyParseError"), "doc: {doc}");
     }
 }

@@ -396,6 +396,12 @@ pub struct Accelerator {
     pub key: AcceleratorKey,
 }
 
+/// Sentinel hotkey id for chords without a valid OHOS keycode (for example `Clear`).
+///
+/// `0` is never produced by [`Accelerator::try_hotkey_id`]: every mapped OHOS
+/// keycode is positive and modifier bits live above the keycode.
+pub const INVALID_HOTKEY_ID: u32 = 0;
+
 /// Accelerator parsing errors with stable messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AcceleratorError {
@@ -521,10 +527,10 @@ impl Accelerator {
         out
     }
 
-    /// Returns the stable HotKey id for this chord, or `0` when the key has no
-    /// OHOS keycode (for example `Clear`).
+    /// Returns the stable HotKey id for this chord, or [`INVALID_HOTKEY_ID`]
+    /// (`0`) when the key has no OHOS keycode (for example `Clear`).
     pub fn hotkey_id(&self) -> u32 {
-        self.try_hotkey_id().unwrap_or_default()
+        self.try_hotkey_id().unwrap_or(INVALID_HOTKEY_ID)
     }
 
     /// Returns the stable HotKey id, or `None` when the key has no OHOS keycode.
@@ -1182,5 +1188,26 @@ mod tests {
             HotkeySpecData::from_accelerator_with_repeat(&numpad5, true).expect("mapped");
         assert_eq!(repeated.final_key, 2108);
         assert!(repeated.repeat);
+    }
+
+    /// UT for the invalid hotkey id sentinel.
+    /// # Brief: `INVALID_HOTKEY_ID` is 0; Clear maps to the sentinel; a zero-modifier Numpad5 yields 2108 and ctrl+numpad5 yields 2108 with ctrl bit.
+    #[test]
+    fn ut_accelerator_hotkey_id_sentinel() {
+        assert_eq!(INVALID_HOTKEY_ID, 0);
+        let clear = Accelerator::parse("ctrl+clear").unwrap();
+        assert_eq!(clear.try_hotkey_id(), None);
+        assert_eq!(clear.hotkey_id(), INVALID_HOTKEY_ID);
+
+        let zero_modifiers = Accelerator {
+            modifiers: AcceleratorModifiers::default(),
+            key: AcceleratorKey::Numpad5,
+        };
+        assert_eq!(zero_modifiers.try_hotkey_id(), Some(2108));
+        assert_eq!(zero_modifiers.hotkey_id(), 2108);
+
+        let ctrl_numpad5 = Accelerator::parse("ctrl+numpad5").unwrap();
+        assert_eq!(ctrl_numpad5.try_hotkey_id(), Some(2108 | (1u32 << 16)));
+        assert_eq!(ctrl_numpad5.hotkey_id(), 2108 | (1u32 << 16));
     }
 }
