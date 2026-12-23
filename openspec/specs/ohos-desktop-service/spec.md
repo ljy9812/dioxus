@@ -21,10 +21,17 @@ OHOS `DesktopService` SHALL 提供 `try_drag() -> Result<(), String>`，全屏�
 - **THEN** `desktop_context.rs` 中不存在 `"no-op"` 字样，文档注明 OHOS 上按 p3 接口返回显式错误
 - **AND** `DesktopService::webview` 为公开字段，调用方直接处理 wry 的 `Result`
 
-### Requirement: Shutdown 事件变体 cfg 统一
-`UserWindowEvent::Shutdown` SHALL 在所有目标编译存在，不再带 `#[cfg(not(target_env = "ohos"))]`；OHOS 事件循环 SHALL 显式忽略该变体。
+### Requirement: Shutdown 事件变体仅非 OHOS 编译
+OHOS 目标 SHALL 不编译 `UserWindowEvent::Shutdown` 变体及其事件循环匹配臂；非 OHOS 目标 SHALL 保留该变体、信号处理发送路径与退出匹配臂；`launch_ohos` 生产源码 MUST NOT 包含 `UserWindowEvent::Shutdown`。
 
-#### Scenario: 所有目标可匹配 Shutdown
-- **WHEN** 在 host 与 OHOS 目标上匹配 `UserWindowEvent::Shutdown`
+#### Scenario: 非 OHOS 保留 Shutdown 与信号处理
+- **WHEN** 在 host 目标编译并匹配 `UserWindowEvent::Shutdown`
 - **THEN** 变体存在且可匹配
-- **AND** OHOS `launch_ohos` 匹配臂为空操作且注释说明不发出该事件
+- **AND** `launch.rs` 保留 `UserWindowEvent::Shutdown => app.control_flow = ControlFlow::Exit` 匹配臂
+- **AND** Unix signal handler 发送该变体的分支保留
+
+#### Scenario: OHOS 不编译 Shutdown 与事件循环分支
+- **WHEN** 检查 `ipc.rs` 与 `launch_ohos.rs` 生产源码并以 OHOS 目标编译
+- **THEN** `ipc.rs` 中 `Shutdown` 变体带 `#[cfg(not(target_env = "ohos"))]`
+- **AND** `launch_ohos.rs` 生产段不含 `UserWindowEvent::Shutdown`
+- **AND** OHOS 目标编译通过
