@@ -15,7 +15,7 @@ pub(crate) fn build_stage_log_line(stage: &BuildStage) -> Option<String> {
         BuildStage::Linking => "Linking app",
         BuildStage::Bundling => "Bundling app",
         BuildStage::RunningGradle => "Running Gradle",
-        BuildStage::RunningOhpm => "Running ohpm install",
+        BuildStage::RunningOhpm => "Running ohpm install and hvigorw assembleApp",
         BuildStage::CodeSigning => "Code signing app",
         BuildStage::Prerendering => "Prerendering app",
         _ => return None,
@@ -191,7 +191,8 @@ impl RunArgs {
 mod tests {
     use super::*;
 
-    /// UT: the OpenHarmony build stage log line mentions ohpm instead of Gradle.
+    /// UT: the OpenHarmony build stage log line mentions ohpm and hvigorw
+    /// assembleApp instead of Gradle.
     #[test]
     fn build_stage_log_line_uses_ohpm_wording() {
         let line = build_stage_log_line(&BuildStage::RunningOhpm)
@@ -201,6 +202,7 @@ mod tests {
             !line.contains("Gradle") && !line.contains("gradle"),
             "{line}"
         );
+        assert_eq!(line, "Running ohpm install and hvigorw assembleApp");
     }
 
     /// UT: every progress stage maps to its dedicated log line.
@@ -215,7 +217,7 @@ mod tests {
             (BuildStage::Linking, "Linking app"),
             (BuildStage::Bundling, "Bundling app"),
             (BuildStage::RunningGradle, "Running Gradle"),
-            (BuildStage::RunningOhpm, "Running ohpm install"),
+            (BuildStage::RunningOhpm, "Running ohpm install and hvigorw assembleApp"),
             (BuildStage::CodeSigning, "Code signing app"),
             (BuildStage::Prerendering, "Prerendering app"),
         ];

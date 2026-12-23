@@ -135,6 +135,8 @@ impl BuildContext {
         })
     }
 
+    /// Reports the OpenHarmony build stage that runs `ohpm install` (when
+    /// needed) followed by `hvigorw assembleApp`.
     pub(crate) fn status_running_ohpm(&self) {
         self.profile_phase("ohpm");
         _ = self.tx.unbounded_send(BuilderUpdate::Progress {

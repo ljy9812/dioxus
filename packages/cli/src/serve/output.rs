@@ -39,7 +39,9 @@ const VIEWPORT_HEIGHT_BIG: u16 = 14;
 pub(crate) fn build_stage_tui_line(stage: &BuildStage) -> Option<String> {
     match stage {
         BuildStage::RunningGradle => Some("Running gradle assemble".to_string()),
-        BuildStage::RunningOhpm => Some("Running ohpm install".to_string()),
+        BuildStage::RunningOhpm => {
+            Some("Running ohpm install and hvigorw assembleApp".to_string())
+        }
         _ => None,
     }
 }
@@ -1151,7 +1153,8 @@ impl std::ops::Drop for Output {
 mod tests {
     use super::*;
 
-    /// UT: the OpenHarmony TUI line mentions ohpm instead of Gradle.
+    /// UT: the OpenHarmony TUI line mentions ohpm and hvigorw assembleApp
+    /// instead of Gradle.
     #[test]
     fn build_stage_tui_line_uses_ohpm_wording() {
         let line = build_stage_tui_line(&BuildStage::RunningOhpm)
@@ -1161,10 +1164,22 @@ mod tests {
             !line.contains("Gradle") && !line.contains("gradle"),
             "{line}"
         );
+        assert_eq!(line, "Running ohpm install and hvigorw assembleApp");
         assert_eq!(
             build_stage_tui_line(&BuildStage::RunningGradle).as_deref(),
             Some("Running gradle assemble")
         );
         assert!(build_stage_tui_line(&BuildStage::Linking).is_none());
+    }
+
+    /// UT: both the TUI and log RunningOhpm lines mention hvigorw assembleApp.
+    #[test]
+    fn build_stage_lines_mention_hvigorw_assemble() {
+        let tui = build_stage_tui_line(&BuildStage::RunningOhpm).expect("TUI line");
+        let log = crate::cli::run::build_stage_log_line(&BuildStage::RunningOhpm)
+            .expect("log line");
+        assert!(tui.contains("hvigorw assembleApp"), "{tui}");
+        assert!(log.contains("hvigorw assembleApp"), "{log}");
+        assert_eq!(tui, log);
     }
 }
