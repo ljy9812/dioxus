@@ -38,6 +38,7 @@ pub mod native;
 #[cfg(feature = "web")]
 mod web;
 
+#[cfg(all(feature = "native", any(target_env = "ohos", test)))]
 mod util;
 
 /// An error that can occur when resolving an asset to a path. Not all platforms can represent assets as paths,
@@ -67,6 +68,7 @@ pub enum AssetPathError {
 ///
 /// ## Example
 /// ```rust
+/// # if !cfg!(feature = "native") { return; }
 /// use dioxus::prelude::*;
 ///
 /// // Bundle the static JSON asset into the application

@@ -1,7 +1,4 @@
-// The slot is used on OHOS production builds and host tests; other targets
-// compile this module only for its structure and tests.
-#![cfg_attr(not(test), allow(dead_code))]
-//! Process-global refreshable slot shared by the native asset resolver tests.
+//! Process-global refreshable slot used by the OHOS resource provider (and its host tests).
 
 use std::sync::RwLock;
 
@@ -24,24 +21,10 @@ impl<T> RefreshableSlot<T> {
         *guard = Some(value);
     }
 
-    /// Clears the slot.
-    pub(crate) fn clear(&self) {
-        let mut guard = self.slot.write().unwrap_or_else(|e| e.into_inner());
-        *guard = None;
-    }
-
     /// Runs `f` with a reference to the stored value, if present.
     pub(crate) fn with<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
         let guard = self.slot.read().unwrap_or_else(|e| e.into_inner());
         guard.as_ref().map(f)
-    }
-
-    /// Clones the stored value, if present.
-    pub(crate) fn get_cloned(&self) -> Option<T>
-    where
-        T: Clone,
-    {
-        self.with(|value| value.clone())
     }
 }
 
@@ -51,19 +34,16 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Arc;
 
-    /// UT for refreshable slot replace/clear/get_cloned semantics.
-    /// # Brief: overwrites replace the value, clear empties the slot.
+    /// UT for refreshable slot replace/with semantics.
+    /// # Brief: a new slot is empty and replaces overwrite the stored value.
     #[test]
-    fn ut_refreshable_slot_replace_clear() {
+    fn ut_refreshable_slot_replace_with() {
         let slot: RefreshableSlot<u32> = RefreshableSlot::new();
-        assert_eq!(slot.get_cloned(), None);
-        slot.replace(1);
-        assert_eq!(slot.get_cloned(), Some(1));
-        slot.replace(2);
-        assert_eq!(slot.get_cloned(), Some(2));
-        slot.clear();
-        assert_eq!(slot.get_cloned(), None);
         assert_eq!(slot.with(|value| *value), None);
+        slot.replace(1);
+        assert_eq!(slot.with(|value| *value), Some(1));
+        slot.replace(2);
+        assert_eq!(slot.with(|value| *value), Some(2));
     }
 
     /// UT for a non-Clone provider closure accessed through `with`.
@@ -85,8 +65,5 @@ mod tests {
             call + 100
         }));
         assert_eq!(slot.with(|provider| provider()), Some(101));
-
-        slot.clear();
-        assert_eq!(slot.with(|provider| provider()), None);
     }
 }

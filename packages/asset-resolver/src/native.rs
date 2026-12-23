@@ -49,7 +49,7 @@ pub(crate) fn resolve_native_asset_path(path: &str) -> Result<PathBuf, AssetPath
 ///
 /// Returns `None` when the decoded path is empty, a directory, not valid UTF-8,
 /// or contains a `..` path component (parent traversal).
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) fn normalize_ohos_asset_path(filepath: &str) -> Option<String> {
     let normalized = percent_encoding::percent_decode_str(filepath)
         .decode_utf8()
@@ -71,7 +71,7 @@ pub(crate) fn normalize_ohos_asset_path(filepath: &str) -> Option<String> {
 /// Selects the first OpenHarmony rawfile candidate that `contains` reports as present.
 ///
 /// Checks the normalized path first, then the `assets/`-prefixed fallback.
-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) fn find_rawfile_candidate(
     normalized: &str,
     contains: impl Fn(&str) -> bool,
@@ -641,6 +641,43 @@ mod tests {
             !function.contains("if let Ok(bytes) = std::fs::read"),
             "silent override read still present: {function}"
         );
+    }
+
+    /// UT source guard for dead-code allowances and OHOS cfg gating.
+    /// # Brief: lib/util/native production segments contain no `allow(dead_code)`, `mod util` is cfg-gated,
+    /// and both OHOS helpers use `#[cfg(any(target_env = "ohos", test))]`.
+    #[test]
+    fn ut_asset_resolver_has_no_dead_code_allow() {
+        fn production_source(source: &'static str) -> String {
+            source
+                .split("#[cfg(test)]")
+                .next()
+                .expect("production segment")
+                .replace("\r\n", "\n")
+        }
+
+        let lib = production_source(include_str!("lib.rs"));
+        let util = production_source(include_str!("util.rs"));
+        let native = production_source(include_str!("native.rs"));
+
+        for (name, source) in [("lib.rs", &lib), ("util.rs", &util), ("native.rs", &native)] {
+            assert!(
+                !source.contains("allow(dead_code)"),
+                "{name} still contains allow(dead_code)"
+            );
+        }
+
+        assert!(
+            lib.contains(
+                "#[cfg(all(feature = \"native\", any(target_env = \"ohos\", test)))]\nmod util;"
+            ),
+            "lib.rs mod util cfg missing"
+        );
+
+        for helper in ["normalize_ohos_asset_path", "find_rawfile_candidate"] {
+            let needle = format!("#[cfg(any(target_env = \"ohos\", test))]\npub(crate) fn {helper}(");
+            assert!(native.contains(&needle), "native.rs {helper} cfg missing");
+        }
     }
 }
 
