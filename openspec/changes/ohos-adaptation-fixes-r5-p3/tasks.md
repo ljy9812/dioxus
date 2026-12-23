@@ -43,9 +43,9 @@
 
 ## 5. manganis-core 平台模型清理（T14）
 
-- [ ] 5.1 全仓引用核对并记录：`grep -rn "PlatformFlags\|PlatformIdentifiers\|manganis_core::Platform\|manganis::Platform" packages/ examples/`（期望无匹配，grep exit 1 视为通过；归档 openspec 文档不计代码消费）；确认 `packages/cli/src/build/request.rs` 的 `Platform` 是 CLI 独立枚举 — anchor: packages/manganis/manganis-core/src/ffi.rs::PlatformFlags
-- [ ] 5.2 删除 `packages/manganis/manganis-core/src/ffi.rs` 的 `Platform`、`PlatformFlags`、`PlatformIdentifiers`、测试 `platform_flags_masks_match_platform_variants` 与 `use std::hash::Hash`；保留 `SymbolData`、`OhosPluginMetadata` 与 `ohos_plugin_metadata_const_new_fields`；验证 `cargo test -p manganis-core`、`cargo check -p manganis-core -p manganis -p manganis-macro -p dioxus-cli`、grep 无残留 — anchor: packages/manganis/manganis-core/src/ffi.rs::SymbolData, packages/manganis/manganis-core/src/ffi.rs::OhosPluginMetadata
-- [ ] 5.3 核对 delta spec 与主 spec 的过期需求处理（REMOVED 两条旧平台模型需求、MODIFIED 非 OHOS 不生成任何项与 ArkTS 声明需求、ADDED 平台模型移除需求）与 `openspec validate ohos-adaptation-fixes-r5-p3 --strict` 通过 — anchor: openspec/changes/ohos-adaptation-fixes-r5-p3/specs/ohos-manganis-ffi/spec.md
+- [x] 5.1 全仓引用核对并记录：`grep -rn "PlatformFlags\|PlatformIdentifiers\|manganis_core::Platform\|manganis::Platform" packages/ examples/`（期望无匹配，grep exit 1 视为通过；归档 openspec 文档不计代码消费）；确认 `packages/cli/src/build/request.rs` 的 `Platform` 是 CLI 独立枚举 — anchor: packages/manganis/manganis-core/src/ffi.rs::PlatformFlags
+- [x] 5.2 删除 `packages/manganis/manganis-core/src/ffi.rs` 的 `Platform`、`PlatformFlags`、`PlatformIdentifiers`、测试 `platform_flags_masks_match_platform_variants` 与 `use std::hash::Hash`；保留 `SymbolData`、`OhosPluginMetadata` 与 `ohos_plugin_metadata_const_new_fields`；验证 `cargo test -p manganis-core`、`cargo check -p manganis-core -p manganis -p manganis-macro -p dioxus-cli`、grep 无残留 — anchor: packages/manganis/manganis-core/src/ffi.rs::SymbolData, packages/manganis/manganis-core/src/ffi.rs::OhosPluginMetadata
+- [x] 5.3 核对 delta spec 与主 spec 的过期需求处理（REMOVED 两条旧平台模型需求、MODIFIED 非 OHOS 不生成任何项与 ArkTS 声明需求、ADDED 平台模型移除需求）与 `openspec validate ohos-adaptation-fixes-r5-p3 --strict` 通过 — anchor: openspec/changes/ohos-adaptation-fixes-r5-p3/specs/ohos-manganis-ffi/spec.md
 
 ## 6. asset-resolver debug 覆盖读取告警（T18–T21、T24）
 

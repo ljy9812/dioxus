@@ -2,7 +2,6 @@ use crate::BundledAsset;
 use const_serialize::{ConstStr, SerializeConst};
 use const_serialize_08 as const_serialize;
 use serde::{Deserialize, Serialize};
-use std::hash::Hash;
 
 /// Unified symbol data that can represent both assets and permissions
 ///
@@ -28,58 +27,6 @@ pub enum SymbolData {
 
     /// OpenHarmony ArkTS FFI plugin metadata
     OhosPlugin(OhosPluginMetadata),
-}
-
-/// Platform categories for permission mapping
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SerializeConst)]
-pub enum Platform {
-    Android,
-    Ios,
-    Macos,
-}
-
-/// Bit flags for supported platforms
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SerializeConst)]
-pub struct PlatformFlags(u8);
-
-impl PlatformFlags {
-    pub const fn new() -> Self {
-        Self(0)
-    }
-}
-
-impl Default for PlatformFlags {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl PlatformFlags {
-    pub const fn with_platform(mut self, platform: Platform) -> Self {
-        self.0 |= 1 << platform as u8;
-        self
-    }
-
-    pub const fn supports(&self, platform: Platform) -> bool {
-        (self.0 & (1 << platform as u8)) != 0
-    }
-
-    pub const fn all() -> Self {
-        Self(0b000111) // Android + iOS + macOS
-    }
-
-    pub const fn mobile() -> Self {
-        Self(0b000011) // Android + iOS
-    }
-}
-
-/// Platform-specific permission identifiers
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct PlatformIdentifiers {
-    pub android: Option<ConstStr>,
-    pub ios: Option<ConstStr>,
-    pub macos: Option<ConstStr>,
 }
 
 /// Metadata describing an Android plugin artifact (.aar) that must be copied into the host Gradle project.
@@ -145,24 +92,6 @@ impl OhosPluginMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn platform_flags_masks_match_platform_variants() {
-        assert_eq!(PlatformFlags::all().0, 0b000111);
-        assert_eq!(PlatformFlags::mobile().0, 0b000011);
-        assert!(PlatformFlags::all().supports(Platform::Android));
-        assert!(PlatformFlags::all().supports(Platform::Ios));
-        assert!(PlatformFlags::all().supports(Platform::Macos));
-        assert!(PlatformFlags::mobile().supports(Platform::Android));
-        assert!(PlatformFlags::mobile().supports(Platform::Ios));
-        assert!(!PlatformFlags::mobile().supports(Platform::Macos));
-        let flags = PlatformFlags::new()
-            .with_platform(Platform::Macos)
-            .with_platform(Platform::Android);
-        assert!(flags.supports(Platform::Macos));
-        assert!(flags.supports(Platform::Android));
-        assert!(!flags.supports(Platform::Ios));
-    }
 
     #[test]
     fn ohos_plugin_metadata_const_new_fields() {
