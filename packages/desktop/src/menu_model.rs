@@ -3,7 +3,9 @@
 
 use crate::accelerator::Accelerator;
 use crate::window_ops::MAIN_WINDOW_ID;
-use std::collections::{HashMap, HashSet};
+#[cfg(target_env = "ohos")]
+use crate::muda;
+use std::collections::HashSet;
 use std::fmt;
 
 /// A menu consisting of top-level entries.
@@ -642,6 +644,92 @@ fn separator_data(ordinal: usize) -> MenuItemData {
     }
 }
 
+/// Neutral mirror of a `muda` OHOS menu item used for window menu snapshots.
+///
+/// Mirrors the wire fields of [`MenuItemData`] without depending on the
+/// `muda::OhosMenuItem` type on host, so snapshot conversion stays host-testable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SnapshotItem {
+    /// Stable item id.
+    pub(crate) id: String,
+    /// Item type string (`item`, `icon`, `check`, `separator`, `submenu`, `predefined`).
+    pub(crate) item_type: String,
+    /// Visible text.
+    pub(crate) text: Option<String>,
+    /// Enabled flag.
+    pub(crate) enabled: Option<bool>,
+    /// Canonical accelerator string.
+    pub(crate) accelerator: Option<String>,
+    /// Whether the accelerator is display-only.
+    pub(crate) accelerator_display_only: Option<bool>,
+    /// Predefined type wire string.
+    pub(crate) predefined_type: Option<String>,
+    /// Checked state.
+    pub(crate) checked: Option<bool>,
+    /// Encoded icon bytes.
+    pub(crate) icon: Option<Vec<u8>>,
+    /// Native icon identifier.
+    pub(crate) native_icon: Option<String>,
+    /// Nested submenu items.
+    pub(crate) submenu_items: Option<Vec<SnapshotItem>>,
+    /// About metadata.
+    pub(crate) about_metadata: Option<AboutMetadata>,
+}
+
+/// Converts neutral snapshot items into legacy [`MenuItemData`] values.
+pub(crate) fn legacy_menu_items_from_snapshot(items: Vec<SnapshotItem>) -> Vec<MenuItemData> {
+    items
+        .into_iter()
+        .map(|item| MenuItemData {
+            id: item.id,
+            item_type: item.item_type,
+            text: item.text,
+            enabled: item.enabled,
+            accelerator: item.accelerator,
+            accelerator_display_only: item.accelerator_display_only,
+            predefined_type: item.predefined_type,
+            checked: item.checked,
+            icon: item.icon,
+            native_icon: item.native_icon,
+            submenu_items: item
+                .submenu_items
+                .map(legacy_menu_items_from_snapshot),
+            about_metadata: item.about_metadata,
+        })
+        .collect()
+}
+
+/// Converts `muda` OHOS menu items into neutral snapshot items (OpenHarmony only).
+#[cfg(target_env = "ohos")]
+pub(crate) fn snapshot_items_from_ohos(items: Vec<muda::OhosMenuItem>) -> Vec<SnapshotItem> {
+    items
+        .into_iter()
+        .map(|item| SnapshotItem {
+            id: item.id,
+            item_type: item.item_type,
+            text: item.text,
+            enabled: item.enabled,
+            accelerator: item.accelerator,
+            accelerator_display_only: item.accelerator_display_only,
+            predefined_type: item.predefined_type,
+            checked: item.checked,
+            icon: item.icon,
+            native_icon: item.native_icon,
+            submenu_items: item.submenu_items.map(snapshot_items_from_ohos),
+            about_metadata: item.about_metadata.map(|metadata| AboutMetadata {
+                name: metadata.name,
+                version: metadata.version,
+                short_version: metadata.short_version,
+                authors: metadata.authors,
+                comments: metadata.comments,
+                copyright: metadata.copyright,
+                license: metadata.license,
+                website: metadata.website,
+            }),
+        })
+        .collect()
+}
+
 /// Returns the standard Window/Edit (plus debug Help) menu structure.
 pub fn default_menu(debug: bool) -> Menu {
     let mut menu = Menu::new();
@@ -795,10 +883,13 @@ pub(crate) fn window_key(window_id: Option<i64>) -> Result<String, MenuError> {
     }
 }
 
-/// Exact error message returned when the menu window key was never recorded.
-// Used by OHOS autotest hooks and host unit tests.
-#[cfg_attr(not(any(test, feature = "autotest")), allow(dead_code))]
-pub(crate) const MENU_WINDOW_NOT_INITIALIZED: &str = "menu window is not initialized";
+/// Validates popup coordinates, rejecting non-finite values.
+pub(crate) fn validate_popup_position(x: f64, y: f64) -> Result<(), MenuError> {
+    if !x.is_finite() || !y.is_finite() {
+        return Err(MenuError::InvalidPosition);
+    }
+    Ok(())
+}
 
 /// Tracks the menu window key derived from the actual runtime window id.
 ///
@@ -825,12 +916,10 @@ impl MenuWindowRegistry {
     }
 
     /// Returns the recorded window key, or the exact uninitialized error message.
-    // Used by OHOS autotest hooks and host unit tests.
-    #[cfg_attr(not(any(test, feature = "autotest")), allow(dead_code))]
     pub(crate) fn resolve(&self) -> Result<String, String> {
         self.key
             .clone()
-            .ok_or_else(|| MENU_WINDOW_NOT_INITIALIZED.to_string())
+            .ok_or_else(|| "menu window is not initialized".to_string())
     }
 
     /// Clears the recorded key.
@@ -839,107 +928,33 @@ impl MenuWindowRegistry {
     }
 }
 
-/// Token identifying one scheduled menu write for a window key.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MenuWriteToken {
-    key: String,
-    seq: u64,
-    user: bool,
-    session_epoch: u64,
+/// Kind of a `muda` OHOS error, independent of the `muda` crate on host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MudaErrorKind {
+    /// The requested operation is unsupported on OpenHarmony.
+    NotSupported,
+    /// The icon payload is invalid.
+    InvalidIcon,
+    /// An argument failed validation.
+    InvalidArgument,
+    /// The menu bridge plugin is not registered or its session is closed.
+    BridgeUnavailable,
+    /// A menu bridge call failed.
+    BridgeCallFailed,
+    /// The bridge worker/event channel is closed.
+    ChannelClosed,
 }
 
-// Token accessors are used by host unit tests only; production scheduling
-// reads the token fields directly.
-#[cfg_attr(not(test), allow(dead_code))]
-impl MenuWriteToken {
-    /// Returns the window key this write targets.
-    pub(crate) fn key(&self) -> &str {
-        &self.key
-    }
-
-    /// Returns the monotonically increasing sequence assigned when scheduled.
-    pub(crate) fn seq(&self) -> u64 {
-        self.seq
-    }
-
-    /// Returns whether this token represents a user-initiated write.
-    pub(crate) fn is_user(&self) -> bool {
-        self.user
-    }
-}
-
-/// Per-window-key write ordering coordinator for menu updates.
-///
-/// Default initialization writes are skipped when a user write was scheduled
-/// after them, while user writes always apply.
-#[derive(Debug)]
-pub(crate) struct MenuWriteCoordinator {
-    next_seq: u64,
-    last_user_seq: HashMap<String, u64>,
-    session_epoch: u64,
-}
-
-impl Default for MenuWriteCoordinator {
-    fn default() -> Self {
-        Self {
-            next_seq: 0,
-            last_user_seq: HashMap::new(),
-            session_epoch: 1,
+/// Maps a [`MudaErrorKind`] and display message into a [`MenuError`].
+pub(crate) fn menu_error_from_muda(kind: MudaErrorKind, display: String) -> MenuError {
+    match kind {
+        MudaErrorKind::BridgeUnavailable | MudaErrorKind::ChannelClosed => {
+            MenuError::BridgeUnavailable
         }
-    }
-}
-
-impl MenuWriteCoordinator {
-    /// Creates a coordinator with no scheduled writes.
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    /// Schedules a default initialization write for `key`.
-    pub(crate) fn schedule_default(&mut self, key: impl Into<String>) -> MenuWriteToken {
-        self.schedule(key.into(), false)
-    }
-
-    /// Schedules a user-initiated write for `key`.
-    pub(crate) fn schedule_user(&mut self, key: impl Into<String>) -> MenuWriteToken {
-        self.schedule(key.into(), true)
-    }
-
-    fn schedule(&mut self, key: String, user: bool) -> MenuWriteToken {
-        self.next_seq += 1;
-        let seq = self.next_seq;
-        if user {
-            self.last_user_seq.insert(key.clone(), seq);
-        }
-        MenuWriteToken {
-            key,
-            seq,
-            user,
-            session_epoch: self.session_epoch,
-        }
-    }
-
-    /// Returns whether `token` should still be applied.
-    ///
-    /// Tokens from a cleared session never apply. User writes always apply.
-    /// Default writes apply only when their sequence is greater than the last
-    /// scheduled user write for the same window key.
-    pub(crate) fn should_apply(&self, token: &MenuWriteToken) -> bool {
-        if token.session_epoch != self.session_epoch {
-            return false;
-        }
-        if token.user {
-            return true;
-        }
-        let last_user = self.last_user_seq.get(&token.key).copied().unwrap_or(0);
-        token.seq > last_user
-    }
-
-    /// Resets all scheduling state and invalidates outstanding tokens.
-    pub(crate) fn clear(&mut self) {
-        self.next_seq = 0;
-        self.last_user_seq.clear();
-        self.session_epoch = self.session_epoch.wrapping_add(1).max(1);
+        MudaErrorKind::NotSupported
+        | MudaErrorKind::InvalidIcon
+        | MudaErrorKind::InvalidArgument
+        | MudaErrorKind::BridgeCallFailed => MenuError::Plugin(display),
     }
 }
 
@@ -988,6 +1003,13 @@ pub(crate) fn menu_event_from_click(menu_id: String, window_id: Option<String>) 
 /// Converts a menu open notification into a [`MenuEvent`].
 pub(crate) fn menu_event_from_open(window_id: String) -> MenuEvent {
     MenuEvent::WillOpen { window_id }
+}
+
+/// Builds a `muda` menu event carrying `menu_id`.
+pub(crate) fn muda_menu_event_from_id(menu_id: String) -> muda::MenuEvent {
+    muda::MenuEvent {
+        id: muda::MenuId::new(menu_id),
+    }
 }
 
 /// Returns the stable error message for a synthetic menu click send attempt.
@@ -1311,59 +1333,6 @@ mod tests {
         );
     }
 
-    /// UT for menu write coordinator ordering.
-    /// # Brief: default writes skip after a later user schedule; user tokens always apply; keys are independent.
-    #[test]
-    fn ut_menu_write_coordinator_ordering() {
-        let mut coordinator = MenuWriteCoordinator::new();
-        let default_token = coordinator.schedule_default("main");
-        let user_token = coordinator.schedule_user("main");
-        assert_eq!(default_token.key(), "main");
-        assert_eq!(user_token.key(), "main");
-        assert!(user_token.seq() > default_token.seq());
-        assert!(!default_token.is_user());
-        assert!(user_token.is_user());
-        assert!(!coordinator.should_apply(&default_token));
-        assert!(coordinator.should_apply(&user_token));
-
-        // User failure does not roll back the user sequence, so an earlier
-        // default write is still skipped.
-        let later_default = coordinator.schedule_default("main");
-        assert!(coordinator.should_apply(&later_default));
-        let other_key_default = coordinator.schedule_default("7");
-        let other_key_user = coordinator.schedule_user("7");
-        assert!(!coordinator.should_apply(&other_key_default));
-        assert!(coordinator.should_apply(&other_key_user));
-
-        let second_default_main = coordinator.schedule_default("main");
-        assert!(coordinator.should_apply(&second_default_main));
-
-        coordinator.clear();
-        assert!(!coordinator.should_apply(&second_default_main));
-        assert!(!coordinator.should_apply(&user_token));
-        let fresh_default = coordinator.schedule_default("main");
-        assert!(coordinator.should_apply(&fresh_default));
-    }
-
-    /// UT for session epoch invalidation on coordinator clear.
-    /// # Brief: a stale token from a previous session never applies even when key and sequence collide with a fresh token.
-    #[test]
-    fn ut_menu_write_coordinator_clear_invalidates_old_session_tokens() {
-        let mut coordinator = MenuWriteCoordinator::new();
-        let old_default = coordinator.schedule_default("main");
-        coordinator.clear();
-        let new_default = coordinator.schedule_default("main");
-        assert_eq!(old_default.seq(), new_default.seq());
-        assert!(!coordinator.should_apply(&old_default));
-        assert!(coordinator.should_apply(&new_default));
-
-        let old_user = coordinator.schedule_user("main");
-        coordinator.clear();
-        assert!(!coordinator.should_apply(&old_user));
-        let new_user = coordinator.schedule_user("main");
-        assert!(coordinator.should_apply(&new_user));
-    }
-
     /// UT for menu error Display strings.
     /// # Brief: each error variant has its exact stable message.
     #[test]
@@ -1652,5 +1621,155 @@ mod tests {
         };
         assert_eq!(open.clone(), open);
         assert_eq!(menu_event_from_open("main".to_string()), open);
+    }
+
+    /// UT for popup position validation.
+    /// # Brief: non-finite coordinates map to InvalidPosition while finite ones pass.
+    #[test]
+    fn ut_validate_popup_position_rejects_non_finite() {
+        assert_eq!(
+            validate_popup_position(f64::NAN, 0.0),
+            Err(MenuError::InvalidPosition)
+        );
+        assert_eq!(
+            validate_popup_position(0.0, f64::INFINITY),
+            Err(MenuError::InvalidPosition)
+        );
+        assert_eq!(
+            validate_popup_position(f64::NEG_INFINITY, 0.0),
+            Err(MenuError::InvalidPosition)
+        );
+        assert_eq!(validate_popup_position(0.0, 10.0), Ok(()));
+    }
+
+    /// UT for snapshot-to-legacy item conversion.
+    /// # Brief: every snapshot field maps recursively into MenuItemData, including nested submenus and about metadata.
+    #[test]
+    fn ut_legacy_menu_items_from_snapshot_maps_fields() {
+        let child = SnapshotItem {
+            id: "child".to_string(),
+            item_type: "check".to_string(),
+            text: Some("Child".to_string()),
+            enabled: Some(true),
+            accelerator: Some("ctrl+c".to_string()),
+            accelerator_display_only: Some(true),
+            predefined_type: None,
+            checked: Some(true),
+            icon: Some(vec![1, 2, 3]),
+            native_icon: Some("folder".to_string()),
+            submenu_items: None,
+            about_metadata: None,
+        };
+        let parent = SnapshotItem {
+            id: "__dioxus_submenu_0".to_string(),
+            item_type: "submenu".to_string(),
+            text: Some("File".to_string()),
+            enabled: Some(true),
+            accelerator: None,
+            accelerator_display_only: None,
+            predefined_type: None,
+            checked: None,
+            icon: None,
+            native_icon: None,
+            submenu_items: Some(vec![child]),
+            about_metadata: None,
+        };
+        let metadata = AboutMetadata {
+            name: Some("Runner".to_string()),
+            version: Some("1.0".to_string()),
+            ..AboutMetadata::default()
+        };
+        let about = SnapshotItem {
+            id: "about".to_string(),
+            item_type: "predefined".to_string(),
+            text: Some("About".to_string()),
+            enabled: Some(true),
+            accelerator: None,
+            accelerator_display_only: None,
+            predefined_type: Some("about".to_string()),
+            checked: None,
+            icon: None,
+            native_icon: None,
+            submenu_items: None,
+            about_metadata: Some(metadata.clone()),
+        };
+
+        let items = legacy_menu_items_from_snapshot(vec![parent, about]);
+        assert_eq!(items.len(), 2);
+
+        let submenu = &items[0];
+        assert_eq!(submenu.id, "__dioxus_submenu_0");
+        assert_eq!(submenu.item_type, "submenu");
+        assert_eq!(submenu.text.as_deref(), Some("File"));
+        assert_eq!(submenu.enabled, Some(true));
+        assert_eq!(submenu.accelerator, None);
+        assert_eq!(submenu.accelerator_display_only, None);
+        assert_eq!(submenu.predefined_type, None);
+        assert_eq!(submenu.checked, None);
+        assert_eq!(submenu.icon, None);
+        assert_eq!(submenu.native_icon, None);
+        assert_eq!(submenu.about_metadata, None);
+        let children = submenu.submenu_items.as_ref().unwrap();
+        assert_eq!(children.len(), 1);
+        let child = &children[0];
+        assert_eq!(child.id, "child");
+        assert_eq!(child.item_type, "check");
+        assert_eq!(child.text.as_deref(), Some("Child"));
+        assert_eq!(child.enabled, Some(true));
+        assert_eq!(child.accelerator.as_deref(), Some("ctrl+c"));
+        assert_eq!(child.accelerator_display_only, Some(true));
+        assert_eq!(child.predefined_type, None);
+        assert_eq!(child.checked, Some(true));
+        assert_eq!(child.icon, Some(vec![1, 2, 3]));
+        assert_eq!(child.native_icon.as_deref(), Some("folder"));
+        assert_eq!(child.submenu_items, None);
+        assert_eq!(child.about_metadata, None);
+
+        let about = &items[1];
+        assert_eq!(about.item_type, "predefined");
+        assert_eq!(about.predefined_type.as_deref(), Some("about"));
+        assert_eq!(about.text.as_deref(), Some("About"));
+        assert_eq!(about.enabled, Some(true));
+        assert_eq!(about.about_metadata, Some(metadata));
+    }
+
+    /// UT for muda error kind mapping.
+    /// # Brief: bridge-unavailable kinds collapse to BridgeUnavailable while other kinds carry the display message.
+    #[test]
+    fn ut_menu_error_from_muda_maps_kinds() {
+        let display = "muda error".to_string();
+        assert_eq!(
+            menu_error_from_muda(MudaErrorKind::NotSupported, display.clone()),
+            MenuError::Plugin(display.clone())
+        );
+        assert_eq!(
+            menu_error_from_muda(MudaErrorKind::InvalidIcon, display.clone()),
+            MenuError::Plugin(display.clone())
+        );
+        assert_eq!(
+            menu_error_from_muda(MudaErrorKind::InvalidArgument, display.clone()),
+            MenuError::Plugin(display.clone())
+        );
+        assert_eq!(
+            menu_error_from_muda(MudaErrorKind::BridgeUnavailable, display.clone()),
+            MenuError::BridgeUnavailable
+        );
+        assert_eq!(
+            menu_error_from_muda(MudaErrorKind::BridgeCallFailed, display.clone()),
+            MenuError::Plugin(display.clone())
+        );
+        assert_eq!(
+            menu_error_from_muda(MudaErrorKind::ChannelClosed, display),
+            MenuError::BridgeUnavailable
+        );
+    }
+
+    /// UT for muda menu event construction from an item id.
+    /// # Brief: the constructed MenuEvent preserves the given id.
+    #[test]
+    fn ut_muda_menu_event_from_id_preserves_id() {
+        let event = muda_menu_event_from_id("x".to_string());
+        assert_eq!(event.id(), &muda::MenuId::new("x"));
+        assert_eq!(event.id().as_ref(), "x");
     }
 }
