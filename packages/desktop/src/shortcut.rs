@@ -459,6 +459,11 @@ pub mod ohos_model {
         ///
         /// Successful entries are removed; failed or missing entries stay and
         /// the first error is returned.
+        ///
+        /// Only host tests call this directly: the OHOS
+        /// `GlobalHotKeyManager::unregister_all` validates hotkeys first through
+        /// `unregister_all_hotkeys`.
+        #[cfg(any(test, not(target_env = "ohos")))]
         pub fn unregister_all(&mut self, ids: &[u32]) -> Result<(), HotkeyError> {
             let mut first_error = None;
             for &id in ids {
@@ -2198,6 +2203,33 @@ mod tests {
         }
         let state = state.lock().unwrap_or_else(|e| e.into_inner());
         assert!(state.released.is_empty());
+    }
+
+    /// UT for successful `unregister_hotkey` and `unregister_all_hotkeys` paths.
+    /// # Brief: valid registered hotkeys are released and removed; an all-valid list returns Ok.
+    #[test]
+    fn ut_hotkey_table_unregister_hotkey_and_all_success() {
+        let (backend, state) = MockBackend::new();
+        let mut table = HotkeyTable::new(backend);
+        let first = HotKey::from_str("ctrl+a").unwrap();
+        let second = HotKey::from_str("ctrl+b").unwrap();
+        assert!(table.register(first.clone()).is_ok());
+        assert!(table.register(second.clone()).is_ok());
+
+        assert!(table.unregister_hotkey(&first).is_ok());
+        assert!(!table.contains(first.id()));
+        assert!(table.contains(second.id()));
+
+        assert_eq!(
+            unregister_all_hotkeys(&mut table, std::slice::from_ref(&second)),
+            Ok(())
+        );
+        assert!(!table.contains(second.id()));
+        assert_eq!(unregister_all_hotkeys(&mut table, &[]), Ok(()));
+
+        let state = state.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(state.released, vec![first.id(), second.id()]);
+        assert!(state.active.is_empty());
     }
 
     /// UT for ShortcutRegistry validation order and manager unregister_all wiring.
