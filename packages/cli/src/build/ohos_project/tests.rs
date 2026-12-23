@@ -711,14 +711,18 @@ fn placeholder_icon_preserves_custom_png() {
     );
 }
 
-/// UT: an empty custom icon file is preserved instead of being overwritten.
+/// UT: an empty icon file is treated as missing and overwritten with the
+/// placeholder PNG.
 #[test]
-fn placeholder_icon_preserves_empty_custom_file() {
+fn placeholder_icon_overwrites_empty_custom_file() {
     let dir = tempfile::tempdir().expect("tempdir");
     let custom = dir.path().join("empty.png");
     fs::write(&custom, b"").expect("write empty custom icon");
-    write_ohos_placeholder_png(&custom).expect("preserve empty custom icon");
-    assert!(fs::read(&custom).expect("read custom icon").is_empty());
+    write_ohos_placeholder_png(&custom).expect("overwrite empty custom icon");
+    assert_eq!(
+        fs::read(&custom).expect("read custom icon"),
+        PLACEHOLDER_PNG
+    );
 }
 
 /// UT: a missing icon file is written with the placeholder PNG bytes.
@@ -731,5 +735,195 @@ fn placeholder_icon_writes_when_missing() {
     assert_eq!(
         fs::read(&missing).expect("read placeholder"),
         PLACEHOLDER_PNG
+    );
+}
+
+const PNG_HEADER: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+fn app_icon_targets(root: &Path) -> Vec<PathBuf> {
+    vec![
+        root.join("AppScope/resources/base/media/background.png"),
+        root.join("AppScope/resources/base/media/foreground.png"),
+        root.join("entry/src/main/resources/base/media/background.png"),
+        root.join("entry/src/main/resources/base/media/foreground.png"),
+        root.join("entry/src/main/resources/base/media/startIcon.png"),
+    ]
+}
+
+fn create_app_icon_dirs(root: &Path) {
+    fs::create_dir_all(root.join("AppScope/resources/base/media")).expect("create app scope media");
+    fs::create_dir_all(root.join("entry/src/main/resources/base/media"))
+        .expect("create entry media");
+}
+
+fn assert_all_targets(root: &Path, expected: &[u8]) {
+    for target in app_icon_targets(root) {
+        assert_eq!(
+            fs::read(&target).unwrap_or_else(|e| panic!("{}: {e}", target.display())),
+            expected,
+            "{}",
+            target.display()
+        );
+    }
+}
+
+/// UT: without a configured icon every target gets the placeholder PNG.
+#[test]
+fn app_icons_missing_writes_placeholder_to_all_targets() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    create_app_icon_dirs(root);
+    let mut warnings = Vec::new();
+    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
+        .expect("write placeholders");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_all_targets(root, PLACEHOLDER_PNG);
+}
+
+/// UT: a valid configured PNG is copied byte-for-byte to all five targets.
+#[test]
+fn app_icons_valid_png_copied_to_all_targets() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    create_app_icon_dirs(root);
+    let source = dir.path().join("icon.png");
+    let mut bytes = PNG_HEADER.to_vec();
+    bytes.extend_from_slice(b"VALID_ICON_BYTES");
+    fs::write(&source, &bytes).expect("write source icon");
+    let mut warnings = Vec::new();
+    write_ohos_app_icons_with(root, Some(&source), &mut |message| {
+        warnings.push(message.to_string())
+    })
+    .expect("copy configured icon");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_all_targets(root, &bytes);
+}
+
+/// UT: a configured icon path that does not exist warns and falls back to
+/// the placeholder on every target.
+#[test]
+fn app_icons_missing_path_warns_and_falls_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    create_app_icon_dirs(root);
+    let missing = dir.path().join("missing.png");
+    let mut warnings = Vec::new();
+    write_ohos_app_icons_with(root, Some(&missing), &mut |message| {
+        warnings.push(message.to_string())
+    })
+    .expect("fallback placeholder");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("OHOS app icon"), "{warnings:?}");
+    assert!(
+        warnings[0].contains("falling back to placeholder"),
+        "{warnings:?}"
+    );
+    assert_all_targets(root, PLACEHOLDER_PNG);
+}
+
+/// UT: an empty configured icon file is rejected as an invalid PNG and falls
+/// back to the placeholder.
+#[test]
+fn app_icons_empty_file_warns_and_falls_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    create_app_icon_dirs(root);
+    let source = dir.path().join("empty.png");
+    fs::write(&source, b"").expect("write empty icon");
+    let mut warnings = Vec::new();
+    write_ohos_app_icons_with(root, Some(&source), &mut |message| {
+        warnings.push(message.to_string())
+    })
+    .expect("fallback placeholder");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("is not a valid PNG"),
+        "{warnings:?}"
+    );
+    assert_all_targets(root, PLACEHOLDER_PNG);
+}
+
+/// UT: a non-PNG configured icon warns and falls back to the placeholder,
+/// overwriting existing custom content in the generated directory.
+#[test]
+fn app_icons_invalid_png_warns_and_falls_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    create_app_icon_dirs(root);
+    let custom = app_icon_targets(root)[0].clone();
+    fs::write(&custom, b"CUSTOM").expect("write custom target");
+    let source = dir.path().join("icon.png");
+    fs::write(&source, b"NOT_A_PNG").expect("write invalid icon");
+    let mut warnings = Vec::new();
+    write_ohos_app_icons_with(root, Some(&source), &mut |message| {
+        warnings.push(message.to_string())
+    })
+    .expect("fallback placeholder");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("OHOS app icon"),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings[0].contains("is not a valid PNG"),
+        "{warnings:?}"
+    );
+    assert_all_targets(root, PLACEHOLDER_PNG);
+}
+
+/// UT: without a configured icon existing custom icon content is preserved.
+#[test]
+fn app_icons_without_config_preserves_custom_content() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    create_app_icon_dirs(root);
+    let custom = app_icon_targets(root)[1].clone();
+    fs::write(&custom, b"CUSTOM_BYTES").expect("write custom target");
+    let mut warnings = Vec::new();
+    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
+        .expect("write placeholders");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(fs::read(&custom).expect("read custom"), b"CUSTOM_BYTES");
+    for target in app_icon_targets(root) {
+        if target == custom {
+            continue;
+        }
+        assert_eq!(
+            fs::read(&target).expect("read target"),
+            PLACEHOLDER_PNG,
+            "{}",
+            target.display()
+        );
+    }
+}
+
+/// UT: without a configured icon an empty target file is treated as missing
+/// and overwritten with the placeholder.
+#[test]
+fn app_icons_without_config_overwrites_empty_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    create_app_icon_dirs(root);
+    let empty = app_icon_targets(root)[2].clone();
+    fs::write(&empty, b"").expect("write empty target");
+    let mut warnings = Vec::new();
+    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
+        .expect("write placeholders");
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(fs::read(&empty).expect("read target"), PLACEHOLDER_PNG);
+}
+
+/// UT: build_ohos_app_dir delegates icon writing to write_ohos_app_icons_with.
+#[test]
+fn build_ohos_app_dir_uses_write_ohos_app_icons() {
+    let source = include_str!("../request.rs");
+    let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+    assert!(
+        !production.contains("write_ohos_placeholder_png"),
+        "request.rs must not call write_ohos_placeholder_png directly"
+    );
+    assert!(
+        production.contains("write_ohos_app_icons_with"),
+        "request.rs must use write_ohos_app_icons_with"
     );
 }

@@ -270,21 +270,129 @@ pub(crate) const PLACEHOLDER_PNG: &[u8] = &[
     0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
+/// PNG file signature.
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// Writes the OHOS application icons to the five generated targets.
+///
+/// Targets: `AppScope/resources/base/media/{background,foreground}.png` and
+/// `entry/src/main/resources/base/media/{background,foreground,startIcon}.png`.
+///
+/// When `icon` is `Some(path)`:
+/// - A valid PNG (starts with the PNG signature) is copied byte-for-byte to
+///   all five targets, overwriting any existing content.
+/// - A missing/unreadable path or a file that is empty/not a PNG warns and
+///   falls back to the placeholder PNG on all targets. This intentionally
+///   overwrites any custom PNG already present in the generated directory:
+///   the configured icon is the source of truth.
+///
+/// When `icon` is `None`, each target is handled by
+/// [`write_ohos_placeholder_png`], preserving custom content.
+pub(crate) fn write_ohos_app_icons_with(
+    root: &Path,
+    icon: Option<&Path>,
+    warn: &mut dyn FnMut(&str),
+) -> Result<()> {
+    let targets = [
+        root.join("AppScope")
+            .join("resources")
+            .join("base")
+            .join("media")
+            .join("background.png"),
+        root.join("AppScope")
+            .join("resources")
+            .join("base")
+            .join("media")
+            .join("foreground.png"),
+        root.join("entry")
+            .join("src")
+            .join("main")
+            .join("resources")
+            .join("base")
+            .join("media")
+            .join("background.png"),
+        root.join("entry")
+            .join("src")
+            .join("main")
+            .join("resources")
+            .join("base")
+            .join("media")
+            .join("foreground.png"),
+        root.join("entry")
+            .join("src")
+            .join("main")
+            .join("resources")
+            .join("base")
+            .join("media")
+            .join("startIcon.png"),
+    ];
+
+    if let Some(icon) = icon {
+        match std::fs::read(icon) {
+            Ok(bytes) if bytes.starts_with(PNG_SIGNATURE) => {
+                for target in &targets {
+                    std::fs::write(target, &bytes).with_context(|| {
+                        format!("failed to write OHOS app icon {}", target.display())
+                    })?;
+                }
+                return Ok(());
+            }
+            Ok(_) => {
+                warn(&format!(
+                    "OHOS app icon {} is not a valid PNG; falling back to placeholder",
+                    icon.display()
+                ));
+            }
+            Err(_) => {
+                warn(&format!(
+                    "OHOS app icon {} not found/unreadable; falling back to placeholder",
+                    icon.display()
+                ));
+            }
+        }
+        // A configured but invalid icon intentionally overwrites existing
+        // custom PNGs in the generated directory with the placeholder.
+        for target in &targets {
+            write_placeholder_png(target)?;
+        }
+        return Ok(());
+    }
+
+    for target in &targets {
+        write_ohos_placeholder_png(target)?;
+    }
+    Ok(())
+}
+
 /// Writes the default 1x1 transparent placeholder icon unless the destination
 /// already holds custom content.
 ///
-/// The default icon is written to `AppScope/resources/base/media/{background,
-/// foreground}.png` and the entry media folder. A file is written only when it
-/// is missing or its bytes still equal [`PLACEHOLDER_PNG`]; any other content
-/// (including an empty file) is custom and preserved on later builds. To
-/// replace an icon, overwrite the target with any non-placeholder bytes (for
-/// example a real `background.png` / `foreground.png`).
+/// A file is written when it is missing (`NotFound`), empty (treated as
+/// missing) or its bytes still equal [`PLACEHOLDER_PNG`]. Any other non-empty
+/// content is custom and preserved on later builds. IO errors other than
+/// `NotFound` are propagated. To replace an icon without configuration,
+/// overwrite the target with any non-placeholder bytes (for example a real
+/// `background.png` / `foreground.png`), or configure `[ohos] icon` /
+/// `[bundle] icon`.
 pub(crate) fn write_ohos_placeholder_png(path: &Path) -> Result<()> {
-    if let Ok(existing) = std::fs::read(path) {
-        if existing != PLACEHOLDER_PNG {
-            return Ok(());
+    match std::fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            write_placeholder_png(path)
         }
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "failed to read OHOS placeholder icon {}",
+                path.display()
+            )
+        }),
+        Ok(bytes) if bytes.is_empty() || bytes == PLACEHOLDER_PNG => {
+            write_placeholder_png(path)
+        }
+        Ok(_) => Ok(()),
     }
+}
+
+fn write_placeholder_png(path: &Path) -> Result<()> {
     std::fs::write(path, PLACEHOLDER_PNG)
         .with_context(|| format!("failed to write placeholder icon {}", path.display()))
 }

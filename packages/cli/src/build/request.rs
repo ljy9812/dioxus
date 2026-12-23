@@ -3299,7 +3299,7 @@ impl BuildRequest {
             description,
             app_name,
             version_name,
-            icon: _,
+            icon,
             request_permissions,
             permission_reasons,
             ohos_background_modes,
@@ -3390,9 +3390,6 @@ impl BuildRequest {
                 "../../assets/ohos/gen/AppScope/resources/base/media/layered_image.json"
             ),
         )?;
-        super::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("background.png"))?;
-        super::ohos_project::write_ohos_placeholder_png(&app_scope_media.join("foreground.png"))?;
-
         write(
             entry.join("build-profile.json5"),
             include_bytes!("../../assets/ohos/gen/entry/build-profile.json5"),
@@ -3476,9 +3473,11 @@ impl BuildRequest {
                 "../../assets/ohos/gen/entry/src/main/resources/base/media/layered_image.json"
             ),
         )?;
-        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("background.png"))?;
-        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("foreground.png"))?;
-        super::ohos_project::write_ohos_placeholder_png(&entry_media.join("startIcon.png"))?;
+        super::ohos_project::write_ohos_app_icons_with(
+            &root,
+            icon.as_deref(),
+            &mut |message| tracing::warn!("{message}"),
+        )?;
 
         Ok(())
     }
