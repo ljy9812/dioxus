@@ -14,6 +14,14 @@ use super::ohos::ohos_hdc_target_args;
 
 /// Port used by the device-side `bftpd` process serving the staging directory.
 pub(crate) const OHOS_BFTPD_PORT: u16 = 9021;
+/// Default total timeout waiting for `bftpd` to appear in `ps -ef`.
+pub(crate) const OHOS_BFTPD_START_TIMEOUT: Duration = Duration::from_secs(5);
+/// Default initial polling interval for bftpd startup confirmation.
+pub(crate) const OHOS_BFTPD_POLL_INTERVAL: Duration = Duration::from_millis(200);
+/// Upper bound for the bftpd polling backoff interval.
+pub(crate) const OHOS_BFTPD_POLL_MAX_INTERVAL: Duration = Duration::from_secs(1);
+/// Environment variable overriding the bftpd startup timeout in milliseconds.
+pub(crate) const OHOS_BFTPD_TIMEOUT_ENV: &str = "DIOXUS_OHOS_BFTPD_TIMEOUT_MS";
 /// Want parameter key carrying CLI arguments to the OpenHarmony ability.
 pub(crate) const OHOS_WANT_ARGS_KEY: &str = "dioxus.args";
 /// Host and device port forwarded with `hdc fport` for the OpenHarmony debugger.
@@ -23,9 +31,92 @@ pub(crate) const OHOS_DEBUGGER_DEVICE_DIR: &str = "/data/local/tmp/dx";
 /// Device path of the pushed `lldb-server` binary.
 pub(crate) const OHOS_DEBUGGER_DEVICE_LLDB_SERVER: &str = "/data/local/tmp/dx/lldb-server";
 
-/// Absolute sandbox path where a staged hot-patch artifact is stored on device.
+/// Normalize a host-style directory and a device-relative name into a device
+/// path using `/` separators.
+///
+/// Backslashes in both `dir` and `name` are replaced with `/`, repeated `/`
+/// collapse, trailing `/` on `dir` (except the root `/`) and leading `/` on
+/// `name` are stripped. An empty `name` returns the normalized `dir`.
+pub(crate) fn ohos_device_path(dir: &Path, name: &str) -> String {
+    let normalize = |value: &str| -> String {
+        let mut normalized = String::with_capacity(value.len());
+        let mut previous_slash = false;
+        for ch in value.chars() {
+            let ch = if ch == '\\' { '/' } else { ch };
+            if ch == '/' {
+                if previous_slash {
+                    continue;
+                }
+                previous_slash = true;
+            } else {
+                previous_slash = false;
+            }
+            normalized.push(ch);
+        }
+        normalized
+    };
+
+    let raw_dir = normalize(&dir.to_string_lossy());
+    let trimmed_dir = raw_dir.trim_end_matches('/');
+    let base = if trimmed_dir.is_empty() {
+        if raw_dir.starts_with('/') {
+            "/"
+        } else {
+            ""
+        }
+    } else {
+        trimmed_dir
+    };
+    let name = normalize(name);
+    let name = name.trim_start_matches('/');
+    if name.is_empty() {
+        return base.to_string();
+    }
+    match base {
+        "" => name.to_string(),
+        "/" => format!("/{name}"),
+        _ => format!("{base}/{name}"),
+    }
+}
+
+/// Device path where a staged hot-patch artifact is stored on device.
+///
+/// Derived from `dioxus_cli_config::ohos_asset_override_dir()` and normalized
+/// with [`ohos_device_path`].
 pub(crate) fn ohos_staged_patch_target(name: &str) -> String {
-    format!("/data/storage/el2/base/files/dx/{name}")
+    ohos_device_path(&dioxus_cli_config::ohos_asset_override_dir(), name)
+}
+
+/// Copy `envs` and append the asset override directory env when it is missing.
+///
+/// The value is the normalized `asset_override_dir` (`\`→`/`, no trailing `/`
+/// except root). An existing entry with the same key is preserved untouched and
+/// `DIOXUS_OHOS_SESSION_CACHE_DIR` is never injected.
+pub(crate) fn ohos_env_with_override_dirs(
+    envs: &[(String, String)],
+    asset_override_dir: &Path,
+) -> Vec<(String, String)> {
+    let mut result = envs.to_vec();
+    let key = dioxus_cli_config::OHOS_ASSET_OVERRIDE_DIR_ENV;
+    if !result.iter().any(|(name, _)| name == key) {
+        result.push((
+            key.to_string(),
+            ohos_device_path(asset_override_dir, ""),
+        ));
+    }
+    result
+}
+
+/// Commands that remove the devserver `rport` when a launch plan fails midway.
+pub(crate) fn ohos_open_rollback_plan(device: Option<&str>, port: u16) -> Vec<Vec<String>> {
+    let mut args = ohos_hdc_target_args(device);
+    args.extend([
+        "rport".to_string(),
+        "rm".to_string(),
+        format!("tcp:{port}"),
+        format!("tcp:{port}"),
+    ]);
+    vec![args]
 }
 
 /// Arguments for stopping an OpenHarmony application.
@@ -150,11 +241,6 @@ pub(crate) fn encode_ohos_want_args(args: &[String]) -> Option<String> {
     Some(encoded)
 }
 
-/// Whether any post-start process sample confirmed `bftpd` is running.
-pub(crate) fn ohos_bftpd_start_confirmed(samples: &[bool]) -> bool {
-    samples.iter().any(|sample| *sample)
-}
-
 /// Escape a value for the line-oriented OHOS `.env` file.
 ///
 /// Backslashes, line feeds and carriage returns are backslash-escaped; all
@@ -217,13 +303,19 @@ pub(crate) fn ohos_asset_push_outcome(bundled_name: &Path, result: Result<PathBu
 }
 
 /// Build the ordered list of `hdc` commands used to launch an OpenHarmony app.
+///
+/// The plan establishes the devserver `rport`, then for every directory in
+/// `remote_env_dirs` creates it with `mkdir -p` and sends `env_file` to its
+/// `.env`; device paths are normalized with [`ohos_device_path`]. Finally it
+/// force-stops the app, installs the HAP and starts the ability with any
+/// encoded want args.
 pub(crate) fn ohos_open_command_plan(
     device: Option<&str>,
     application_id: &str,
     port: u16,
     hap_path: &Path,
     env_file: &Path,
-    remote_cache: &Path,
+    remote_env_dirs: &[PathBuf],
     args: &[String],
 ) -> Vec<Vec<String>> {
     let prefix = ohos_hdc_target_args(device);
@@ -248,32 +340,35 @@ pub(crate) fn ohos_open_command_plan(
         start_parts.push(encoded);
     }
 
-    vec![
-        command(&[
-            "rport".to_string(),
-            format!("tcp:{port}"),
-            format!("tcp:{port}"),
-        ]),
-        command(&[
+    let mut commands = vec![command(&[
+        "rport".to_string(),
+        format!("tcp:{port}"),
+        format!("tcp:{port}"),
+    ])];
+    let env_source = env_file.display().to_string();
+    for dir in remote_env_dirs {
+        let dir = ohos_device_path(dir, "");
+        commands.push(command(&[
             "shell".to_string(),
             "mkdir".to_string(),
             "-p".to_string(),
-            remote_cache.display().to_string(),
-        ]),
-        command(&[
+            dir.clone(),
+        ]));
+        commands.push(command(&[
             "file".to_string(),
             "send".to_string(),
-            env_file.display().to_string(),
-            remote_cache.join(".env").display().to_string(),
-        ]),
-        command(&ohos_force_stop_args(application_id)),
-        command(&[
-            "install".to_string(),
-            "-r".to_string(),
-            hap_path.display().to_string(),
-        ]),
-        command(&start_parts),
-    ]
+            env_source.clone(),
+            format!("{dir}/.env"),
+        ]));
+    }
+    commands.push(command(&ohos_force_stop_args(application_id)));
+    commands.push(command(&[
+        "install".to_string(),
+        "-r".to_string(),
+        hap_path.display().to_string(),
+    ]));
+    commands.push(command(&start_parts));
+    commands
 }
 
 /// Parsed plan for attaching a host debugger to an OpenHarmony application.
@@ -392,30 +487,38 @@ pub(crate) fn ohos_debugger_attach_plan_or_err(
     ))
 }
 
-/// Push `source` to the session cache on the device, returning the staged path.
+/// Push `source` to the device staging directory, returning the staged path.
+///
+/// The staging directory comes from `dioxus_cli_config::ohos_remote_staging_dir()`
+/// and the target path is normalized with [`ohos_device_path`]; its parent is
+/// created with `mkdir -p` before the `file send`.
 pub(crate) async fn stage_ohos_file_to_session_cache(
     hdc: &Path,
     device: Option<&str>,
     source: &Path,
     bundled_name: &Path,
 ) -> Result<PathBuf> {
-    let staged_target = dioxus_cli_config::ohos_session_cache_dir().join(bundled_name);
+    let staging_dir = dioxus_cli_config::ohos_remote_staging_dir();
+    let staged_path = ohos_device_path(&staging_dir, &bundled_name.to_string_lossy());
+    let staged_target = PathBuf::from(&staged_path);
     let target_args = ohos_hdc_target_args(device);
 
-    if let Some(parent) = staged_target.parent() {
-        let mkdir = Command::new(hdc)
-            .args(&target_args)
-            .arg("shell")
-            .arg("mkdir")
-            .arg("-p")
-            .arg(parent)
-            .output()
-            .await
-            .context("Failed to create OHOS staging directory")?;
-        let mkdir_stdout = String::from_utf8_lossy(&mkdir.stdout);
-        let mkdir_stderr = String::from_utf8_lossy(&mkdir.stderr);
-        if ohos_hdc_output_is_error(mkdir.status.success(), &mkdir_stdout, &mkdir_stderr) {
-            bail!("Failed to create OHOS staging directory: {mkdir_stdout}{mkdir_stderr}");
+    if let Some((parent, _)) = staged_path.rsplit_once('/') {
+        if !parent.is_empty() {
+            let mkdir = Command::new(hdc)
+                .args(&target_args)
+                .arg("shell")
+                .arg("mkdir")
+                .arg("-p")
+                .arg(parent)
+                .output()
+                .await
+                .context("Failed to create OHOS staging directory")?;
+            let mkdir_stdout = String::from_utf8_lossy(&mkdir.stdout);
+            let mkdir_stderr = String::from_utf8_lossy(&mkdir.stderr);
+            if ohos_hdc_output_is_error(mkdir.status.success(), &mkdir_stdout, &mkdir_stderr) {
+                bail!("Failed to create OHOS staging directory: {mkdir_stdout}{mkdir_stderr}");
+            }
         }
     }
 
@@ -424,7 +527,7 @@ pub(crate) async fn stage_ohos_file_to_session_cache(
         .arg("file")
         .arg("send")
         .arg(source)
-        .arg(&staged_target)
+        .arg(&staged_path)
         .output()
         .await
         .context("Failed to stage OHOS file")?;
@@ -508,10 +611,60 @@ pub(crate) async fn stage_ohos_file_to_sandbox(
     Ok(sandbox_target.to_string_lossy().into_owned())
 }
 
-pub(crate) async fn ensure_ohos_bftpd(
+/// Polling configuration for confirming that `bftpd` has started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OhosBftpdPollConfig {
+    /// Total time to wait for `bftpd` to appear in `ps -ef`.
+    pub(crate) total_timeout: Duration,
+    /// Initial delay between `ps -ef` polls; doubles after each retry.
+    pub(crate) initial_interval: Duration,
+    /// Upper bound for the backoff interval.
+    pub(crate) max_interval: Duration,
+}
+
+impl Default for OhosBftpdPollConfig {
+    fn default() -> Self {
+        Self {
+            total_timeout: OHOS_BFTPD_START_TIMEOUT,
+            initial_interval: OHOS_BFTPD_POLL_INTERVAL,
+            max_interval: OHOS_BFTPD_POLL_MAX_INTERVAL,
+        }
+    }
+}
+
+impl OhosBftpdPollConfig {
+    /// Read the bftpd startup timeout from the environment using `get`.
+    ///
+    /// A trimmed positive millisecond value for [`OHOS_BFTPD_TIMEOUT_ENV`]
+    /// overrides `total_timeout`; empty, whitespace, zero, negative, overflow
+    /// or unparseable values fall back to the defaults. Intervals stay at
+    /// their defaults.
+    pub(crate) fn from_env(get: impl Fn(&str) -> Option<String>) -> Self {
+        let mut config = Self::default();
+        if let Some(value) = get(OHOS_BFTPD_TIMEOUT_ENV) {
+            if let Ok(millis) = value.trim().parse::<u64>() {
+                if millis > 0 {
+                    config.total_timeout = Duration::from_millis(millis);
+                }
+            }
+        }
+        config
+    }
+}
+
+/// Start `bftpd` in the OpenHarmony app and poll until it is visible in `ps -ef`.
+///
+/// The initial `ps -ef` check is strict: command failures or error markers bail
+/// immediately. After `aa process` starts `bftpd`, the loop polls with
+/// exponential backoff until `config.total_timeout`; polling `ps` command spawn
+/// errors still bail immediately, while non-zero exits or error markers during
+/// polling are treated as not-yet-ready until the timeout. Timeout errors
+/// include the last `ps` output.
+pub(crate) async fn ensure_ohos_bftpd_with(
     hdc: &Path,
     device: Option<&str>,
     application_id: &str,
+    config: OhosBftpdPollConfig,
 ) -> Result<()> {
     let target_args = ohos_hdc_target_args(device);
     let check_ps = || async {
@@ -529,11 +682,11 @@ pub(crate) async fn ensure_ohos_bftpd(
     };
 
     let (success, stdout, stderr) = check_ps().await?;
-    let combined = format!("{stdout}{stderr}");
-    if ohos_ps_output_is_error(success, &combined) {
+    let mut last_output = format!("{stdout}{stderr}");
+    if ohos_ps_output_is_error(success, &last_output) {
         bail!("Failed to inspect OpenHarmony processes: {stdout}{stderr}");
     }
-    if ohos_bftpd_process_running(&combined) {
+    if ohos_bftpd_process_running(&last_output) {
         return Ok(());
     }
 
@@ -559,20 +712,40 @@ pub(crate) async fn ensure_ohos_bftpd(
         &String::from_utf8_lossy(&start.stderr),
     )?;
 
-    let mut samples = Vec::new();
-    let mut last_output = String::new();
-    for _ in 0..3 {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+    let started = tokio::time::Instant::now();
+    let mut interval = config.initial_interval;
+    let max_interval = config.max_interval.max(config.initial_interval);
+    loop {
+        let remaining = config.total_timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
+        tokio::time::sleep(interval.min(remaining)).await;
         let (success, stdout, stderr) = check_ps().await?;
         last_output = format!("{stdout}{stderr}");
-        let errored = ohos_ps_output_is_error(success, &last_output);
-        samples.push(!errored && ohos_bftpd_process_running(&last_output));
+        if !ohos_ps_output_is_error(success, &last_output)
+            && ohos_bftpd_process_running(&last_output)
+        {
+            return Ok(());
+        }
+        interval = (interval * 2).min(max_interval);
     }
-    if !ohos_bftpd_start_confirmed(&samples) {
-        bail!("bftpd did not start in time; ps output: {last_output}");
-    }
+    bail!("bftpd did not start in time; ps output: {last_output}");
+}
 
-    Ok(())
+/// Start `bftpd` in the OpenHarmony app using the timeout from the environment.
+pub(crate) async fn ensure_ohos_bftpd(
+    hdc: &Path,
+    device: Option<&str>,
+    application_id: &str,
+) -> Result<()> {
+    ensure_ohos_bftpd_with(
+        hdc,
+        device,
+        application_id,
+        OhosBftpdPollConfig::from_env(|key| std::env::var(key).ok()),
+    )
+    .await
 }
 
 pub(crate) async fn ensure_ohos_sandbox_dir(
@@ -747,12 +920,39 @@ mod tests {
         ensure_hdc_success("hdc shell ps -ef", true, "out", "").expect("success is ok");
     }
 
-    /// UT: bftpd start needs at least one positive process sample.
+    /// UT: bftpd polling defaults and environment override parsing.
     #[test]
-    fn ohos_bftpd_start_requires_confirmation() {
-        assert!(!ohos_bftpd_start_confirmed(&[false, false, false]));
-        assert!(ohos_bftpd_start_confirmed(&[false, true]));
-        assert!(!ohos_bftpd_start_confirmed(&[]));
+    fn ohos_bftpd_poll_config_defaults_and_env_parsing() {
+        let defaults = OhosBftpdPollConfig::default();
+        assert_eq!(defaults.total_timeout, OHOS_BFTPD_START_TIMEOUT);
+        assert_eq!(defaults.initial_interval, OHOS_BFTPD_POLL_INTERVAL);
+        assert_eq!(defaults.max_interval, OHOS_BFTPD_POLL_MAX_INTERVAL);
+        assert_eq!(OHOS_BFTPD_START_TIMEOUT, Duration::from_secs(5));
+        assert_eq!(OHOS_BFTPD_POLL_INTERVAL, Duration::from_millis(200));
+        assert_eq!(OHOS_BFTPD_POLL_MAX_INTERVAL, Duration::from_secs(1));
+        assert_eq!(OHOS_BFTPD_TIMEOUT_ENV, "DIOXUS_OHOS_BFTPD_TIMEOUT_MS");
+
+        let config = OhosBftpdPollConfig::from_env(|key| {
+            (key == OHOS_BFTPD_TIMEOUT_ENV).then(|| "1500".to_string())
+        });
+        assert_eq!(config.total_timeout, Duration::from_millis(1500));
+        assert_eq!(config.initial_interval, OHOS_BFTPD_POLL_INTERVAL);
+        assert_eq!(config.max_interval, OHOS_BFTPD_POLL_MAX_INTERVAL);
+
+        let config = OhosBftpdPollConfig::from_env(|_| Some(" 250 ".to_string()));
+        assert_eq!(config.total_timeout, Duration::from_millis(250));
+
+        for invalid in ["", "   ", "0", "-5", "abc", "999999999999999999999999999999"] {
+            let config = OhosBftpdPollConfig::from_env(|_| Some(invalid.to_string()));
+            assert_eq!(
+                config.total_timeout, OHOS_BFTPD_START_TIMEOUT,
+                "{invalid:?}"
+            );
+        }
+        assert_eq!(
+            OhosBftpdPollConfig::from_env(|_| None).total_timeout,
+            OHOS_BFTPD_START_TIMEOUT
+        );
     }
 
     /// UT: zero exit with hdc error markers is treated as a failure.
@@ -844,16 +1044,16 @@ mod tests {
         );
     }
 
-    /// UT: command plan without args keeps six commands and no want parameters.
+    /// UT: command plan with a single env dir keeps six commands and no want parameters.
     #[test]
-    fn open_plan_without_args_keeps_six_commands() {
+    fn open_plan_with_single_env_dir_keeps_six_commands() {
         let plan = ohos_open_command_plan(
             None,
             "com.example.app",
             8080,
             Path::new("/tmp/app.hap"),
             Path::new("/tmp/.env"),
-            Path::new("/data/local/tmp/dx"),
+            &[PathBuf::from("/data/local/tmp/dx")],
             &[],
         );
         assert_eq!(plan.len(), 6);
@@ -866,6 +1066,163 @@ mod tests {
             .all(|command| !command.iter().any(|arg| arg == "--ps")));
     }
 
+    /// UT: the default host plan sends `.env` to both possible device session dirs.
+    #[test]
+    fn open_plan_sends_env_to_both_default_session_dirs() {
+        let dirs = dioxus_cli_config::resolve_ohos_planned_env_dirs(None);
+        assert_eq!(
+            dirs,
+            vec![
+                PathBuf::from(dioxus_cli_config::OHOS_SESSION_CACHE_FALLBACK_DIR),
+                PathBuf::from(dioxus_cli_config::OHOS_SESSION_CACHE_DIR),
+            ]
+        );
+        let plan = ohos_open_command_plan(
+            None,
+            "com.example.app",
+            8080,
+            Path::new("/tmp/app.hap"),
+            Path::new("/tmp/.env"),
+            &dirs,
+            &[],
+        );
+        assert_eq!(plan.len(), 8);
+        assert_eq!(
+            plan[1],
+            vec!["shell", "mkdir", "-p", "/data/storage/el2/base/files/dx/session"]
+        );
+        assert_eq!(
+            plan[2],
+            vec![
+                "file",
+                "send",
+                "/tmp/.env",
+                "/data/storage/el2/base/files/dx/session/.env"
+            ]
+        );
+        assert_eq!(plan[3], vec!["shell", "mkdir", "-p", "/data/local/tmp/dx"]);
+        assert_eq!(
+            plan[4],
+            vec!["file", "send", "/tmp/.env", "/data/local/tmp/dx/.env"]
+        );
+        assert_eq!(
+            plan[5].join(" "),
+            "shell aa force-stop com.example.app"
+        );
+        assert_eq!(plan[6].join(" "), "install -r /tmp/app.hap");
+        assert_eq!(
+            plan[7].join(" "),
+            "shell aa start -a EntryAbility -b com.example.app"
+        );
+        assert!(plan.iter().flatten().all(|arg| !arg.contains('\\')));
+    }
+
+    /// UT: remote paths in the open plan are normalized to `/` separators.
+    #[test]
+    fn ohos_open_command_plan_normalizes_remote_paths() {
+        let plan = ohos_open_command_plan(
+            None,
+            "com.example.app",
+            8080,
+            Path::new("/tmp/app.hap"),
+            Path::new("/tmp/.env"),
+            &[PathBuf::from(r"\data\local\tmp\dx\")],
+            &[],
+        );
+        assert_eq!(plan.len(), 6);
+        assert_eq!(plan[1], vec!["shell", "mkdir", "-p", "/data/local/tmp/dx"]);
+        assert_eq!(
+            plan[2],
+            vec!["file", "send", "/tmp/.env", "/data/local/tmp/dx/.env"]
+        );
+        assert!(plan.iter().flatten().all(|arg| !arg.contains('\\')));
+    }
+
+    /// UT: device path normalization handles Windows separators and empty components.
+    #[test]
+    fn ohos_device_path_normalizes_windows_and_empty_components() {
+        assert_eq!(
+            ohos_device_path(Path::new(r"\data\storage\el2\base\files\dx\"), "lib.so"),
+            "/data/storage/el2/base/files/dx/lib.so"
+        );
+        assert_eq!(
+            ohos_device_path(Path::new("/a/b/"), "/c d.so"),
+            "/a/b/c d.so"
+        );
+        assert_eq!(ohos_device_path(Path::new("/a//b"), "x"), "/a/b/x");
+        assert_eq!(ohos_device_path(Path::new("/a/b/"), ""), "/a/b");
+        assert_eq!(ohos_device_path(Path::new("/"), ""), "/");
+        assert_eq!(
+            ohos_device_path(Path::new("/a"), r"\b\c.so"),
+            "/a/b/c.so"
+        );
+    }
+
+    /// UT: asset override env injection adds only the missing key.
+    #[test]
+    fn ohos_env_with_override_dirs_injects_missing_keys_only() {
+        let injected = ohos_env_with_override_dirs(
+            &[],
+            Path::new("/data/storage/el2/base/files/dx/"),
+        );
+        assert_eq!(
+            injected,
+            vec![(
+                dioxus_cli_config::OHOS_ASSET_OVERRIDE_DIR_ENV.to_string(),
+                "/data/storage/el2/base/files/dx".to_string()
+            )]
+        );
+        assert!(injected.iter().all(|(key, _)| {
+            key != dioxus_cli_config::OHOS_SESSION_CACHE_DIR_ENV
+        }));
+
+        let existing = vec![
+            (
+                dioxus_cli_config::OHOS_ASSET_OVERRIDE_DIR_ENV.to_string(),
+                "/user".to_string(),
+            ),
+            ("OTHER".to_string(), "1".to_string()),
+        ];
+        let preserved = ohos_env_with_override_dirs(&existing, Path::new("/ignored"));
+        assert_eq!(preserved, existing);
+        assert_eq!(
+            preserved
+                .iter()
+                .filter(|(key, _)| key == dioxus_cli_config::OHOS_ASSET_OVERRIDE_DIR_ENV)
+                .count(),
+            1
+        );
+
+        let windows = ohos_env_with_override_dirs(&[], Path::new(r"C:\x\dx\"));
+        assert_eq!(
+            windows,
+            vec![(
+                dioxus_cli_config::OHOS_ASSET_OVERRIDE_DIR_ENV.to_string(),
+                "C:/x/dx".to_string()
+            )]
+        );
+    }
+
+    /// UT: staged patch targets derive from the asset override dir and device path rules.
+    #[test]
+    fn ohos_staged_patch_target_uses_asset_override_dir() {
+        assert_eq!(
+            ohos_staged_patch_target("libfoo-patch.so"),
+            ohos_device_path(&dioxus_cli_config::ohos_asset_override_dir(), "libfoo-patch.so")
+        );
+        assert_eq!(
+            ohos_device_path(
+                &dioxus_cli_config::resolve_ohos_asset_override_dir(None),
+                "libfoo-patch.so"
+            ),
+            "/data/storage/el2/base/files/dx/libfoo-patch.so"
+        );
+        let source = include_str!("ohos_deploy.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+        assert!(production.contains("ohos_asset_override_dir()"));
+        assert!(!production.contains("/data/storage/el2/base/files/dx/{"));
+    }
+
     /// UT: non-empty args append want parameters to the aa start command.
     #[test]
     fn open_plan_appends_want_args_to_aa_start() {
@@ -876,7 +1233,7 @@ mod tests {
             8080,
             Path::new("/tmp/app.hap"),
             Path::new("/tmp/.env"),
-            Path::new("/data/local/tmp/dx"),
+            &[PathBuf::from("/data/local/tmp/dx")],
             &args,
         );
         assert_eq!(plan.len(), 6);
@@ -892,7 +1249,7 @@ mod tests {
             8080,
             Path::new("/tmp/app.hap"),
             Path::new("/tmp/.env"),
-            Path::new("/data/local/tmp/dx"),
+            &[PathBuf::from("/data/local/tmp/dx")],
             &["--flag".to_string()],
         );
         assert_eq!(single.len(), 6);
@@ -1069,7 +1426,7 @@ mod tests {
             8080,
             Path::new("/tmp/entry-default-signed.hap"),
             Path::new("/tmp/.env"),
-            Path::new("/data/local/tmp/dx"),
+            &[PathBuf::from("/data/local/tmp/dx")],
             &[],
         );
         assert_eq!(commands.len(), 6);
@@ -1112,7 +1469,7 @@ mod tests {
             8080,
             Path::new("/tmp/app.hap"),
             Path::new("/tmp/.env"),
-            Path::new("/data/local/tmp/dx"),
+            &[PathBuf::from("/data/local/tmp/dx")],
             &[],
         );
         assert!(implicit
@@ -1350,6 +1707,8 @@ if /I "%mode%"=="ps_fail" if /I "%cmd%"=="ps" exit /b 1
 if /I "%mode%"=="ps_missing" if /I "%cmd%"=="ps" goto ps_init
 if /I "%mode%"=="ps_start" if /I "%cmd%"=="aa" goto ps_started
 if /I "%mode%"=="ps_start" if /I "%cmd%"=="ps" goto ps_start_ps
+if /I "%mode%"=="ps_poll_fail" if /I "%cmd%"=="aa" goto ps_started
+if /I "%mode%"=="ps_poll_fail" if /I "%cmd%"=="ps" goto ps_poll_fail_ps
 if /I "%mode%"=="aa_fail" if /I "%cmd%"=="aa" exit /b 1
 if /I "%mode%"=="aa_fail" if /I "%cmd%"=="ps" goto ps_init
 if /I "%mode%"=="sandbox_exists" goto check_m_exists
@@ -1368,6 +1727,11 @@ exit /b 0
 :ps_start_ps
 if exist "%~dp0started" echo /system/bin/bftpd -D -p 9021 -S
 if not exist "%~dp0started" echo init
+exit /b 0
+
+:ps_poll_fail_ps
+if exist "%~dp0started" exit /b 1
+echo init
 exit /b 0
 
 :check_m_exists
@@ -1435,6 +1799,11 @@ case "$mode" in
     if [ "$cmd" = "ps" ]; then
       if [ -f "$(dirname "$0")/started" ]; then echo "/system/bin/bftpd -D -p 9021 -S"; else echo init; fi
       exit 0
+    fi ;;
+  ps_poll_fail)
+    if [ "$cmd" = "aa" ]; then : > "$(dirname "$0")/started"; exit 0; fi
+    if [ "$cmd" = "ps" ]; then
+      if [ -f "$(dirname "$0")/started" ]; then exit 1; else echo init; exit 0; fi
     fi ;;
   aa_fail)
     if [ "$cmd" = "aa" ]; then exit 1; fi
@@ -1582,7 +1951,11 @@ exit 0
         )
         .await
         .expect("session cache staging should succeed");
-        assert!(staged.ends_with("libfoo-patch.so"), "{staged:?}");
+        let expected_staged = PathBuf::from(ohos_device_path(
+            &dioxus_cli_config::ohos_remote_staging_dir(),
+            "libfoo-patch.so",
+        ));
+        assert_eq!(staged, expected_staged);
 
         let mkdir_error = stage_ohos_file_to_session_cache(
             &hdc,
@@ -1621,7 +1994,14 @@ exit 0
         )
         .await
         .expect("sandbox staging should succeed");
-        assert_eq!(sandbox, "/data/storage/el2/base/files/dx/libfoo-patch.so");
+        assert_eq!(sandbox, ohos_staged_patch_target("libfoo-patch.so"));
+        assert_eq!(
+            sandbox,
+            ohos_device_path(
+                &dioxus_cli_config::ohos_asset_override_dir(),
+                "libfoo-patch.so"
+            )
+        );
 
         let no_name = stage_ohos_file_to_sandbox(
             &hdc,
@@ -1643,15 +2023,20 @@ exit 0
     async fn ohos_bftpd_helper_with_fake_hdc() {
         let dir = TempDir::new().expect("tempdir");
         let hdc = fake_hdc(&dir);
+        let config = OhosBftpdPollConfig {
+            total_timeout: Duration::from_millis(300),
+            initial_interval: Duration::from_millis(10),
+            max_interval: Duration::from_millis(20),
+        };
 
         ensure_ohos_bftpd(&hdc, Some("ok"), "com.example.app")
             .await
             .expect("already running bftpd should return Ok");
-        ensure_ohos_bftpd(&hdc, Some("ps_start"), "com.example.app")
+        ensure_ohos_bftpd_with(&hdc, Some("ps_start"), "com.example.app", config)
             .await
             .expect("bftpd should start and be confirmed");
 
-        let ps_error = ensure_ohos_bftpd(&hdc, Some("ps_fail"), "com.example.app")
+        let ps_error = ensure_ohos_bftpd_with(&hdc, Some("ps_fail"), "com.example.app", config)
             .await
             .expect_err("ps failure should surface")
             .to_string();
@@ -1660,7 +2045,7 @@ exit 0
             "{ps_error}"
         );
 
-        let start_error = ensure_ohos_bftpd(&hdc, Some("aa_fail"), "com.example.app")
+        let start_error = ensure_ohos_bftpd_with(&hdc, Some("aa_fail"), "com.example.app", config)
             .await
             .expect_err("aa process failure should surface")
             .to_string();
@@ -1669,7 +2054,7 @@ exit 0
             "{start_error}"
         );
 
-        let not_started = ensure_ohos_bftpd(&hdc, Some("ps_missing"), "com.example.app")
+        let not_started = ensure_ohos_bftpd_with(&hdc, Some("ps_missing"), "com.example.app", config)
             .await
             .expect_err("missing bftpd should time out")
             .to_string();
@@ -1677,6 +2062,84 @@ exit 0
             not_started.contains("bftpd did not start in time"),
             "{not_started}"
         );
+    }
+
+    /// UT: custom poll config retries until bftpd is confirmed.
+    #[tokio::test]
+    async fn ensure_ohos_bftpd_retries_until_confirmed_with_custom_config() {
+        let dir = TempDir::new().expect("tempdir");
+        let hdc = fake_hdc(&dir);
+        let config = OhosBftpdPollConfig {
+            total_timeout: Duration::from_millis(500),
+            initial_interval: Duration::from_millis(10),
+            max_interval: Duration::from_millis(20),
+        };
+        ensure_ohos_bftpd_with(&hdc, Some("ps_start"), "com.example.app", config)
+            .await
+            .expect("ps_start must be confirmed by polling");
+        ensure_ohos_bftpd_with(&hdc, Some("ok"), "com.example.app", config)
+            .await
+            .expect("already running bftpd must return Ok");
+    }
+
+    /// UT: timeout errors include the last ps output.
+    #[tokio::test]
+    async fn ensure_ohos_bftpd_times_out_with_ps_output() {
+        let dir = TempDir::new().expect("tempdir");
+        let hdc = fake_hdc(&dir);
+        let config = OhosBftpdPollConfig {
+            total_timeout: Duration::from_millis(100),
+            initial_interval: Duration::from_millis(10),
+            max_interval: Duration::from_millis(20),
+        };
+        let error = ensure_ohos_bftpd_with(&hdc, Some("ps_missing"), "com.example.app", config)
+            .await
+            .expect_err("missing bftpd must time out")
+            .to_string();
+        assert!(error.contains("bftpd did not start in time"), "{error}");
+        assert!(error.contains("init"), "{error}");
+    }
+
+    /// UT: zero total timeout bails immediately after the start attempt.
+    #[tokio::test]
+    async fn ohos_bftpd_poll_config_total_timeout_zero_bails_with_last_output() {
+        let dir = TempDir::new().expect("tempdir");
+        let hdc = fake_hdc(&dir);
+        let config = OhosBftpdPollConfig {
+            total_timeout: Duration::ZERO,
+            initial_interval: Duration::from_millis(10),
+            max_interval: Duration::from_millis(20),
+        };
+        let started = std::time::Instant::now();
+        let error = ensure_ohos_bftpd_with(&hdc, Some("ps_missing"), "com.example.app", config)
+            .await
+            .expect_err("zero timeout must fail")
+            .to_string();
+        assert!(error.contains("bftpd did not start in time"), "{error}");
+        assert!(error.contains("init"), "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "zero timeout must not sleep: {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// UT: polling ps failures are treated as not-ready until timeout.
+    #[tokio::test]
+    async fn ensure_ohos_bftpd_polling_ps_failure_times_out() {
+        let dir = TempDir::new().expect("tempdir");
+        let hdc = fake_hdc(&dir);
+        let config = OhosBftpdPollConfig {
+            total_timeout: Duration::from_millis(200),
+            initial_interval: Duration::from_millis(10),
+            max_interval: Duration::from_millis(20),
+        };
+        let error = ensure_ohos_bftpd_with(&hdc, Some("ps_poll_fail"), "com.example.app", config)
+            .await
+            .expect_err("polling ps failure must time out")
+            .to_string();
+        assert!(error.contains("bftpd did not start in time"), "{error}");
+        assert!(!error.contains("Failed to inspect OpenHarmony processes"), "{error}");
     }
 
     #[tokio::test]

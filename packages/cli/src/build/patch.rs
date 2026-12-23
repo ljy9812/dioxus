@@ -1897,6 +1897,16 @@ mod tests {
     fn ohos_staged_patch_target_and_error_display() {
         assert_eq!(
             super::super::ohos_deploy::ohos_staged_patch_target("libfoo-patch.so"),
+            super::super::ohos_deploy::ohos_device_path(
+                &dioxus_cli_config::ohos_asset_override_dir(),
+                "libfoo-patch.so"
+            )
+        );
+        assert_eq!(
+            super::super::ohos_deploy::ohos_device_path(
+                &dioxus_cli_config::resolve_ohos_asset_override_dir(None),
+                "libfoo-patch.so"
+            ),
             "/data/storage/el2/base/files/dx/libfoo-patch.so"
         );
         assert_eq!(

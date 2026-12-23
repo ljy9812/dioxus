@@ -164,7 +164,7 @@ async fn open_ohos_propagates_hdc_failure() {
         "aa".to_string(),
         "start".to_string(),
     ]];
-    let error = execute_ohos_open_commands(&failing, &commands)
+    let error = execute_ohos_open_commands_with_cleanup(&failing, &commands, &[])
         .await
         .expect_err("failing hdc command must propagate")
         .to_string();
@@ -172,7 +172,7 @@ async fn open_ohos_propagates_hdc_failure() {
     assert!(error.contains("[Fail] install failed"), "{error}");
 
     let ok = fake_hdc(&dir, false);
-    execute_ohos_open_commands(&ok, &commands)
+    execute_ohos_open_commands_with_cleanup(&ok, &commands, &[])
         .await
         .expect("successful hdc command must pass");
 
@@ -187,12 +187,169 @@ async fn open_ohos_propagates_hdc_failure() {
         .unwrap_or(production.len());
     let open_body = &production[open_start..open_end];
     assert!(
-        open_body.contains("execute_ohos_open_commands("),
+        open_body.contains("execute_ohos_open_commands_with_cleanup("),
         "{open_body}"
     );
+    assert!(
+        !open_body.contains("execute_ohos_open_commands("),
+        "{open_body}"
+    );
+    assert!(
+        open_body.contains("ohos_planned_env_dirs"),
+        "{open_body}"
+    );
+    assert!(
+        open_body.contains("ohos_env_with_override_dirs"),
+        "{open_body}"
+    );
+    assert!(open_body.contains("ohos_open_rollback_plan"), "{open_body}");
     assert!(open_body.contains("&args"), "{open_body}");
     assert!(!open_body.contains("tokio::task::spawn"), "{open_body}");
     assert!(!open_body.contains("self.spawn_handle"), "{open_body}");
+}
+
+#[cfg(windows)]
+fn logging_fake_hdc(dir: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+    let path = dir.path().join("logging-fake-hdc.cmd");
+    let log = dir.path().join("hdc.log");
+    let script = r#"@echo off
+echo %*>>"%~dp0hdc.log"
+echo %* | findstr /C:"FAIL" >nul
+if not errorlevel 1 (
+  echo [Fail] failed 1>&2
+  exit /b 1
+)
+exit /b 0
+"#;
+    std::fs::write(&path, script.replace('\n', "\r\n")).expect("write logging fake hdc");
+    (path, log)
+}
+
+#[cfg(unix)]
+fn logging_fake_hdc(dir: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.path().join("logging-fake-hdc");
+    let log = dir.path().join("hdc.log");
+    let script = r#"#!/bin/sh
+echo "$@" >> "$(dirname "$0")/hdc.log"
+case " $* " in
+  *" FAIL "*) echo "[Fail] failed" >&2; exit 1 ;;
+esac
+exit 0
+"#;
+    std::fs::write(&path, script).expect("write logging fake hdc");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod logging fake hdc");
+    (path, log)
+}
+
+fn read_hdc_log(log: &Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// UT: a mid-plan failure runs the rollback commands after the failing command.
+#[tokio::test]
+async fn execute_ohos_open_commands_runs_rollback_on_mid_plan_failure() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (hdc, log) = logging_fake_hdc(&dir);
+    let commands = vec![
+        vec!["shell".to_string(), "cmd1".to_string()],
+        vec!["shell".to_string(), "cmd2".to_string(), "FAIL".to_string()],
+        vec!["shell".to_string(), "cmd3".to_string()],
+    ];
+    let rollback = vec![vec![
+        "rport".to_string(),
+        "rm".to_string(),
+        "tcp:8080".to_string(),
+        "tcp:8080".to_string(),
+    ]];
+    let error = execute_ohos_open_commands_with_cleanup(&hdc, &commands, &rollback)
+        .await
+        .expect_err("mid-plan failure must propagate");
+    let error = format!("{error:#}");
+    assert!(error.contains("hdc shell cmd2 FAIL"), "{error}");
+    let calls = read_hdc_log(&log);
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(calls[0].contains("cmd1"), "{calls:?}");
+    assert!(calls[1].contains("cmd2"), "{calls:?}");
+    assert!(calls[2].contains("rport rm tcp:8080 tcp:8080"), "{calls:?}");
+}
+
+/// UT: a failure on the first command skips rollback.
+#[tokio::test]
+async fn execute_ohos_open_commands_skips_rollback_on_first_failure() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (hdc, log) = logging_fake_hdc(&dir);
+    let commands = vec![
+        vec!["shell".to_string(), "cmd1".to_string(), "FAIL".to_string()],
+        vec!["shell".to_string(), "cmd2".to_string()],
+    ];
+    let rollback = vec![vec!["rport".to_string(), "rm".to_string()]];
+    let error = execute_ohos_open_commands_with_cleanup(&hdc, &commands, &rollback)
+        .await
+        .expect_err("first failure must propagate");
+    let error = format!("{error:#}");
+    assert!(error.contains("hdc shell cmd1 FAIL"), "{error}");
+    let calls = read_hdc_log(&log);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(calls[0].contains("cmd1"), "{calls:?}");
+    assert!(!calls.iter().any(|call| call.contains("rport")), "{calls:?}");
+}
+
+/// UT: rollback failures are merged into the original launch error.
+#[tokio::test]
+async fn execute_ohos_open_commands_merges_rollback_failure() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (hdc, log) = logging_fake_hdc(&dir);
+    let commands = vec![
+        vec!["shell".to_string(), "cmd1".to_string()],
+        vec!["shell".to_string(), "cmd2".to_string(), "FAIL".to_string()],
+    ];
+    let rollback = vec![vec![
+        "rport".to_string(),
+        "rm".to_string(),
+        "tcp:8080".to_string(),
+        "tcp:8080".to_string(),
+        "FAIL".to_string(),
+    ]];
+    let error = execute_ohos_open_commands_with_cleanup(&hdc, &commands, &rollback)
+        .await
+        .expect_err("mid-plan failure must propagate");
+    let error = format!("{error:#}");
+    assert!(error.contains("hdc shell cmd2 FAIL"), "{error}");
+    assert!(error.contains("roll back"), "{error}");
+    assert!(error.contains("tcp:8080"), "{error}");
+    let calls = read_hdc_log(&log);
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(calls[2].contains("rport"), "{calls:?}");
+}
+
+/// UT: a fully successful plan never runs rollback commands.
+#[tokio::test]
+async fn execute_ohos_open_commands_success_runs_no_rollback() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (hdc, log) = logging_fake_hdc(&dir);
+    let commands = vec![
+        vec!["shell".to_string(), "cmd1".to_string()],
+        vec!["shell".to_string(), "cmd2".to_string()],
+    ];
+    let rollback = vec![vec![
+        "rport".to_string(),
+        "rm".to_string(),
+        "FAIL".to_string(),
+    ]];
+    execute_ohos_open_commands_with_cleanup(&hdc, &commands, &rollback)
+        .await
+        .expect("successful plan must pass without rollback");
+    let calls = read_hdc_log(&log);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(!calls.iter().any(|call| call.contains("rport")), "{calls:?}");
 }
 
 /// UT: soft_kill force-stop failures return an error naming the bundle.

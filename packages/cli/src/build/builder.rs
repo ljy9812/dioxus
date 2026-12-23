@@ -28,7 +28,8 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 
 use super::ohos_deploy::{
     copy_ohos_staged_file_to_sandbox, ensure_hdc_success, ohos_asset_push_outcome,
-    ohos_debugger_attach_plan_or_err, ohos_force_stop_command, ohos_open_command_plan,
+    ohos_debugger_attach_plan_or_err, ohos_device_path, ohos_env_with_override_dirs,
+    ohos_force_stop_command, ohos_open_command_plan, ohos_open_rollback_plan,
     parse_ohos_pidof_output, stage_ohos_file_to_sandbox, stage_ohos_file_to_session_cache,
     write_ohos_env_file,
 };
@@ -42,21 +43,59 @@ fn ohos_launch_failed_log(application_id: &str, error: &str) -> String {
     format!("Failed to launch OpenHarmony app ({application_id}): {error}")
 }
 
-/// Run every `hdc` command in the launch plan, failing on the first error.
-async fn execute_ohos_open_commands(hdc: &Path, commands: &[Vec<String>]) -> Result<()> {
-    for command_args in commands {
+/// Run every `hdc` command in the launch plan, rolling back on mid-plan failure.
+///
+/// Commands are executed in order. When a command fails at index > 0, the
+/// `rollback_commands` are run best-effort and any rollback failure is merged
+/// into the returned error; a failure at index 0 returns the original error
+/// without running rollback. A fully successful plan never runs rollback.
+async fn execute_ohos_open_commands_with_cleanup(
+    hdc: &Path,
+    commands: &[Vec<String>],
+    rollback_commands: &[Vec<String>],
+) -> Result<()> {
+    for (index, command_args) in commands.iter().enumerate() {
         let label = format!("hdc {}", command_args.join(" "));
-        let output = Command::new(hdc)
-            .args(command_args)
-            .output()
-            .await
-            .with_context(|| format!("Failed to run {label}"))?;
-        ensure_hdc_success(
-            &label,
-            output.status.success(),
-            &String::from_utf8_lossy(&output.stdout),
-            &String::from_utf8_lossy(&output.stderr),
-        )?;
+        let result = match Command::new(hdc).args(command_args).output().await {
+            Ok(output) => ensure_hdc_success(
+                &label,
+                output.status.success(),
+                &String::from_utf8_lossy(&output.stdout),
+                &String::from_utf8_lossy(&output.stderr),
+            ),
+            Err(err) => Err(err).with_context(|| format!("Failed to run {label}")),
+        };
+        let Err(err) = result else {
+            continue;
+        };
+        if index == 0 {
+            return Err(err);
+        }
+
+        let mut cleanup_error = None;
+        for rollback in rollback_commands {
+            let rollback_label = format!("hdc {}", rollback.join(" "));
+            let rollback_result = match Command::new(hdc).args(rollback).output().await {
+                Ok(output) => ensure_hdc_success(
+                    &rollback_label,
+                    output.status.success(),
+                    &String::from_utf8_lossy(&output.stdout),
+                    &String::from_utf8_lossy(&output.stderr),
+                ),
+                Err(rollback_err) => {
+                    Err(rollback_err).with_context(|| format!("Failed to run {rollback_label}"))
+                }
+            };
+            if let Err(cleanup_err) = rollback_result {
+                cleanup_error.get_or_insert_with(|| format!("{cleanup_err:#}"));
+            }
+        }
+        return match cleanup_error {
+            Some(cleanup_error) => Err(anyhow::anyhow!(
+                "{err:#}; failed to roll back port forwarding: {cleanup_error}"
+            )),
+            None => Err(err),
+        };
     }
     Ok(())
 }
@@ -1234,7 +1273,10 @@ impl AppBuilder {
         let staged_target =
             stage_ohos_file_to_session_cache(&hdc, device, changed_file, bundled_name).await?;
 
-        let sandbox_target = dioxus_cli_config::ohos_asset_override_dir().join(bundled_name);
+        let sandbox_target = PathBuf::from(ohos_device_path(
+            &dioxus_cli_config::ohos_asset_override_dir(),
+            &bundled_name.to_string_lossy(),
+        ));
         let application_id = self.build.bundle_identifier()?;
         copy_ohos_staged_file_to_sandbox(
             &hdc,
@@ -1852,7 +1894,9 @@ impl AppBuilder {
         let device = self.build.device_name.clone();
         let hdc = self.build.workspace.ohos_tools()?.hdc()?;
         let port = devserver_socket.port();
-        let remote_cache = dioxus_cli_config::ohos_session_cache_dir();
+        let remote_env_dirs = dioxus_cli_config::ohos_planned_env_dirs();
+        let envs =
+            ohos_env_with_override_dirs(&envs, &dioxus_cli_config::ohos_asset_override_dir());
         let env_file = write_ohos_env_file(&session_cache, &envs)?;
         let commands = ohos_open_command_plan(
             device.as_deref(),
@@ -1860,11 +1904,12 @@ impl AppBuilder {
             port,
             &hap_path,
             &env_file,
-            &remote_cache,
+            &remote_env_dirs,
             &args,
         );
+        let rollback = ohos_open_rollback_plan(device.as_deref(), port);
 
-        match execute_ohos_open_commands(&hdc, &commands).await {
+        match execute_ohos_open_commands_with_cleanup(&hdc, &commands, &rollback).await {
             Ok(()) => {
                 tracing::info!("{}", ohos_launched_log(&application_id));
                 Ok(())
