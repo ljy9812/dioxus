@@ -1,3 +1,13 @@
+//! # Platform support
+//!
+//! Runs on desktop (`desktop` feature) and on OpenHarmony (`--no-default-features --features mobile`,
+//! which exposes the desktop runtime as `dioxus::mobile`). Verify the OpenHarmony build with:
+//!
+//! ```sh
+//! cargo check --no-default-features --features mobile --target aarch64-unknown-linux-ohos --example file_upload
+//! ```
+//!
+
 //! This example shows how to use the `file` methods on FormEvent and DragEvent to handle file uploads and drops.
 //!
 //! Dioxus intercepts these events and provides a Rusty interface to the file data. Since we want this interface to
@@ -18,7 +28,7 @@ struct UploadedFile {
     contents: String,
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     let mut enable_directory_upload = use_signal(|| false);
     let mut files_uploaded = use_signal(|| Vec::new() as Vec<UploadedFile>);
     let mut hovered = use_signal(|| false);

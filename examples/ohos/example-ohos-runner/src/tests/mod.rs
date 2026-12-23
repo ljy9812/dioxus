@@ -566,3 +566,150 @@ mod skip_reason_checks {
         assert_eq!(manual_panel_unavailable_message(true, true), "");
     }
 }
+
+#[cfg(test)]
+mod p4_checks {
+    const P4_EXAMPLES: &[(&str, &str, &str)] = &[
+        (
+            include_str!("../../../../../examples/08-apis/file_upload.rs"),
+            "file_upload",
+            "FileUploadExample",
+        ),
+        (
+            include_str!("../../../../../examples/08-apis/logging.rs"),
+            "logging",
+            "LoggingExample",
+        ),
+        (
+            include_str!("../../../../../examples/08-apis/on_visible.rs"),
+            "on_visible",
+            "OnVisibleExample",
+        ),
+        (
+            include_str!("../../../../../examples/08-apis/read_size.rs"),
+            "read_size",
+            "ReadSizeExample",
+        ),
+        (
+            include_str!("../../../../../examples/08-apis/control_focus.rs"),
+            "control_focus",
+            "ControlFocusExample",
+        ),
+        (
+            include_str!("../../../../../examples/08-apis/on_resize.rs"),
+            "on_resize",
+            "OnResizeExample",
+        ),
+    ];
+
+    const P4_DOC_FILES: &[(&str, &str)] = &[
+        (
+            "shortcut",
+            include_str!("../../../../../examples/08-apis/shortcut.rs"),
+        ),
+        (
+            "multiwindow",
+            include_str!("../../../../../examples/08-apis/multiwindow.rs"),
+        ),
+        (
+            "notification",
+            include_str!("../../../../../examples/08-apis/notification.rs"),
+        ),
+        (
+            "ssr",
+            include_str!("../../../../../examples/08-apis/ssr.rs"),
+        ),
+        (
+            "file_upload",
+            include_str!("../../../../../examples/08-apis/file_upload.rs"),
+        ),
+        (
+            "logging",
+            include_str!("../../../../../examples/08-apis/logging.rs"),
+        ),
+        (
+            "on_visible",
+            include_str!("../../../../../examples/08-apis/on_visible.rs"),
+        ),
+        (
+            "read_size",
+            include_str!("../../../../../examples/08-apis/read_size.rs"),
+        ),
+        (
+            "control_focus",
+            include_str!("../../../../../examples/08-apis/control_focus.rs"),
+        ),
+        (
+            "on_resize",
+            include_str!("../../../../../examples/08-apis/on_resize.rs"),
+        ),
+    ];
+
+    /// UT for p4 example adaptation and runner mounting.
+    /// # Brief: the six 08-apis examples expose `pub fn app` and are mounted in
+    /// `examples/mod.rs`, `views/example.rs` and `catalog.rs` without adding runner cases.
+    #[test]
+    fn ut_p4_examples_are_adapted_and_mounted() {
+        let mounts = include_str!("../examples/mod.rs");
+        let views = include_str!("../views/example.rs");
+        let catalog = include_str!("../catalog.rs");
+        let cargo = include_str!("../../Cargo.toml");
+        assert!(
+            cargo.contains("dioxus-html = { workspace = true }"),
+            "runner Cargo.toml must depend on dioxus-html for file_upload.rs"
+        );
+        for (source, name, view) in P4_EXAMPLES {
+            assert!(
+                source.contains("pub fn app"),
+                "{name} must expose pub fn app"
+            );
+            assert!(
+                mounts.contains(&format!("08-apis/{name}.rs")),
+                "examples/mod.rs must mount {name}"
+            );
+            assert!(
+                mounts.contains(&format!("pub mod {name};")),
+                "examples/mod.rs must declare pub mod {name}"
+            );
+            assert!(
+                views.contains(&format!("\"{name}\" => rsx! {{ examples::{view} {{}} }}")),
+                "views/example.rs must render {name} via {view}"
+            );
+            assert!(
+                catalog.contains(&format!("id: \"{name}\"")),
+                "catalog must list {name}"
+            );
+        }
+        assert_eq!(
+            super::all().len(),
+            34,
+            "p4 example mounting must not add runner cases"
+        );
+    }
+
+    /// UT for p4 example platform documentation.
+    /// # Brief: the ten documented examples carry `//!` docs naming OpenHarmony and the
+    /// canonical OHOS compile command.
+    #[test]
+    fn ut_p4_examples_have_platform_docs() {
+        for (name, source) in P4_DOC_FILES {
+            let docs: String = source
+                .lines()
+                .filter(|line| line.trim_start().starts_with("//!"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                docs.contains("OpenHarmony") || docs.contains("OHOS"),
+                "{name} docs must name OpenHarmony/OHOS: {docs}"
+            );
+            assert!(
+                docs.contains("--no-default-features --features mobile"),
+                "{name} docs must include the OHOS feature command: {docs}"
+            );
+            assert!(
+                docs.contains("aarch64-unknown-linux-ohos"),
+                "{name} docs must include the OHOS target triple: {docs}"
+            );
+        }
+    }
+}

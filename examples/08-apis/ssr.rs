@@ -1,3 +1,13 @@
+//! # Platform support
+//!
+//! Non-UI example that prints rendered HTML to stdout; it is not mounted in the OpenHarmony
+//! runner. Verify that it still compiles for OpenHarmony with:
+//!
+//! ```sh
+//! cargo check --no-default-features --features mobile --target aarch64-unknown-linux-ohos --example ssr
+//! ```
+//!
+
 //! Example: SSR
 //!
 //! This example shows how we can render the Dioxus Virtualdom using SSR.

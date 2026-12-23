@@ -1,3 +1,13 @@
+//! # Platform support
+//!
+//! Runs on desktop (`desktop` feature) and on OpenHarmony (`--no-default-features --features mobile`,
+//! which exposes the desktop runtime as `dioxus::mobile`). Verify the OpenHarmony build with:
+//!
+//! ```sh
+//! cargo check --no-default-features --features mobile --target aarch64-unknown-linux-ohos --example logging
+//! ```
+//!
+
 //! Dioxus ships out-of-the-box with tracing hooks that integrate with the Dioxus-CLI.
 //!
 //! The built-in tracing-subscriber automatically sets up a wasm panic hook and wires up output
@@ -11,7 +21,7 @@
 //!
 //! To use the dioxus logger in your app, simply call any of the tracing functions (info!(), warn!(), error!())
 
-use dioxus::logger::tracing::{Level, debug, error, info, warn};
+use dioxus::logger::tracing::{debug, error, info, warn, Level};
 use dioxus::prelude::*;
 
 fn main() {
@@ -25,7 +35,7 @@ fn main() {
     dioxus::launch(app);
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     rsx! {
         div {
             h1 { "Logger demo" }

@@ -1,3 +1,13 @@
+//! # Platform support
+//!
+//! Runs on desktop (`desktop` feature) and on OpenHarmony (`--no-default-features --features mobile`,
+//! which exposes the desktop runtime as `dioxus::mobile`). Verify the OpenHarmony build with:
+//!
+//! ```sh
+//! cargo check --no-default-features --features mobile --target aarch64-unknown-linux-ohos --example control_focus
+//! ```
+//!
+
 //! Managing focus
 //!
 //! This example shows how to manage focus in a Dioxus application. We implement a "roulette" that focuses on each input
@@ -14,7 +24,7 @@ fn main() {
     dioxus::launch(app);
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     // Element data is stored as Rc<MountedData> so we can clone it and pass it around
     let mut elements = use_signal(Vec::<Rc<MountedData>>::new);
     let mut running = use_signal(|| true);

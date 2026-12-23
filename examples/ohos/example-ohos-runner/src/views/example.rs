@@ -30,6 +30,12 @@ pub fn ExamplePage(id: &'static str) -> Element {
                 "drag_and_drop" => rsx! { examples::DragAndDropExample {} },
                 "eval" => rsx! { examples::EvalExample {} },
                 "notification" => rsx! { examples::NotificationExample {} },
+                "file_upload" => rsx! { examples::FileUploadExample {} },
+                "logging" => rsx! { examples::LoggingExample {} },
+                "on_visible" => rsx! { examples::OnVisibleExample {} },
+                "read_size" => rsx! { examples::ReadSizeExample {} },
+                "control_focus" => rsx! { examples::ControlFocusExample {} },
+                "on_resize" => rsx! { examples::OnResizeExample {} },
                 #[cfg(any(target_env = "ohos", feature = "desktop"))]
                 "multiwindow" => rsx! { examples::MultiwindowExample {} },
                 #[cfg(any(target_env = "ohos", feature = "desktop"))]

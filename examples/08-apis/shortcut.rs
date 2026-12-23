@@ -1,3 +1,13 @@
+//! # Platform support
+//!
+//! Uses `dioxus::desktop` on desktop (`desktop` feature) and `dioxus::mobile` on OpenHarmony.
+//! Build for OpenHarmony with `--no-default-features --features mobile`; verify with:
+//!
+//! ```sh
+//! cargo check --no-default-features --features mobile --target aarch64-unknown-linux-ohos --example shortcut
+//! ```
+//!
+
 //! Add global shortcuts to your app while a component is active
 //!
 //! This demo shows how to add a global shortcut to your app that toggles a signal. You could use this to implement

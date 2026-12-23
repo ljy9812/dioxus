@@ -1,3 +1,13 @@
+//! # Platform support
+//!
+//! Uses `dioxus::desktop::window()` on desktop (`desktop` feature) and `dioxus::mobile::window()`
+//! on OpenHarmony. Build for OpenHarmony with `--no-default-features --features mobile`; verify with:
+//!
+//! ```sh
+//! cargo check --no-default-features --features mobile --target aarch64-unknown-linux-ohos --example multiwindow
+//! ```
+//!
+
 //! Multiwindow example
 //!
 //! This example shows how to implement a simple multiwindow application using dioxus.

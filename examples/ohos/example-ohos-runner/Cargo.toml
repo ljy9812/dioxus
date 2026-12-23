@@ -28,6 +28,8 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 # Used by `08-apis/eval.rs`, which is mounted with `#[path]`.
 async-std = "1.13.1"
+# Used by `08-apis/file_upload.rs` (`dioxus_html::FileData`), mounted with `#[path]`.
+dioxus-html = { workspace = true }
 
 # The `../../../../deps-tauri3/...` paths expect a `deps-tauri3` checkout that
 # is a sibling of the `dioxus` repository root (four levels up from this crate).

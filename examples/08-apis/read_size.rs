@@ -1,3 +1,13 @@
+//! # Platform support
+//!
+//! Runs on desktop (`desktop` feature) and on OpenHarmony (`--no-default-features --features mobile`,
+//! which exposes the desktop runtime as `dioxus::mobile`). Verify the OpenHarmony build with:
+//!
+//! ```sh
+//! cargo check --no-default-features --features mobile --target aarch64-unknown-linux-ohos --example read_size
+//! ```
+//!
+
 //! Read the size of elements using the MountedData struct.
 //!
 //! Whenever an Element is finally mounted to the Dom, its data is available to be read.
@@ -12,7 +22,7 @@ fn main() {
     dioxus::launch(app);
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     let mut div_element = use_signal(|| None as Option<Rc<MountedData>>);
     let mut dimensions = use_signal(Rect::zero);
 

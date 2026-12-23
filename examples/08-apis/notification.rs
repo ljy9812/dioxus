@@ -1,3 +1,15 @@
+//! # Platform support
+//!
+//! The notification UI is functional only on OpenHarmony, where `dioxus::mobile` (the OHOS alias
+//! of `dioxus-desktop` under `--no-default-features --features mobile`) provides the `notification`
+//! module. Desktop builds without the `desktop`/`mobile` feature render the unavailable message.
+//! Verify the OpenHarmony build with:
+//!
+//! ```sh
+//! cargo check --no-default-features --features mobile --target aarch64-unknown-linux-ohos --example notification
+//! ```
+//!
+
 //! This example posts system notifications on OpenHarmony.
 //!
 //! The bridge is set up by `dioxus::launch` (the `ohos.notification` plugin is

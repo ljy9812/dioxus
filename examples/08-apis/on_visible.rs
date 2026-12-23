@@ -1,3 +1,13 @@
+//! # Platform support
+//!
+//! Runs on desktop (`desktop` feature) and on OpenHarmony (`--no-default-features --features mobile`,
+//! which exposes the desktop runtime as `dioxus::mobile`). Verify the OpenHarmony build with:
+//!
+//! ```sh
+//! cargo check --no-default-features --features mobile --target aarch64-unknown-linux-ohos --example on_visible
+//! ```
+//!
+
 //! Port of the https://codepen.io/ryanfinni/pen/VwZeGxN example
 
 use dioxus::prelude::*;
@@ -6,7 +16,7 @@ fn main() {
     dioxus::launch(app);
 }
 
-fn app() -> Element {
+pub fn app() -> Element {
     let mut animated_classes = use_signal(|| ["animated-text", ""]);
 
     rsx! {
