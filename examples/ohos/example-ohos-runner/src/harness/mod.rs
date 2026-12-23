@@ -563,6 +563,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous_device = device();
+        let previous_base = base_path();
 
         let first = std::env::temp_dir().join(format!("runner-refresh-a-{}", std::process::id()));
         let second = std::env::temp_dir().join(format!("runner-refresh-b-{}", std::process::id()));
@@ -589,6 +590,14 @@ mod tests {
         assert_eq!(device(), second_device);
 
         set_device(previous_device);
+        match previous_base {
+            Some(path) => set_base_path(&path),
+            None => {
+                *BASE_PATH
+                    .write()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            }
+        }
     }
 
     /// UT for runner dead-code allow cleanup.

@@ -86,7 +86,9 @@ impl WryQueue {
         if !myself.websocket.is_enabled() {
             // Hot-patch edits are disabled; resolve immediately so the caller does not wait.
             let (tx, rx) = oneshot::channel();
-            let _ = tx.send(());
+            if tx.send(()).is_err() {
+                tracing::debug!("edits disabled; immediate flush receiver already dropped");
+            }
             myself.edits_in_progress = Some(rx);
             return;
         }
@@ -797,6 +799,146 @@ mod tests {
             !production.contains(".unwrap()"),
             "edits.rs production must not call .unwrap()"
         );
+    }
+
+    /// UT for `start_server`.
+    /// # Brief: binds an ephemeral localhost port and reports the bound port in the location.
+    #[test]
+    fn ut_start_server_binds_ephemeral_port() {
+        let (location, server) = start_server().expect("start_server should bind");
+        assert!(location.is_enabled());
+        assert_ne!(location.port, 0);
+        assert_eq!(
+            server.local_addr().expect("local addr").port(),
+            location.port
+        );
+    }
+
+    /// UT for `accept_loop` restarting the server after an accept error.
+    /// # Brief: a nonblocking listener yields `WouldBlock`, then `start_server` succeeds and the
+    /// location is replaced and waiters are notified.
+    #[test]
+    fn ut_accept_loop_restarts_after_accept_error() {
+        let listener = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0)).expect("bind listener");
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
+        let current_location = Arc::new(Mutex::new(ServerLocation::disabled()));
+        let notify = Arc::new(ServerLocationNotify::new());
+        let connections = Arc::new(RwLock::new(HashMap::new()));
+        let mut waiter = Box::pin(notify.notified());
+        assert!(matches!(poll_once(&mut waiter), Poll::Pending));
+
+        let notify_thread = notify.clone();
+        let location_thread = current_location.clone();
+        std::thread::spawn(move || {
+            EditWebsocket::accept_loop(notify_thread, listener, location_thread, connections);
+        });
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let port = current_location.lock().expect("location lock").port;
+            if port != 0 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "accept_loop must restart the edit server within 2s"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(matches!(poll_once(&mut waiter), Poll::Ready(())));
+    }
+
+    fn ws_addr_and_path(path: &str) -> (SocketAddr, String) {
+        let rest = path.strip_prefix("ws://").expect("ws:// prefix");
+        let (addr, path) = rest.split_once('/').expect("path separator");
+        (addr.parse().expect("socket addr"), format!("/{path}"))
+    }
+
+    fn connect_with_timeout(
+        addr: SocketAddr,
+        path: &str,
+    ) -> Result<tungstenite::WebSocket<TcpStream>, String> {
+        let stream = TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2))
+            .map_err(|error| error.to_string())?;
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .map_err(|error| error.to_string())?;
+        stream
+            .set_write_timeout(Some(std::time::Duration::from_secs(2)))
+            .map_err(|error| error.to_string())?;
+        let url = format!("ws://{addr}{path}");
+        tungstenite::client::client(url, stream)
+            .map(|(websocket, _)| websocket)
+            .map_err(|error| error.to_string())
+    }
+
+    /// UT for `handle_connection` rejecting invalid websocket paths and keys.
+    /// # Brief: malformed webview IDs, missing keys and wrong keys are rejected by the handshake
+    /// callback instead of registering a connection.
+    #[test]
+    fn ut_handle_connection_rejects_invalid_requests() {
+        let websocket = EditWebsocket::start_on(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let queue = websocket.create_queue();
+        let (addr, path) = ws_addr_and_path(&queue.edits_path());
+        let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        assert_eq!(segments.len(), 2, "edits path must be /<id>/<key>: {path}");
+        let id = segments[0];
+        let key = segments[1];
+        let invalid_paths = [
+            format!("/not-a-number/{key}"),
+            format!("/{id}"),
+            format!("/{id}/wrong-key"),
+        ];
+        for invalid in invalid_paths {
+            assert!(
+                connect_with_timeout(addr, &invalid).is_err(),
+                "handshake must reject {invalid}"
+            );
+        }
+    }
+
+    /// UT for the enabled edit websocket roundtrip.
+    /// # Brief: the server sends its key, accepts edits, waits for a binary acknowledgement and
+    /// resolves `poll_edits_flushed` once the acknowledgement arrives.
+    #[test]
+    fn ut_enabled_queue_send_edits_roundtrip() {
+        let websocket = EditWebsocket::start_on(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let queue = websocket.create_queue();
+        let (addr, path) = ws_addr_and_path(&queue.edits_path());
+        let mut client = connect_with_timeout(addr, &path).expect("client handshake");
+
+        let key_message = client.read().expect("server key message");
+        assert_eq!(
+            key_message,
+            tungstenite::Message::Text(queue.required_server_key().into())
+        );
+
+        queue.send_edits();
+        let edits_message = client.read().expect("edits message");
+        assert!(
+            matches!(edits_message, tungstenite::Message::Binary(_)),
+            "expected binary edits message, got {edits_message:?}"
+        );
+        client
+            .send(tungstenite::Message::Binary(Vec::<u8>::new().into()))
+            .expect("send acknowledgement");
+
+        let waker = futures_util::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if matches!(queue.poll_edits_flushed(&mut cx), Poll::Ready(())) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "poll_edits_flushed must resolve after the client acknowledgement"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = client.close(None);
     }
 
     /// UT for `WryQueue::edits_script`.

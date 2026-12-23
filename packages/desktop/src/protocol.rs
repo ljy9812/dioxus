@@ -87,15 +87,20 @@ pub(super) fn desktop_handler(
         }
     }
 
-    match dioxus_asset_resolver::native::serve_asset(request.uri().path()) {
-        Ok(res) => responder.respond(res),
+    serve_asset_or_500(request.uri().path(), |response| responder.respond(response));
+}
+
+/// Serves an asset path, responding with 500 when asset resolution or reading fails.
+fn serve_asset_or_500(path: &str, respond: impl FnOnce(Response<Vec<u8>>)) {
+    match dioxus_asset_resolver::native::serve_asset(path) {
+        Ok(res) => respond(res),
         Err(err) => {
             tracing::warn!(
-                path = request.uri().path(),
+                path,
                 %err,
                 "failed to serve asset; responding with 500"
             );
-            responder.respond(error_response(
+            respond(error_response(
                 500,
                 String::from("Failed to serve asset").into_bytes(),
             ))
@@ -609,6 +614,27 @@ mod tests {
         let response = error_response(99, b"x".to_vec());
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(response.body().as_slice(), b"x");
+    }
+
+    /// UT for `serve_asset_or_500`.
+    /// # Brief: missing assets produce a 404 response, while an unreadable directory path
+    /// exercises the 500 fallback response body.
+    #[test]
+    fn ut_serve_asset_or_500_handles_missing_and_error_paths() {
+        let mut captured = None;
+        serve_asset_or_500("/__dioxus_missing_asset_for_test__", |response| {
+            captured = Some(response);
+        });
+        let response = captured.expect("responder should be called");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let directory = std::env::temp_dir();
+        let directory_path = directory.to_str().expect("temp dir should be UTF-8");
+        let mut captured = None;
+        serve_asset_or_500(directory_path, |response| captured = Some(response));
+        let response = captured.expect("responder should be called");
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.body().as_slice(), b"Failed to serve asset");
     }
 
     /// UT for `parse_file_dialog_request` error contexts.

@@ -177,7 +177,7 @@ mod tests {
     }
 
     /// Subprocess entry point for `report_writer_start_uses_report_dir`; it
-    /// sets the global base path in a fresh process so the shared `OnceLock`
+    /// sets the global base path in a fresh process so the shared `RwLock`
     /// cannot race with the harness tests.
     #[test]
     fn report_writer_start_child() {
