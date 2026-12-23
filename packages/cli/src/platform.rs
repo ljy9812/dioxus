@@ -51,6 +51,28 @@ pub(crate) enum Platform {
     Unknown,
 }
 
+/// Map host OS flags to the platform selected by the `desktop` alias.
+///
+/// OHOS takes precedence because `cfg!(unix)` is also true there.
+fn desktop_alias_platform(
+    is_macos: bool,
+    is_windows: bool,
+    is_unix: bool,
+    is_ohos: bool,
+) -> Option<Platform> {
+    if is_ohos {
+        Some(Platform::Ohos)
+    } else if is_macos {
+        Some(Platform::MacOS)
+    } else if is_windows {
+        Some(Platform::Windows)
+    } else if is_unix {
+        Some(Platform::Linux)
+    } else {
+        None
+    }
+}
+
 impl Platform {
     fn from_identifier(identifier: &str) -> std::result::Result<Self, clap::Error> {
         match identifier {
@@ -63,20 +85,18 @@ impl Platform {
             "ohos" => Ok(Self::Ohos),
             "server" => Ok(Self::Server),
             "liveview" => Ok(Self::Liveview),
-            "desktop" => {
-                if cfg!(target_os = "macos") {
-                    Ok(Self::MacOS)
-                } else if cfg!(target_os = "windows") {
-                    Ok(Self::Windows)
-                } else if cfg!(unix) {
-                    Ok(Self::Linux)
-                } else {
-                    Err(clap::Error::raw(
-                        clap::error::ErrorKind::InvalidValue,
-                        "Desktop alias is not supported on this platform",
-                    ))
-                }
-            }
+            "desktop" => desktop_alias_platform(
+                cfg!(target_os = "macos"),
+                cfg!(target_os = "windows"),
+                cfg!(unix),
+                cfg!(target_env = "ohos"),
+            )
+            .ok_or_else(|| {
+                clap::Error::raw(
+                    clap::error::ErrorKind::InvalidValue,
+                    "Desktop alias is not supported on this platform",
+                )
+            }),
             _ => Err(clap::Error::raw(
                 clap::error::ErrorKind::InvalidValue,
                 format!("Unknown platform: {identifier}"),
@@ -286,18 +306,35 @@ pub(crate) enum BundleFormat {
     Ohos,
 }
 
+/// Map host OS flags to the native bundle format.
+fn host_bundle_format(
+    is_macos: bool,
+    is_windows: bool,
+    is_linux: bool,
+    is_ohos: bool,
+) -> BundleFormat {
+    if is_ohos {
+        BundleFormat::Ohos
+    } else if is_macos {
+        BundleFormat::MacOS
+    } else if is_windows {
+        BundleFormat::Windows
+    } else if is_linux {
+        BundleFormat::Linux
+    } else {
+        BundleFormat::Web
+    }
+}
+
 impl BundleFormat {
     /// The native "desktop" host app format.
     pub(crate) fn host() -> Self {
-        if cfg!(target_os = "macos") {
-            Self::MacOS
-        } else if cfg!(target_os = "windows") {
-            Self::Windows
-        } else if cfg!(target_os = "linux") {
-            Self::Linux
-        } else {
-            Self::Web
-        }
+        host_bundle_format(
+            cfg!(target_os = "macos"),
+            cfg!(target_os = "windows"),
+            cfg!(target_os = "linux"),
+            cfg!(target_env = "ohos"),
+        )
     }
 
     /// Get the name of the folder we need to generate for this platform
@@ -386,5 +423,76 @@ impl Display for BundleFormat {
             BundleFormat::Android => "android",
             BundleFormat::Ohos => "ohos",
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// UT: desktop alias maps host OS flags with OHOS taking precedence.
+    #[test]
+    fn desktop_alias_platform_matrix() {
+        assert_eq!(
+            desktop_alias_platform(false, false, true, true),
+            Some(Platform::Ohos)
+        );
+        assert_eq!(
+            desktop_alias_platform(true, false, true, true),
+            Some(Platform::Ohos)
+        );
+        assert_eq!(
+            desktop_alias_platform(true, false, true, false),
+            Some(Platform::MacOS)
+        );
+        assert_eq!(
+            desktop_alias_platform(false, true, false, false),
+            Some(Platform::Windows)
+        );
+        assert_eq!(
+            desktop_alias_platform(false, false, true, false),
+            Some(Platform::Linux)
+        );
+        assert_eq!(desktop_alias_platform(false, false, false, false), None);
+    }
+
+    /// UT: host bundle format maps host OS flags with OHOS taking precedence.
+    #[test]
+    fn host_bundle_format_matrix() {
+        assert_eq!(
+            host_bundle_format(false, false, true, true),
+            BundleFormat::Ohos
+        );
+        assert_eq!(
+            host_bundle_format(true, false, false, true),
+            BundleFormat::Ohos
+        );
+        assert_eq!(
+            host_bundle_format(false, false, true, false),
+            BundleFormat::Linux
+        );
+        assert_eq!(
+            host_bundle_format(false, true, false, false),
+            BundleFormat::Windows
+        );
+        assert_eq!(
+            host_bundle_format(true, false, false, false),
+            BundleFormat::MacOS
+        );
+        assert_eq!(
+            host_bundle_format(false, false, false, false),
+            BundleFormat::Web
+        );
+    }
+
+    /// UT: host detection checks the OHOS target environment.
+    #[test]
+    fn platform_host_detection_checks_target_env_ohos() {
+        let source = include_str!("platform.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+        assert!(
+            production.contains("target_env = \"ohos\""),
+            "platform host detection must check target_env = \"ohos\""
+        );
     }
 }
