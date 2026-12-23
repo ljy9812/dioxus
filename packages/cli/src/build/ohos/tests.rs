@@ -685,3 +685,200 @@ fn first_device_serial_parses_targets_output() {
         "first_device_serial must check hdc exit status"
     );
 }
+
+fn triple(text: &str) -> Triple {
+    text.parse().expect("valid triple")
+}
+
+fn write_lldb_candidate(root: &Path, relative: &str) {
+    let path = root.join(relative);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("create lldb candidate dir");
+    }
+    std::fs::write(&path, b"lldb").expect("write lldb-server candidate");
+}
+
+fn ohos_tools_for_test(sdk_root: &Path) -> OhosTools {
+    let native_root = sdk_root.join("native");
+    std::fs::create_dir_all(native_root.join("llvm").join("bin")).expect("create native root");
+    OhosTools {
+        sdk_root: sdk_root.to_path_buf(),
+        native_root,
+    }
+}
+
+/// UT: device lldb-server resolves from the clang resource directory for the
+/// target ABI, preferring newer clang versions and never host `llvm/bin`.
+#[test]
+fn ohos_lldb_server_resolves_device_abi_from_clang_resource_dir() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let tools = ohos_tools_for_test(dir.path());
+    for abi in ["aarch64-linux-ohos", "arm-linux-ohos", "x86_64-linux-ohos"] {
+        write_lldb_candidate(
+            dir.path(),
+            &format!("native/llvm/lib/clang/15.0.4/bin/{abi}/lldb-server"),
+        );
+    }
+    write_lldb_candidate(
+        dir.path(),
+        "native/llvm/lib/clang/20.0.0/bin/aarch64-linux-ohos/lldb-server",
+    );
+
+    assert_eq!(
+        tools
+            .lldb_server(&triple("aarch64-unknown-linux-ohos"))
+            .expect("aarch64 lldb-server"),
+        dir.path()
+            .join("native/llvm/lib/clang/20.0.0/bin/aarch64-linux-ohos/lldb-server")
+    );
+    assert_eq!(
+        tools
+            .lldb_server(&triple("armv7-unknown-linux-ohos"))
+            .expect("arm lldb-server"),
+        dir.path()
+            .join("native/llvm/lib/clang/15.0.4/bin/arm-linux-ohos/lldb-server")
+    );
+    assert_eq!(
+        tools
+            .lldb_server(&triple("x86_64-unknown-linux-ohos"))
+            .expect("x86_64 lldb-server"),
+        dir.path()
+            .join("native/llvm/lib/clang/15.0.4/bin/x86_64-linux-ohos/lldb-server")
+    );
+
+    let candidates = ohos_lldb_server_candidates_with(
+        &dir.path().join("native"),
+        dir.path(),
+        &triple("aarch64-unknown-linux-ohos"),
+        &["20.0.0".to_string(), "15.0.4".to_string()],
+    )
+    .expect("candidates");
+    assert_eq!(
+        candidates,
+        vec![
+            dir.path()
+                .join("native/llvm/lib/clang/20.0.0/bin/aarch64-linux-ohos/lldb-server"),
+            dir.path()
+                .join("native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server"),
+            dir.path()
+                .join("hms/native/lldb/aarch64-linux-ohos/lldb-server"),
+        ]
+    );
+    assert!(candidates
+        .iter()
+        .all(|path| !path.ends_with("llvm/bin/lldb-server")));
+}
+
+/// UT: HMS lldb directory is used when the clang resource directory has no
+/// matching device lldb-server.
+#[test]
+fn ohos_lldb_server_falls_back_to_hms_lldb_dir() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let tools = ohos_tools_for_test(dir.path());
+    write_lldb_candidate(dir.path(), "hms/native/lldb/aarch64-linux-ohos/lldb-server");
+
+    assert_eq!(
+        tools
+            .lldb_server(&triple("aarch64-unknown-linux-ohos"))
+            .expect("HMS lldb-server"),
+        dir.path()
+            .join("hms/native/lldb/aarch64-linux-ohos/lldb-server")
+    );
+}
+
+/// UT: a host `llvm/bin/lldb-server(.exe)` is never selected as a device binary.
+#[test]
+fn ohos_lldb_server_ignores_host_llvm_bin_lldb_server() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let tools = ohos_tools_for_test(dir.path());
+    write_lldb_candidate(dir.path(), "native/llvm/bin/lldb-server.exe");
+    write_lldb_candidate(dir.path(), "native/llvm/bin/lldb-server");
+
+    let error = tools
+        .lldb_server(&triple("aarch64-unknown-linux-ohos"))
+        .expect_err("host llvm/bin/lldb-server must not be used")
+        .to_string()
+        .replace('\\', "/");
+    assert!(
+        error.contains("llvm/lib/clang/<version>/bin/aarch64-linux-ohos/lldb-server"),
+        "{error}"
+    );
+    assert!(
+        error.contains("hms/native/lldb/aarch64-linux-ohos/lldb-server"),
+        "{error}"
+    );
+    assert!(!error.contains("llvm/bin/lldb-server"), "{error}");
+}
+
+/// UT: i686 and unsupported/non-OHOS triples fail with explicit errors.
+#[test]
+fn ohos_lldb_server_rejects_i686_and_non_ohos_triple() {
+    let i686 = ohos_lldb_server_abi_dir(&triple("i686-unknown-linux-ohos"))
+        .expect_err("i686 has no device lldb-server")
+        .to_string();
+    assert!(i686.contains("i686"), "{i686}");
+    assert!(i686.contains("32-bit"), "{i686}");
+
+    let riscv = ohos_lldb_server_abi_dir(&triple("riscv64-unknown-linux-ohos"))
+        .expect_err("unsupported architecture must fail")
+        .to_string();
+    assert!(riscv.contains("riscv64-unknown-linux-ohos"), "{riscv}");
+
+    let gnu = ohos_lldb_server_abi_dir(&triple("aarch64-unknown-linux-gnu"))
+        .expect_err("non-OHOS triple must fail")
+        .to_string();
+    assert!(gnu.contains("OpenHarmony target triple"), "{gnu}");
+}
+
+/// UT: missing lldb-server errors list concrete candidates or the clang
+/// `<version>` pattern plus the HMS path.
+#[test]
+fn ohos_lldb_server_missing_lists_candidate_paths() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let tools = ohos_tools_for_test(dir.path());
+
+    let error = tools
+        .lldb_server(&triple("aarch64-unknown-linux-ohos"))
+        .expect_err("empty SDK must fail")
+        .to_string()
+        .replace('\\', "/");
+    assert!(
+        error.contains("llvm/lib/clang/<version>/bin/aarch64-linux-ohos/lldb-server"),
+        "{error}"
+    );
+    assert!(
+        error.contains("hms/native/lldb/aarch64-linux-ohos/lldb-server"),
+        "{error}"
+    );
+    assert!(error.contains("OHOS_SDK_HOME"), "{error}");
+
+    std::fs::create_dir_all(dir.path().join("native/llvm/lib/clang/15.0.4"))
+        .expect("create clang version dir");
+    let error = tools
+        .lldb_server(&triple("aarch64-unknown-linux-ohos"))
+        .expect_err("missing binary must fail")
+        .to_string()
+        .replace('\\', "/");
+    assert!(
+        error.contains("llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server"),
+        "{error}"
+    );
+    assert!(!error.contains("<version>"), "{error}");
+}
+
+/// UT: known OHOS architectures map to their device ABI directory names.
+#[test]
+fn ohos_lldb_server_abi_dir_maps_known_architectures() {
+    assert_eq!(
+        ohos_lldb_server_abi_dir(&triple("aarch64-unknown-linux-ohos")).expect("aarch64"),
+        "aarch64-linux-ohos"
+    );
+    assert_eq!(
+        ohos_lldb_server_abi_dir(&triple("armv7-unknown-linux-ohos")).expect("arm"),
+        "arm-linux-ohos"
+    );
+    assert_eq!(
+        ohos_lldb_server_abi_dir(&triple("x86_64-unknown-linux-ohos")).expect("x86_64"),
+        "x86_64-linux-ohos"
+    );
+}

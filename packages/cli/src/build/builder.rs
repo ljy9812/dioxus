@@ -2159,16 +2159,13 @@ impl AppBuilder {
                 let pid_output =
                     ohos_debugger_pid_output(&bundle_id, pidof.status.success(), &stdout, &stderr)?;
 
-                let expected_lldb = tools.llvm_bin().join("lldb-server");
-                let lldb_server = expected_lldb.is_file().then_some(expected_lldb.as_path());
+                let lldb_server = tools.lldb_server(&self.build.triple)?;
                 let plan = ohos_debugger_attach_plan_or_err(
                     url_scheme,
                     device,
                     &bundle_id,
                     &pid_output,
-                    lldb_server,
-                    &expected_lldb,
-                    10086,
+                    &lldb_server,
                 )?;
 
                 for args in &plan.setup_commands {

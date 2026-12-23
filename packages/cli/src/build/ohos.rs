@@ -42,6 +42,16 @@ pub(crate) fn resolve_ohos_native_root_with(
 /// Compatibility SDK directory kept in sync with local `.meat` tooling.
 const MEAT_SDK_DIR: &str = ".meat";
 
+/// Device-side `lldb-server` executable name.
+pub(crate) const LLDB_SERVER_FILE: &str = "lldb-server";
+/// Clang resource directory (relative to the native root) containing per-ABI
+/// device `lldb-server` binaries.
+pub(crate) const LLDB_CLANG_RESOURCE_ROOT: &str = "llvm/lib/clang";
+/// HMS SDK lldb directory (relative to the SDK root) used as a fallback.
+pub(crate) const LLDB_HMS_ROOT: &str = "hms/native/lldb";
+/// Environment variable overriding the sibling ability crate source directory.
+pub(crate) const OHOS_ABILITY_SRC_ENV: &str = "DIOXUS_OHOS_ABILITY_SRC";
+
 /// Parse an `hdc shell param get const.product.cpu.abilist` response into the
 /// first recognizable OHOS Rust triple.
 pub(crate) fn parse_ohos_abilist_triple(abilist: &str) -> Option<Triple> {
@@ -99,6 +109,99 @@ pub(crate) fn ohos_lib_dir(triple: &Triple) -> Result<&'static str> {
         Architecture::X86_32(_) => Ok("x86"),
         _ => anyhow::bail!("Unsupported OpenHarmony architecture: {triple}"),
     }
+}
+
+/// Device ABI subdirectory name for an OpenHarmony target triple.
+///
+/// Rejects triples that do not end in `-ohos`, 32-bit x86 (`i686`) targets
+/// (there is no device `lldb-server` for them) and unknown architectures.
+pub(crate) fn ohos_lldb_server_abi_dir(triple: &Triple) -> Result<&'static str> {
+    if !triple.to_string().ends_with("-ohos") {
+        anyhow::bail!(
+            "OpenHarmony lldb-server requires an OpenHarmony target triple, got {triple}"
+        );
+    }
+    match triple.architecture {
+        Architecture::Aarch64(_) => Ok("aarch64-linux-ohos"),
+        Architecture::Arm(_) => Ok("arm-linux-ohos"),
+        Architecture::X86_64 => Ok("x86_64-linux-ohos"),
+        Architecture::X86_32(_) => anyhow::bail!(
+            "OpenHarmony lldb-server is not available for i686/32-bit x86 targets ({triple}); supported device ABIs: aarch64-linux-ohos, arm-linux-ohos, x86_64-linux-ohos"
+        ),
+        _ => anyhow::bail!("Unsupported OpenHarmony architecture for lldb-server: {triple}"),
+    }
+}
+
+/// Build ordered device `lldb-server` candidate paths for `triple`.
+///
+/// Candidates are `native_root/llvm/lib/clang/<version>/bin/<abi>/lldb-server`
+/// in the given `clang_versions` order, followed by the HMS fallback
+/// `sdk_root/hms/native/lldb/<abi>/lldb-server`. The host
+/// `native_root/llvm/bin/lldb-server` is never a candidate.
+pub(crate) fn ohos_lldb_server_candidates_with(
+    native_root: &Path,
+    sdk_root: &Path,
+    triple: &Triple,
+    clang_versions: &[String],
+) -> Result<Vec<PathBuf>> {
+    let abi = ohos_lldb_server_abi_dir(triple)?;
+    let mut candidates: Vec<PathBuf> = clang_versions
+        .iter()
+        .map(|version| {
+            native_root
+                .join(LLDB_CLANG_RESOURCE_ROOT)
+                .join(version)
+                .join("bin")
+                .join(abi)
+                .join(LLDB_SERVER_FILE)
+        })
+        .collect();
+    candidates.push(
+        sdk_root
+            .join(LLDB_HMS_ROOT)
+            .join(abi)
+            .join(LLDB_SERVER_FILE),
+    );
+    Ok(candidates)
+}
+
+/// Resolve the first existing device `lldb-server` candidate for `triple`.
+///
+/// Candidates are checked in [`ohos_lldb_server_candidates_with`] order using
+/// `exists`. When none exists, the error lists the concrete candidates (or,
+/// when no clang version directory exists, the clang pattern
+/// `native_root/llvm/lib/clang/<version>/bin/<abi>/lldb-server`) together with
+/// the HMS candidate path.
+pub(crate) fn resolve_ohos_lldb_server_with(
+    tools: &OhosTools,
+    triple: &Triple,
+    exists: impl Fn(&Path) -> bool,
+) -> Result<PathBuf> {
+    let candidates = tools.lldb_server_candidates(triple)?;
+    if let Some(found) = candidates.iter().find(|path| exists(path)) {
+        return Ok(found.clone());
+    }
+
+    let mut expected: Vec<String> = candidates
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    if candidates.len() == 1 {
+        let abi = ohos_lldb_server_abi_dir(triple)?;
+        let pattern = tools
+            .native_root
+            .join(LLDB_CLANG_RESOURCE_ROOT)
+            .join("<version>")
+            .join("bin")
+            .join(abi)
+            .join(LLDB_SERVER_FILE);
+        expected.insert(0, pattern.display().to_string());
+    }
+
+    anyhow::bail!(
+        "OpenHarmony lldb-server not found for {triple}; expected one of: {}. Install or update the OpenHarmony SDK native toolchain or set OHOS_SDK_HOME.",
+        expected.join(", ")
+    )
 }
 
 pub(crate) fn get_ohos_tools() -> Option<Arc<OhosTools>> {
@@ -338,6 +441,30 @@ impl OhosTools {
             Architecture::X86_32(_) => Ok("i686-linux-ohos"),
             _ => anyhow::bail!("Unsupported OpenHarmony architecture: {triple}"),
         }
+    }
+
+    /// Ordered device `lldb-server` candidates for `triple`.
+    ///
+    /// Clang resource versions are listed newest-first from
+    /// `native_root/llvm/lib/clang`; a missing directory yields no clang
+    /// candidates and the HMS fallback candidate is still appended.
+    pub(crate) fn lldb_server_candidates(&self, triple: &Triple) -> Result<Vec<PathBuf>> {
+        let clang_versions = list_versions_desc(&self.native_root.join(LLDB_CLANG_RESOURCE_ROOT));
+        ohos_lldb_server_candidates_with(
+            &self.native_root,
+            &self.sdk_root,
+            triple,
+            &clang_versions,
+        )
+    }
+
+    /// Resolve the device `lldb-server` binary for `triple`.
+    ///
+    /// Uses [`resolve_ohos_lldb_server_with`] with `is_file()`, so directories
+    /// named `lldb-server` are not accepted. Rejects `i686`/32-bit x86 and
+    /// non-OpenHarmony triples.
+    pub(crate) fn lldb_server(&self, triple: &Triple) -> Result<PathBuf> {
+        resolve_ohos_lldb_server_with(self, triple, |path| path.is_file())
     }
 }
 

@@ -1,5 +1,7 @@
 use super::{AppBuilder, ServeUpdate, WebServer};
-use crate::build::ohos_deploy::{ensure_hdc_success, ohos_port_forward_cleanup_plan};
+use crate::build::ohos_deploy::{
+    ensure_hdc_success, ohos_port_forward_cleanup_plan, OHOS_DEBUGGER_HOST_PORT,
+};
 use crate::{
     platform_override::CommandWithPlatformOverrides, BuildArtifacts, BuildId, BuildMode,
     BuildTargets, BuilderUpdate, BundleFormat, HotpatchModuleCache, Result, ServeArgs, TailwindCli,
@@ -830,7 +832,7 @@ impl AppServer {
         let plan = ohos_port_forward_cleanup_plan(
             self.client.build.device_name.as_deref(),
             self.devserver_port,
-            10086,
+            OHOS_DEBUGGER_HOST_PORT,
         );
         for command in plan {
             let label = format!("hdc {}", command.join(" "));
@@ -1824,5 +1826,23 @@ mod tests {
             !body.contains(".arg(self.client.build.bundle_identifier())"),
             "{body}"
         );
+    }
+
+    /// UT (source): runner shutdown uses the shared debugger port constant.
+    #[test]
+    fn runner_shutdown_uses_debugger_port_constant() {
+        const SOURCE: &str = include_str!("runner.rs");
+        let prod = SOURCE.split("#[cfg(test)]").next().unwrap_or(SOURCE);
+        let start = prod
+            .find("async fn cleanup_ohos_port_forwards(")
+            .expect("cleanup_ohos_port_forwards must exist");
+        let rest = &prod[start..];
+        let end = rest
+            .find("\n    }\n")
+            .map(|index| index + 7)
+            .unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(body.contains("OHOS_DEBUGGER_HOST_PORT"), "{body}");
+        assert!(!body.contains("10086"), "{body}");
     }
 }
