@@ -55,6 +55,36 @@ pub(crate) fn notification_client_init_error(err: impl Display) -> String {
     format!("failed to create the OHOS notification client: {err}")
 }
 
+/// Formats the error emitted when creating the OHOS menu bar window fails.
+pub(crate) fn menu_bar_window_error(err: impl Display) -> String {
+    format!("failed to initialize the OHOS menu bar: {err}")
+}
+
+/// Formats the error emitted when spawning the OHOS menu init thread fails.
+pub(crate) fn menu_bar_spawn_error(err: impl Display) -> String {
+    format!("failed to spawn the OHOS menu init thread: {err}")
+}
+
+/// Reads the debug `.env` file, treating a missing file as `Ok(None)`.
+pub(crate) fn read_env_file(path: &std::path::Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!(
+            "failed to read the debug .env file '{}': {err}",
+            path.display()
+        )),
+    }
+}
+
+/// Formats a debug `.env` parse error with the file path.
+pub(crate) fn parse_env_file_error(path: &std::path::Path, err: impl Display) -> String {
+    format!(
+        "failed to parse the debug .env file '{}': {err}",
+        path.display()
+    )
+}
+
 /// Unescapes a `.env` value, handling `\\`, `\n` and `\r`.
 fn unescape_env_value(key: &str, raw: &str) -> Result<String, String> {
     let mut out = String::with_capacity(raw.len());
@@ -382,5 +412,81 @@ mod tests {
             extract_want_args(&[number_entry]),
             Err("dioxus.args want parameter must be a string".to_string())
         );
+    }
+
+    /// Source assertion for OHOS launch signatures and the non-OHOS `-> !` contract.
+    /// # Brief: OHOS launch entry points declare no explicit `-> ()` or `-> !`, while
+    /// the non-OHOS entry points keep `-> !`.
+    #[test]
+    fn ut_launch_signatures_no_explicit_unit_and_non_ohos_bang_source() {
+        let ohos = include_str!("launch_ohos.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        for name in [
+            "pub fn launch_virtual_dom_blocking(",
+            "pub fn launch_virtual_dom(",
+            "pub fn launch(",
+        ] {
+            let start = ohos.find(name).unwrap();
+            let brace = ohos[start..].find('{').unwrap() + start;
+            let signature = &ohos[start..brace];
+            assert!(!signature.contains("-> ()"), "{name}: {signature}");
+            assert!(!signature.contains("-> !"), "{name}: {signature}");
+        }
+
+        let desktop = include_str!("launch.rs").split("#[cfg(test)]").next().unwrap();
+        for name in [
+            "pub fn launch_virtual_dom_blocking(",
+            "pub fn launch_virtual_dom(",
+            "pub fn launch(",
+        ] {
+            let start = desktop.find(name).unwrap();
+            let brace = desktop[start..].find('{').unwrap() + start;
+            let signature = &desktop[start..brace];
+            assert!(signature.contains("-> !"), "{name}: {signature}");
+        }
+    }
+
+    /// Source assertion for the NAPI callback return contract docs.
+    /// # Brief: launch_ohos docs explain the NAPI sync init + lifecycle handle and
+    /// no longer reference a missing design decision.
+    #[test]
+    fn ut_launch_ohos_docs_document_napi_contract_source() {
+        let ohos = include_str!("launch_ohos.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!ohos.contains("design D12"));
+        assert!(ohos.contains("create_lifecycle_handle"));
+        assert!(ohos.contains("returns unit") || ohos.contains("return unit"));
+        assert!(ohos.contains("NAPI"));
+    }
+
+    /// Source assertion for `load_debug_env_file` helper usage and log semantics.
+    /// # Brief: missing files are silent, session dir absence logs debug, read/parse
+    /// failures warn with path and never log `.env` values.
+    #[test]
+    fn ut_load_debug_env_file_uses_helpers_source() {
+        let launch = include_str!("launch_ohos.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let start = launch.find("fn load_debug_env_file()").unwrap();
+        let end = launch[start..].find("/// Registers a bridge plugin").unwrap() + start;
+        let body = &launch[start..end];
+        assert!(body.contains("read_env_file(&env_file)"));
+        assert!(body.contains("parse_env_file_error(&env_file"));
+        assert!(body.contains(
+            "tracing::debug!(\"debug .env skipped: session cache directory is unavailable\")"
+        ));
+        assert!(body.contains("Ok(None) => return"));
+        assert!(body.contains("tracing::warn!(\"{err}\")"));
+        for line in body.lines().filter(|line| line.contains("tracing::")) {
+            assert!(
+                !line.contains("value"),
+                "log line must not contain values: {line}"
+            );
+        }
     }
 }

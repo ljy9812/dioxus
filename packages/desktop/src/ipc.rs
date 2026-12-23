@@ -47,7 +47,11 @@ pub enum UserWindowEvent {
     #[cfg(target_env = "ohos")]
     OhosHotKey(crate::shortcut::GlobalHotKeyEvent),
 
-    /// An OHOS deep-link startup or runtime event.
+    /// An OHOS deep-link startup event, delivered once from the startup want
+    /// before the root window exists.
+    ///
+    /// Runtime deep links are not pushed into the event loop on OHOS; use
+    /// `deep_link::latest_uri()` polling instead.
     #[cfg(target_env = "ohos")]
     OhosDeepLink(crate::deep_link::DeepLinkEvent),
 
@@ -77,8 +81,10 @@ pub enum UserWindowEvent {
 
     /// Gracefully shutdown the entire app.
     ///
-    /// OHOS does not emit this event today, but the variant exists on all
-    /// targets so event matches do not drift behind cfg gates.
+    /// Only available on non-OHOS targets: OpenHarmony exits through the
+    /// Ability lifecycle rather than a `Shutdown` user event, so the variant
+    /// and its match arms are not compiled there.
+    #[cfg(not(target_env = "ohos"))]
     Shutdown,
 }
 
@@ -121,11 +127,65 @@ impl IpcMessage {
 mod tests {
     use super::*;
 
-    /// UT for `UserWindowEvent::Shutdown` on all targets.
-    /// # Brief: the Shutdown variant exists and can be matched on every target.
+    /// UT for `UserWindowEvent::Shutdown` on non-OHOS targets.
+    /// # Brief: the Shutdown variant exists and can be matched outside OHOS.
+    #[cfg(not(target_env = "ohos"))]
     #[test]
     fn ut_shutdown_variant_exists() {
         let event = UserWindowEvent::Shutdown;
         assert!(matches!(event, UserWindowEvent::Shutdown));
+    }
+
+    /// Source assertion that `Shutdown` is non-OHOS only and OHOS has no match arm.
+    /// # Brief: the variant is gated with `#[cfg(not(target_env = "ohos"))]` and
+    /// `launch_ohos.rs` does not reference it.
+    #[test]
+    fn ut_shutdown_variant_is_non_ohos_only_source() {
+        let production = include_str!("ipc.rs").split("#[cfg(test)]").next().unwrap();
+        let idx = production.find("    Shutdown,").unwrap();
+        let before = production[..idx].trim_end();
+        assert!(
+            before.ends_with("#[cfg(not(target_env = \"ohos\"))]"),
+            "Shutdown must be gated to non-OHOS targets: {before}"
+        );
+        let launch = include_str!("launch_ohos.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!launch.contains("UserWindowEvent::Shutdown"));
+    }
+
+    /// Source assertion for startup-only deep-link docs and runtime limitation.
+    /// # Brief: docs describe a startup event, runtime push is documented as
+    /// unavailable, and the OHOS event loop arm documents who delivers the event.
+    #[test]
+    fn ut_deep_link_startup_only_docs_source() {
+        let ipc = include_str!("ipc.rs").split("#[cfg(test)]").next().unwrap();
+        let doc_start = ipc.find("/// An OHOS deep-link").unwrap();
+        let doc_end = ipc[doc_start..].find("OhosDeepLink(").unwrap() + doc_start;
+        let doc = &ipc[doc_start..doc_end];
+        assert!(doc.contains("startup"), "doc: {doc}");
+        assert!(!doc.contains("runtime event"), "doc: {doc}");
+
+        let deep_link = include_str!("deep_link.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(deep_link.contains("latest_uri"));
+        assert!(deep_link.contains("no runtime push subscription"));
+        assert!(deep_link.contains("plugin-deep-link"));
+        assert!(!deep_link.contains("send_event(UserWindowEvent::OhosDeepLink"));
+
+        let launch = include_str!("launch_ohos.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let arm_start = launch
+            .find("UserWindowEvent::OhosDeepLink(_) => {}")
+            .unwrap();
+        let comment_start = launch[..arm_start].rfind("// Delivered").unwrap();
+        let comment = &launch[comment_start..arm_start];
+        assert!(comment.contains("app.tick"), "comment: {comment}");
+        assert!(comment.contains("apply_event"), "comment: {comment}");
     }
 }

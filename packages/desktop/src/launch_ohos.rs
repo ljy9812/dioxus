@@ -1,5 +1,6 @@
 use crate::ohos_boot::{
-    parse_env_file, probe_failure_message, register_failure_message, runtime_init_failure_message,
+    parse_env_file, parse_env_file_error, probe_failure_message, read_env_file,
+    register_failure_message, runtime_init_failure_message,
 };
 use crate::util::{classify_plugin_probe, PluginProbe, RefreshableSlot};
 use crate::Config;
@@ -42,15 +43,16 @@ fn load_debug_env_file() {
     }
 
     let Some(session_dir) = dioxus_cli_config::session_cache_dir() else {
+        tracing::debug!("debug .env skipped: session cache directory is unavailable");
         return;
     };
 
     let env_file = session_dir.join(".env");
-    let env_contents = match std::fs::read_to_string(&env_file) {
-        std::result::Result::Ok(contents) => contents,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+    let env_contents = match read_env_file(&env_file) {
+        Ok(Some(contents)) => contents,
+        Ok(None) => return,
         Err(err) => {
-            tracing::warn!("failed to read the debug .env file: {err}");
+            tracing::warn!("{err}");
             return;
         }
     };
@@ -58,7 +60,7 @@ fn load_debug_env_file() {
     let entries = match parse_env_file(&env_contents) {
         Ok(entries) => entries,
         Err(err) => {
-            tracing::warn!("failed to parse the debug .env file: {err}");
+            tracing::warn!("{}", parse_env_file_error(&env_file, &err));
             return;
         }
     };
@@ -259,8 +261,11 @@ fn setup_ohos_runtime(desktop_config: &mut Config) -> Result<(), String> {
 /// # OpenHarmony
 ///
 /// OHOS's tao `EventLoop::run` registers a platform callback and returns
-/// immediately, so this entry point returns unit instead of `!` (see design
-/// D12). The Ability lifecycle is driven by the NAPI callback channel.
+/// immediately, so this entry point returns unit instead of `!`. The NAPI
+/// `#[ability]` init callback calls this function synchronously and then
+/// installs the lifecycle callback via `create_lifecycle_handle`; the Ability
+/// lifecycle drives the app through that callback channel after this function
+/// has returned.
 pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) {
     load_debug_env_file();
 
@@ -318,6 +323,8 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                 #[cfg(target_env = "ohos")]
                 UserWindowEvent::OhosHotKey(evnt) => app.handle_ohos_hotkey(evnt),
 
+                // Delivered to `use_deep_link_event_handler` by `app.tick`'s
+                // `apply_event`; this arm only keeps the match exhaustive.
                 #[cfg(target_env = "ohos")]
                 UserWindowEvent::OhosDeepLink(_) => {}
 
@@ -331,10 +338,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                     IpcMethod::BrowserOpen => app.handle_browser_open(msg),
                     IpcMethod::Other(_) => {}
                 },
-
-                // OHOS does not emit this event today; the variant exists on all
-                // targets to avoid cfg drift.
-                UserWindowEvent::Shutdown => {}
             },
             _ => {}
         }
@@ -346,7 +349,8 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
 /// Launches the WebView and runs the event loop, with configuration and root props.
 ///
 /// OHOS's `EventLoop::run` registers a platform callback and returns
-/// immediately, so this entry point returns unit.
+/// immediately, so this entry point returns unit. The NAPI init callback has
+/// already installed the lifecycle handle via `create_lifecycle_handle`.
 pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) {
     {
         launch_virtual_dom_blocking(virtual_dom, desktop_config);
@@ -356,7 +360,8 @@ pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) {
 /// Launches the WebView and runs the event loop, with configuration and root props.
 ///
 /// OHOS's `EventLoop::run` registers a platform callback and returns
-/// immediately, so this entry point returns unit.
+/// immediately, so this entry point returns unit. The NAPI init callback has
+/// already installed the lifecycle handle via `create_lifecycle_handle`.
 pub fn launch(
     root: fn() -> Element,
     contexts: Vec<Box<dyn Fn() -> Box<dyn Any> + Send + Sync>>,

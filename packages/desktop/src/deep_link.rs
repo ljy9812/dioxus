@@ -4,6 +4,10 @@
 //! overwritten); `latest_uri` returns the most recent `want.uri`. A normal
 //! launch without a deep link normalizes to `None`.
 //!
+//! Deep links are startup-only on OHOS: there is no runtime push subscription
+//! from the `plugin-deep-link` bridge into the event loop. Runtime links must
+//! be polled with `latest_uri()`.
+//!
 //! `take_initial_uri` and `take_want_parameters` consume the startup state
 //! exactly once so the launch path can capture the startup event before the
 //! root window is created.
@@ -37,6 +41,9 @@ pub async fn initial_uri() -> anyhow::Result<Option<String>> {
 }
 
 /// Returns the most recent deep-link URI, if any.
+///
+/// OHOS has no runtime push subscription from `plugin-deep-link`; callers
+/// that want runtime deep links must poll this function.
 #[cfg(target_env = "ohos")]
 pub async fn latest_uri() -> anyhow::Result<Option<String>> {
     client()?
