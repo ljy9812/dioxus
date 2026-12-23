@@ -203,6 +203,12 @@ pub fn serve_asset(path: &str) -> Result<Response<Vec<u8>>, AssetServeError> {
 
 /// Get the asset directory, following tauri/cargo-bundles directory discovery approach
 ///
+/// On OpenHarmony, assets live in the app's `rawfile` resource root and are
+/// read through the resource manager (or the debug override directory), not
+/// through a filesystem path. The returned directory is therefore only a
+/// best-effort filesystem root for desktop-style bundles and must not be
+/// treated as the OpenHarmony rawfile root.
+///
 /// Currently supports:
 /// - [x] macOS
 /// - [x] iOS
@@ -262,47 +268,62 @@ fn get_asset_root() -> Option<PathBuf> {
     cur_exe.parent().map(Path::to_path_buf)
 }
 
-/// Get the mime type from a path-like string
+/// Get the mime type from a path-like string.
+///
+/// Paths with an extension always go through [`get_mime_from_ext`] so they
+/// match the extension table exactly (including `svg`). Paths without an
+/// extension are sniffed with `infer`; when sniffing yields nothing more
+/// specific than `text/plain` the unknown-extension fallback
+/// (`application/octet-stream`) is returned.
 fn get_mime_from_path(asset: &Path) -> std::io::Result<&'static str> {
-    if asset.extension().is_some_and(|ext| ext == "svg") {
-        return Ok("image/svg+xml");
+    if let Some(ext) = asset.extension().and_then(|ext| ext.to_str()) {
+        return Ok(get_mime_from_ext(Some(ext)));
     }
 
     match infer::get_from_path(asset)?.map(|f| f.mime_type()) {
-        Some(f) if f != "text/plain" => Ok(f),
-        _other => Ok(get_mime_by_ext(asset)),
+        Some(mime) if mime != "text/plain" => Ok(mime),
+        _ => Ok(get_mime_from_ext(None)),
     }
 }
 
-/// Get the mime type from a URI using its extension
-fn get_mime_by_ext(trimmed: &Path) -> &'static str {
-    let ext = trimmed.extension().as_ref().and_then(|ext| ext.to_str());
-    get_mime_from_ext(ext)
-}
-
-/// Get the mime type from a URI using its extension
+/// Get the mime type from a URI using its extension.
+///
+/// Text-like types keep their UTF-8 charset; `ico` keeps its historical
+/// `image/vnd.microsoft.icon` value. Unknown extensions (including TLD-like
+/// fallbacks) and `None` return `application/octet-stream`.
 pub fn get_mime_from_ext(ext: Option<&str>) -> &'static str {
     match ext {
         // The common assets are all utf-8 encoded
         Some("js") => "text/javascript; charset=utf-8",
+        Some("mjs") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         Some("svg") => "image/svg+xml; charset=utf-8",
         Some("html") => "text/html; charset=utf-8",
-
-        // the rest... idk? probably not
-        Some("mjs") => "text/javascript; charset=utf-8",
+        Some("htm") => "text/html; charset=utf-8",
+        Some("txt") => "text/plain; charset=utf-8",
         Some("bin") => "application/octet-stream",
         Some("csv") => "text/csv",
         Some("ico") => "image/vnd.microsoft.icon",
         Some("jsonld") => "application/ld+json",
         Some("rtf") => "application/rtf",
         Some("mp4") => "video/mp4",
-        // Assume HTML when a TLD is found for eg. `dioxus:://dioxuslabs.app` | `dioxus://hello.com`
-        Some(_) => "text/html; charset=utf-8",
+        Some("png") => "image/png",
+        Some("jpg") => "image/jpeg",
+        Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        Some("avif") => "image/avif",
+        Some("xml") => "application/xml",
+        Some("pdf") => "application/pdf",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("webm") => "video/webm",
+        Some("wasm") => "application/wasm",
+        // Unknown extensions and TLD-like strings use the generic binary type.
         // https://developer.mozilla.org/en-US/docs/Web/HTTP/Basics_of_HTTP/MIME_types/Common_types
-        // using octet stream according to this:
-        None => "application/octet-stream",
+        Some(_) | None => "application/octet-stream",
     }
 }
 
@@ -385,8 +406,12 @@ pub fn set_ohos_resource_manager_provider(provider: ohos_resource::ResourceManag
 /// Only compiled for OHOS debug builds and tests, matching its sole caller in
 /// `to_ohos_load_asset`'s `#[cfg(debug_assertions)]` block so release builds have no
 /// dead function.
-/// Returns `None` when no override file exists. A read failure is reported through
-/// `warn` and also returns `None` so the caller can fall back to rawfile lookup.
+///
+/// Returns `None` when no override file exists. When the override path exists
+/// but is not a regular file (for example a directory), a warning containing
+/// `not a file` is reported and `None` is returned. A read failure is reported
+/// through `warn` and also returns `None` so the caller can fall back to
+/// rawfile lookup.
 #[cfg(any(all(target_env = "ohos", debug_assertions), test))]
 pub(crate) fn read_ohos_debug_override(
     override_root: &Path,
@@ -394,7 +419,13 @@ pub(crate) fn read_ohos_debug_override(
     warn: impl FnOnce(&str),
 ) -> Option<Vec<u8>> {
     let override_path = override_root.join(normalized);
-    if !override_path.exists() {
+    if !override_path.is_file() {
+        if override_path.exists() {
+            warn(&format!(
+                "OHOS asset override path exists but is not a file; falling back to rawfile (path: {})",
+                override_path.display()
+            ));
+        }
         return None;
     }
     match std::fs::read(&override_path) {
@@ -430,6 +461,9 @@ fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
 }
 
 /// Checks whether an asset exists without reading its contents.
+///
+/// Uses `is_file()` for the debug override so the existence check matches
+/// [`read_ohos_debug_override`]'s `is_file()` rule (directories are ignored).
 #[cfg(target_env = "ohos")]
 fn to_ohos_load_asset_exists(filepath: &str) -> bool {
     let Some(normalized) = normalize_ohos_asset_path(filepath) else {
@@ -586,11 +620,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// UT for `read_ohos_debug_override` when the override path exists but cannot be read.
-    /// # Brief: a directory at the override path triggers exactly one warning and falls back to `None`.
+    /// UT for `read_ohos_debug_override` when the override path exists but is not a file.
+    /// # Brief: a directory at the override path triggers exactly one warning containing
+    /// `not a file` and falls back to `None`.
     #[test]
-    fn ut_read_ohos_debug_override_read_error_warns_and_falls_back() {
-        let dir = temp_test_dir("read-error");
+    fn ut_read_ohos_debug_override_directory_warns_not_a_file() {
+        let dir = temp_test_dir("not-a-file");
         let override_path = dir.join("hello.txt");
         std::fs::create_dir_all(&override_path).expect("create directory at override path");
 
@@ -600,10 +635,7 @@ mod tests {
         assert_eq!(bytes, None);
         assert_eq!(warnings.len(), 1, "warnings: {warnings:?}");
         let message = &warnings[0];
-        assert!(
-            message.contains("failed to read OHOS asset override"),
-            "message: {message}"
-        );
+        assert!(message.contains("not a file"), "message: {message}");
         assert!(
             message.contains(&override_path.display().to_string()),
             "message: {message}"
@@ -614,6 +646,133 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// UT for the OHOS MIME extension table.
+    /// # Brief: every documented extension maps to its expected MIME type; unknown
+    /// extensions and `None` map to `application/octet-stream`.
+    #[test]
+    fn ut_get_mime_from_ext_ohos_table() {
+        let table: &[(&str, &str)] = &[
+            ("js", "text/javascript; charset=utf-8"),
+            ("mjs", "text/javascript; charset=utf-8"),
+            ("css", "text/css; charset=utf-8"),
+            ("json", "application/json; charset=utf-8"),
+            ("svg", "image/svg+xml; charset=utf-8"),
+            ("html", "text/html; charset=utf-8"),
+            ("htm", "text/html; charset=utf-8"),
+            ("txt", "text/plain; charset=utf-8"),
+            ("bin", "application/octet-stream"),
+            ("csv", "text/csv"),
+            ("ico", "image/vnd.microsoft.icon"),
+            ("jsonld", "application/ld+json"),
+            ("rtf", "application/rtf"),
+            ("mp4", "video/mp4"),
+            ("png", "image/png"),
+            ("jpg", "image/jpeg"),
+            ("jpeg", "image/jpeg"),
+            ("gif", "image/gif"),
+            ("webp", "image/webp"),
+            ("bmp", "image/bmp"),
+            ("avif", "image/avif"),
+            ("xml", "application/xml"),
+            ("pdf", "application/pdf"),
+            ("mp3", "audio/mpeg"),
+            ("wav", "audio/wav"),
+            ("webm", "video/webm"),
+            ("wasm", "application/wasm"),
+        ];
+        assert_eq!(table.len(), 27);
+        let mut seen = std::collections::BTreeSet::new();
+        for (ext, expected) in table {
+            assert!(seen.insert(*ext), "duplicate extension: {ext}");
+            assert_eq!(
+                get_mime_from_ext(Some(ext)),
+                *expected,
+                "extension: {ext}"
+            );
+        }
+        assert_eq!(
+            get_mime_from_ext(Some("unknownext")),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            get_mime_from_ext(Some("com")),
+            "application/octet-stream"
+        );
+        assert_eq!(get_mime_from_ext(None), "application/octet-stream");
+    }
+
+    /// UT for `get_mime_from_path` consistency with the extension table.
+    /// # Brief: files with an extension use the extension table directly (including svg),
+    /// unknown extensions fall back to octet-stream, and extension-less files are sniffed
+    /// by content with `text/plain`/unknown sniff results falling back to octet-stream.
+    #[test]
+    fn ut_get_mime_from_path_matches_ext_table() {
+        let dir = temp_test_dir("mime-path");
+        let png_bytes = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+        let cases: &[(&str, &[u8])] = &[
+            ("a.png", b"not really png"),
+            ("a.js", b"console.log(1)"),
+            ("a.css", b"body{}"),
+            ("a.html", b"<p>x</p>"),
+            ("a.svg", b"<svg/>"),
+            ("a.unknownext", b"opaque"),
+        ];
+        let mime = |path: &Path| get_mime_from_path(path).expect("mime type should resolve");
+        for (name, contents) in cases {
+            let path = dir.join(name);
+            std::fs::write(&path, contents).expect("write fixture");
+            let ext = path.extension().and_then(|ext| ext.to_str());
+            assert_eq!(
+                mime(&path),
+                get_mime_from_ext(ext),
+                "fixture: {name}"
+            );
+        }
+        assert_eq!(mime(&dir.join("a.png")), "image/png");
+        assert_eq!(mime(&dir.join("a.unknownext")), "application/octet-stream");
+        assert_eq!(
+            mime(&dir.join("a.svg")),
+            "image/svg+xml; charset=utf-8"
+        );
+
+        let noext_png = dir.join("noext_png");
+        std::fs::write(&noext_png, png_bytes).expect("write png fixture");
+        assert_eq!(mime(&noext_png), "image/png");
+
+        let noext_txt = dir.join("noext_txt");
+        std::fs::write(&noext_txt, b"hello world").expect("write txt fixture");
+        assert_eq!(mime(&noext_txt), "application/octet-stream");
+
+        let noext_bin = dir.join("noext_bin");
+        std::fs::write(&noext_bin, [0u8, 1, 2, 3, 4, 5]).expect("write bin fixture");
+        assert_eq!(mime(&noext_bin), "application/octet-stream");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Source assertion for `get_asset_root` documentation.
+    /// # Brief: docs explain that OpenHarmony rawfile assets are not filesystem paths
+    /// and the returned directory is not the rawfile root.
+    #[test]
+    fn ut_get_asset_root_doc() {
+        let production = include_str!("native.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let start = production
+            .find("/// Get the asset directory")
+            .expect("get_asset_root docs present");
+        let end = production[start..]
+            .find("fn get_asset_root(")
+            .map(|offset| start + offset)
+            .expect("get_asset_root follows docs");
+        let docs = &production[start..end];
+        assert!(docs.contains("OpenHarmony"), "docs: {docs}");
+        assert!(docs.contains("rawfile"), "docs: {docs}");
+        assert!(docs.contains("filesystem path"), "docs: {docs}");
     }
 
     /// UT source guard for the OHOS debug override load path.

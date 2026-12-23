@@ -35,7 +35,7 @@ use std::{fmt::Debug, path::PathBuf};
 #[cfg(feature = "native")]
 pub mod native;
 
-#[cfg(feature = "web")]
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
 mod web;
 
 #[cfg(all(feature = "native", any(target_env = "ohos", test)))]
@@ -65,6 +65,11 @@ pub enum AssetPathError {
 /// This function will only work on desktop platforms. It will always return an error in web and Android
 /// bundles. On Android assets are bundled in the APK, and cannot be represented as paths. In web bundles,
 /// Assets are fetched via HTTP requests and don't have a filesystem path.
+///
+/// On OpenHarmony, assets are bundled in the app's `rawfile` resource directory
+/// and cannot be represented as filesystem paths: when the asset exists in the
+/// resource manager this returns [`AssetPathError::CannotRepresentAsPath`], and
+/// otherwise [`AssetPathError::NotFound`]. Use [`read_asset_bytes`] instead.
 ///
 /// ## Example
 /// ```rust
@@ -110,6 +115,8 @@ pub enum AssetPathError {
 /// assert_eq!(json["key"].as_str(), Some("value"));
 /// # }
 /// ```
+// `asset` is unused when neither `web` (wasm32) nor `native` is enabled; the
+// allow is intentional for feature-less builds.
 #[allow(unused)]
 pub fn asset_path(asset: impl ToString) -> Result<PathBuf, AssetPathError> {
     #[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -181,11 +188,13 @@ pub enum AssetResolveError {
 /// assert_eq!(json["key"].as_str(), Some("value"));
 /// # }
 /// ```
+// `asset` is unused when neither `web` (wasm32) nor `native` is enabled; the
+// allow is intentional for feature-less builds.
 #[allow(unused)]
 pub async fn read_asset_bytes(asset: impl ToString) -> Result<Vec<u8>, AssetResolveError> {
     let path = asset.to_string();
 
-    #[cfg(feature = "web")]
+    #[cfg(all(feature = "web", target_arch = "wasm32"))]
     return web::resolve_web_asset(&path)
         .await
         .map_err(AssetResolveError::Web);
@@ -272,5 +281,104 @@ mod tests {
             not_found,
             "expected native IoError(NotFound), got {result:?}"
         );
+    }
+
+    /// Source assertion for the wasm32 gate on the web module and resolver branch.
+    /// # Brief: `mod web` and the web branch of `read_asset_bytes` are both gated on
+    /// `all(feature = "web", target_arch = "wasm32")`.
+    #[test]
+    fn ut_read_asset_bytes_web_branch_requires_wasm32() {
+        let production = include_str!("lib.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            production.contains("#[cfg(all(feature = \"web\", target_arch = \"wasm32\"))]\nmod web;"),
+            "mod web must require wasm32"
+        );
+        let start = production
+            .find("pub async fn read_asset_bytes(")
+            .expect("read_asset_bytes present");
+        let end = production[start..]
+            .find("/// An error that occurs when resolving a native asset.")
+            .map(|offset| start + offset)
+            .expect("next item after read_asset_bytes");
+        let body = &production[start..end];
+        assert!(
+            body.contains("#[cfg(all(feature = \"web\", target_arch = \"wasm32\"))]"),
+            "web branch must require wasm32: {body}"
+        );
+        assert!(
+            !body.contains("#[cfg(feature = \"web\")]\n    return web::resolve_web_asset"),
+            "ungated web branch still present: {body}"
+        );
+        assert!(
+            body.contains("#[cfg(feature = \"native\")]"),
+            "native branch must stay available: {body}"
+        );
+    }
+
+    /// Source assertion for the wasm32 gate on `asset_path`'s web branch.
+    /// # Brief: the web branch of `asset_path` is gated on
+    /// `all(feature = "web", target_arch = "wasm32")` and returns `CannotRepresentAsPath`.
+    #[test]
+    fn ut_asset_path_web_branch_requires_wasm32() {
+        let production = include_str!("lib.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let start = production
+            .find("pub fn asset_path(")
+            .expect("asset_path present");
+        let end = production[start..]
+            .find("/// An error that can occur when resolving an asset.")
+            .map(|offset| start + offset)
+            .expect("next item after asset_path");
+        let body = &production[start..end];
+        assert!(
+            body.contains("#[cfg(all(feature = \"web\", target_arch = \"wasm32\"))]"),
+            "asset_path web branch must require wasm32: {body}"
+        );
+        assert!(
+            body.contains("AssetPathError::CannotRepresentAsPath"),
+            "asset_path web branch must return CannotRepresentAsPath: {body}"
+        );
+    }
+
+    /// Source assertion for the OpenHarmony rawfile documentation on `asset_path`.
+    /// # Brief: docs explain that OpenHarmony rawfile assets cannot be represented as paths
+    /// and that `CannotRepresentAsPath` is returned.
+    #[test]
+    fn ut_asset_path_rawfile_doc() {
+        let production = include_str!("lib.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let start = production
+            .find("/// Tries to resolve the path of an asset from a given URI path.")
+            .expect("asset_path docs present");
+        let end = production[start..]
+            .find("pub fn asset_path(")
+            .map(|offset| start + offset)
+            .expect("asset_path follows docs");
+        let docs = &production[start..end];
+        assert!(docs.contains("OpenHarmony"), "docs: {docs}");
+        assert!(docs.contains("rawfile"), "docs: {docs}");
+        assert!(docs.contains("CannotRepresentAsPath"), "docs: {docs}");
+        assert!(docs.contains("filesystem path"), "docs: {docs}");
+    }
+
+    /// Source assertion for the panic-free web resolver.
+    /// # Brief: web.rs production contains no `unwrap()` or `unreachable!`.
+    #[test]
+    fn ut_web_source_no_panic() {
+        let production = include_str!("web.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!production.contains(".unwrap()"), "web.rs: {production}");
+        assert!(!production.contains("unreachable!"), "web.rs: {production}");
+        assert!(!production.contains("expect("), "web.rs: {production}");
+        assert!(!production.contains("panic!"), "web.rs: {production}");
     }
 }
