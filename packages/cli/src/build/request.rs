@@ -400,6 +400,19 @@ fn is_ohos_target_for(bundle: BundleFormat, triple: &Triple) -> bool {
     bundle == BundleFormat::Ohos || triple.to_string().ends_with("-ohos")
 }
 
+/// Derive the effective build platform from `--platform` and `--bundle`.
+///
+/// Only `--bundle ohos` with no explicit platform (`Platform::Unknown`) derives
+/// `Platform::Ohos`, making `--bundle ohos` equivalent to `--platform ohos`. An
+/// explicit `--platform` always wins and other bundle formats never derive a
+/// platform.
+pub(crate) fn effective_platform(platform: Platform, bundle: Option<BundleFormat>) -> Platform {
+    match (platform, bundle) {
+        (Platform::Unknown, Some(BundleFormat::Ohos)) => Platform::Ohos,
+        _ => platform,
+    }
+}
+
 fn linux_rpath_link_args(is_ohos: bool) -> Vec<String> {
     if is_ohos {
         return Vec::new();
@@ -699,12 +712,13 @@ impl BuildRequest {
     /// Note: Build requests are typically created only when the CLI is invoked or when significant
     /// changes are detected in the `Cargo.toml` (e.g., features added or removed).
     pub(crate) async fn new(args: &TargetArgs, workspace: Arc<Workspace>) -> Result<Self> {
+        let platform = effective_platform(args.platform, args.bundle);
         let crate_package = workspace.find_main_package(args.package.clone())?;
 
         let target_kinds = if args.example.is_some() {
             vec![TargetKind::Example]
         } else if matches!(
-            args.platform,
+            platform,
             Platform::Ios | Platform::Android | Platform::Ohos
         ) {
             vec![TargetKind::CDyLib, TargetKind::Bin]
@@ -724,7 +738,7 @@ impl BuildRequest {
                 }
 
                 if matches!(
-                    args.platform,
+                    platform,
                     Platform::Ios | Platform::Android | Platform::Ohos
                 ) {
                     let mobile_libraries = main_package
@@ -787,7 +801,7 @@ impl BuildRequest {
                 } else {
                     let library_targets = target_of_kind(&TargetKind::CDyLib);
                     if matches!(
-                        args.platform,
+                        platform,
                         Platform::Ios | Platform::Android | Platform::Ohos
                     ) {
                         format!(
@@ -866,7 +880,7 @@ impl BuildRequest {
         let mut triple = args.target.clone();
         let mut renderer = args.renderer;
         let mut bundle_format = args.bundle;
-        let mut platform = args.platform;
+        let mut platform_choice = platform;
 
         // the crate might be selecting renderers but the user also passes a renderer. this is weird
         // ie dioxus = { features = ["web"] } but also --platform desktop
@@ -887,7 +901,7 @@ impl BuildRequest {
         // - if the `default =["web"]` or `default = ["dioxus/web"]`
         // - if there's only one non-server platform ie `web = ["dioxus/web"], server = ["dioxus/server"]`
         // Only do this if we're explicitly using dioxus
-        if matches!(platform, Platform::Unknown) && using_dioxus_explicitly {
+        if matches!(platform_choice, Platform::Unknown) && using_dioxus_explicitly {
             let auto = dioxus_direct_renderer
                 .or_else(|| {
                     if enabled_renderers.len() == 1 {
@@ -935,16 +949,16 @@ impl BuildRequest {
                     }
                     Renderer::Webview | Renderer::Native => {
                         if cfg!(target_os = "macos") {
-                            platform = Platform::MacOS;
+                            platform_choice = Platform::MacOS;
                         } else if cfg!(target_os = "linux") {
-                            platform = Platform::Linux;
+                            platform_choice = Platform::Linux;
                         } else if cfg!(target_os = "windows") {
-                            platform = Platform::Windows;
+                            platform_choice = Platform::Windows;
                         }
                     }
-                    Renderer::Server => platform = Platform::Server,
-                    Renderer::Liveview => platform = Platform::Liveview,
-                    Renderer::Web => platform = Platform::Web,
+                    Renderer::Server => platform_choice = Platform::Server,
+                    Renderer::Liveview => platform_choice = Platform::Liveview,
+                    Renderer::Web => platform_choice = Platform::Web,
                 }
                 renderer = renderer.or(Some(direct));
             }
@@ -952,7 +966,7 @@ impl BuildRequest {
 
         // Set the super triple from the platform if it's provided.
         // Otherwise, we attempt to guess it from the rest of their inputs.
-        match platform {
+        match platform_choice {
             Platform::Unknown => {}
 
             Platform::Web => {
@@ -3251,7 +3265,7 @@ impl BuildRequest {
             };
         let hbs_data = super::ohos_project::OhosHandlebarsObjects {
             app_name,
-            bundle_name: self.bundle_identifier(),
+            bundle_name: self.bundle_identifier()?,
             description,
             module_name: self.ohos_module_name()?,
             version: self.crate_version(),
@@ -3559,28 +3573,21 @@ impl BuildRequest {
             .to_string()
     }
 
-    pub(crate) fn bundle_identifier(&self) -> String {
+    /// Resolve the bundle identifier for this build.
+    ///
+    /// Returns an error when the identifier cannot be resolved (for example an
+    /// invalid OpenHarmony identifier override) instead of falling back to a
+    /// `com.example.*` value.
+    pub(crate) fn bundle_identifier(&self) -> Result<String> {
         use crate::config::BundlePlatform;
 
         let platform: BundlePlatform = self.bundle.into();
-        match resolve_bundle_identifier(
+        let identifier = resolve_bundle_identifier(
             self.config.resolved_identifier(platform),
             self.bundle,
             self.executable_name(),
-        ) {
-            Ok(identifier) => identifier,
-            Err(error) => {
-                tracing::error!("{error}");
-                if self.bundle == BundleFormat::Ohos {
-                    format!(
-                        "com.example.{}",
-                        self.executable_name().replace('-', "_").to_lowercase()
-                    )
-                } else {
-                    format!("com.example.{}", self.bundled_app_name())
-                }
-            }
-        }
+        )?;
+        Ok(identifier)
     }
 
     /// The item that we'll try to run directly if we need to.
@@ -5155,6 +5162,106 @@ mod tests {
                 .expect("collect manifests"),
         );
         assert_eq!(before, after);
+    }
+
+    /// UT: `effective_platform` derives `Platform::Ohos` only from `--bundle ohos`
+    /// when `--platform` is unknown; explicit platforms always win.
+    #[test]
+    fn effective_platform_derives_ohos_from_bundle_only_when_platform_unknown() {
+        assert_eq!(
+            effective_platform(Platform::Unknown, Some(BundleFormat::Ohos)),
+            Platform::Ohos
+        );
+        assert_eq!(
+            effective_platform(Platform::Unknown, Some(BundleFormat::Android)),
+            Platform::Unknown
+        );
+        assert_eq!(
+            effective_platform(Platform::Unknown, None),
+            Platform::Unknown
+        );
+        assert_eq!(
+            effective_platform(Platform::Android, Some(BundleFormat::Ohos)),
+            Platform::Android
+        );
+        assert_eq!(effective_platform(Platform::Ohos, None), Platform::Ohos);
+        assert_eq!(
+            effective_platform(Platform::Ohos, Some(BundleFormat::Web)),
+            Platform::Ohos
+        );
+        assert_eq!(
+            effective_platform(Platform::Web, Some(BundleFormat::Ohos)),
+            Platform::Web
+        );
+        for platform in [
+            Platform::MacOS,
+            Platform::Windows,
+            Platform::Linux,
+            Platform::Ios,
+            Platform::Server,
+            Platform::Liveview,
+        ] {
+            assert_eq!(
+                effective_platform(platform, Some(BundleFormat::Ohos)),
+                platform,
+                "{platform:?}"
+            );
+        }
+    }
+
+    /// UT (source): `BuildRequest::new` derives the effective platform once and
+    /// reads only the local binding afterwards.
+    #[test]
+    fn build_request_new_binds_effective_platform_before_platform_reads() {
+        const SOURCE: &str = include_str!("request.rs");
+        let source = SOURCE.replace("\r\n", "\n");
+        let prod = source.split("#[cfg(test)]").next().unwrap();
+        let signature = "pub(crate) async fn new(args: &TargetArgs, workspace: Arc<Workspace>) -> Result<Self> {";
+        let start = prod
+            .find(signature)
+            .expect("BuildRequest::new must exist");
+        let rest = &prod[start..];
+        let end = rest
+            .find("\n    }\n")
+            .map(|index| index + 7)
+            .expect("BuildRequest::new body must end");
+        let body = &rest[..end];
+        assert!(
+            body.contains("let platform = effective_platform(args.platform, args.bundle);"),
+            "BuildRequest::new must bind the effective platform"
+        );
+        assert_eq!(
+            body.matches("args.platform").count(),
+            1,
+            "BuildRequest::new must read args.platform only in the effective_platform binding"
+        );
+        assert!(prod.contains("pub(crate) fn effective_platform("));
+    }
+
+    /// UT (source): `bundle_identifier` propagates resolver errors instead of
+    /// falling back to a `com.example.*` identifier.
+    #[test]
+    fn bundle_identifier_does_not_swallow_errors() {
+        const SOURCE: &str = include_str!("request.rs");
+        let source = SOURCE.replace("\r\n", "\n");
+        let prod = source.split("#[cfg(test)]").next().unwrap();
+        let signature = "pub(crate) fn bundle_identifier(&self) -> Result<String>";
+        let start = prod
+            .find(signature)
+            .expect("bundle_identifier must return Result<String>");
+        let rest = &prod[start..];
+        let end = rest
+            .find("\n    }\n")
+            .map(|index| index + 7)
+            .unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(body.contains("resolve_bundle_identifier("), "{body}");
+        assert!(
+            body.contains('?'),
+            "bundle_identifier must propagate errors: {body}"
+        );
+        assert!(!body.contains("com.example."), "{body}");
+        assert!(!body.contains("tracing::error!"), "{body}");
     }
 
     /// UT: OHOS default bundle id is lower-case and underscores dashes.

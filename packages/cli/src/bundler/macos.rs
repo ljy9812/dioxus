@@ -466,7 +466,7 @@ impl BundleContext<'_> {
 
         dict.insert(
             "CFBundleIdentifier".into(),
-            plist::Value::String(self.bundle_identifier()),
+            plist::Value::String(self.bundle_identifier()?),
         );
         dict.insert(
             "CFBundleInfoDictionaryVersion".into(),

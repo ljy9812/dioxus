@@ -122,7 +122,7 @@ impl BundleContext<'_> {
         );
         data.insert(
             "bundle_id".to_string(),
-            serde_json::Value::String(self.bundle_identifier()),
+            serde_json::Value::String(self.bundle_identifier()?),
         );
 
         let publisher = self
@@ -448,7 +448,7 @@ impl BundleContext<'_> {
         );
         data.insert(
             "bundle_id".to_string(),
-            JsonValue::String(self.bundle_identifier()),
+            JsonValue::String(self.bundle_identifier()?),
         );
 
         let publisher = self

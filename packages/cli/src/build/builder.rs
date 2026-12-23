@@ -878,7 +878,7 @@ impl AppBuilder {
             if let Some(spawn_handle) = self.spawn_handle.take() {
                 spawn_handle.abort();
             }
-            let bundle_id = self.build.bundle_identifier();
+            let bundle_id = self.build.bundle_identifier()?;
             let tools = self.build.workspace.ohos_tools().with_context(|| {
                 format!("Failed to resolve OpenHarmony tools for force-stop of {bundle_id}")
             })?;
@@ -1022,7 +1022,7 @@ impl AppBuilder {
                 _ = self.copy_file_to_android_tmp(&from, &bundled_name).await;
             } else if self.build.bundle == BundleFormat::Ohos {
                 let hdc = self.build.workspace.ohos_tools()?.hdc()?;
-                let application_id = self.build.bundle_identifier();
+                let application_id = self.build.bundle_identifier()?;
                 let bundled_name = PathBuf::from(bundled.bundled_path());
                 stage_ohos_file_to_sandbox(
                     &hdc,
@@ -1064,7 +1064,7 @@ impl AppBuilder {
                 .await?;
         } else if self.build.bundle == BundleFormat::Ohos {
             let hdc = self.build.workspace.ohos_tools()?.hdc()?;
-            let application_id = self.build.bundle_identifier();
+            let application_id = self.build.bundle_identifier()?;
             let file_name = PathBuf::from(new.file_name().unwrap());
             let staged = stage_ohos_file_to_sandbox(
                 &hdc,
@@ -1235,7 +1235,7 @@ impl AppBuilder {
             stage_ohos_file_to_session_cache(&hdc, device, changed_file, bundled_name).await?;
 
         let sandbox_target = dioxus_cli_config::ohos_asset_override_dir().join(bundled_name);
-        let application_id = self.build.bundle_identifier();
+        let application_id = self.build.bundle_identifier()?;
         copy_ohos_staged_file_to_sandbox(
             &hdc,
             device,
@@ -1318,12 +1318,13 @@ impl AppBuilder {
             .iter()
             .map(|(k, v)| (format!("SIMCTL_CHILD_{k}"), v.clone()));
 
+        let bundle_id = self.build.bundle_identifier()?;
         let mut child = Command::new("xcrun")
             .arg("simctl")
             .arg("launch")
             .arg("--console")
             .arg("booted")
-            .arg(self.build.bundle_identifier())
+            .arg(&bundle_id)
             .envs(ios_envs)
             .stderr(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1343,7 +1344,7 @@ impl AppBuilder {
     async fn open_ios_device(&mut self, device_query: &str) -> Result<()> {
         let device_query = device_query.to_string();
         let root_dir = self.build.root_dir().clone();
-        let application_id = self.build.bundle_identifier();
+        let application_id = self.build.bundle_identifier()?;
         self.spawn_handle = Some(tokio::task::spawn(async move {
             // 1. Find an active device
             let device_uuid = Self::get_ios_device_uuid(&device_query).await?;
@@ -1674,7 +1675,7 @@ impl AppBuilder {
     ) -> Result<()> {
         let apk_path = self.build.debug_apk_path();
         let session_cache = self.build.session_cache_dir();
-        let application_id = self.build.bundle_identifier();
+        let application_id = self.build.bundle_identifier()?;
         let adb = self.build.workspace.android_tools()?.adb.clone();
         let (stdout_tx, stdout_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
@@ -1847,7 +1848,7 @@ impl AppBuilder {
     ) -> Result<()> {
         let hap_path = self.build.ohos_hap_path()?;
         let session_cache = self.build.session_cache_dir();
-        let application_id = self.build.bundle_identifier();
+        let application_id = self.build.bundle_identifier()?;
         let device = self.build.device_name.clone();
         let hdc = self.build.workspace.ohos_tools()?.hdc()?;
         let port = devserver_socket.port();
@@ -2064,10 +2065,11 @@ impl AppBuilder {
                 let tools = &self.build.workspace.android_tools()?;
 
                 // get the pid of the app
+                let bundle_id = self.build.bundle_identifier()?;
                 let pid = Command::new(&tools.adb)
                     .arg("shell")
                     .arg("pidof")
-                    .arg(self.build.bundle_identifier())
+                    .arg(&bundle_id)
                     .output()
                     .await
                     .ok()
@@ -2144,7 +2146,7 @@ impl AppBuilder {
                 let tools = self.build.workspace.ohos_tools()?;
                 let hdc = tools.hdc()?;
                 let device = self.build.device_name.as_deref();
-                let bundle_id = self.build.bundle_identifier();
+                let bundle_id = self.build.bundle_identifier()?;
                 let mut pidof_args = super::ohos::ohos_hdc_target_args(device);
                 pidof_args.extend(["shell".to_string(), "pidof".to_string(), bundle_id.clone()]);
                 let pidof = Command::new(&hdc)

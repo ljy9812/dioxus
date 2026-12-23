@@ -1020,11 +1020,20 @@ impl AppServer {
         // Assign the runtime asset dir to the runner
         if self.client.build.bundle == BundleFormat::Ios {
             // xcrun simctl get_app_container booted com.dioxuslabs
+            let bundle_id = match self.client.build.bundle_identifier() {
+                Ok(bundle_id) => bundle_id,
+                Err(err) => {
+                    tracing::warn!(
+                        "Skipping iOS runtime asset directory lookup: failed to resolve bundle identifier: {err}"
+                    );
+                    return;
+                }
+            };
             let res = Command::new("xcrun")
                 .arg("simctl")
                 .arg("get_app_container")
                 .arg("booted")
-                .arg(self.client.build.bundle_identifier())
+                .arg(bundle_id)
                 .output()
                 .await;
 
@@ -1786,6 +1795,34 @@ mod tests {
         assert_eq!(
             hot_reload_lib_path(Path::new("/foo")),
             PathBuf::from("/foo")
+        );
+    }
+
+    /// UT (source): `client_connected` degrades explicitly when the bundle
+    /// identifier cannot be resolved instead of panicking or falling back.
+    #[test]
+    fn client_connected_skips_ios_container_lookup_on_bundle_identifier_error() {
+        const SOURCE: &str = include_str!("runner.rs");
+        let prod = SOURCE.split("#[cfg(test)]").next().unwrap_or(SOURCE);
+        let start = prod
+            .find("pub(crate) async fn client_connected(")
+            .expect("client_connected must exist");
+        let rest = &prod[start..];
+        let end = rest
+            .find("\n    }\n")
+            .map(|index| index + 7)
+            .unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(
+            body.contains("match self.client.build.bundle_identifier()"),
+            "{body}"
+        );
+        assert!(body.contains("Err(err) =>"), "{body}");
+        assert!(body.contains("tracing::warn!"), "{body}");
+        assert!(body.contains("return;"), "{body}");
+        assert!(
+            !body.contains(".arg(self.client.build.bundle_identifier())"),
+            "{body}"
         );
     }
 }

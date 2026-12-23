@@ -106,7 +106,7 @@ impl HotpatchTip {
             let staged = crate::build::ohos_deploy::stage_ohos_file_to_sandbox(
                 &hdc,
                 request.device_name.as_deref(),
-                &request.bundle_identifier(),
+                &request.bundle_identifier()?,
                 &patch_exe,
                 Path::new(name),
             )

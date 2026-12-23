@@ -177,7 +177,7 @@ impl BuildRequest {
         let foreground_service_type = mapper.android_foreground_service_types.join("|");
 
         let hbs_data = AndroidHandlebarsObjects {
-            application_id: self.bundle_identifier(),
+            application_id: self.bundle_identifier()?,
             app_name: self.bundled_app_name(),
             version: self.crate_version(),
             android_bundle: self.config.bundle.android.clone(),

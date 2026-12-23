@@ -224,7 +224,7 @@ impl<'a> BundleContext<'a> {
     }
 
     /// The bundle identifier (e.g. "com.example.app").
-    pub(crate) fn bundle_identifier(&self) -> String {
+    pub(crate) fn bundle_identifier(&self) -> Result<String> {
         self.build.bundle_identifier()
     }
 

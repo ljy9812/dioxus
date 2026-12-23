@@ -229,7 +229,7 @@ impl BuildRequest {
                             display_name: self.bundled_app_name(),
                             bundle_name: self.bundled_app_name(),
                             executable_name: self.platform_exe_name()?,
-                            bundle_identifier: self.bundle_identifier(),
+                            bundle_identifier: self.bundle_identifier()?,
                             version: self.crate_version(),
                             permissions,
                             plist_entries,
@@ -263,7 +263,7 @@ impl BuildRequest {
                             display_name: self.bundled_app_name(),
                             bundle_name: self.bundled_app_name(),
                             executable_name: self.platform_exe_name()?,
-                            bundle_identifier: self.bundle_identifier(),
+                            bundle_identifier: self.bundle_identifier()?,
                             version: self.crate_version(),
                             permissions,
                             plist_entries,
@@ -295,7 +295,7 @@ impl BuildRequest {
         let mut entitlements_file = self.apple_entitlements.clone();
         let mut provisioning_profile_path = None;
         if entitlements_file.is_none() {
-            let bundle_id = self.bundle_identifier();
+            let bundle_id = self.bundle_identifier()?;
             let (entitlements_xml, profile_path) = Self::auto_provision_entitlements(&bundle_id)
                 .await
                 .context("Failed to auto-provision entitlements for Apple codesigning.")?;
@@ -974,7 +974,7 @@ We checked the folders:
         let build_dir = self.target_dir.join("widget-build");
         std::fs::create_dir_all(&build_dir)?;
 
-        let app_bundle_id = self.bundle_identifier();
+        let app_bundle_id = self.bundle_identifier()?;
         let default_deployment_target = self
             .config
             .ios
