@@ -62,10 +62,10 @@
 
 ## 11. dioxus facade 与 Cargo 注释
 
-- [ ] 11.1 Write tests for `server_url_from_devserver`, `server_url_from_env`, `resolve_devserver_url` env combinations (serialized env lock/restore) and Cargo.toml comment accuracy — anchor: packages/dioxus/src/launch.rs::ut_server_url_from_devserver_matrix,::ut_server_url_from_env_matrix,::ut_resolve_devserver_url_env_combinations,::ut_dioxus_cargo_desktop_feature_comment_source
-- [ ] 11.2 Add URL helpers and `resolve_devserver_url` (reuse `dioxus_cli_config::devserver_raw_addr()` under `cli-config`, env fallback otherwise), wire fullstack block, document OHOS callback return model in `launch` docs — anchor: packages/dioxus/src/launch.rs::server_url_from_devserver,::server_url_from_env,::resolve_devserver_url,::LaunchBuilder::launch,::launch
-- [ ] 11.3 Correct `packages/dioxus/Cargo.toml` desktop/mobile feature and target-dependency comments only (no feature/dependency/version changes) — anchor: packages/dioxus/Cargo.toml
-- [ ] 11.4 Narrow or remove file-level `#![allow(unused)]` in `packages/dioxus/src/launch.rs` if clippy is clean, otherwise scope it minimally with a documented reason — anchor: packages/dioxus/src/launch.rs
+- [x] 11.1 Write tests for `server_url_from_devserver`, `server_url_from_env`, `resolve_devserver_url` env combinations (serialized env lock/restore) and Cargo.toml comment accuracy — anchor: packages/dioxus/src/launch.rs::ut_server_url_from_devserver_matrix,::ut_server_url_from_env_matrix,::ut_resolve_devserver_url_env_combinations,::ut_dioxus_cargo_desktop_feature_comment_source
+- [x] 11.2 Add URL helpers and `resolve_devserver_url` (reuse `dioxus_cli_config::devserver_raw_addr()` under `cli-config`, env fallback otherwise), wire fullstack block, document OHOS callback return model in `launch` docs — anchor: packages/dioxus/src/launch.rs::server_url_from_devserver,::server_url_from_env,::resolve_devserver_url,::LaunchBuilder::launch,::launch
+- [x] 11.3 Correct `packages/dioxus/Cargo.toml` desktop/mobile feature and target-dependency comments only (no feature/dependency/version changes) — anchor: packages/dioxus/Cargo.toml
+- [x] 11.4 Narrow or remove file-level `#![allow(unused)]` in `packages/dioxus/src/launch.rs` if clippy is clean, otherwise scope it minimally with a documented reason — anchor: packages/dioxus/src/launch.rs
 
 ## 12. 门控验证
 
