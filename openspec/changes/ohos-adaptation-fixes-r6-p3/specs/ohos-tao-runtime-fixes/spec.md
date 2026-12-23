@@ -96,12 +96,12 @@ SubWindow 的 `set_visible_checked` MUST 保持现有 window 插件路径（`min
 - **WHEN** 检查 `WindowPlugin.ets` 的 `destroy-window` 分支
 - **THEN** `windowId === 0` 时仍抛出错误，文案包含 `app-control terminate`
 
-### Requirement: bridge_runtime fallback 与 try_bridge_runtime 无 panic
-按 PM 裁决采用 fallback：`WindowExtOpenHarmony::bridge_runtime` 保留旧签名 `BridgeRuntime`（标记 `#[deprecated]` 并在文档说明仅限已初始化路径，`expect` 消除推迟到 p4 适配 `webview.rs:574-581`）；新增 `WindowExtOpenHarmony::try_bridge_runtime(&self) -> openharmony_ability::napi_ohos::Result<BridgeRuntime>` 与公开 `Window` 固有 `try_bridge_runtime` 返回 `Result`；`try_bridge_runtime` 实现 MUST NOT 包含 `.expect("BridgeRuntime`。`webview.rs` 不改即可编译。
+### Requirement: 旧 bridge_runtime 已移除且 try_bridge_runtime 无 panic
+旧 `WindowExtOpenHarmony::bridge_runtime`（panic 版）SHALL 已移除（trait 方法、impl 与公开 `tao::window::Window` 固有方法及对应 `expect` 均不存在）；仅保留 `WindowExtOpenHarmony::try_bridge_runtime(&self) -> openharmony_ability::napi_ohos::Result<BridgeRuntime>` 与公开 `Window` 固有 `try_bridge_runtime` 返回 `Result`；`try_bridge_runtime` 实现 MUST NOT 包含 `.expect("BridgeRuntime`。p4 `packages/desktop/src/webview.rs:606` 已使用 `try_bridge_runtime`。
 
 #### Scenario: try_bridge_runtime 无 expect 源断言
-- **WHEN** 检查 `tao/src/platform/ohos.rs` 生产段源码
-- **THEN** 新 `try_bridge_runtime` 返回 `Result` 且不含 `expect("BridgeRuntime`；旧 `bridge_runtime` 带 `deprecated` 属性与文档说明仅限已初始化路径，并在 handoff 记录旧方法 `expect` 消除与 `webview.rs:574-581` 适配
+- **WHEN** 检查 `tao/src/platform/ohos.rs` 与 `tao/src/window.rs` 生产段源码
+- **THEN** 不含 `fn bridge_runtime(` 与 `expect("BridgeRuntime`；`try_bridge_runtime` 返回 `Result<BridgeRuntime>` 且不含 `expect`
 
 ### Requirement: IME Hide 不合成 Enter
 `ohos_pure::ime_mapping(ImeEventKind::ImeHide)` SHALL 返回 `ImeMapping::LogOnly("ime-hide")`（与 `ImeShow` 一致），MUST NOT 返回合成 Enter。

@@ -22,7 +22,7 @@
   - tao `event_loop.rs`：`run` 调 `let _ = self.run_return(event_handler);`；`run_return` 在 OHOS 上注册回调后立即返回 0（初始化错误分支当前返回 0）；事件闭包只检查 `control_flow == ControlFlow::Exit`（`ExitWithCode(n)` 被丢弃）；退出检查硬编码 `app.terminate(&env, 0)`；`handle_new_want` 调 `ohos_pure::newwant_uris`（空 URI 返回 `Some(Vec::new())`，当前注释声明 OHOS 有意在空 urls 时也发 `Event::Opened`）。
   - `launch_ohos.rs` 事件闭包对每个事件先调 `app.tick(&window_event)`，随后 match（`Event::Opened` 落入 `_ => {}`），闭包末尾 `*control_flow = app.control_flow`；tao 在本次 `MainEvent` 结束的退出检查读取退出码并 `terminate`。`App::tick` 开头把 `control_flow` 重置为 `Wait`（`launch_ohos` 在 match 后复制，兼容）。
   - `WindowStateMirror::new` 默认 `visible = true`；`Window::set_visible(false)` 对所有 `is_ui_ability_window()`（含 id > 0）仅 `log::error!` 并 return，无 minimize 路径；`Window::close()` 对所有窗口调用 `destroy_window(window_id)`（ArkTS `WindowPlugin.ets:1068-1069` 拒绝 id 0）。
-  - `platform_impl::ohos::Window` 的字段私有，`WindowExtOpenHarmony` 的 impl 位于 `platform/ohos.rs` 可访问内部；公开 `tao::window::Window` 已有 `#[cfg(target_env = "ohos")]` 固有方法先例（`window.rs:3387` 的 `bridge_runtime`）；`WindowExtOpenHarmony::bridge_runtime` impl 使用 `.expect("BridgeRuntime not available — EventLoop not initialized")`（`tao/src/platform/ohos.rs:134-139`），唯一外部调用者 `packages/desktop/src/webview.rs:574-581`（p4 拥有）。
+  - `platform_impl::ohos::Window` 的字段私有，`WindowExtOpenHarmony` 的 impl 位于 `platform/ohos.rs` 可访问内部；公开 `tao::window::Window` 以 `#[cfg(target_env = "ohos")]` 固有方法暴露 OHOS 扩展（`set_visible_checked`/`request_close`/`try_bridge_runtime`）；`WindowExtOpenHarmony::bridge_runtime` impl 原先使用 `.expect("BridgeRuntime not available — EventLoop not initialized")`（`tao/src/platform/ohos.rs`），唯一外部调用者为 `packages/desktop/src/webview.rs`（p4 拥有）。协调结果：p4 已改用 `try_bridge_runtime`（webview.rs:606），p3 已移除旧 `bridge_runtime` trait/固有方法与 expect。
   - `ability/src/app/geometry.rs` 的 `window_rect_for/inner_rect_for/outer_rect_for` 按 `window_id` 在 `HashMap` 中查找（每窗口独立）；`window.rs` 中 "mirrored rects track main window" 注释失实。
   - `event_loop.rs` 的 `MainEvent` match 无 `SubWindowClosed` 分支（落入 `unknown => trace!`）；ArkTS `WindowEventObserver.onClosed` 仅对 `windowId > 0` 调 `onSubWindowClosed`。
   - `lifecycle.rs:267` 的锁是 `avoid_area_change_app.inner.write().unwrap()`（不是 `avoid_areas` 字段）。
@@ -65,7 +65,7 @@
 **方法分层（可编译的可行路径）**：
 
 - 在 `tao/src/platform_impl/ohos/window.rs` 的 `Window` 上新增 `pub(crate)` 的 `set_visible_checked(&self, visible: bool) -> Result<(), String>` 与 `request_close(&self) -> Result<(), String>`（实现逻辑，可访问 `self.app` 与私有字段）。
-- 在公开 `tao/src/window.rs` 的 `Window` 上新增 `#[cfg(target_env = "ohos")]` 固有方法 `set_visible_checked(&self, visible: bool) -> Result<(), String>` 与 `request_close(&self) -> Result<(), String>`，委托 `self.window.set_visible_checked(visible)` / `self.window.request_close()`（与既有 `bridge_runtime` 固有方法先例一致）。
+- 在公开 `tao/src/window.rs` 的 `Window` 上新增 `#[cfg(target_env = "ohos")]` 固有方法 `set_visible_checked(&self, visible: bool) -> Result<(), String>` 与 `request_close(&self) -> Result<(), String>`，委托 `self.window.set_visible_checked(visible)` / `self.window.request_close()`（与 `try_bridge_runtime` 固有方法同一模式）。
 - `WindowExtOpenHarmony` trait 只声明其必需方法；**不**为 `set_visible_checked`/`request_close` 提供默认实现（trait 默认方法无法访问 `tao::window::Window` 私有字段 `window`）。
 - 既有 `Window::set_visible(bool)` 委托 `set_visible_checked` 并 `log::error!` 失败；`close()` 对主窗委托 `request_close()` 并 `log::error!` 失败；非主窗保持现有 `destroy_window(window_id)` 路径。
 
@@ -84,11 +84,12 @@
 - desktop `handle_close_requested` 主窗 `WindowCloses`：移除 webview 并设 `self.control_flow = ControlFlow::ExitWithCode(0)`，**不**调用 `window.close()`；`launch_ohos.rs` 事件闭包末尾把 `app.control_flow` 复制到 tao `control_flow`，tao 在本次 `MainEvent` 结束的退出检查读取 `exit_code` 并调用 `app.terminate(&env, code)`（见 D2）。子窗/独立 UIAbility 窗口（id > 0）仍调用 `window.close()`（window 插件 destroy），保持不回归。
 - ArkTS `WindowPlugin.ets` 的 `destroy-window` 对 `windowId === 0` 保持拒绝，错误文案改为 `"Cannot destroy the main Ability window (id 0); use the app-control terminate action instead"`；id > 0 仍可 destroy。
 
-**`WindowExtOpenHarmony::bridge_runtime` panic 修复（PM 裁决采用 fallback）**：
+**`WindowExtOpenHarmony::bridge_runtime` panic 修复（协调结果：旧方法已移除）**：
 
-- 按 PM 决策采用 fallback：`WindowExtOpenHarmony::bridge_runtime` 保留旧签名 `fn bridge_runtime(&self) -> BridgeRuntime` 并标记 `#[deprecated]` + 文档说明仅限已初始化路径（旧 `expect` 消除推迟到 p4 适配）；新增 `fn try_bridge_runtime(&self) -> openharmony_ability::napi_ohos::Result<BridgeRuntime>`（`Window` impl 返回 `self.window.bridge_runtime()`，无 `expect`）；公开 `Window` 新增固有 `try_bridge_runtime` 返回 `Result`。
-- 源断言改为「新 `try_bridge_runtime` 无 `expect("BridgeRuntime` + 旧 `bridge_runtime` deprecated 文档」；`packages/desktop/src/webview.rs:574-581`（p4 拥有）保持不改即可编译。
-- 交接项（PM 在 p4/p3 落盘后协调后续小任务）：旧 `bridge_runtime` expect 消除与 `webview.rs:574-581` 适配 `window.bridge_runtime().map_err(...)?`；p4 `notification.rs` 对 `NotificationClient::{is_enabled, request_enable} -> Result<bool>` 的薄封装（p4 不得自动订阅、未授权须显式错误）。
+- p3 实现期按 PM fallback 裁决新增 `try_bridge_runtime` 并保留 deprecated 旧方法；p4 落盘后 `packages/desktop/src/webview.rs:606` 已改用 `window.try_bridge_runtime().map_err(...)?`，旧 `bridge_runtime` 已无生产调用方。
+- 协调收尾：移除 `WindowExtOpenHarmony::bridge_runtime` trait 方法、impl 与公开 `tao::window::Window` 固有 `bridge_runtime` 方法及对应 `expect`；仅保留 `try_bridge_runtime(&self) -> openharmony_ability::napi_ohos::Result<BridgeRuntime>`（trait + 公开 `Window` 固有方法，impl 返回 `self.window.bridge_runtime()`，内部 `platform_impl` 方法不变）。
+- 源断言 `tao/src/ohos_pure.rs::bridge_runtime_has_no_expect` 更新为：`platform/ohos.rs` 与 `window.rs` 生产段无 `fn bridge_runtime(` / `#[deprecated` / `expect("BridgeRuntime`；`try_bridge_runtime` 返回 `Result` 且无 `expect`。
+- 剩余交接项：p4 `notification.rs` 对 `NotificationClient::{is_enabled, request_enable} -> Result<bool>` 的薄封装（p4 不得自动订阅、未授权须显式错误）。
 
 ### D2 ExitWithCode 与退出码传递（tao）
 
@@ -258,7 +259,7 @@
 
 - 逐 crate host UT（tao/wry/openharmony-ability 各 crate、dioxus-desktop）；OHOS target `cargo check`；`cargo clippy --all-targets -- -D warnings`。
 - 纯函数优先：空 URI、exit code、IME、背景色 ARGB、topmost/drag_resize plan、cookie URL、custom protocol 匹配、download temp_path、IPC URI、print gate、validate_zoom_level、HTTPS protocol URL、scheme 重复、dedupe_runtime_event、note_runtime_opened、fullscreen_target、window_ops 矩阵、notification 类型契约。
-- 源断言测试（`include_str!` 取 `split("#[cfg(test)]").next()` 生产段）固定结构约束：`launch_ohos.rs` 契约、`try_bridge_runtime` 无 expect + 旧 `bridge_runtime` deprecated 文档、wry 无 tokio、`WindowResize` 接线、`SubWindowClosed`/`SaveState` 分支、`avoid_area_change_app.inner.write().unwrap()` 移除、注释与实现一致、`ipc.rs` 文档更新、OHOS cfg 隔离、`deep_link.rs` 的 `capture_startup_event` 断言。
+- 源断言测试（`include_str!` 取 `split("#[cfg(test)]").next()` 生产段）固定结构约束：`launch_ohos.rs` 契约、旧 `bridge_runtime` 已移除 + `try_bridge_runtime` 无 expect、wry 无 tokio、`WindowResize` 接线、`SubWindowClosed`/`SaveState` 分支、`avoid_area_change_app.inner.write().unwrap()` 移除、注释与实现一致、`ipc.rs` 文档更新、OHOS cfg 隔离、`deep_link.rs` 的 `capture_startup_event` 断言。
 - 对抗性用例：空/空白/非法/多 URI、`ExitWithCode(0)/(7)/Wait/Poll`、IPv6 闭合/未闭合/端口、`https://tauri.com` 与 `https://tauri.localhost.evil.com`、query 含协议串 roundtrip、body 空/非空/读失败/超时、bounds 主窗/子窗/零值/哨兵、bridge 未就绪各 setter、hide/show 幂等与失败镜像不变、env 缺失、API 14/20/21/22 边界、`NewWant` 与 `Init` 深链去重、cookie URL 大小写/端口 0/65535/65536/非法字符、zoom `NaN`/`inf`/`0`/负值/边界、download 空/非 UTF-8 路径、notification 授权拒绝/能力缺失。
 - 文件粒度：单文件 ≤1000 行、函数 ≤150 行；大文件（`event_loop.rs`/`window.rs`/`ohos/mod.rs`/`NotificationPlugin.ets`）保持局部小函数，不整体重排；不机械拆分。
 
@@ -266,9 +267,10 @@
 
 - p3 修改范围：`deps-tauri3/{tao,wry,openharmony-ability}/**` 与 `packages/desktop/src/{app.rs,window_ops.rs,desktop_context.rs,deep_link.rs,deep_link_model.rs,ohos_boot.rs,ipc.rs}`。
 - 明确不改：`launch_ohos.rs`（p2）、`webview.rs`/`notification.rs`/`config.rs`/`shortcut.rs`（p4）、`menubar.rs`/`trayicon.rs`/`hooks.rs`/`menu_model.rs`/`lib.rs`/`default_icon.rs`、Cargo.toml、examples、cli、patches、notes、muda/tray-icon、`tao/src/platform_impl/ohos/mod.rs`。
-- **跨文件依赖（PM 裁决 fallback 后非阻塞）**：`packages/desktop/src/webview.rs:574-581`（p4）保持不改即可编译（`WindowExtOpenHarmony::bridge_runtime` 旧签名保留 deprecated）；后续交接项：旧 `bridge_runtime` expect 消除 + `webview.rs:574-581` 适配为 `try_bridge_runtime().map_err(...)?`、p4 `notification.rs` 薄封装（`NotificationClient::{is_enabled, request_enable} -> Result<bool>`，不得自动订阅/未授权显式错误）。决策与交接见 `## Open Questions`。
+- **跨文件依赖（已协调完成）**：p4 `packages/desktop/src/webview.rs:606` 已改用 `window.try_bridge_runtime().map_err(...)?`，旧 `WindowExtOpenHarmony::bridge_runtime`（trait/impl/固有方法 + expect）已由 p3 协调收尾移除；剩余交接项：p4 `notification.rs` 薄封装（`NotificationClient::{is_enabled, request_enable} -> Result<bool>`，不得自动订阅/未授权显式错误）。决策与交接见 `## Open Questions`。
+- **协调收尾（p2/p4 落盘后）**：`ipc.rs`/`app.rs` 的 OHOS tray 事件类型改为 `crate::trayicon::legacy::{TrayIconEvent, TrayMenuEvent, TrayClickAction, builtin_tray_click_action}`（p2 `trayicon::legacy`）；`ohos_boot.rs` 的 `menu_event_sender_init_error`/`statusbar_subscribe_error`/`menu_bar_spawn_error` 仅测试使用，改为 `#[cfg(test)]` 门控以消除 OHOS dead_code；`hooks.rs` 等 p2 文件无需改动。
 - **兼容性 / 迁移说明**：
-  - `bridge_runtime` 保留旧签名 `BridgeRuntime`（deprecated，仅限已初始化路径）；新增 `try_bridge_runtime` 返回 `Result<BridgeRuntime>`；`webview.rs` 一行适配与旧 expect 消除为 p4 交接项。
+  - 旧 `bridge_runtime`（panic 版）已删除；统一使用 `try_bridge_runtime` 返回 `Result<BridgeRuntime>`。
   - `WindowOpError` 去 `Copy`（`Runtime` 含 `String`）；p3 调用方不受影响，p4 若有 `Copy` 依赖需改 `clone()`。
   - `newwant_uris("")` 由 `Some(vec![])` 改为 `None`（空 Opened 不再派发；want 参数仍可读）。
   - HTTPS 拦截未处理由无 body passthrough 改为 404。
@@ -285,7 +287,7 @@
 2. **空 URI 不再发 `Event::Opened`**：可能影响依赖"空 Opened 作单实例信号"的消费者；deep-link 插件本就忽略空 urls，want 参数仍可取；在 spec 与注释记录行为变更。
 3. **HTTPS 拦截未处理改 404**：原来 passthrough 到网络的请求将得到 404；符合拦截协议域语义；测试更新并在 spec 记录。
 4. **`custom_protocol_workaround` 跨平台收紧**：Windows/Android 上 `https://<protocol>.<other>` 不再命中，属 bug 修复；测试覆盖 roundtrip。
-5. **`bridge_runtime` 签名变化**：PM 已裁决采用 fallback —— p3 保留旧 `bridge_runtime`（deprecated）+ 新增 `try_bridge_runtime`，`webview.rs` 不改即可编译；旧 expect 消除与 `webview.rs:574-581` 适配移交后续小任务（见 Open Questions）。
+5. **`bridge_runtime` 签名变化**：已协调完成 —— p3 先按 fallback 新增 `try_bridge_runtime`，p4 `webview.rs:606` 改用 `try_bridge_runtime` 后，p3 协调收尾已移除 deprecated 旧 `bridge_runtime` 与 expect；仅剩 p4 `notification.rs` 薄封装交接（见 Open Questions）。
 6. **ArkTS 无法 host 编译**：依赖静态核对 + LocalUnit 建议 + 验证阶段检查；风险为运行时行为未验证（尤其 `hideAbility`/`terminateSelf`/`requestEnableNotification` 弹窗/`configCookie` 语义）。
 7. **`request_enable` 等待用户弹窗**：超时设 120s 与 `show` 一致；用户拒绝返回 `enabled=false` 而非 Err，需 p4 映射为显式授权未授予错误；`requestEnableNotification` 在 API 9/12 存在签名重载差异 → 以 `typeof` 能力检查为准，不硬编码版本号。
 8. **`WindowOpError` 去 `Copy`**：p4 若依赖 `Copy` 需调整；已 handoff。
@@ -293,13 +295,12 @@
 
 ## Open Questions
 
-1. **`WindowExtOpenHarmony::bridge_runtime` 跨 phase 协调（已由 PM 裁决：采用 fallback）**：
-   - 文件/行号：`packages/desktop/src/webview.rs:574-581`（p4 拥有，当前 `.with_bridge_runtime(window.bridge_runtime())`）。
-   - 裁决：采用 fallback —— p3 保留 `WindowExtOpenHarmony::bridge_runtime` 旧签名并标记 `#[deprecated]` + 文档说明仅限已初始化路径；新增 `try_bridge_runtime(&self) -> Result<BridgeRuntime>`（`Window` impl 与公开 `Window` 固有方法返回 `Result`，无 `expect`），`webview.rs` 不改即可编译；p3 源断言改为「新 `try_bridge_runtime` 无 expect + 旧方法 deprecated 文档」。
-   - 交接项（PM 在 p4/p3 落盘后协调后续小任务，不在 p3 修改 `webview.rs`/`notification.rs`）：
-     1. 旧 `bridge_runtime` 的 `expect` 消除与 `webview.rs:574-581` 适配（`window.bridge_runtime().map_err(...)?` → `.with_bridge_runtime(runtime)`）。
-     2. p4 `notification.rs` 对 `NotificationClient::{is_enabled, request_enable} -> Result<bool>` 的薄封装；p4 不得自动订阅通知，未授权须显式错误。
-   - 状态：**已解决（RESOLVED，fallback）**。
+1. **`WindowExtOpenHarmony::bridge_runtime` 跨 phase 协调（已解决：旧方法已移除）**：
+   - 文件/行号：`packages/desktop/src/webview.rs:606`（p4 拥有，已改用 `.try_bridge_runtime().map_err(...)?`）。
+   - 过程：p3 先按 PM fallback 裁决保留 deprecated `bridge_runtime` 并新增 `try_bridge_runtime(&self) -> Result<BridgeRuntime>`；p4 落盘并切换调用后，旧方法无生产调用方。
+   - 协调收尾：移除 `WindowExtOpenHarmony::bridge_runtime` trait 方法、impl 与公开 `tao::window::Window` 固有 `bridge_runtime` 方法及对应 `expect`；源断言改为「无旧 `bridge_runtime` / 无 `expect("BridgeRuntime` + `try_bridge_runtime` 返回 `Result`」。
+   - 剩余交接项：p4 `notification.rs` 对 `NotificationClient::{is_enabled, request_enable} -> Result<bool>` 的薄封装；p4 不得自动订阅通知，未授权须显式错误。
+   - 状态：**已解决（RESOLVED，旧方法已移除）**。
 
 ## Test Design
 
@@ -325,7 +326,7 @@
 | 主窗 close 不调用 destroy_window(0) | 源断言 | `window.rs::main_window_request_close_uses_terminate` | 含 `terminate(&env, 0)`；主窗路径无 `destroy_window` |
 | 非主窗 close 保持 window 插件路径 | 源断言 | `window.rs::sub_window_close_keeps_window_plugin` | id > 0 调用 `destroy_window(window_id)` |
 | ArkTS 主窗 destroy 拒绝文案对齐 | 静态检索 | `WindowPlugin.ets` | id 0 抛错文案含 `app-control terminate` |
-| 无 expect 源断言 | 源断言 | `platform/ohos.rs::bridge_runtime_has_no_expect` | 新 `try_bridge_runtime` 返回 `Result` 且无 `expect("BridgeRuntime`；旧 `bridge_runtime` 带 deprecated 文档 |
+| 无 expect 源断言 | 源断言 | `tao/src/ohos_pure.rs::bridge_runtime_has_no_expect` | 旧 `bridge_runtime` 已移除（无 `fn bridge_runtime(`/`#[deprecated`）；`try_bridge_runtime` 返回 `Result` 且无 `expect("BridgeRuntime` |
 | IME Hide 映射 | host UT | `ohos_pure.rs::ime_text_backspace_enter_and_visibility_map` | `ImeHide`→`LogOnly("ime-hide")`；`ImeShow`→`LogOnly("ime-show")` |
 | 半透明背景色 | host UT | `ohos_pure.rs::creation_plan_preserves_alpha`；更新 `creation_plan_applies_geometry_and_background` | `(0x80,FF,0,0)`→`Some(0x80FF0000)`；transparent→`Some(0)`；None→`None`；既有 UT→`Some(0xFFFF0000)` |
 | topmost API 边界 | host UT | `ohos_pure.rs::topmost_plan_*` | `(SubWindow,14,Some(1))`→`SkipSubWindow`；`(UiAbility,13,Some(0))`→`SkipLowApi`；`(UiAbility,14,Some(0))`→`Dispatch`；`None`→`SkipNoWindowId` |

@@ -214,12 +214,13 @@ impl App {
     }
 
     #[cfg(target_env = "ohos")]
-    pub fn handle_ohos_tray_icon_event(&mut self, event: crate::trayicon::TrayIconEvent) {
-        if let crate::trayicon::TrayIconEvent::Unknown(click_type) = &event {
+    pub fn handle_ohos_tray_icon_event(&mut self, event: crate::trayicon::legacy::TrayIconEvent) {
+        use crate::trayicon::legacy::{builtin_tray_click_action, TrayClickAction, TrayIconEvent};
+        if let TrayIconEvent::Unknown(click_type) = &event {
             tracing::debug!("ignoring unknown OHOS status bar click type: {click_type}");
         }
-        if let Some(crate::trayicon::TrayClickAction::ShowAll) =
-            crate::trayicon::builtin_tray_click_action(event, self.tray_icon_show_window_on_click)
+        if let Some(TrayClickAction::ShowAll) =
+            builtin_tray_click_action(event, self.tray_icon_show_window_on_click)
         {
             for webview in self.webviews.values() {
                 if let Err(error) = webview.desktop_context.window.set_visible_checked(true) {
@@ -231,7 +232,7 @@ impl App {
     }
 
     #[cfg(target_env = "ohos")]
-    pub fn handle_ohos_tray_menu_event(&mut self, event: crate::trayicon::TrayMenuEvent) {
+    pub fn handle_ohos_tray_menu_event(&mut self, event: crate::trayicon::legacy::TrayMenuEvent) {
         let _ = event;
     }
 

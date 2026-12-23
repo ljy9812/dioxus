@@ -37,11 +37,11 @@ pub enum UserWindowEvent {
 
     /// An OHOS status bar icon click event.
     #[cfg(target_env = "ohos")]
-    OhosTrayIconEvent(crate::trayicon::TrayIconEvent),
+    OhosTrayIconEvent(crate::trayicon::legacy::TrayIconEvent),
 
     /// An OHOS status bar menu click event.
     #[cfg(target_env = "ohos")]
-    OhosTrayMenuEvent(crate::trayicon::TrayMenuEvent),
+    OhosTrayMenuEvent(crate::trayicon::legacy::TrayMenuEvent),
 
     /// An OHOS global hotkey event.
     #[cfg(target_env = "ohos")]

@@ -31,6 +31,9 @@ pub(crate) fn menu_client_init_error(err: impl Display) -> String {
 }
 
 /// Formats the error emitted when registering the OHOS menu event sender fails.
+///
+/// Only exercised by unit tests after the OHOS launch path stopped calling it.
+#[cfg(test)]
 pub(crate) fn menu_event_sender_init_error(err: impl Display) -> String {
     format!("failed to register the OHOS menu event sender: {err}")
 }
@@ -41,6 +44,10 @@ pub(crate) fn statusbar_client_init_error(err: impl Display) -> String {
 }
 
 /// Formats the error emitted when subscribing to OHOS status bar events fails.
+///
+/// Only exercised by unit tests after the OHOS status bar event path moved to
+/// the shared `tray_icon` receiver.
+#[cfg(test)]
 pub(crate) fn statusbar_subscribe_error(err: impl Display) -> String {
     format!("failed to subscribe to OHOS status bar events: {err}")
 }
@@ -61,6 +68,10 @@ pub(crate) fn menu_bar_window_error(err: impl Display) -> String {
 }
 
 /// Formats the error emitted when spawning the OHOS menu init thread fails.
+///
+/// Only exercised by unit tests after the OHOS menu path stopped spawning an
+/// init thread.
+#[cfg(test)]
 pub(crate) fn menu_bar_spawn_error(err: impl Display) -> String {
     format!("failed to spawn the OHOS menu init thread: {err}")
 }
