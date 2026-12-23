@@ -522,7 +522,8 @@ mod tests {
     /// (the bundled interpreter still defines the method); enabled edits inject it.
     #[test]
     fn ut_module_loader_skips_wait_for_request_when_disabled() {
-        let occupied = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind holder");
+        let occupied =
+            TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind holder");
         let addr = occupied.local_addr().expect("holder addr");
         let disabled = test_edits(&EditWebsocket::start_on(addr));
         let html = module_loader("main", false, &disabled);
@@ -791,6 +792,45 @@ mod tests {
             values.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(),
             vec!["x", "z"]
         );
+    }
+
+    /// UT for `serialized_file_entry` with and without a file extension.
+    /// # Brief: an extension-less path warns and falls back to the default MIME type,
+    /// while a known extension uses its table MIME type.
+    #[test]
+    fn ut_serialized_file_entry_extensionless_falls_back_to_default_mime() {
+        let stem = format!("dioxus-ohos-no-ext-{}", std::process::id());
+        let extensionless = std::env::temp_dir().join(&stem);
+        let with_ext = std::env::temp_dir().join(format!("{stem}.txt"));
+        std::fs::write(&extensionless, b"plain").expect("extensionless temp file should write");
+        std::fs::write(&with_ext, b"text").expect("extension temp file should write");
+
+        let entry = serialized_file_entry(extensionless.clone(), "upload")
+            .expect("extensionless file should serialize");
+        assert_eq!(entry.key, "upload");
+        assert!(entry.text.is_none());
+        let file = entry.file.expect("serialized file payload");
+        assert_eq!(file.path, extensionless);
+        assert_eq!(file.size, 5);
+        assert_eq!(
+            file.content_type.as_deref(),
+            Some(dioxus_asset_resolver::native::get_mime_from_ext(None))
+        );
+
+        let entry = serialized_file_entry(with_ext.clone(), "upload")
+            .expect("known extension file should serialize");
+        let file = entry.file.expect("serialized file payload");
+        assert_eq!(file.path, with_ext);
+        assert_eq!(file.size, 4);
+        assert_eq!(
+            file.content_type.as_deref(),
+            Some(dioxus_asset_resolver::native::get_mime_from_ext(Some(
+                "txt"
+            )))
+        );
+
+        let _ = std::fs::remove_file(&extensionless);
+        let _ = std::fs::remove_file(&with_ext);
     }
 
     /// UT for `append_ohos_file_entries` tolerant insertion.
