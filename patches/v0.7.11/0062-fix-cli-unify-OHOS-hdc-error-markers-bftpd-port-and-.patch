@@ -1,7 +1,7 @@
 From 50c3cd26700d01f444ab22a6d0cae8b27c7647ba Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 12:06:27 +0800
-Subject: [PATCH 062/186] fix(cli): unify OHOS hdc error markers, bftpd port,
+Subject: [PATCH 062/187] fix(cli): unify OHOS hdc error markers, bftpd port,
  and want args encoding
 
 ---

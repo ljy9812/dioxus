@@ -1,7 +1,7 @@
 From 88becb63d20c1090ae73bebce398e728e83f4353 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 21:54:08 +0800
-Subject: [PATCH 173/186] fix(r6-p3): coordinate p2/p4 handoff and remove
+Subject: [PATCH 173/187] fix(r6-p3): coordinate p2/p4 handoff and remove
  legacy bridge_runtime
 
 ---

@@ -33,7 +33,7 @@ placeholder. The main-repo patch series records the `includedPaths` delta and
 must be regenerated/validated after commits with `generate-patches.ps1` /
 `validate-patches.ps1`.
 
-Current measured series: `patches/v0.7.11/` contains **186** patch files
+Current measured series: `patches/v0.7.11/` contains **187** patch files
 (matching `patches/manifest.json`, `sourceCommit` recorded by the generator).
 
 ## Commands

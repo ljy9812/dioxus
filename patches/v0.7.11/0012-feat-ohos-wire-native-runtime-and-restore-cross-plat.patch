@@ -1,7 +1,7 @@
 From 91a8b50cf2aa6f00d0b8eb795d454dfe3c09ba51 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 16 Dec 2026 09:57:07 +0800
-Subject: [PATCH 012/186] feat(ohos): wire native runtime and restore
+Subject: [PATCH 012/187] feat(ohos): wire native runtime and restore
  cross-platform feature defaults
 
 - asset-resolver: read rawfile assets through a lazily installed ResourceManager

@@ -1,0 +1,866 @@
+From 3b0b93c68d6ac508120e09f868c4c445e9e1ae15 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 23:39:33 +0800
+Subject: [PATCH 187/187] fix(cli): align desktop dependency guard, gate
+ test-only wrappers, format r6 p5 files
+
+---
+ packages/cli/src/build/ohos.rs               | 63 ++++++++------
+ packages/cli/src/build/ohos/tests.rs         | 66 +++++++-------
+ packages/cli/src/build/ohos_deploy.rs        | 90 +++++++++++++-------
+ packages/cli/src/build/ohos_manifest.rs      | 57 ++++++-------
+ packages/cli/src/build/ohos_project.rs       | 16 +---
+ packages/cli/src/build/ohos_project/tests.rs | 33 ++++---
+ packages/cli/src/build/request.rs            | 45 +++++-----
+ packages/cli/src/cli/doctor.rs               | 37 ++------
+ packages/cli/src/cli/ohos_scaffold/tests.rs  |  7 +-
+ packages/cli/src/cli/run.rs                  |  5 +-
+ packages/cli/src/serve/output.rs             |  8 +-
+ 11 files changed, 209 insertions(+), 218 deletions(-)
+
+diff --git a/packages/cli/src/build/ohos.rs b/packages/cli/src/build/ohos.rs
+index 7673939d9bdfd7fd1c456e6490f83f4e2a4efed6..609d1ea5a6259d6100ab64d92b42546bd513292b 100644
+--- a/packages/cli/src/build/ohos.rs
++++ b/packages/cli/src/build/ohos.rs
+@@ -353,6 +353,8 @@ fn rustc_sysroot_rustlib() -> Option<PathBuf> {
+     Some(PathBuf::from(sysroot).join("lib").join("rustlib"))
+ }
+ 
++type OhosHdcRun<'a> = dyn Fn(&str, &[&str]) -> std::result::Result<String, String> + 'a;
++
+ impl OhosTools {
+     pub(crate) fn llvm_bin(&self) -> PathBuf {
+         self.native_root.join("llvm").join("bin")
+@@ -534,7 +536,7 @@ impl OhosTools {
+     pub(crate) fn autodetect_device_triple_for_with_warn(
+         &self,
+         device: Option<&str>,
+-        run: &dyn Fn(&str, &[&str]) -> std::result::Result<String, String>,
++        run: &OhosHdcRun<'_>,
+         warn: &mut dyn FnMut(&str),
+     ) -> Option<Triple> {
+         let serial = match device {
+@@ -563,35 +565,14 @@ impl OhosTools {
+         match parse_ohos_abilist_triple(&output) {
+             Some(triple) => Some(triple),
+             None => {
+-                warn("unable to parse device ABI from hdc output; falling back to host architecture");
++                warn(
++                    "unable to parse device ABI from hdc output; falling back to host architecture",
++                );
+                 None
+             }
+         }
+     }
+ 
+-    /// Injectable variant of [`Self::autodetect_device_triple_for`] for tests.
+-    pub(crate) fn autodetect_device_triple_for_with(
+-        &self,
+-        device: Option<&str>,
+-        run: impl FnOnce(&[String]) -> Option<String>,
+-    ) -> Option<Triple> {
+-        let run = std::cell::RefCell::new(Some(run));
+-        let invoke = |serial: &str, args: &[&str]| -> std::result::Result<String, String> {
+-            let mut full_args = Vec::with_capacity(args.len() + 2);
+-            if !serial.is_empty() {
+-                full_args.push("-t".to_string());
+-                full_args.push(serial.to_string());
+-            }
+-            full_args.extend(args.iter().map(|arg| (*arg).to_string()));
+-            let func = run
+-                .borrow_mut()
+-                .take()
+-                .ok_or_else(|| "probe already ran".to_string())?;
+-            func(&full_args).ok_or_else(|| "hdc probe failed".to_string())
+-        };
+-        self.autodetect_device_triple_for_with_warn(device, &invoke, &mut |_| {})
+-    }
+-
+     /// Serial of the first connected OHOS device, if any.
+     pub(crate) fn first_device_serial(&self) -> Option<String> {
+         let hdc = self.hdc().ok()?;
+@@ -933,9 +914,9 @@ pub(crate) fn deveco_tool_in(
+     which: &dyn Fn(&str) -> Option<PathBuf>,
+ ) -> Option<PathBuf> {
+     if let Some(home) = deveco_home {
+-        let dir = relative_dir.iter().fold(home.to_path_buf(), |path, part| {
+-            path.join(part)
+-        });
++        let dir = relative_dir
++            .iter()
++            .fold(home.to_path_buf(), |path, part| path.join(part));
+         if let Some(found) = names
+             .iter()
+             .map(|name| dir.join(name))
+@@ -973,5 +954,31 @@ fn var_or_debug(name: &str) -> Option<PathBuf> {
+         .map(PathBuf::from)
+ }
+ 
++#[cfg(test)]
++impl OhosTools {
++    /// Injectable variant of [`Self::autodetect_device_triple_for`] for tests.
++    pub(crate) fn autodetect_device_triple_for_with(
++        &self,
++        device: Option<&str>,
++        run: impl FnOnce(&[String]) -> Option<String>,
++    ) -> Option<Triple> {
++        let run = std::cell::RefCell::new(Some(run));
++        let invoke = |serial: &str, args: &[&str]| -> std::result::Result<String, String> {
++            let mut full_args = Vec::with_capacity(args.len() + 2);
++            if !serial.is_empty() {
++                full_args.push("-t".to_string());
++                full_args.push(serial.to_string());
++            }
++            full_args.extend(args.iter().map(|arg| (*arg).to_string()));
++            let func = run
++                .borrow_mut()
++                .take()
++                .ok_or_else(|| "probe already ran".to_string())?;
++            func(&full_args).ok_or_else(|| "hdc probe failed".to_string())
++        };
++        self.autodetect_device_triple_for_with_warn(device, &invoke, &mut |_| {})
++    }
++}
++
+ #[cfg(test)]
+ mod tests;
+diff --git a/packages/cli/src/build/ohos/tests.rs b/packages/cli/src/build/ohos/tests.rs
+index 43ad96c18e2958c7f9ca3bc8e53c0ee4e0f97b15..d9aacd4ff593195662df06555ae9ae959518010c 100644
+--- a/packages/cli/src/build/ohos/tests.rs
++++ b/packages/cli/src/build/ohos/tests.rs
+@@ -507,14 +507,10 @@ fn autodetect_candidates_include_linux_sdk_roots() {
+         }
+     };
+ 
+-    let candidates = ohos_autodetect_candidate_roots(
+-        Some(&home),
+-        None,
+-        None,
+-        None,
+-        list_versions,
+-        |_| Vec::new(),
+-    );
++    let candidates =
++        ohos_autodetect_candidate_roots(Some(&home), None, None, None, list_versions, |_| {
++            Vec::new()
++        });
+     let expected = [
+         home.join("OpenHarmony/Sdk/12/native"),
+         PathBuf::from("/opt/OpenHarmony/Sdk/12/native"),
+@@ -580,14 +576,10 @@ fn autodetect_finds_each_candidate_kind() {
+             Vec::new()
+         }
+     };
+-    let candidates = ohos_autodetect_candidate_roots(
+-        Some(&home),
+-        None,
+-        None,
+-        None,
+-        list_versions,
+-        |_| Vec::new(),
+-    );
++    let candidates =
++        ohos_autodetect_candidate_roots(Some(&home), None, None, None, list_versions, |_| {
++            Vec::new()
++        });
+     for candidate in &candidates {
+         let selected = first_existing_native_root(&candidates, |path| path == candidate);
+         assert_eq!(selected.as_ref(), Some(candidate));
+@@ -694,10 +686,7 @@ fn ohos_home_dir_prefers_home_then_userprofile() {
+         Some(PathBuf::from("/profile/b"))
+     );
+     assert_eq!(
+-        ohos_home_dir_with(&env_with(vec![
+-            ("HOME", "   "),
+-            ("USERPROFILE", "")
+-        ])),
++        ohos_home_dir_with(&env_with(vec![("HOME", "   "), ("USERPROFILE", "")])),
+         None
+     );
+     assert_eq!(ohos_home_dir_with(&env_with(Vec::new())), None);
+@@ -722,14 +711,10 @@ fn autodetect_ohos_native_root_uses_userprofile_on_windows_layout() {
+             Vec::new()
+         }
+     };
+-    let candidates = ohos_autodetect_candidate_roots(
+-        Some(&home),
+-        None,
+-        None,
+-        None,
+-        list_versions,
+-        |_| Vec::new(),
+-    );
++    let candidates =
++        ohos_autodetect_candidate_roots(Some(&home), None, None, None, list_versions, |_| {
++            Vec::new()
++        });
+     let expected = sdk_dir.join("12").join("native");
+     assert!(candidates.contains(&expected), "{candidates:?}");
+     let detected = first_existing_native_root(&candidates, |path| path == expected);
+@@ -846,7 +831,10 @@ fn autodetect_device_triple_warns_when_no_device() {
+     );
+     assert!(probed.is_none());
+     assert_eq!(warnings.len(), 1, "{warnings:?}");
+-    assert!(warnings[0].contains("no OHOS device detected"), "{warnings:?}");
++    assert!(
++        warnings[0].contains("no OHOS device detected"),
++        "{warnings:?}"
++    );
+     assert!(
+         warnings[0].contains("falling back to host architecture"),
+         "{warnings:?}"
+@@ -865,7 +853,10 @@ fn autodetect_device_triple_warns_on_hdc_failure() {
+         Some("SERIAL"),
+         &|serial, args| {
+             assert_eq!(serial, "SERIAL");
+-            assert_eq!(args, &["shell", "param", "get", "const.product.cpu.abilist"]);
++            assert_eq!(
++                args,
++                &["shell", "param", "get", "const.product.cpu.abilist"]
++            );
+             Err("device offline".to_string())
+         },
+         &mut |message| warnings.push(message.to_string()),
+@@ -1005,13 +996,13 @@ fn ohos_windows_tool_uses_clang_exe_and_shim() {
+         Some("clang++.exe")
+     );
+     let linker = tools.ohos_linker(&target).expect("linker shim");
+-    assert_eq!(
+-        linker.extension().and_then(|ext| ext.to_str()),
+-        Some("cmd")
+-    );
++    assert_eq!(linker.extension().and_then(|ext| ext.to_str()), Some("cmd"));
+     let contents = std::fs::read_to_string(&linker).expect("read shim");
+     assert!(contents.contains("clang.exe"), "{contents}");
+-    assert!(contents.contains("--target=aarch64-linux-ohos"), "{contents}");
++    assert!(
++        contents.contains("--target=aarch64-linux-ohos"),
++        "{contents}"
++    );
+     assert!(contents.contains("--sysroot="), "{contents}");
+ }
+ 
+@@ -1027,7 +1018,10 @@ fn ohos_tool_docs_mention_full_triple_wrappers() {
+         let before = &production[..fn_start];
+         let doc_start = before.rfind("\n\n").map(|idx| idx + 2).unwrap_or(0);
+         let doc = &production[doc_start..fn_start];
+-        assert!(doc.contains("full"), "{signature} docs must mention full triple: {doc}");
++        assert!(
++            doc.contains("full"),
++            "{signature} docs must mention full triple: {doc}"
++        );
+         assert!(
+             doc.contains("aarch64-unknown-linux-ohos-clang"),
+             "{signature} docs must mention the full-triple wrapper: {doc}"
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index eae7e76ab476be58abdf8b926a0bd9f4b25fd20a..e0bb8429c3f044f8e65dc08c0b5995c559af995e 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -273,11 +273,6 @@ pub(crate) fn ohos_port_forward_cleanup_plan(
+     ]
+ }
+ 
+-/// Check whether `ps -ef` output contains a `bftpd` process on the resolved port.
+-pub(crate) fn ohos_bftpd_process_running(ps_output: &str) -> bool {
+-    ohos_bftpd_process_running_for_port(ps_output, ohos_bftpd_port())
+-}
+-
+ /// `ps -ef` failed when the command failed or reported an error marker.
+ pub(crate) fn ohos_ps_output_is_error(status_success: bool, output: &str) -> bool {
+     ohos_hdc_output_is_error(status_success, output, "")
+@@ -860,29 +855,6 @@ pub(crate) async fn ensure_ohos_bftpd_with(
+     bail!("bftpd did not start in time; ps output: {last_output}");
+ }
+ 
+-/// Start `bftpd` in the OpenHarmony app using the timeout from the environment.
+-pub(crate) async fn ensure_ohos_bftpd(
+-    hdc: &Path,
+-    device: Option<&str>,
+-    application_id: &str,
+-) -> Result<()> {
+-    ensure_ohos_bftpd_with(
+-        hdc,
+-        device,
+-        application_id,
+-        OhosBftpdPollConfig::from_env(|key| std::env::var(key).ok()),
+-    )
+-    .await
+-}
+-
+-pub(crate) async fn ensure_ohos_sandbox_dir(
+-    hdc: &Path,
+-    device: Option<&str>,
+-    dir: &Path,
+-) -> Result<()> {
+-    ensure_ohos_sandbox_dir_with_port(hdc, device, dir, ohos_bftpd_port()).await
+-}
+-
+ pub(crate) async fn ensure_ohos_sandbox_dir_with_port(
+     hdc: &Path,
+     device: Option<&str>,
+@@ -922,6 +894,38 @@ pub(crate) async fn ensure_ohos_sandbox_dir_with_port(
+     Ok(())
+ }
+ 
++/// Test-only wrappers that resolve the configured ports from the environment.
++#[cfg(test)]
++pub(crate) fn ohos_bftpd_process_running(ps_output: &str) -> bool {
++    ohos_bftpd_process_running_for_port(ps_output, ohos_bftpd_port())
++}
++
++/// Test-only wrapper that starts `bftpd` with the environment timeout/port.
++#[cfg(test)]
++pub(crate) async fn ensure_ohos_bftpd(
++    hdc: &Path,
++    device: Option<&str>,
++    application_id: &str,
++) -> Result<()> {
++    ensure_ohos_bftpd_with(
++        hdc,
++        device,
++        application_id,
++        OhosBftpdPollConfig::from_env(|key| std::env::var(key).ok()),
++    )
++    .await
++}
++
++/// Test-only wrapper that creates a sandbox directory on the configured port.
++#[cfg(test)]
++pub(crate) async fn ensure_ohos_sandbox_dir(
++    hdc: &Path,
++    device: Option<&str>,
++    dir: &Path,
++) -> Result<()> {
++    ensure_ohos_sandbox_dir_with_port(hdc, device, dir, ohos_bftpd_port()).await
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -2387,11 +2391,21 @@ exit 0
+             9021
+         );
+         assert_eq!(
+-            resolve_ohos_port_with(9021, DIOXUS_OHOS_BFTPD_PORT, &|_| Some(String::new()), &mut warn),
++            resolve_ohos_port_with(
++                9021,
++                DIOXUS_OHOS_BFTPD_PORT,
++                &|_| Some(String::new()),
++                &mut warn
++            ),
+             9021
+         );
+         assert_eq!(
+-            resolve_ohos_port_with(9021, DIOXUS_OHOS_BFTPD_PORT, &|_| Some("   ".into()), &mut warn),
++            resolve_ohos_port_with(
++                9021,
++                DIOXUS_OHOS_BFTPD_PORT,
++                &|_| Some("   ".into()),
++                &mut warn
++            ),
+             9021
+         );
+         assert!(warnings.is_empty(), "{warnings:?}");
+@@ -2468,7 +2482,10 @@ exit 0
+         assert_eq!(config.bftpd_port, OHOS_BFTPD_PORT);
+         assert_eq!(warnings.len(), 1);
+         assert!(warnings[0].contains(DIOXUS_OHOS_BFTPD_PORT), "{warnings:?}");
+-        assert_eq!(OhosBftpdPollConfig::from_env(|_| None).bftpd_port, OHOS_BFTPD_PORT);
++        assert_eq!(
++            OhosBftpdPollConfig::from_env(|_| None).bftpd_port,
++            OHOS_BFTPD_PORT
++        );
+     }
+ 
+     /// UT: bftpd process matching uses the requested port token.
+@@ -2508,7 +2525,11 @@ exit 0
+             "{:?}",
+             plan.server_command
+         );
+-        assert!(plan.attach_url.contains("localhost:10087"), "{}", plan.attach_url);
++        assert!(
++            plan.attach_url.contains("localhost:10087"),
++            "{}",
++            plan.attach_url
++        );
+         assert!(!plan.attach_url.contains("10086"), "{}", plan.attach_url);
+     }
+ 
+@@ -2547,7 +2568,10 @@ exit 0
+                 .find(signature)
+                 .unwrap_or_else(|| panic!("missing {signature}"));
+             let rest = &production[start..];
+-            let end = rest.find("\n}\n").map(|index| index + 3).unwrap_or(rest.len());
++            let end = rest
++                .find("\n}\n")
++                .map(|index| index + 3)
++                .unwrap_or(rest.len());
+             let body = &rest[..end];
+             assert!(body.contains("bftpd_port"), "{body}");
+             assert!(!body.contains("OHOS_BFTPD_PORT"), "{body}");
+diff --git a/packages/cli/src/build/ohos_manifest.rs b/packages/cli/src/build/ohos_manifest.rs
+index d6805e277822cfcd3e96b331e879e44365bff2e6..32b4bf99ea5635bd38973e92249b22a5a99842a8 100644
+--- a/packages/cli/src/build/ohos_manifest.rs
++++ b/packages/cli/src/build/ohos_manifest.rs
+@@ -327,10 +327,7 @@ pub(crate) fn ohos_version_name(config: &DioxusConfig, crate_version: &str) -> R
+ /// are resolved against `crate_dir`; absolute paths are preserved. Configured
+ /// values are trimmed and must be non-empty without control characters. PNG
+ /// validation happens when the icon is written.
+-pub(crate) fn ohos_icon_source(
+-    config: &DioxusConfig,
+-    crate_dir: &Path,
+-) -> Result<Option<PathBuf>> {
++pub(crate) fn ohos_icon_source(config: &DioxusConfig, crate_dir: &Path) -> Result<Option<PathBuf>> {
+     let (field, raw) = if let Some(raw) = config.ohos.icon.as_deref() {
+         ("ohos.icon", raw)
+     } else if let Some(raw) = config.bundle.icon.as_ref().and_then(|icons| icons.first()) {
+@@ -350,9 +347,7 @@ pub(crate) fn ohos_icon_source(
+ fn validate_ohos_metadata_value(field: &str, raw: &str) -> Result<String> {
+     let value = raw.trim();
+     if value.is_empty() || value.chars().any(char::is_control) {
+-        bail!(
+-            "invalid {field}: value must be non-empty and contain no control characters"
+-        );
++        bail!("invalid {field}: value must be non-empty and contain no control characters");
+     }
+     Ok(value.to_string())
+ }
+@@ -687,8 +682,8 @@ mod tests {
+     /// UT: default permissions always include INTERNET, PRINT and WINDOW_TOPMOST.
+     #[test]
+     fn ohos_default_permissions_include_print_and_topmost() {
+-        let permissions = ohos_request_permissions(&DioxusConfig::default())
+-            .expect("default permissions");
++        let permissions =
++            ohos_request_permissions(&DioxusConfig::default()).expect("default permissions");
+         assert_eq!(
+             permissions,
+             vec![
+@@ -720,10 +715,10 @@ mod tests {
+         }
+ 
+         let mut config = DioxusConfig::default();
+-        config
+-            .ohos
+-            .permission_reasons
+-            .insert("ohos.permission.PRINT".to_string(), "Print needed".to_string());
++        config.ohos.permission_reasons.insert(
++            "ohos.permission.PRINT".to_string(),
++            "Print needed".to_string(),
++        );
+         config.ohos.permission_reasons.insert(
+             "ohos.permission.WINDOW_TOPMOST".to_string(),
+             "Keep on top".to_string(),
+@@ -737,7 +732,10 @@ mod tests {
+                 .value
+                 .as_str()
+         };
+-        assert_eq!(value("permission_reason_ohos_permission_print"), "Print needed");
++        assert_eq!(
++            value("permission_reason_ohos_permission_print"),
++            "Print needed"
++        );
+         assert_eq!(
+             value("permission_reason_ohos_permission_window_topmost"),
+             "Keep on top"
+@@ -747,13 +745,11 @@ mod tests {
+     /// UT: every rendered permission uses `usedScene.when = "inuse"`.
+     #[test]
+     fn module_json_permission_used_scene_is_inuse() {
+-        let permissions = ohos_request_permissions(&config_with_permissions(&[
+-            "ohos.permission.CAMERA",
+-        ]))
+-        .expect("permissions");
++        let permissions =
++            ohos_request_permissions(&config_with_permissions(&["ohos.permission.CAMERA"]))
++                .expect("permissions");
+         let rendered = render(permissions, Vec::new());
+-        let value: serde_json::Value =
+-            serde_json5::from_str(&rendered).expect("valid json5");
++        let value: serde_json::Value = serde_json5::from_str(&rendered).expect("valid json5");
+         let requested = value["module"]["requestPermissions"]
+             .as_array()
+             .expect("requestPermissions array");
+@@ -1005,7 +1001,11 @@ mod tests {
+         );
+ 
+         let rendered = render(permissions, Vec::new());
+-        for name in [INTERNET_PERMISSION, PRINT_PERMISSION, WINDOW_TOPMOST_PERMISSION] {
++        for name in [
++            INTERNET_PERMISSION,
++            PRINT_PERMISSION,
++            WINDOW_TOPMOST_PERMISSION,
++        ] {
+             assert_eq!(rendered.matches(name).count(), 1, "{name} in {rendered}");
+         }
+         serde_json::from_str::<serde_json::Value>(&rendered).expect("valid JSON");
+@@ -1268,10 +1268,7 @@ mod tests {
+             "permission_reason_ohos_permission_internet"
+         );
+         assert_eq!(reasons[0].value, "Demo needs this permission to run");
+-        assert_eq!(
+-            reasons[3].name,
+-            "permission_reason_ohos_permission_camera"
+-        );
++        assert_eq!(reasons[3].name, "permission_reason_ohos_permission_camera");
+         assert_eq!(reasons[3].value, "Camera needed");
+ 
+         let hbs = handlebars::Handlebars::new();
+@@ -1460,7 +1457,10 @@ mod tests {
+     #[test]
+     fn ohos_app_name_precedence() {
+         let config = DioxusConfig::default();
+-        assert_eq!(ohos_app_name(&config, "MyApp").expect("bundled fallback"), "MyApp");
++        assert_eq!(
++            ohos_app_name(&config, "MyApp").expect("bundled fallback"),
++            "MyApp"
++        );
+ 
+         let mut config = DioxusConfig::default();
+         config.application.name = Some("Application Name".to_string());
+@@ -1505,10 +1505,7 @@ mod tests {
+     fn ohos_icon_prefers_ohos_then_bundle_first() {
+         let crate_dir = Path::new("/crate");
+         let mut config = DioxusConfig::default();
+-        assert_eq!(
+-            ohos_icon_source(&config, crate_dir).expect("no icon"),
+-            None
+-        );
++        assert_eq!(ohos_icon_source(&config, crate_dir).expect("no icon"), None);
+ 
+         config.bundle.icon = Some(vec![
+             "assets/bundle.png".to_string(),
+diff --git a/packages/cli/src/build/ohos_project.rs b/packages/cli/src/build/ohos_project.rs
+index 3b41b932f5efc8a85c755420cb8c3e4c2b34fe36..88d1639718425b0bc0feeae1cf6bc9e86501bd74 100644
+--- a/packages/cli/src/build/ohos_project.rs
++++ b/packages/cli/src/build/ohos_project.rs
+@@ -376,18 +376,10 @@ pub(crate) fn write_ohos_app_icons_with(
+ /// `[bundle] icon`.
+ pub(crate) fn write_ohos_placeholder_png(path: &Path) -> Result<()> {
+     match std::fs::read(path) {
+-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+-            write_placeholder_png(path)
+-        }
+-        Err(error) => Err(error).with_context(|| {
+-            format!(
+-                "failed to read OHOS placeholder icon {}",
+-                path.display()
+-            )
+-        }),
+-        Ok(bytes) if bytes.is_empty() || bytes == PLACEHOLDER_PNG => {
+-            write_placeholder_png(path)
+-        }
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => write_placeholder_png(path),
++        Err(error) => Err(error)
++            .with_context(|| format!("failed to read OHOS placeholder icon {}", path.display())),
++        Ok(bytes) if bytes.is_empty() || bytes == PLACEHOLDER_PNG => write_placeholder_png(path),
+         Ok(_) => Ok(()),
+     }
+ }
+diff --git a/packages/cli/src/build/ohos_project/tests.rs b/packages/cli/src/build/ohos_project/tests.rs
+index 0eefae8e1f2ac2a90350fc894695d8efc581ad1c..9aa159c7af5489b5515da86652c09bc921e77bcf 100644
+--- a/packages/cli/src/build/ohos_project/tests.rs
++++ b/packages/cli/src/build/ohos_project/tests.rs
+@@ -774,8 +774,10 @@ fn app_icons_missing_writes_placeholder_to_all_targets() {
+     let root = dir.path();
+     create_app_icon_dirs(root);
+     let mut warnings = Vec::new();
+-    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
+-        .expect("write placeholders");
++    write_ohos_app_icons_with(root, None, &mut |message| {
++        warnings.push(message.to_string())
++    })
++    .expect("write placeholders");
+     assert!(warnings.is_empty(), "{warnings:?}");
+     assert_all_targets(root, PLACEHOLDER_PNG);
+ }
+@@ -836,10 +838,7 @@ fn app_icons_empty_file_warns_and_falls_back() {
+     })
+     .expect("fallback placeholder");
+     assert_eq!(warnings.len(), 1, "{warnings:?}");
+-    assert!(
+-        warnings[0].contains("is not a valid PNG"),
+-        "{warnings:?}"
+-    );
++    assert!(warnings[0].contains("is not a valid PNG"), "{warnings:?}");
+     assert_all_targets(root, PLACEHOLDER_PNG);
+ }
+ 
+@@ -860,14 +859,8 @@ fn app_icons_invalid_png_warns_and_falls_back() {
+     })
+     .expect("fallback placeholder");
+     assert_eq!(warnings.len(), 1, "{warnings:?}");
+-    assert!(
+-        warnings[0].contains("OHOS app icon"),
+-        "{warnings:?}"
+-    );
+-    assert!(
+-        warnings[0].contains("is not a valid PNG"),
+-        "{warnings:?}"
+-    );
++    assert!(warnings[0].contains("OHOS app icon"), "{warnings:?}");
++    assert!(warnings[0].contains("is not a valid PNG"), "{warnings:?}");
+     assert_all_targets(root, PLACEHOLDER_PNG);
+ }
+ 
+@@ -880,8 +873,10 @@ fn app_icons_without_config_preserves_custom_content() {
+     let custom = app_icon_targets(root)[1].clone();
+     fs::write(&custom, b"CUSTOM_BYTES").expect("write custom target");
+     let mut warnings = Vec::new();
+-    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
+-        .expect("write placeholders");
++    write_ohos_app_icons_with(root, None, &mut |message| {
++        warnings.push(message.to_string())
++    })
++    .expect("write placeholders");
+     assert!(warnings.is_empty(), "{warnings:?}");
+     assert_eq!(fs::read(&custom).expect("read custom"), b"CUSTOM_BYTES");
+     for target in app_icon_targets(root) {
+@@ -907,8 +902,10 @@ fn app_icons_without_config_overwrites_empty_file() {
+     let empty = app_icon_targets(root)[2].clone();
+     fs::write(&empty, b"").expect("write empty target");
+     let mut warnings = Vec::new();
+-    write_ohos_app_icons_with(root, None, &mut |message| warnings.push(message.to_string()))
+-        .expect("write placeholders");
++    write_ohos_app_icons_with(root, None, &mut |message| {
++        warnings.push(message.to_string())
++    })
++    .expect("write placeholders");
+     assert!(warnings.is_empty(), "{warnings:?}");
+     assert_eq!(fs::read(&empty).expect("read target"), PLACEHOLDER_PNG);
+ }
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 9cbd7af56adbec340aff953e128cb6b468424898..60d442dd2024729678932abbbe269d02dda180cc 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -3473,11 +3473,9 @@ impl BuildRequest {
+                 "../../assets/ohos/gen/entry/src/main/resources/base/media/layered_image.json"
+             ),
+         )?;
+-        super::ohos_project::write_ohos_app_icons_with(
+-            &root,
+-            icon.as_deref(),
+-            &mut |message| tracing::warn!("{message}"),
+-        )?;
++        super::ohos_project::write_ohos_app_icons_with(&root, icon.as_deref(), &mut |message| {
++            tracing::warn!("{message}")
++        })?;
+ 
+         Ok(())
+     }
+@@ -4927,21 +4925,17 @@ mod tests {
+             binding_line.contains("features = [\"api-14\"]"),
+             "ohos-multi-modal-input-binding must enable the api-14 feature"
+         );
+-        let crossbeam_line = section
+-            .lines()
+-            .find(|line| line.contains("crossbeam-channel"))
+-            .expect("crossbeam-channel entry");
+         assert!(
+-            crossbeam_line.contains("0.5"),
+-            "crossbeam-channel must use the 0.5 line"
++            section.contains("futures = { workspace = true }"),
++            "desktop OHOS dependencies are missing futures"
+         );
+         assert!(
+-            section.contains("crossbeam-channel"),
+-            "desktop OHOS dependencies are missing crossbeam-channel"
++            !section.contains("crossbeam-channel"),
++            "desktop OHOS dependencies must not include crossbeam-channel"
+         );
+         assert!(
+-            section.contains("futures = { workspace = true }"),
+-            "desktop OHOS dependencies are missing futures"
++            section.contains("muda_ohos") && section.contains("tray_icon_ohos"),
++            "desktop OHOS dependencies are missing Route A muda_ohos/tray_icon_ohos"
+         );
+     }
+ 
+@@ -5302,24 +5296,29 @@ mod tests {
+                 .contains("--platform ohos conflicts with --target"),
+             "{error}"
+         );
+-        let error =
+-            resolve_build_platform(Platform::Web, None, Some(&ohos_target)).unwrap_err();
++        let error = resolve_build_platform(Platform::Web, None, Some(&ohos_target)).unwrap_err();
+         assert!(
+             error.to_string().contains("is an OpenHarmony target"),
+             "{error}"
+         );
+-        let error =
+-            resolve_build_platform(Platform::Unknown, Some(BundleFormat::Ohos), Some(&linux_target))
+-                .unwrap_err();
++        let error = resolve_build_platform(
++            Platform::Unknown,
++            Some(BundleFormat::Ohos),
++            Some(&linux_target),
++        )
++        .unwrap_err();
+         assert!(
+             error
+                 .to_string()
+                 .contains("--bundle ohos conflicts with --target"),
+             "{error}"
+         );
+-        let error =
+-            resolve_build_platform(Platform::Unknown, Some(BundleFormat::Web), Some(&ohos_target))
+-                .unwrap_err();
++        let error = resolve_build_platform(
++            Platform::Unknown,
++            Some(BundleFormat::Web),
++            Some(&ohos_target),
++        )
++        .unwrap_err();
+         assert!(
+             error
+                 .to_string()
+diff --git a/packages/cli/src/cli/doctor.rs b/packages/cli/src/cli/doctor.rs
+index 43f37e4fc4e496ce7987338fab6aede7d6a999c4..0e4b592f835853c81dba63e68cb1d8e76f612bf5 100644
+--- a/packages/cli/src/cli/doctor.rs
++++ b/packages/cli/src/cli/doctor.rs
+@@ -119,13 +119,7 @@ pub(crate) fn ohos_doctor_report(
+     let devices = tools
+         .and_then(|tools| tools.first_device_serial())
+         .unwrap_or_else(|| "none".to_string());
+-    ohos_doctor_report_with(
+-        rustlib,
+-        tools,
+-        deveco_home.as_deref(),
+-        &which,
+-        &devices,
+-    )
++    ohos_doctor_report_with(rustlib, tools, deveco_home.as_deref(), &which, &devices)
+ }
+ 
+ /// Build the OHOS doctor report with injectable tool discovery for tests.
+@@ -674,13 +668,7 @@ mod tests {
+         );
+ 
+         let tools = fake_tools(dir.path());
+-        let report = ohos_doctor_report_with(
+-            dir.path(),
+-            Some(&tools),
+-            None,
+-            &|_| None,
+-            "SERIAL",
+-        );
++        let report = ohos_doctor_report_with(dir.path(), Some(&tools), None, &|_| None, "SERIAL");
+         assert!(
+             report.native_root.contains("native"),
+             "{}",
+@@ -844,10 +832,7 @@ mod tests {
+         );
+         assert!(report.render().contains("hint:"));
+         assert!(
+-            !report
+-                .hints
+-                .iter()
+-                .any(|hint| hint.contains("DEVECO_HOME")),
++            !report.hints.iter().any(|hint| hint.contains("DEVECO_HOME")),
+             "native root exists: {:?}",
+             report.hints
+         );
+@@ -855,8 +840,8 @@ mod tests {
+         // Complete toolchain: no hints.
+         let complete_root = dir.path().join("complete");
+         let tools = fake_tools(&complete_root);
+-        let host = crate::build::host_ohos_triple(Triple::host().architecture)
+-            .expect("host OHOS triple");
++        let host =
++            crate::build::host_ohos_triple(Triple::host().architecture).expect("host OHOS triple");
+         for path in [tools.ohos_cc(&host), tools.ohos_cxx(&host)] {
+             std::fs::write(&path, b"").expect("write compiler stub");
+         }
+@@ -876,8 +861,7 @@ mod tests {
+         }
+         std::fs::write(&lldb_candidate, b"").expect("write lldb stub");
+         std::fs::create_dir_all(tools.sdk_root.join("toolchains")).expect("create toolchains");
+-        std::fs::write(tools.sdk_root.join("toolchains").join("hdc"), b"")
+-            .expect("write hdc stub");
++        std::fs::write(tools.sdk_root.join("toolchains").join("hdc"), b"").expect("write hdc stub");
+         let ohpm = complete_root.join("bin").join("ohpm");
+         let hvigorw = complete_root.join("bin").join("hvigorw");
+         std::fs::create_dir_all(ohpm.parent().expect("bin dir")).expect("create bin dir");
+@@ -893,13 +877,8 @@ mod tests {
+         for target in OHOS_RUST_TARGETS {
+             std::fs::create_dir_all(complete_rustlib.join(target)).expect("create target dir");
+         }
+-        let report = ohos_doctor_report_with(
+-            &complete_rustlib,
+-            Some(&tools),
+-            None,
+-            &which,
+-            "SERIAL",
+-        );
++        let report =
++            ohos_doctor_report_with(&complete_rustlib, Some(&tools), None, &which, "SERIAL");
+         assert!(
+             report.hints.is_empty(),
+             "expected no hints, got {:?}",
+diff --git a/packages/cli/src/cli/ohos_scaffold/tests.rs b/packages/cli/src/cli/ohos_scaffold/tests.rs
+index 2054841f583873958aaa95763c34b8602faf8ba2..e697c0d4953d69d080b07de739d5b32e4c57bdfb 100644
+--- a/packages/cli/src/cli/ohos_scaffold/tests.rs
++++ b/packages/cli/src/cli/ohos_scaffold/tests.rs
+@@ -707,7 +707,8 @@ fn scaffold_pins_ability_rev_and_exact_napi_version() -> Result<()> {
+ 
+ /// UT: path-mode ability dependencies do not carry a rev key.
+ #[test]
+-fn scaffold_path_dependency_omits_ability_rev() -> Result<()> {    let dir = TempDir::new()?;
++fn scaffold_path_dependency_omits_ability_rev() -> Result<()> {
++    let dir = TempDir::new()?;
+     let root = dir.path();
+     let dioxus_dir = root.join("dioxus").join("packages").join("dioxus");
+     fs::create_dir_all(&dioxus_dir)?;
+@@ -987,8 +988,8 @@ fn scaffold_napi_pin_matches_cargo_lock() -> Result<()> {
+         .join("..")
+         .join("..")
+         .join("Cargo.lock");
+-    let lock_source = fs::read_to_string(&lock_path)
+-        .with_context(|| format!("read {}", lock_path.display()))?;
++    let lock_source =
++        fs::read_to_string(&lock_path).with_context(|| format!("read {}", lock_path.display()))?;
+     let lock: toml::Value = toml::from_str(&lock_source)?;
+     let packages = lock
+         .get("package")
+diff --git a/packages/cli/src/cli/run.rs b/packages/cli/src/cli/run.rs
+index 1d942bc1e6c8c1b85bca243c6af3728b0fe5a14f..ff23d567480f29a0555fb111948a7034fea9e43a 100644
+--- a/packages/cli/src/cli/run.rs
++++ b/packages/cli/src/cli/run.rs
+@@ -217,7 +217,10 @@ mod tests {
+             (BuildStage::Linking, "Linking app"),
+             (BuildStage::Bundling, "Bundling app"),
+             (BuildStage::RunningGradle, "Running Gradle"),
+-            (BuildStage::RunningOhpm, "Running ohpm install and hvigorw assembleApp"),
++            (
++                BuildStage::RunningOhpm,
++                "Running ohpm install and hvigorw assembleApp",
++            ),
+             (BuildStage::CodeSigning, "Code signing app"),
+             (BuildStage::Prerendering, "Prerendering app"),
+         ];
+diff --git a/packages/cli/src/serve/output.rs b/packages/cli/src/serve/output.rs
+index ebd3fd9783d8a4ae9a2ea8db7a0fca07d753058b..fb866f2143b4285cf7e0a25d37227d15528decca 100644
+--- a/packages/cli/src/serve/output.rs
++++ b/packages/cli/src/serve/output.rs
+@@ -39,9 +39,7 @@ const VIEWPORT_HEIGHT_BIG: u16 = 14;
+ pub(crate) fn build_stage_tui_line(stage: &BuildStage) -> Option<String> {
+     match stage {
+         BuildStage::RunningGradle => Some("Running gradle assemble".to_string()),
+-        BuildStage::RunningOhpm => {
+-            Some("Running ohpm install and hvigorw assembleApp".to_string())
+-        }
++        BuildStage::RunningOhpm => Some("Running ohpm install and hvigorw assembleApp".to_string()),
+         _ => None,
+     }
+ }
+@@ -1176,8 +1174,8 @@ mod tests {
+     #[test]
+     fn build_stage_lines_mention_hvigorw_assemble() {
+         let tui = build_stage_tui_line(&BuildStage::RunningOhpm).expect("TUI line");
+-        let log = crate::cli::run::build_stage_log_line(&BuildStage::RunningOhpm)
+-            .expect("log line");
++        let log =
++            crate::cli::run::build_stage_log_line(&BuildStage::RunningOhpm).expect("log line");
+         assert!(tui.contains("hvigorw assembleApp"), "{tui}");
+         assert!(log.contains("hvigorw assembleApp"), "{log}");
+         assert_eq!(tui, log);

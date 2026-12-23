@@ -1,7 +1,7 @@
 From a2281f0c567820f00f502c8d677ab4c4420dd42c Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 20:14:59 +0800
-Subject: [PATCH 044/186] feat(manganis): add OHOS async FFI invoker and
+Subject: [PATCH 044/187] feat(manganis): add OHOS async FFI invoker and
  metadata serialization
 
 ---

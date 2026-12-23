@@ -1,7 +1,7 @@
 From f913821fa8f8f1dc21595dfb5880975e2defb512 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 22:56:56 +0800
-Subject: [PATCH 174/186] feat(cli): expand OHOS SDK autodetect candidates and
+Subject: [PATCH 174/187] feat(cli): expand OHOS SDK autodetect candidates and
  .meat opt-in (r6 p5 task 1)
 
 Co-Authored-By: Claude <noreply@anthropic.com>

@@ -1,7 +1,7 @@
 From bc62b294464b63e7a6b4d71a85ff8dff95d7920f Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 16 Dec 2026 09:57:19 +0800
-Subject: [PATCH 013/186] feat(cli): add OHOS build/serve support and ArkTS
+Subject: [PATCH 013/187] feat(cli): add OHOS build/serve support and ArkTS
  project templates
 
 dx build --platform ohos locates the DevEco/OpenHarmony SDK, generates the

@@ -1,7 +1,7 @@
 From 6265a9dc9d9537f278a6d7819ea25bd19985cbb8 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 20:54:22 +0800
-Subject: [PATCH 055/186] ohos p3 group 12: add ohos-ffi-demo example
+Subject: [PATCH 055/187] ohos p3 group 12: add ohos-ffi-demo example
 
 ---
  Cargo.lock                                    | 15 +++++++

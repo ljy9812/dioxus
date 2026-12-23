@@ -1,7 +1,7 @@
 From 3b30ff1e8907aeb8793910b86850f4d6a2368a23 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 16:56:40 +0800
-Subject: [PATCH 034/186] fix(cli): bundle OHOS HAP via dx bundle (phase 2
+Subject: [PATCH 034/187] fix(cli): bundle OHOS HAP via dx bundle (phase 2
  group 5)
 
 ---

@@ -1,7 +1,7 @@
 From f9081446f8c9f1b103fa5ec357088d788a9eb1df Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 20:06:30 +0800
-Subject: [PATCH 158/186] style: apply cargo fmt to p4 files
+Subject: [PATCH 158/187] style: apply cargo fmt to p4 files
 
 ---
  examples/08-apis/logging.rs           |  2 +-

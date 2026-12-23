@@ -1,7 +1,7 @@
 From 9461a527055a54b71aadda468b8caf946320b08b Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 23:16:33 +0800
-Subject: [PATCH 182/186] feat(cli): declare PRINT and WINDOW_TOPMOST OHOS
+Subject: [PATCH 182/187] feat(cli): declare PRINT and WINDOW_TOPMOST OHOS
  permissions by default (r6 p5 task 9)
 
 ---

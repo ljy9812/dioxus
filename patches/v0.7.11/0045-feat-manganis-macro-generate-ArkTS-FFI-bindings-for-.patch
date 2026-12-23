@@ -1,7 +1,7 @@
 From c2dc125a9b2748be0cae99d358d18a6e0440b621 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 20:22:55 +0800
-Subject: [PATCH 045/186] feat(manganis-macro): generate ArkTS FFI bindings for
+Subject: [PATCH 045/187] feat(manganis-macro): generate ArkTS FFI bindings for
  OHOS
 
 ---
