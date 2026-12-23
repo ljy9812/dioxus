@@ -525,8 +525,9 @@ fn cleanup_stale_probe_files(dir: &Path, current_pid: u32) {
 ///
 /// Creates `dir` if needed and best-effort removes stale probe files left by other processes
 /// (unrelated files and other probes owned by the current process are kept). A successful write
-/// counts as writable even when removing the probe fails; any leftover probe is cleaned up by a
-/// later probe. A failed write removes any partially written file and returns `false`.
+/// counts as writable even when removing the probe fails; a leftover probe is kept while its
+/// owning process lives and is removed by a later probe from another process. A failed write
+/// removes any partially written file and returns `false`.
 pub fn probe_writable_dir(dir: &Path) -> bool {
     probe_writable_dir_with(
         dir,
@@ -1046,5 +1047,27 @@ mod tests {
         if cfg!(any(target_os = "android", target_env = "ohos")) {
             assert!(addr.is_some());
         }
+    }
+
+    /// UT: `session_cache_dir` delegates to the pure precedence helper on the current target.
+    #[test]
+    fn ut_session_cache_dir_matches_platform_precedence() {
+        let env = std::env::var(SESSION_CACHE_DIR).ok();
+        let expected = session_cache_dir_from(
+            cfg!(target_os = "android"),
+            cfg!(target_env = "ohos"),
+            env.as_deref(),
+            android_session_cache_dir(),
+            ohos_session_cache_dir(),
+        );
+        assert_eq!(session_cache_dir(), expected);
+    }
+
+    /// UT: stale probe cleanup is a no-op when the directory cannot be read.
+    #[test]
+    fn ut_cleanup_stale_probe_files_ignores_unreadable_dir() {
+        let missing = unique_temp_dir("cleanup_missing");
+        cleanup_stale_probe_files(&missing, std::process::id());
+        assert!(!missing.exists());
     }
 }

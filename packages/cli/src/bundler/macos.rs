@@ -754,7 +754,6 @@ async fn setup_temp_keychain(cert_base64: &str, password: &str) -> Result<TempKe
 
     Ok(TempKeychain {
         path: keychain_path,
-        password: keychain_password.to_string(),
     })
 }
 
@@ -965,10 +964,8 @@ struct SigningIdentity {
 }
 
 /// A temporary keychain created for CI certificate import.
-#[allow(dead_code)]
 struct TempKeychain {
     path: PathBuf,
-    password: String,
 }
 
 impl Drop for TempKeychain {

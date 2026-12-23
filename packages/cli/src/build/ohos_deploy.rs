@@ -347,18 +347,19 @@ pub(crate) fn ohos_open_command_plan(
     ])];
     let env_source = env_file.display().to_string();
     for dir in remote_env_dirs {
+        let env_target = ohos_device_path(dir, ".env");
         let dir = ohos_device_path(dir, "");
         commands.push(command(&[
             "shell".to_string(),
             "mkdir".to_string(),
             "-p".to_string(),
-            dir.clone(),
+            dir,
         ]));
         commands.push(command(&[
             "file".to_string(),
             "send".to_string(),
             env_source.clone(),
-            format!("{dir}/.env"),
+            env_target,
         ]));
     }
     commands.push(command(&ohos_force_stop_args(application_id)));
@@ -1140,6 +1141,21 @@ mod tests {
             vec!["file", "send", "/tmp/.env", "/data/local/tmp/dx/.env"]
         );
         assert!(plan.iter().flatten().all(|arg| !arg.contains('\\')));
+
+        let boundary = ohos_open_command_plan(
+            None,
+            "com.example.app",
+            8080,
+            Path::new("/tmp/app.hap"),
+            Path::new("/tmp/.env"),
+            &[PathBuf::from("/"), PathBuf::from("")],
+            &[],
+        );
+        assert_eq!(boundary[1], vec!["shell", "mkdir", "-p", "/"]);
+        assert_eq!(boundary[2], vec!["file", "send", "/tmp/.env", "/.env"]);
+        assert_eq!(boundary[3], vec!["shell", "mkdir", "-p", ""]);
+        assert_eq!(boundary[4], vec!["file", "send", "/tmp/.env", ".env"]);
+        assert!(boundary.iter().flatten().all(|arg| !arg.contains("//")));
     }
 
     /// UT: device path normalization handles Windows separators and empty components.
@@ -1159,6 +1175,33 @@ mod tests {
         assert_eq!(
             ohos_device_path(Path::new("/a"), r"\b\c.so"),
             "/a/b/c.so"
+        );
+        assert_eq!(ohos_device_path(Path::new(""), "x"), "x");
+        assert_eq!(ohos_device_path(Path::new(""), ""), "");
+    }
+
+    /// UT: the rollback plan removes the devserver `rport`, honoring a device selector.
+    #[test]
+    fn ohos_open_rollback_plan_removes_devserver_port() {
+        assert_eq!(
+            ohos_open_rollback_plan(None, 8080),
+            vec![vec![
+                "rport".to_string(),
+                "rm".to_string(),
+                "tcp:8080".to_string(),
+                "tcp:8080".to_string(),
+            ]]
+        );
+        assert_eq!(
+            ohos_open_rollback_plan(Some("SERIAL"), 10086),
+            vec![vec![
+                "-t".to_string(),
+                "SERIAL".to_string(),
+                "rport".to_string(),
+                "rm".to_string(),
+                "tcp:10086".to_string(),
+                "tcp:10086".to_string(),
+            ]]
         );
     }
 

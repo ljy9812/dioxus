@@ -275,6 +275,33 @@ fn read_hdc_log(log: &Path) -> Vec<String> {
         .collect()
 }
 
+/// UT: a missing hdc executable is reported with the failing command label.
+#[tokio::test]
+async fn execute_ohos_open_commands_spawn_failure_propagates() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let missing = dir.path().join("missing-hdc");
+    let commands = vec![vec!["shell".to_string(), "aa".to_string()]];
+    let rollback = vec![vec!["rport".to_string(), "rm".to_string()]];
+    let error = format!(
+        "{:#}",
+        execute_ohos_open_commands_with_cleanup(&missing, &commands, &rollback)
+            .await
+            .expect_err("missing hdc must fail")
+    );
+    assert!(error.contains("Failed to run"), "{error}");
+    assert!(error.contains("hdc shell aa"), "{error}");
+}
+
+/// UT: a non-zero lldb-server exit is logged through the warning branch.
+#[test]
+fn log_ohos_lldb_exit_handles_failure() {
+    log_ohos_lldb_exit(LldbServerExit {
+        success: false,
+        summary: "OpenHarmony lldb-server exited with status 1".to_string(),
+        stderr: "boom".to_string(),
+    });
+}
+
 /// UT: a mid-plan failure runs the rollback commands after the failing command.
 #[tokio::test]
 async fn execute_ohos_open_commands_runs_rollback_on_mid_plan_failure() {

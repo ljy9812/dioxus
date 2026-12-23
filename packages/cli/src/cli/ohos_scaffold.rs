@@ -804,8 +804,10 @@ pub(crate) fn ability_crates_in(crates_dir: &Path) -> Option<AbilityCrates> {
 ///
 /// The explicit `DIOXUS_OHOS_ABILITY_SRC` override comes first, then
 /// `deps-tauri3/openharmony-ability/crates` under every ancestor, then a
-/// sibling `openharmony-ability/crates` under every ancestor. An override that
-/// does not contain both crates is skipped in favour of the later candidates.
+/// sibling `openharmony-ability/crates` under every ancestor. Candidates are
+/// returned unvalidated; callers pick the first one that contains both crates
+/// via [`ability_crates_in`], so an override missing either crate falls through
+/// to the later candidates.
 pub(crate) fn ability_crates_candidates(
     dioxus_path: &Path,
     env_src: Option<&Path>,
