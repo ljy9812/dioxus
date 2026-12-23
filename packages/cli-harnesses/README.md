@@ -47,11 +47,30 @@ By default, the --platform presets correspond to:
 - linux:        bundle(appimage), triple(host), serve(run-exe), features("desktop")
 - ios:          bundle(ios), triple(arm64-apple-ios), serve(ios-simulator/xcrun), features("mobile")
 - android:      bundle(android), triple(arm64-apple-ios), serve(android-emulator/adb), features("mobile")
+- ohos:         bundle(ohos), triple(<host>-unknown-linux-ohos), serve(ohos device), features("mobile")
 - server:       bundle(server), triple(host), serve(run-exe), features("server")
 - liveview:     bundle(liveview), triple(host), serve(run-exe), features("liveview")
 - unknown:      <auto or default to desktop>
 
+OpenHarmony can also be selected with `--platform ohos`, `--bundle ohos` or an
+OpenHarmony target such as `--target aarch64-unknown-linux-ohos`. Conflicting
+combinations are rejected during platform resolution: `--platform ohos` with a
+non-OHOS `--bundle` or non-OHOS `--target`, a non-OHOS `--platform` with an
+OHOS target, and `--bundle <other>` with an OHOS target.
+
 Fullstack usage is inferred from the presence of the fullstack feature or --fullstack.
+
+The `harness-ohos-bundle` harness exercises the `--platform ohos --bundle web`
+conflict (no OpenHarmony SDK required) and `--target aarch64-unknown-linux-ohos`
+derivation (guarded by `skip_ohos_harness_if_unavailable`, which prints
+`SKIP <case>: <reason>` and skips when the OpenHarmony native SDK root is
+missing, `llvm/bin` or `sysroot` is absent, `hvigorw`/`ohpm`/`hdc` cannot be
+found, the host architecture is unsupported, or the host OHOS Rust target is not
+installed). Existing OHOS cases (`harness-mobile-cdylib`,
+`harness-fullstack-multi-target`) use the same skip guard.
+
+The generated harness directories are removed and rebuilt on every test run;
+only this README and `.gitignore` are meant to be edited by hand.
 
 ## List of harnesses (brainstorming)
 
