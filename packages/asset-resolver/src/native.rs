@@ -380,6 +380,32 @@ pub fn set_ohos_resource_manager_provider(provider: ohos_resource::ResourceManag
     ohos_resource::set_provider(provider);
 }
 
+/// Reads a debug asset override from the OHOS asset override directory.
+///
+/// Returns `None` when no override file exists. A read failure is reported through
+/// `warn` and also returns `None` so the caller can fall back to rawfile lookup.
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn read_ohos_debug_override(
+    override_root: &Path,
+    normalized: &str,
+    warn: impl FnOnce(&str),
+) -> Option<Vec<u8>> {
+    let override_path = override_root.join(normalized);
+    if !override_path.exists() {
+        return None;
+    }
+    match std::fs::read(&override_path) {
+        Ok(bytes) => Some(bytes),
+        Err(err) => {
+            warn(&format!(
+                "failed to read OHOS asset override {}: {err}; falling back to rawfile",
+                override_path.display()
+            ));
+            None
+        }
+    }
+}
+
 #[cfg(target_env = "ohos")]
 fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
     let Some(normalized) = normalize_ohos_asset_path(filepath) else {
@@ -390,11 +416,8 @@ fn to_ohos_load_asset(filepath: &str) -> Option<Vec<u8>> {
     #[cfg(debug_assertions)]
     {
         let override_root = dioxus_cli_config::ohos_asset_override_dir();
-        let override_path = override_root.join(&normalized);
-        if override_path.is_file() {
-            if let Ok(bytes) = std::fs::read(override_path) {
-                return Some(bytes);
-            }
+        if let Some(bytes) = read_ohos_debug_override(&override_root, &normalized, |msg| tracing::warn!("{msg}")) {
+            return Some(bytes);
         }
     }
 
@@ -425,6 +448,21 @@ fn to_ohos_load_asset_exists(filepath: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_test_dir(name: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let unique = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "dioxus-asset-resolver-{}-{}-{}",
+            std::process::id(),
+            name,
+            unique
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
 
     /// UT for invalid percent-encoded UTF-8 in the filesystem path resolver.
     /// # Brief: invalid encoding resolves to `None` without panicking.
@@ -507,6 +545,102 @@ mod tests {
             Some("img.png")
         );
         assert_eq!(find_rawfile_candidate("img.png", |_| false), None);
+    }
+
+    /// UT for `read_ohos_debug_override` with an existing override file.
+    /// # Brief: existing override bytes are returned and the warn callback is not invoked.
+    #[test]
+    fn ut_read_ohos_debug_override_reads_existing_file() {
+        let dir = temp_test_dir("read-existing");
+        let nested = dir.join("nested");
+        std::fs::create_dir_all(&nested).expect("create nested dir");
+        std::fs::write(nested.join("hello.txt"), b"hi").expect("write override file");
+
+        let mut warnings: Vec<String> = Vec::new();
+        let bytes = read_ohos_debug_override(&dir, "nested/hello.txt", |msg| {
+            warnings.push(msg.to_string())
+        });
+        assert_eq!(bytes, Some(b"hi".to_vec()));
+        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// UT for `read_ohos_debug_override` when no override file exists.
+    /// # Brief: a missing override returns `None` without invoking the warn callback.
+    #[test]
+    fn ut_read_ohos_debug_override_missing_returns_none() {
+        let dir = temp_test_dir("missing");
+
+        let mut warnings: Vec<String> = Vec::new();
+        let bytes = read_ohos_debug_override(&dir, "hello.txt", |msg| {
+            warnings.push(msg.to_string())
+        });
+        assert_eq!(bytes, None);
+        assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// UT for `read_ohos_debug_override` when the override path exists but cannot be read.
+    /// # Brief: a directory at the override path triggers exactly one warning and falls back to `None`.
+    #[test]
+    fn ut_read_ohos_debug_override_read_error_warns_and_falls_back() {
+        let dir = temp_test_dir("read-error");
+        let override_path = dir.join("hello.txt");
+        std::fs::create_dir_all(&override_path).expect("create directory at override path");
+
+        let mut warnings: Vec<String> = Vec::new();
+        let bytes = read_ohos_debug_override(&dir, "hello.txt", |msg| {
+            warnings.push(msg.to_string())
+        });
+        assert_eq!(bytes, None);
+        assert_eq!(warnings.len(), 1, "warnings: {warnings:?}");
+        let message = &warnings[0];
+        assert!(
+            message.contains("failed to read OHOS asset override"),
+            "message: {message}"
+        );
+        assert!(
+            message.contains(&override_path.display().to_string()),
+            "message: {message}"
+        );
+        assert!(
+            message.contains("falling back to rawfile"),
+            "message: {message}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// UT source guard for the OHOS debug override load path.
+    /// # Brief: `to_ohos_load_asset` uses the warning helper, `tracing::warn!`, and the rawfile fallback.
+    #[test]
+    fn ut_ohos_load_asset_uses_debug_override_helper() {
+        let source = include_str!("native.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment");
+        let start = production
+            .find("fn to_ohos_load_asset(")
+            .expect("to_ohos_load_asset present");
+        let rest = &production[start..];
+        let end = rest.find("\n}").expect("function end");
+        let function = &rest[..end];
+        assert!(
+            function.contains("read_ohos_debug_override"),
+            "function: {function}"
+        );
+        assert!(function.contains("tracing::warn!"), "function: {function}");
+        assert!(
+            function.contains("ohos_resource::read_rawfile"),
+            "function: {function}"
+        );
+        assert!(
+            !function.contains("if let Ok(bytes) = std::fs::read"),
+            "silent override read still present: {function}"
+        );
     }
 }
 
