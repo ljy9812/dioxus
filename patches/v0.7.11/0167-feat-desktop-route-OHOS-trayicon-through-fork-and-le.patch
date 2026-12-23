@@ -1,7 +1,7 @@
 From c619deb66be0f477bee42ab76148cd6e1edf2d2e Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 21:20:28 +0800
-Subject: [PATCH 167/187] feat(desktop): route OHOS trayicon through fork and
+Subject: [PATCH 167/188] feat(desktop): route OHOS trayicon through fork and
  legacy module (r6 p2 tasks 4.1-4.7)
 
 ---

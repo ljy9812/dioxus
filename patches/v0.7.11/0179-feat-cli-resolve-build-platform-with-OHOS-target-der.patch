@@ -1,7 +1,7 @@
 From 5bd465bb46c5c8e9196933c209bfc4ac78ac7207 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 23:07:15 +0800
-Subject: [PATCH 179/187] feat(cli): resolve build platform with OHOS target
+Subject: [PATCH 179/188] feat(cli): resolve build platform with OHOS target
  derivation and conflict errors (r6 p5 task 6)
 
 Co-Authored-By: Claude <noreply@anthropic.com>

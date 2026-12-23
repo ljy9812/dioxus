@@ -1,7 +1,7 @@
 From 91fe1fc9fedf66684674897b68075e931381f67d Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 21:56:05 +0800
-Subject: [PATCH 058/187] ohos p3 audit round 2: install FFI invoker in demo
+Subject: [PATCH 058/188] ohos p3 audit round 2: install FFI invoker in demo
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 ---

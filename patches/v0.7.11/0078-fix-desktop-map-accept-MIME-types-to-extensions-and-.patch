@@ -1,7 +1,7 @@
 From 8bba15d9bfaeec78fc389129a92c96d5d1f56e92 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:32:49 +0800
-Subject: [PATCH 078/187] fix(desktop): map accept MIME types to extensions and
+Subject: [PATCH 078/188] fix(desktop): map accept MIME types to extensions and
  allow open-folder multi-select
 
 ---

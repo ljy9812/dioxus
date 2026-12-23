@@ -1,7 +1,7 @@
 From 8be9d256b42f9117308f200b820a03f52fec5998 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 15:01:56 +0800
-Subject: [PATCH 124/187] =?UTF-8?q?fix(dioxus):=20fullstack=20devserver=20?=
+Subject: [PATCH 124/188] =?UTF-8?q?fix(dioxus):=20fullstack=20devserver=20?=
  =?UTF-8?q?URL=20=E5=A4=8D=E7=94=A8=20cli-config=20=E5=B9=B6=E4=BF=AE?=
  =?UTF-8?q?=E6=AD=A3=20Cargo=20=E6=B3=A8=E9=87=8A?=
 MIME-Version: 1.0

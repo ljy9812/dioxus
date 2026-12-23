@@ -1,7 +1,7 @@
 From 7faa5ed9da3b4442381723f7823c7eade2dd5b60 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:40:54 +0800
-Subject: [PATCH 082/187] fix(desktop): report window event send failures and
+Subject: [PATCH 082/188] fix(desktop): report window event send failures and
  map child window background colors
 
 ---

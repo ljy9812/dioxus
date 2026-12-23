@@ -1,7 +1,7 @@
 From 41744fd91071ffcaf06c09037db42e36e123beb7 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 19:32:24 +0800
-Subject: [PATCH 152/187] fix(dioxus,devtools,native,subsecond,manganis): align
+Subject: [PATCH 152/188] fix(dioxus,devtools,native,subsecond,manganis): align
  docs, log devtools failures, add OHOS source guards
 
 ---

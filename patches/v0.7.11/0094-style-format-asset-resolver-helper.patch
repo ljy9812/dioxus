@@ -1,7 +1,7 @@
 From 48ce1ff93b76b5fbb9b80986db2a165ba14e55bf Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 15:17:47 +0800
-Subject: [PATCH 094/187] style: format asset resolver helper
+Subject: [PATCH 094/188] style: format asset resolver helper
 
 ---
  packages/asset-resolver/src/native.rs | 5 +----

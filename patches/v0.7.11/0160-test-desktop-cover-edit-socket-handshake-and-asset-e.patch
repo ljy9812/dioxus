@@ -1,7 +1,7 @@
 From 5209eec1610c2c606bf2049360412135a616bff1 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 20:30:52 +0800
-Subject: [PATCH 160/187] test(desktop): cover edit socket handshake and asset
+Subject: [PATCH 160/188] test(desktop): cover edit socket handshake and asset
  error paths; restore runner state
 
 ---

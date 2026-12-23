@@ -1,7 +1,7 @@
 From cec4f06ab30a068da42ed37d9bae531678509176 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 12:02:16 +0800
-Subject: [PATCH 059/187] test(cli): add RED tests for OHOS scaffold fixes
+Subject: [PATCH 059/188] test(cli): add RED tests for OHOS scaffold fixes
 
 ---
  packages/cli/src/cli/ohos_scaffold/tests.rs | 333 +++++++++++++++++++-
