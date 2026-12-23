@@ -115,15 +115,27 @@ async fn monitor_lldb_server_reports_exit_and_stderr() {
     assert!(exit.success);
     assert_eq!(exit.summary, "OpenHarmony lldb-server exited cleanly");
 
-    let source = include_str!("../builder.rs");
-    let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+    let source = include_str!("../builder.rs").replace("\r\n", "\n");
+    let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
+    let spawn_start = production
+        .find("fn spawn_ohos_lldb_server(")
+        .expect("spawn_ohos_lldb_server must exist");
+    let spawn_body = &production[spawn_start..];
+    assert!(
+        spawn_body.contains("monitor_ohos_lldb_server("),
+        "spawn_ohos_lldb_server must monitor the child"
+    );
+    assert!(
+        spawn_body.contains("log_ohos_lldb_exit("),
+        "spawn_ohos_lldb_server must log the exit through log_ohos_lldb_exit"
+    );
     let debugger_start = production
         .find("fn open_debugger")
         .expect("open_debugger must exist");
     let debugger = &production[debugger_start..];
     assert!(
-        debugger.contains("monitor_ohos_lldb_server(") && debugger.contains("Stdio::null()"),
-        "open_debugger must spawn the monitor with null stdio"
+        debugger.contains("spawn_ohos_lldb_server(child)") && debugger.contains("Stdio::null()"),
+        "open_debugger must spawn the lldb-server via spawn_ohos_lldb_server with null stdio"
     );
 }
 
@@ -176,16 +188,26 @@ async fn open_ohos_propagates_hdc_failure() {
         .await
         .expect("successful hdc command must pass");
 
-    let source = include_str!("../builder.rs");
-    let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+    let source = include_str!("../builder.rs").replace("\r\n", "\n");
+    let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
     let open_start = production
         .find("async fn open_ohos")
         .expect("open_ohos must exist");
     let open_end = production[open_start..]
         .find("\n    }\n")
         .map(|offset| open_start + offset)
-        .unwrap_or(production.len());
+        .expect("open_ohos must end");
     let open_body = &production[open_start..open_end];
+    let stop_call = open_body
+        .find("self.stop_ohos_lldb_server().await;")
+        .expect("open_ohos must stop a previous lldb-server");
+    let hap_path = open_body
+        .find("ohos_hap_path()")
+        .expect("open_ohos must resolve the HAP path");
+    assert!(
+        stop_call < hap_path,
+        "open_ohos must stop the previous lldb-server before planning launch commands"
+    );
     assert!(
         open_body.contains("execute_ohos_open_commands_with_cleanup("),
         "{open_body}"
@@ -479,4 +501,160 @@ fn ohos_launch_log_messages_are_stable() {
     );
     assert!(failed.contains("Failed to launch OpenHarmony app"));
     assert!(failed.contains("boom"));
+}
+
+#[cfg(windows)]
+fn process_exists(pid: u32) -> bool {
+    std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()))
+        .unwrap_or(false)
+}
+
+#[cfg(unix)]
+fn process_exists(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn spawn_long_running_lldb_child() -> (Child, u32) {
+    let (shell, args): (&str, Vec<&str>) = if cfg!(windows) {
+        ("cmd", vec!["/C", "ping -n 30 127.0.0.1 >nul"])
+    } else {
+        ("sh", vec!["-c", "sleep 30"])
+    };
+    let child = Command::new(shell)
+        .args(args)
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn long-running child");
+    let pid = child.id().expect("child pid");
+    (child, pid)
+}
+
+/// UT: open_debugger resolves the device ABI lldb-server and kills the child on drop.
+#[test]
+fn open_debugger_uses_lldb_server_resolution_and_kills_child() {
+    let source = include_str!("../builder.rs").replace("\r\n", "\n");
+    let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
+    let debugger_start = production
+        .find("pub(crate) async fn open_debugger(")
+        .expect("open_debugger must exist");
+    let ohos_arm_start = debugger_start
+        + production[debugger_start..]
+            .find("BundleFormat::Ohos => {")
+            .expect("OHOS arm must exist");
+    let ohos_arm_end = ohos_arm_start
+        + production[ohos_arm_start..]
+            .find("\n            }\n        };")
+            .expect("OHOS arm must end");
+    let arm = &production[ohos_arm_start..ohos_arm_end];
+    assert!(arm.contains("tools.lldb_server(&self.build.triple)?"), "{arm}");
+    assert!(arm.contains(".kill_on_drop(true)"), "{arm}");
+    assert!(!arm.contains(".kill_on_drop(false)"), "{arm}");
+    assert!(arm.contains("spawn_ohos_lldb_server(child)"), "{arm}");
+    assert!(arm.contains("self.ohos_lldb_server = Some(handle)"), "{arm}");
+    let stop_call = arm
+        .find("self.stop_ohos_lldb_server().await;")
+        .expect("OHOS arm must stop the previous lldb-server");
+    let spawn_call = arm
+        .find("spawn_ohos_lldb_server(child)")
+        .expect("OHOS arm must spawn the lldb-server");
+    assert!(
+        stop_call < spawn_call,
+        "the previous lldb-server must be stopped before spawning a new one"
+    );
+}
+
+/// UT: soft_kill stops the OHOS lldb-server after aborting the monitor and before force-stop.
+#[test]
+fn soft_kill_stops_ohos_lldb_server_before_force_stop() {
+    let source = include_str!("../builder.rs").replace("\r\n", "\n");
+    let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
+    let soft_kill_start = production
+        .find("pub(crate) async fn soft_kill(")
+        .expect("soft_kill must exist");
+    let soft_kill_end = production[soft_kill_start..]
+        .find("\n    }\n")
+        .map(|offset| soft_kill_start + offset)
+        .expect("soft_kill must end");
+    let body = &production[soft_kill_start..soft_kill_end];
+    let abort = body.find("spawn_handle.abort()").expect("abort");
+    let stop = body
+        .find("self.stop_ohos_lldb_server().await;")
+        .expect("stop lldb-server");
+    let force_stop = body.find("force_stop_ohos_app(").expect("force stop");
+    assert!(
+        abort < stop && stop < force_stop,
+        "abort={abort} stop={stop} force_stop={force_stop}"
+    );
+}
+
+/// UT: stopping the handle terminates a long-running child without hanging.
+#[tokio::test]
+async fn ohos_lldb_server_handle_stops_long_running_child() {
+    let (child, pid) = spawn_long_running_lldb_child();
+    let handle = spawn_ohos_lldb_server(child);
+    tokio::time::timeout(Duration::from_secs(5), handle.stop())
+        .await
+        .expect("stop must not hang on a long-running child");
+    let mut gone = false;
+    for _ in 0..50 {
+        if !process_exists(pid) {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(gone, "child {pid} must be killed after stop");
+}
+
+/// UT: stopping a handle whose child already exited completes immediately.
+#[tokio::test]
+async fn ohos_lldb_server_handle_stop_completes_after_natural_exit() {
+    let (shell, args): (&str, Vec<&str>) = if cfg!(windows) {
+        ("cmd", vec!["/C", "exit /b 0"])
+    } else {
+        ("sh", vec!["-c", "exit 0"])
+    };
+    let child = Command::new(shell)
+        .args(args)
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn exiting child");
+    let handle = spawn_ohos_lldb_server(child);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    tokio::time::timeout(Duration::from_secs(5), handle.stop())
+        .await
+        .expect("stop must complete after a natural exit");
+}
+
+/// UT: dropping the handle signals the monitor task to stop the child.
+#[tokio::test]
+async fn ohos_lldb_server_handle_drop_signals_stop() {
+    let (child, pid) = spawn_long_running_lldb_child();
+    let handle = spawn_ohos_lldb_server(child);
+    drop(handle);
+    let mut gone = false;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+        if !process_exists(pid) {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(gone, "dropping the handle must stop the child {pid}");
 }

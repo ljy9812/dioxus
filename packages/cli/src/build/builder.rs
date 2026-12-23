@@ -222,6 +222,62 @@ pub(crate) async fn monitor_ohos_lldb_server(mut child: Child) -> LldbServerExit
     }
 }
 
+/// Log the exit of a monitored OpenHarmony `lldb-server` child process.
+fn log_ohos_lldb_exit(exit: LldbServerExit) {
+    if exit.success {
+        tracing::debug!(
+            summary = %exit.summary,
+            stderr = %exit.stderr,
+            "OpenHarmony lldb-server exited"
+        );
+    } else {
+        tracing::warn!(
+            summary = %exit.summary,
+            stderr = %exit.stderr,
+            "OpenHarmony lldb-server exited"
+        );
+    }
+}
+
+/// Handle to the OpenHarmony `lldb-server` child process started by the debugger.
+pub(crate) struct OhosLldbServerHandle {
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    task: JoinHandle<()>,
+}
+
+impl OhosLldbServerHandle {
+    /// Signal the monitor task to stop the child and wait for it to finish.
+    pub(crate) async fn stop(mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        let _ = (&mut self.task).await;
+    }
+}
+
+impl Drop for OhosLldbServerHandle {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+/// Spawn a monitor task for an OpenHarmony `lldb-server` child process.
+fn spawn_ohos_lldb_server(child: Child) -> OhosLldbServerHandle {
+    let (stop, stop_rx) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        tokio::select! {
+            exit = monitor_ohos_lldb_server(child) => log_ohos_lldb_exit(exit),
+            _ = stop_rx => {}
+        }
+    });
+    OhosLldbServerHandle {
+        stop: Some(stop),
+        task,
+    }
+}
+
 /// The component of the serve engine that watches ongoing builds and manages their state, open handle,
 /// and progress.
 ///
@@ -280,6 +336,9 @@ pub(crate) struct AppBuilder {
 
     /// Handle to the task that's monitoring the child process
     pub spawn_handle: Option<JoinHandle<Result<()>>>,
+
+    /// Handle to the OpenHarmony `lldb-server` child process started by the debugger
+    pub(crate) ohos_lldb_server: Option<OhosLldbServerHandle>,
 
     /// The executables but with some extra entropy in their name so we can run two instances of the
     /// same app without causing collisions on the filesystem.
@@ -358,6 +417,7 @@ impl AppBuilder {
             stdout: None,
             adb_logcat_stdout: None,
             spawn_handle: None,
+            ohos_lldb_server: None,
             entropy_app_exe: None,
             artifacts: None,
             patch_cache: None,
@@ -904,6 +964,13 @@ impl AppBuilder {
         Ok(())
     }
 
+    /// Stop the OpenHarmony `lldb-server` child process if one is running.
+    async fn stop_ohos_lldb_server(&mut self) {
+        if let Some(handle) = self.ohos_lldb_server.take() {
+            handle.stop().await;
+        }
+    }
+
     /// Gracefully kill the process and all of its children
     ///
     /// Uses the `SIGTERM` signal on unix and `taskkill` on windows.
@@ -917,6 +984,7 @@ impl AppBuilder {
             if let Some(spawn_handle) = self.spawn_handle.take() {
                 spawn_handle.abort();
             }
+            self.stop_ohos_lldb_server().await;
             let bundle_id = self.build.bundle_identifier()?;
             let tools = self.build.workspace.ohos_tools().with_context(|| {
                 format!("Failed to resolve OpenHarmony tools for force-stop of {bundle_id}")
@@ -1888,6 +1956,7 @@ impl AppBuilder {
         envs: Vec<(String, String)>,
         args: Vec<String>,
     ) -> Result<()> {
+        self.stop_ohos_lldb_server().await;
         let hap_path = self.build.ohos_hap_path()?;
         let session_cache = self.build.session_cache_dir();
         let application_id = self.build.bundle_identifier()?;
@@ -2188,6 +2257,7 @@ impl AppBuilder {
                 .join("")
             }
             BundleFormat::Ohos => {
+                self.stop_ohos_lldb_server().await;
                 let tools = self.build.workspace.ohos_tools()?;
                 let hdc = tools.hdc()?;
                 let device = self.build.device_name.as_deref();
@@ -2230,28 +2300,14 @@ impl AppBuilder {
 
                 let child = Command::new(&hdc)
                     .args(&plan.server_command)
-                    .kill_on_drop(false)
+                    .kill_on_drop(true)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::piped())
                     .spawn()
                     .context("Failed to start OpenHarmony lldb-server")?;
-                tokio::spawn(async move {
-                    let exit = monitor_ohos_lldb_server(child).await;
-                    if exit.success {
-                        tracing::debug!(
-                            summary = %exit.summary,
-                            stderr = %exit.stderr,
-                            "OpenHarmony lldb-server exited"
-                        );
-                    } else {
-                        tracing::warn!(
-                            summary = %exit.summary,
-                            stderr = %exit.stderr,
-                            "OpenHarmony lldb-server exited"
-                        );
-                    }
-                });
+                let handle = spawn_ohos_lldb_server(child);
+                self.ohos_lldb_server = Some(handle);
 
                 plan.attach_url
             }
