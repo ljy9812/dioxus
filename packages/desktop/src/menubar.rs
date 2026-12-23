@@ -640,10 +640,10 @@ mod tests {
         assert!(doc.contains("cannot propagate"), "doc: {doc}");
     }
 
-    /// Source assertion for Linux GTK menu bar error mapping.
-    /// # Brief: Linux maps `init_for_gtk_window` errors to `Err` instead of panicking.
+    /// Source assertion for desktop menu bar error mapping.
+    /// # Brief: Windows and Linux map native menu init errors to `Err` instead of panicking.
     #[test]
-    fn ut_init_menu_bar_linux_maps_gtk_error_source() {
+    fn ut_init_menu_bar_desktop_error_mapping_source() {
         let production = include_str!("menubar.rs")
             .split("#[cfg(test)]")
             .next()

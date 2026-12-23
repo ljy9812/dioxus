@@ -18,7 +18,7 @@
 
 ## 4. 菜单栏初始化 Result 与传播
 
-- [x] 4.1 Write tests for OHOS menu bar error helpers, `init_menu_bar` Result/propagation source, Linux GTK error mapping, async failure log retention — anchor: packages/desktop/src/ohos_boot.rs::ut_menu_bar_error_messages, packages/desktop/src/menubar.rs::ut_init_menu_bar_result_and_propagation_source,::ut_init_menu_bar_linux_maps_gtk_error_source, packages/desktop/src/webview.rs::ut_init_menu_bar_result_and_propagation_source
+- [x] 4.1 Write tests for OHOS menu bar error helpers, `init_menu_bar` Result/propagation source, Linux GTK error mapping, async failure log retention — anchor: packages/desktop/src/ohos_boot.rs::ut_menu_bar_error_messages, packages/desktop/src/menubar.rs::ut_init_menu_bar_result_and_propagation_source,::ut_init_menu_bar_desktop_error_mapping_source, packages/desktop/src/webview.rs::ut_init_menu_bar_result_and_propagation_source
 - [x] 4.2 Add `menu_bar_window_error` and `menu_bar_spawn_error` helpers to `ohos_boot.rs` — anchor: packages/desktop/src/ohos_boot.rs::menu_bar_window_error,::menu_bar_spawn_error
 - [x] 4.3 Change `menubar::init_menu_bar` and desktop/OHOS implementations to `Result<(), String>`, replace Linux `.unwrap()` with mapped error, remove unjustified `#[allow(unused)]` from `init_menu_bar`, `desktop_platforms::init_menu_bar` and `default_menu_bar`, document async failure limitation — anchor: packages/desktop/src/menubar.rs::init_menu_bar,::default_menu_bar,::window_key_for,::desktop_platforms::init_menu_bar,::ohos_platforms::init_menu_bar
 - [x] 4.4 Propagate menu bar error in `webview.rs::try_new` — anchor: packages/desktop/src/webview.rs::WebviewInstance::try_new

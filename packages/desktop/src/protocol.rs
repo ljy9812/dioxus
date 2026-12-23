@@ -881,11 +881,13 @@ mod tests {
         let metadata_pos = non_ohos
             .find("failed to read the selected file metadata")
             .unwrap();
-        let respond_pos = non_ohos[metadata_pos..]
+        let respond_pos = non_ohos
             .find("responder.respond(file_dialog_error_response(&message))")
-            .unwrap()
-            + metadata_pos;
-        let return_pos = non_ohos[respond_pos..].find("return Err(err);").unwrap() + respond_pos;
-        assert!(metadata_pos < respond_pos && respond_pos < return_pos);
+            .unwrap();
+        let return_pos = non_ohos.find("return Err(err);").unwrap();
+        assert!(
+            metadata_pos < respond_pos && respond_pos < return_pos,
+            "metadata_pos={metadata_pos}, respond_pos={respond_pos}, return_pos={return_pos}"
+        );
     }
 }
