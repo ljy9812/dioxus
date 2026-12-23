@@ -239,11 +239,26 @@ Dioxus has grown from a side project to a small team of fulltime engineers. Than
 
 The OpenHarmony targets depend on crates that live in a sibling checkout outside this repository. `dioxus-desktop`, `dioxus-asset-resolver`, and the OpenHarmony examples reference them through relative path dependencies such as `../deps-tauri3/tao`, `../deps-tauri3/wry`, and `../deps-tauri3/openharmony-ability`. Clone `deps-tauri3` as a sibling directory next to this workspace (or provide a Cargo `[patch]` / path override pointing at your own checkout) before building for OpenHarmony.
 
+The companion repository is `ljy9812/dioxus-ohos-deps`; its top-level layout mirrors `deps-tauri3/` and additionally carries the `muda/` and `tray-icon/` OHOS forks (renamed path dependencies `muda_ohos` / `tray_icon_ohos` in `packages/desktop/Cargo.toml`, re-exported as `muda` / `tray_icon` on OpenHarmony). The root `Cargo.toml` does not use `[patch.crates-io]`. Fork pins and file digests are tracked in `patches/UPSTREAM_MATRIX.md`.
+
 ### Local build prerequisites
 
-- Check out the `deps-tauri3` repository as a sibling of this workspace (`../deps-tauri3`).
+- Check out the `deps-tauri3` repository as a sibling of this workspace (`../deps-tauri3`), including `muda/` and `tray-icon/`.
 - Set `DIOXUS_OHOS_ABILITY_SRC` to the `openharmony-ability` directory inside that checkout; `dx build --platform ohos` uses it to stage the ArkTS/HAR sources.
+- SDK native discovery checks `OHOS_SDK_NATIVE` (or `OHOS_NDK_HOME`), then the DevEco built-in SDK under `<DEVECO_HOME>/sdk/default/openharmony/native` (or `DEVECO_STUDIO_HOME`), then `%LOCALAPPDATA%/OpenHarmony/Sdk` and `%USERPROFILE%` on Windows. A `.meat` SDK is used only when `DIOXUS_OHOS_MEAT_SDK_DIR` is set explicitly.
+- Optional deployment overrides: `DIOXUS_OHOS_BFTPD_PORT`, `DIOXUS_OHOS_DEBUGGER_HOST_PORT`, `DIOXUS_OHOS_BFTPD_TIMEOUT_MS`. Run `dx doctor` to verify SDK, `hdc`, `ohpm`, `hvigorw`, and the four `*-unknown-linux-ohos` Rust targets.
 - Signing material is only for local device debugging and must not be committed to this repository.
+
+### Patch stack validation
+
+The OpenHarmony changes are also kept as a patch stack against upstream `v0.7.11` in `patches/`. After changing included paths, regenerate and replay-validate the stack:
+
+```powershell
+powershell -File scripts/ohos/generate-patches.ps1 -UpstreamTag v0.7.11 -SourceRef HEAD
+powershell -File scripts/ohos/validate-patches.ps1
+```
+
+The script locations are documented in `patches/README.md`; `patches/manifest.json` records the source commit and file list, and `patches/UPSTREAM_MATRIX.md` records upstream pin state and the PM-only companion sync checklist.
 
 ### CI dependency contract
 

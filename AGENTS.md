@@ -83,6 +83,7 @@ fn MyComponent(name: String) -> Element {
 
 ## OpenHarmony
 
-- OpenHarmony builds use the sibling `deps-tauri3` checkout (`../deps-tauri3`) for `tao`, `wry`, and `openharmony-ability`; see `README.md` ("OpenHarmony workspace dependencies") for local prerequisites and the CI dependency contract.
-- Build OpenHarmony targets with the `mobile` feature, not `desktop` (`cargo check --no-default-features --features mobile --example <name> --target aarch64-unknown-linux-ohos`); the workspace default feature is `desktop`.
+- OpenHarmony builds use the sibling `deps-tauri3` checkout (`../deps-tauri3`) for `tao`, `wry`, `openharmony-ability`, and the `muda` / `tray-icon` OHOS forks (`muda_ohos` / `tray_icon_ohos` renamed path deps on the OHOS target; root `Cargo.toml` has no `[patch.crates-io]`). The companion repository is `ljy9812/dioxus-ohos-deps`; see `README.md` ("OpenHarmony workspace dependencies") for local prerequisites, SDK discovery (`OHOS_SDK_NATIVE`, DevEco built-in SDK, `.meat` only via `DIOXUS_OHOS_MEAT_SDK_DIR`), env overrides, and the CI dependency contract.
+- Build OpenHarmony targets with the `mobile` feature, not `desktop` (`cargo check --no-default-features --features mobile --example <name> --target aarch64-unknown-linux-ohos`); the workspace default feature is `desktop`. Verify the host toolchain with `dx doctor`.
+- OpenHarmony changes are mirrored as a patch stack under `patches/` (pins and companion sync checklist in `patches/UPSTREAM_MATRIX.md`). After editing included paths, regenerate and replay-validate with `scripts/ohos/generate-patches.ps1` / `scripts/ohos/validate-patches.ps1` (see `patches/README.md`); do not hand-edit generated patches.
 - OpenHarmony examples and their layout are documented in `examples/ohos/README.md`.
