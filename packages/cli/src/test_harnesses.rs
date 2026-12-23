@@ -34,6 +34,42 @@ async fn run_harness() {
     test_harnesses().await;
 }
 
+/// OHOS bundle conflict and target derivation harness case.
+fn harness_ohos_bundle() -> TestHarnessBuilder {
+    TestHarnessBuilder::new("harness-ohos-bundle")
+        .deps(r#"dioxus = { workspace = true, features = ["mobile"] }"#)
+        .lib_cdylib()
+        .asrt(
+            r#"dx build --platform ohos --bundle web"#,
+            |targets| async move {
+                let err = match targets {
+                    Ok(_) => panic!("--platform ohos --bundle web must conflict"),
+                    Err(err) => err,
+                };
+                let message = format!("{err:#}");
+                assert!(
+                    message.contains("--platform ohos conflicts with --bundle web"),
+                    "unexpected error: {message}"
+                );
+            },
+        )
+        .asrt(
+            r#"dx build --target aarch64-unknown-linux-ohos"#,
+            |targets| async move {
+                if skip_ohos_harness_if_unavailable("harness-ohos-bundle") {
+                    return;
+                }
+                let t = targets.unwrap();
+                assert_eq!(t.client.bundle, BundleFormat::Ohos);
+                assert_eq!(
+                    t.client.triple,
+                    "aarch64-unknown-linux-ohos".parse().unwrap()
+                );
+                assert_eq!(t.client.executable_type(), TargetKind::CDyLib);
+            },
+        )
+}
+
 #[allow(dead_code)]
 async fn test_harnesses() {
     tracing_subscriber::registry()
@@ -75,35 +111,7 @@ async fn test_harnesses() {
                 assert_eq!(t.client.executable_type(), TargetKind::CDyLib);
                 assert_eq!(t.client.executable_name(), "harness_mobile_cdylib");
             }),
-        TestHarnessBuilder::new("harness-ohos-bundle")
-            .deps(r#"dioxus = { workspace = true, features = ["mobile"] }"#)
-            .lib_cdylib()
-            .asrt(r#"dx build --platform ohos --bundle web"#, |targets| async move {
-                let err = match targets {
-                    Ok(_) => panic!("--platform ohos --bundle web must conflict"),
-                    Err(err) => err,
-                };
-                let message = format!("{err:#}");
-                assert!(
-                    message.contains("--platform ohos conflicts with --bundle web"),
-                    "unexpected error: {message}"
-                );
-            })
-            .asrt(
-                r#"dx build --target aarch64-unknown-linux-ohos"#,
-                |targets| async move {
-                    if skip_ohos_harness_if_unavailable("harness-ohos-bundle") {
-                        return;
-                    }
-                    let t = targets.unwrap();
-                    assert_eq!(t.client.bundle, BundleFormat::Ohos);
-                    assert_eq!(
-                        t.client.triple,
-                        "aarch64-unknown-linux-ohos".parse().unwrap()
-                    );
-                    assert_eq!(t.client.executable_type(), TargetKind::CDyLib);
-                },
-            ),
+        harness_ohos_bundle(),
         TestHarnessBuilder::new("harness-simple-fullstack")
             .deps(r#"dioxus = { workspace = true, features = ["fullstack"] }"#)
             .fetr(r#"web=["dioxus/web"]"#)
