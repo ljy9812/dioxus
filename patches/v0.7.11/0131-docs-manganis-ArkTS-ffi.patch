@@ -1,0 +1,330 @@
+From d5899eecf1d03578522d2e088c712d818db7c801 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 16:21:14 +0800
+Subject: [PATCH 131/143] =?UTF-8?q?docs(manganis):=20=E9=87=8D=E5=86=99=20?=
+ =?UTF-8?q?ArkTS=20ffi=20=E5=AE=8F=E6=96=87=E6=A1=A3=E5=B9=B6=E8=A1=A5?=
+ =?UTF-8?q?=E6=96=87=E6=A1=A3=E5=AE=88=E5=8D=AB=E4=B8=8E=E6=AD=A3=E5=8F=8D?=
+ =?UTF-8?q?=E7=9F=A9=E9=98=B5=E6=B5=8B=E8=AF=95?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 重写 #[manganis::ffi] 文档中 ArkTS 规则、类型声明、支持类型与拒绝项，逐条对应 ffi/ohos.rs 实现。
+- 新增文档漂移守卫、支持类型全量生成矩阵、拒绝矩阵与非 OHOS 无生成项测试。
+
+改动概述：
+- packages/manganis/manganis-macro/src/lib.rs：文档改为标量/字符串/Option/Result<Ok, String> 精确集合，说明非 OHOS 不生成任何项。
+- packages/manganis/manganis-macro/src/ffi/ohos/tests.rs：新增 4 个测试。
+
+测试情况：
+- cargo test -p manganis-macro：17 + 2 + 7 passed，0 failed。
+
+关联 Change: ohos-adaptation-fixes-r5-p3
+---
+ .../manganis-macro/src/ffi/ohos/tests.rs      | 226 ++++++++++++++++++
+ packages/manganis/manganis-macro/src/lib.rs   |  42 +++-
+ 2 files changed, 258 insertions(+), 10 deletions(-)
+
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+index 4c2e480ab659ed4073c6655e068f7c4b3ce70f5b..4896cb32f63b81bb4eed2f435ea3722b2e53abfb 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+@@ -419,6 +419,232 @@ fn ut_ffi_module_ident_uses_same_hash_as_metadata() {
+     assert_eq!(module_hash, metadata_hash);
+ }
+ 
++/// UT for the `#[manganis::ffi]` macro documentation guard.
++/// # Brief: the ArkTS docs in `lib.rs` describe the supported types and non-OHOS behavior.
++#[test]
++fn ohos_ffi_doc_matches_arkts_implementation() {
++    let source = include_str!("../../lib.rs");
++    let production = source
++        .split("#[cfg(test)]")
++        .next()
++        .expect("production segment");
++    for needle in [
++        "Arguments accept scalar types",
++        "Result<Ok, String>",
++        "on other targets no items are generated",
++        "unit structs with `new() -> Result<Self, String>`",
++    ] {
++        assert!(
++            production.contains(needle),
++            "missing documented phrase: {needle}"
++        );
++    }
++    for stale in [
++        "Arguments accept `String` and `&str`",
++        "on other targets it is a no-op",
++        "`Option<T>` where T is supported",
++    ] {
++        assert!(
++            !production.contains(stale),
++            "stale documented phrase present: {stale}"
++        );
++    }
++}
++
++/// UT for every ArkTS type listed in the macro documentation.
++/// # Brief: all 16 documented argument types and 12 documented return types generate async wrappers.
++#[test]
++fn ohos_ffi_documented_types_generate() {
++    let output = generated(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn all_args(
++                this: &Echo,
++                a_bool: bool,
++                a_i8: i8,
++                a_i16: i16,
++                a_i32: i32,
++                a_i64: i64,
++                a_u8: u8,
++                a_u16: u16,
++                a_u32: u32,
++                a_u64: u64,
++                a_f32: f32,
++                a_f64: f64,
++                a_string: String,
++                a_str: &str,
++                a_opt_bool: Option<bool>,
++                a_opt_i32: Option<i32>,
++                a_opt_string: Option<String>,
++            ) -> String;
++            pub fn ret_unit() -> ();
++            pub fn ret_bool() -> bool;
++            pub fn ret_i32() -> i32;
++            pub fn ret_u64() -> u64;
++            pub fn ret_f64() -> f64;
++            pub fn ret_string() -> String;
++            pub fn ret_opt_i32() -> Option<i32>;
++            pub fn ret_opt_string() -> Option<String>;
++            pub fn ret_res_i32() -> Result<i32, String>;
++            pub fn ret_res_unit() -> Result<(), String>;
++            pub fn ret_res_opt_string() -> Result<Option<String>, String>;
++            pub fn ret_res_string() -> Result<String, String>;
++        }
++    });
++    assert!(output.contains("pub async fn all_args"));
++    assert!(output.contains("Result < String , String >"));
++    assert!(output.contains("manganis :: ohos :: OhosFfiEncode :: encode_ohos_ffi"));
++    assert!(output.contains("manganis :: ohos :: OhosFfiDecode :: decode_ohos_ffi"));
++    for expected in [
++        "pub async fn ret_unit () -> Result < () , String >",
++        "pub async fn ret_bool () -> Result < bool , String >",
++        "pub async fn ret_i32 () -> Result < i32 , String >",
++        "pub async fn ret_u64 () -> Result < u64 , String >",
++        "pub async fn ret_f64 () -> Result < f64 , String >",
++        "pub async fn ret_string () -> Result < String , String >",
++        "pub async fn ret_opt_i32 () -> Result < Option < i32 > , String >",
++        "pub async fn ret_opt_string () -> Result < Option < String > , String >",
++        "pub async fn ret_res_i32 () -> Result < i32 , String >",
++        "pub async fn ret_res_unit () -> Result < () , String >",
++        "pub async fn ret_res_opt_string () -> Result < Option < String > , String >",
++        "pub async fn ret_res_string () -> Result < String , String >",
++    ] {
++        assert!(output.contains(expected), "missing signature: {expected}");
++    }
++}
++
++/// UT for every ArkTS type rejected by the macro documentation.
++/// # Brief: unsupported arguments, returns, receivers and plugin names produce the documented errors.
++#[test]
++fn ohos_ffi_documented_rejections() {
++    for (tokens, expected) in [
++        (
++            quote! {
++                #[manganis::ffi("/src/ohos")]
++                extern "ArkTS" {
++                    pub type Echo;
++                    pub fn echo(this: &Echo, value: Option<&str>) -> String;
++                }
++            },
++            "Unsupported ArkTS argument type",
++        ),
++        (
++            quote! {
++                #[manganis::ffi("/src/ohos")]
++                extern "ArkTS" {
++                    pub type Echo;
++                    pub fn echo(this: &Echo, value: Option<Option<i32>>) -> String;
++                }
++            },
++            "Unsupported ArkTS argument type",
++        ),
++        (
++            quote! {
++                #[manganis::ffi("/src/ohos")]
++                extern "ArkTS" {
++                    pub type Echo;
++                    pub fn echo(this: &Echo, other: &Echo) -> String;
++                }
++            },
++            "Unsupported ArkTS argument type",
++        ),
++        (
++            quote! {
++                #[manganis::ffi("/src/ohos")]
++                extern "ArkTS" {
++                    pub type Echo;
++                    pub fn echo(this: &Echo) -> &str;
++                }
++            },
++            "Unsupported ArkTS return type",
++        ),
++        (
++            quote! {
++                #[manganis::ffi("/src/ohos")]
++                extern "ArkTS" {
++                    pub type Echo;
++                    pub fn echo(this: &Echo) -> Result<i32, i64>;
++                }
++            },
++            "Unsupported ArkTS return type",
++        ),
++        (
++            quote! {
++                #[manganis::ffi("/src/ohos")]
++                extern "ArkTS" {
++                    pub type Echo;
++                    pub fn echo(this: &Echo) -> Result<i32, &str>;
++                }
++            },
++            "Unsupported ArkTS return type",
++        ),
++        (
++            quote! {
++                #[manganis::ffi("/src/ohos")]
++                extern "ArkTS" {
++                    pub type Echo;
++                    pub fn echo(this: &Echo) -> Result<Result<i32, String>, String>;
++                }
++            },
++            "Unsupported ArkTS return type",
++        ),
++        (
++            quote! {
++                #[manganis::ffi("/src/ohos")]
++                extern "ArkTS" {
++                    pub type Echo;
++                    pub fn echo(this: &Unknown) -> String;
++                }
++            },
++            "Unknown receiver type: Unknown",
++        ),
++        (
++            quote! {
++                #[manganis::ffi("/src/ohos")]
++                extern "ArkTS" {
++                    pub type _Foo;
++                }
++            },
++            "Invalid ArkTS plugin name: _foo",
++        ),
++    ] {
++        let err = error_text(tokens);
++        assert!(err.contains(expected), "expected {expected:?}, got: {err}");
++    }
++}
++
++/// UT for non-OHOS targets of the ArkTS macro.
++/// # Brief: generated items are only the two OHOS-gated module and re-export items.
++#[test]
++fn ohos_ffi_non_ohos_generates_no_items() {
++    let output = generated(quote! {
++        #[manganis::ffi("/src/ohos")]
++        extern "ArkTS" {
++            pub type Echo;
++            pub fn echo(this: &Echo, message: &str) -> String;
++        }
++    });
++    let trimmed = output.trim_start();
++    assert!(
++        trimmed.starts_with("# [cfg (target_env = \"ohos\")] mod __ffi_ohos_"),
++        "unexpected leading tokens: {output}"
++    );
++    assert_eq!(output.matches("cfg (target_env = \"ohos\")").count(), 2);
++    let mod_start = output
++        .find("mod __ffi_ohos_")
++        .expect("expected __ffi_ohos_ module");
++    let before_mod = &output[..mod_start];
++    assert!(!before_mod.contains("pub struct"));
++    assert!(!before_mod.contains("pub async fn"));
++    assert!(!before_mod.contains("invoke_plugin_method"));
++    assert!(!before_mod.contains("ensure_available"));
++    let pub_use = output
++        .find("pub use __ffi_ohos_")
++        .expect("expected pub use re-export");
++    assert!(output[..pub_use].ends_with("# [cfg (target_env = \"ohos\")] "));
++}
++
+ #[test]
+ fn arkts_abi_dispatches_to_ohos_generator() {
+     use super::{FfiAttribute, FfiBridgeParser, ForeignAbi};
+diff --git a/packages/manganis/manganis-macro/src/lib.rs b/packages/manganis/manganis-macro/src/lib.rs
+index a57bf719e45a59bd2a032e90addfbc5dff36fa81..8f3ba8c4d003c95fcd29f187cf9709a21abbfaae 100644
+--- a/packages/manganis/manganis-macro/src/lib.rs
++++ b/packages/manganis/manganis-macro/src/lib.rs
+@@ -270,17 +270,32 @@ pub fn css_module(input: TokenStream, item: TokenStream) -> TokenStream {
+ ///
+ /// - The plugin name is derived from the first `pub type` declaration, lowercased, and must match
+ ///   `[a-z][a-z0-9_]*` (defaults to `plugin` when no type is declared).
+-/// - Methods with `this: &TypeName` become `async fn` methods on the generated type; functions
+-///   without a receiver become top-level `async fn`s.
+-/// - Arguments accept `String` and `&str`; return types accept `String` and `()`.
++/// - `this: &TypeName` must reference a `pub type` declared in the same block. Methods become
++///   `async fn` methods on the generated type; functions without a receiver become top-level
++///   `async fn`s.
++/// - Arguments accept scalar types (`bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`,
++///   `f32`, `f64`), `String`, `&str`, and `Option<T>` where `T` is one of those scalars or
++///   `String`.
++/// - Return types accept `()`, the scalar types listed above, `String`, `Option<T>` where `T` is a
++///   scalar or `String`, and `Result<Ok, String>` where `Ok` is any supported return value
++///   (including `()` and `Option<T>`).
++/// - Other types are rejected at compile time: unsupported arguments report
++///   `Unsupported ArkTS argument type: ...`, unsupported returns report
++///   `Unsupported ArkTS return type: ...`, an undeclared receiver reports
++///   `Unknown receiver type: ...`, and an invalid plugin name reports
++///   `Invalid ArkTS plugin name: ...`. Rejected forms include `Option<&str>`, nested
++///   `Option`/`Result`, `&str` returns, `Result` with a non-`String` error type, opaque references
++///   used as ordinary arguments, and `Option<T>` with `T` other than a scalar or `String`.
+ /// - Generated ArkTS methods are `async` and MUST be `.await`ed. Do not synchronously wait for them
+ ///   on the N-API main thread, because the OpenHarmony bridge callback runs on that thread.
+-/// - Generated code is gated by `#[cfg(target_env = "ohos")]`; on other targets it is a no-op.
++/// - Generated code is gated by `#[cfg(target_env = "ohos")]`; on other targets no items are generated (not a no-op). Code that references generated types or functions must be gated with `#[cfg(target_env = "ohos")]` itself, otherwise it fails to compile on non-OpenHarmony targets.
+ ///
+ /// # Type Declarations
+ ///
+-/// Use `type Name;` to declare opaque foreign types. These become Rust structs wrapping
+-/// the native object handle (GlobalRef for JNI, raw pointer for ObjC).
++/// Use `type Name;` to declare opaque foreign types. For Swift and Kotlin these become Rust
++/// structs wrapping the native object handle (GlobalRef for JNI, raw pointer for ObjC). For ArkTS
++/// they become unit structs with `new() -> Result<Self, String>` (which checks that the OHOS FFI
++/// invoker is installed) plus the declared methods.
+ ///
+ /// # Function Declarations
+ ///
+@@ -290,10 +305,17 @@ pub fn css_module(input: TokenStream, item: TokenStream) -> TokenStream {
+ ///
+ /// # Supported Types
+ ///
+-/// - Primitives: `bool`, `i8`-`i64`, `u8`-`u64`, `f32`, `f64`
+-/// - Strings: `String`, `&str`
+-/// - Options: `Option<T>` where T is supported
+-/// - Opaque refs: `&TypeName` for foreign type references
++/// ArkTS arguments:
++/// - `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`
++/// - `String`, `&str`
++/// - `Option<T>` where `T` is one of the scalars above or `String`
++///
++/// ArkTS return types:
++/// - `()`
++/// - `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`
++/// - `String`
++/// - `Option<T>` where `T` is one of the scalars above or `String`
++/// - `Result<Ok, String>` where `Ok` is any supported return value above
+ #[proc_macro_attribute]
+ pub fn ffi(attr: TokenStream, item: TokenStream) -> TokenStream {
+     use ffi::{FfiAttribute, FfiBridgeParser};

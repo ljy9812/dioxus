@@ -1,0 +1,576 @@
+From 85d632878325a00f8058297e9ba42a76b661614e Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 12:15:22 +0800
+Subject: [PATCH 105/143] =?UTF-8?q?fix(cli):=20=E8=AF=B7=E6=B1=82=E8=A7=84?=
+ =?UTF-8?q?=E5=88=92=E6=B4=BE=E7=94=9F=20OHOS=20=E5=B9=B3=E5=8F=B0?=
+ =?UTF-8?q?=E5=B9=B6=E4=BC=A0=E6=92=AD=20bundle=5Fidentifier=20=E9=94=99?=
+ =?UTF-8?q?=E8=AF=AF?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- BuildRequest::new 先按 effective_platform 派生平台（仅 Platform::Unknown + --bundle ohos 推导为 Ohos）
+- bundle_identifier() 返回 Result<String>，解析失败向上传播而非回退 com.example.*
+- client_connected 的 iOS 容器查询在标识符解析失败时显式 warn 并跳过
+
+改动概述:
+- request.rs 新增 effective_platform 并在所有平台读取前绑定；bundle_identifier 传播 resolve_bundle_identifier 错误
+- 更新 builder/android/apple/bundler/hotpatch 全部调用点使用 ?
+- 新增平台矩阵、函数体源码断言与 runner 降级测试
+
+测试情况:
+- cargo test -p dioxus-cli --bin dx -- effective_platform bundle_identifier client_connected ohos_identifier 全部通过
+
+关联:
+- Change: ohos-adaptation-fixes-r5-p1
+---
+ packages/cli/src/build/android.rs   |   2 +-
+ packages/cli/src/build/apple.rs     |   8 +-
+ packages/cli/src/build/builder.rs   |  22 ++--
+ packages/cli/src/build/request.rs   | 165 +++++++++++++++++++++++-----
+ packages/cli/src/bundler/macos.rs   |   2 +-
+ packages/cli/src/bundler/mod.rs     |   2 +-
+ packages/cli/src/bundler/windows.rs |   4 +-
+ packages/cli/src/cli/hotpatch.rs    |   2 +-
+ packages/cli/src/serve/runner.rs    |  39 ++++++-
+ 9 files changed, 196 insertions(+), 50 deletions(-)
+
+diff --git a/packages/cli/src/build/android.rs b/packages/cli/src/build/android.rs
+index 556ebb23e4e8e7e72a3f389907c00de34d3bfb83..0a7aac23009bc10a921723d34ebc2f26a8f693af 100644
+--- a/packages/cli/src/build/android.rs
++++ b/packages/cli/src/build/android.rs
+@@ -177,7 +177,7 @@ impl BuildRequest {
+         let foreground_service_type = mapper.android_foreground_service_types.join("|");
+ 
+         let hbs_data = AndroidHandlebarsObjects {
+-            application_id: self.bundle_identifier(),
++            application_id: self.bundle_identifier()?,
+             app_name: self.bundled_app_name(),
+             version: self.crate_version(),
+             android_bundle: self.config.bundle.android.clone(),
+diff --git a/packages/cli/src/build/apple.rs b/packages/cli/src/build/apple.rs
+index 9c61c04bbe23c719aaf2eef2303bc94f111f1cbf..c5beb816c5a1aa1311692bd50465a9cc3834c6bd 100644
+--- a/packages/cli/src/build/apple.rs
++++ b/packages/cli/src/build/apple.rs
+@@ -229,7 +229,7 @@ impl BuildRequest {
+                             display_name: self.bundled_app_name(),
+                             bundle_name: self.bundled_app_name(),
+                             executable_name: self.platform_exe_name()?,
+-                            bundle_identifier: self.bundle_identifier(),
++                            bundle_identifier: self.bundle_identifier()?,
+                             version: self.crate_version(),
+                             permissions,
+                             plist_entries,
+@@ -263,7 +263,7 @@ impl BuildRequest {
+                             display_name: self.bundled_app_name(),
+                             bundle_name: self.bundled_app_name(),
+                             executable_name: self.platform_exe_name()?,
+-                            bundle_identifier: self.bundle_identifier(),
++                            bundle_identifier: self.bundle_identifier()?,
+                             version: self.crate_version(),
+                             permissions,
+                             plist_entries,
+@@ -295,7 +295,7 @@ impl BuildRequest {
+         let mut entitlements_file = self.apple_entitlements.clone();
+         let mut provisioning_profile_path = None;
+         if entitlements_file.is_none() {
+-            let bundle_id = self.bundle_identifier();
++            let bundle_id = self.bundle_identifier()?;
+             let (entitlements_xml, profile_path) = Self::auto_provision_entitlements(&bundle_id)
+                 .await
+                 .context("Failed to auto-provision entitlements for Apple codesigning.")?;
+@@ -974,7 +974,7 @@ We checked the folders:
+         let build_dir = self.target_dir.join("widget-build");
+         std::fs::create_dir_all(&build_dir)?;
+ 
+-        let app_bundle_id = self.bundle_identifier();
++        let app_bundle_id = self.bundle_identifier()?;
+         let default_deployment_target = self
+             .config
+             .ios
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index 60aa0917882b4b65208608375b6e583363ac45b5..7d7a75c872a576e415577f49e4e861e848dd7b71 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -878,7 +878,7 @@ impl AppBuilder {
+             if let Some(spawn_handle) = self.spawn_handle.take() {
+                 spawn_handle.abort();
+             }
+-            let bundle_id = self.build.bundle_identifier();
++            let bundle_id = self.build.bundle_identifier()?;
+             let tools = self.build.workspace.ohos_tools().with_context(|| {
+                 format!("Failed to resolve OpenHarmony tools for force-stop of {bundle_id}")
+             })?;
+@@ -1022,7 +1022,7 @@ impl AppBuilder {
+                 _ = self.copy_file_to_android_tmp(&from, &bundled_name).await;
+             } else if self.build.bundle == BundleFormat::Ohos {
+                 let hdc = self.build.workspace.ohos_tools()?.hdc()?;
+-                let application_id = self.build.bundle_identifier();
++                let application_id = self.build.bundle_identifier()?;
+                 let bundled_name = PathBuf::from(bundled.bundled_path());
+                 stage_ohos_file_to_sandbox(
+                     &hdc,
+@@ -1064,7 +1064,7 @@ impl AppBuilder {
+                 .await?;
+         } else if self.build.bundle == BundleFormat::Ohos {
+             let hdc = self.build.workspace.ohos_tools()?.hdc()?;
+-            let application_id = self.build.bundle_identifier();
++            let application_id = self.build.bundle_identifier()?;
+             let file_name = PathBuf::from(new.file_name().unwrap());
+             let staged = stage_ohos_file_to_sandbox(
+                 &hdc,
+@@ -1235,7 +1235,7 @@ impl AppBuilder {
+             stage_ohos_file_to_session_cache(&hdc, device, changed_file, bundled_name).await?;
+ 
+         let sandbox_target = dioxus_cli_config::ohos_asset_override_dir().join(bundled_name);
+-        let application_id = self.build.bundle_identifier();
++        let application_id = self.build.bundle_identifier()?;
+         copy_ohos_staged_file_to_sandbox(
+             &hdc,
+             device,
+@@ -1318,12 +1318,13 @@ impl AppBuilder {
+             .iter()
+             .map(|(k, v)| (format!("SIMCTL_CHILD_{k}"), v.clone()));
+ 
++        let bundle_id = self.build.bundle_identifier()?;
+         let mut child = Command::new("xcrun")
+             .arg("simctl")
+             .arg("launch")
+             .arg("--console")
+             .arg("booted")
+-            .arg(self.build.bundle_identifier())
++            .arg(&bundle_id)
+             .envs(ios_envs)
+             .stderr(Stdio::piped())
+             .stdout(Stdio::piped())
+@@ -1343,7 +1344,7 @@ impl AppBuilder {
+     async fn open_ios_device(&mut self, device_query: &str) -> Result<()> {
+         let device_query = device_query.to_string();
+         let root_dir = self.build.root_dir().clone();
+-        let application_id = self.build.bundle_identifier();
++        let application_id = self.build.bundle_identifier()?;
+         self.spawn_handle = Some(tokio::task::spawn(async move {
+             // 1. Find an active device
+             let device_uuid = Self::get_ios_device_uuid(&device_query).await?;
+@@ -1674,7 +1675,7 @@ impl AppBuilder {
+     ) -> Result<()> {
+         let apk_path = self.build.debug_apk_path();
+         let session_cache = self.build.session_cache_dir();
+-        let application_id = self.build.bundle_identifier();
++        let application_id = self.build.bundle_identifier()?;
+         let adb = self.build.workspace.android_tools()?.adb.clone();
+         let (stdout_tx, stdout_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+ 
+@@ -1847,7 +1848,7 @@ impl AppBuilder {
+     ) -> Result<()> {
+         let hap_path = self.build.ohos_hap_path()?;
+         let session_cache = self.build.session_cache_dir();
+-        let application_id = self.build.bundle_identifier();
++        let application_id = self.build.bundle_identifier()?;
+         let device = self.build.device_name.clone();
+         let hdc = self.build.workspace.ohos_tools()?.hdc()?;
+         let port = devserver_socket.port();
+@@ -2064,10 +2065,11 @@ impl AppBuilder {
+                 let tools = &self.build.workspace.android_tools()?;
+ 
+                 // get the pid of the app
++                let bundle_id = self.build.bundle_identifier()?;
+                 let pid = Command::new(&tools.adb)
+                     .arg("shell")
+                     .arg("pidof")
+-                    .arg(self.build.bundle_identifier())
++                    .arg(&bundle_id)
+                     .output()
+                     .await
+                     .ok()
+@@ -2144,7 +2146,7 @@ impl AppBuilder {
+                 let tools = self.build.workspace.ohos_tools()?;
+                 let hdc = tools.hdc()?;
+                 let device = self.build.device_name.as_deref();
+-                let bundle_id = self.build.bundle_identifier();
++                let bundle_id = self.build.bundle_identifier()?;
+                 let mut pidof_args = super::ohos::ohos_hdc_target_args(device);
+                 pidof_args.extend(["shell".to_string(), "pidof".to_string(), bundle_id.clone()]);
+                 let pidof = Command::new(&hdc)
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 2470da6e479c38bf9882aeff6438356d6e468c78..44b060bb4d1442486a41db66b6292d95e187452a 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -400,6 +400,19 @@ fn is_ohos_target_for(bundle: BundleFormat, triple: &Triple) -> bool {
+     bundle == BundleFormat::Ohos || triple.to_string().ends_with("-ohos")
+ }
+ 
++/// Derive the effective build platform from `--platform` and `--bundle`.
++///
++/// Only `--bundle ohos` with no explicit platform (`Platform::Unknown`) derives
++/// `Platform::Ohos`, making `--bundle ohos` equivalent to `--platform ohos`. An
++/// explicit `--platform` always wins and other bundle formats never derive a
++/// platform.
++pub(crate) fn effective_platform(platform: Platform, bundle: Option<BundleFormat>) -> Platform {
++    match (platform, bundle) {
++        (Platform::Unknown, Some(BundleFormat::Ohos)) => Platform::Ohos,
++        _ => platform,
++    }
++}
++
+ fn linux_rpath_link_args(is_ohos: bool) -> Vec<String> {
+     if is_ohos {
+         return Vec::new();
+@@ -699,12 +712,13 @@ impl BuildRequest {
+     /// Note: Build requests are typically created only when the CLI is invoked or when significant
+     /// changes are detected in the `Cargo.toml` (e.g., features added or removed).
+     pub(crate) async fn new(args: &TargetArgs, workspace: Arc<Workspace>) -> Result<Self> {
++        let platform = effective_platform(args.platform, args.bundle);
+         let crate_package = workspace.find_main_package(args.package.clone())?;
+ 
+         let target_kinds = if args.example.is_some() {
+             vec![TargetKind::Example]
+         } else if matches!(
+-            args.platform,
++            platform,
+             Platform::Ios | Platform::Android | Platform::Ohos
+         ) {
+             vec![TargetKind::CDyLib, TargetKind::Bin]
+@@ -724,7 +738,7 @@ impl BuildRequest {
+                 }
+ 
+                 if matches!(
+-                    args.platform,
++                    platform,
+                     Platform::Ios | Platform::Android | Platform::Ohos
+                 ) {
+                     let mobile_libraries = main_package
+@@ -787,7 +801,7 @@ impl BuildRequest {
+                 } else {
+                     let library_targets = target_of_kind(&TargetKind::CDyLib);
+                     if matches!(
+-                        args.platform,
++                        platform,
+                         Platform::Ios | Platform::Android | Platform::Ohos
+                     ) {
+                         format!(
+@@ -866,7 +880,7 @@ impl BuildRequest {
+         let mut triple = args.target.clone();
+         let mut renderer = args.renderer;
+         let mut bundle_format = args.bundle;
+-        let mut platform = args.platform;
++        let mut platform_choice = platform;
+ 
+         // the crate might be selecting renderers but the user also passes a renderer. this is weird
+         // ie dioxus = { features = ["web"] } but also --platform desktop
+@@ -887,7 +901,7 @@ impl BuildRequest {
+         // - if the `default =["web"]` or `default = ["dioxus/web"]`
+         // - if there's only one non-server platform ie `web = ["dioxus/web"], server = ["dioxus/server"]`
+         // Only do this if we're explicitly using dioxus
+-        if matches!(platform, Platform::Unknown) && using_dioxus_explicitly {
++        if matches!(platform_choice, Platform::Unknown) && using_dioxus_explicitly {
+             let auto = dioxus_direct_renderer
+                 .or_else(|| {
+                     if enabled_renderers.len() == 1 {
+@@ -935,16 +949,16 @@ impl BuildRequest {
+                     }
+                     Renderer::Webview | Renderer::Native => {
+                         if cfg!(target_os = "macos") {
+-                            platform = Platform::MacOS;
++                            platform_choice = Platform::MacOS;
+                         } else if cfg!(target_os = "linux") {
+-                            platform = Platform::Linux;
++                            platform_choice = Platform::Linux;
+                         } else if cfg!(target_os = "windows") {
+-                            platform = Platform::Windows;
++                            platform_choice = Platform::Windows;
+                         }
+                     }
+-                    Renderer::Server => platform = Platform::Server,
+-                    Renderer::Liveview => platform = Platform::Liveview,
+-                    Renderer::Web => platform = Platform::Web,
++                    Renderer::Server => platform_choice = Platform::Server,
++                    Renderer::Liveview => platform_choice = Platform::Liveview,
++                    Renderer::Web => platform_choice = Platform::Web,
+                 }
+                 renderer = renderer.or(Some(direct));
+             }
+@@ -952,7 +966,7 @@ impl BuildRequest {
+ 
+         // Set the super triple from the platform if it's provided.
+         // Otherwise, we attempt to guess it from the rest of their inputs.
+-        match platform {
++        match platform_choice {
+             Platform::Unknown => {}
+ 
+             Platform::Web => {
+@@ -3251,7 +3265,7 @@ impl BuildRequest {
+             };
+         let hbs_data = super::ohos_project::OhosHandlebarsObjects {
+             app_name,
+-            bundle_name: self.bundle_identifier(),
++            bundle_name: self.bundle_identifier()?,
+             description,
+             module_name: self.ohos_module_name()?,
+             version: self.crate_version(),
+@@ -3559,28 +3573,21 @@ impl BuildRequest {
+             .to_string()
+     }
+ 
+-    pub(crate) fn bundle_identifier(&self) -> String {
++    /// Resolve the bundle identifier for this build.
++    ///
++    /// Returns an error when the identifier cannot be resolved (for example an
++    /// invalid OpenHarmony identifier override) instead of falling back to a
++    /// `com.example.*` value.
++    pub(crate) fn bundle_identifier(&self) -> Result<String> {
+         use crate::config::BundlePlatform;
+ 
+         let platform: BundlePlatform = self.bundle.into();
+-        match resolve_bundle_identifier(
++        let identifier = resolve_bundle_identifier(
+             self.config.resolved_identifier(platform),
+             self.bundle,
+             self.executable_name(),
+-        ) {
+-            Ok(identifier) => identifier,
+-            Err(error) => {
+-                tracing::error!("{error}");
+-                if self.bundle == BundleFormat::Ohos {
+-                    format!(
+-                        "com.example.{}",
+-                        self.executable_name().replace('-', "_").to_lowercase()
+-                    )
+-                } else {
+-                    format!("com.example.{}", self.bundled_app_name())
+-                }
+-            }
+-        }
++        )?;
++        Ok(identifier)
+     }
+ 
+     /// The item that we'll try to run directly if we need to.
+@@ -5157,6 +5164,106 @@ mod tests {
+         assert_eq!(before, after);
+     }
+ 
++    /// UT: `effective_platform` derives `Platform::Ohos` only from `--bundle ohos`
++    /// when `--platform` is unknown; explicit platforms always win.
++    #[test]
++    fn effective_platform_derives_ohos_from_bundle_only_when_platform_unknown() {
++        assert_eq!(
++            effective_platform(Platform::Unknown, Some(BundleFormat::Ohos)),
++            Platform::Ohos
++        );
++        assert_eq!(
++            effective_platform(Platform::Unknown, Some(BundleFormat::Android)),
++            Platform::Unknown
++        );
++        assert_eq!(
++            effective_platform(Platform::Unknown, None),
++            Platform::Unknown
++        );
++        assert_eq!(
++            effective_platform(Platform::Android, Some(BundleFormat::Ohos)),
++            Platform::Android
++        );
++        assert_eq!(effective_platform(Platform::Ohos, None), Platform::Ohos);
++        assert_eq!(
++            effective_platform(Platform::Ohos, Some(BundleFormat::Web)),
++            Platform::Ohos
++        );
++        assert_eq!(
++            effective_platform(Platform::Web, Some(BundleFormat::Ohos)),
++            Platform::Web
++        );
++        for platform in [
++            Platform::MacOS,
++            Platform::Windows,
++            Platform::Linux,
++            Platform::Ios,
++            Platform::Server,
++            Platform::Liveview,
++        ] {
++            assert_eq!(
++                effective_platform(platform, Some(BundleFormat::Ohos)),
++                platform,
++                "{platform:?}"
++            );
++        }
++    }
++
++    /// UT (source): `BuildRequest::new` derives the effective platform once and
++    /// reads only the local binding afterwards.
++    #[test]
++    fn build_request_new_binds_effective_platform_before_platform_reads() {
++        const SOURCE: &str = include_str!("request.rs");
++        let source = SOURCE.replace("\r\n", "\n");
++        let prod = source.split("#[cfg(test)]").next().unwrap();
++        let signature = "pub(crate) async fn new(args: &TargetArgs, workspace: Arc<Workspace>) -> Result<Self> {";
++        let start = prod
++            .find(signature)
++            .expect("BuildRequest::new must exist");
++        let rest = &prod[start..];
++        let end = rest
++            .find("\n    }\n")
++            .map(|index| index + 7)
++            .expect("BuildRequest::new body must end");
++        let body = &rest[..end];
++        assert!(
++            body.contains("let platform = effective_platform(args.platform, args.bundle);"),
++            "BuildRequest::new must bind the effective platform"
++        );
++        assert_eq!(
++            body.matches("args.platform").count(),
++            1,
++            "BuildRequest::new must read args.platform only in the effective_platform binding"
++        );
++        assert!(prod.contains("pub(crate) fn effective_platform("));
++    }
++
++    /// UT (source): `bundle_identifier` propagates resolver errors instead of
++    /// falling back to a `com.example.*` identifier.
++    #[test]
++    fn bundle_identifier_does_not_swallow_errors() {
++        const SOURCE: &str = include_str!("request.rs");
++        let source = SOURCE.replace("\r\n", "\n");
++        let prod = source.split("#[cfg(test)]").next().unwrap();
++        let signature = "pub(crate) fn bundle_identifier(&self) -> Result<String>";
++        let start = prod
++            .find(signature)
++            .expect("bundle_identifier must return Result<String>");
++        let rest = &prod[start..];
++        let end = rest
++            .find("\n    }\n")
++            .map(|index| index + 7)
++            .unwrap_or(rest.len());
++        let body = &rest[..end];
++        assert!(body.contains("resolve_bundle_identifier("), "{body}");
++        assert!(
++            body.contains('?'),
++            "bundle_identifier must propagate errors: {body}"
++        );
++        assert!(!body.contains("com.example."), "{body}");
++        assert!(!body.contains("tracing::error!"), "{body}");
++    }
++
+     /// UT: OHOS default bundle id is lower-case and underscores dashes.
+     #[test]
+     fn bundle_identifier_default_ohos_is_lowercase_underscored() {
+diff --git a/packages/cli/src/bundler/macos.rs b/packages/cli/src/bundler/macos.rs
+index e4a35abe86885a8349f5bf42dd383cf745760811..2cad2341d87830ad85beb75918474338cb0af145 100644
+--- a/packages/cli/src/bundler/macos.rs
++++ b/packages/cli/src/bundler/macos.rs
+@@ -466,7 +466,7 @@ impl BundleContext<'_> {
+ 
+         dict.insert(
+             "CFBundleIdentifier".into(),
+-            plist::Value::String(self.bundle_identifier()),
++            plist::Value::String(self.bundle_identifier()?),
+         );
+         dict.insert(
+             "CFBundleInfoDictionaryVersion".into(),
+diff --git a/packages/cli/src/bundler/mod.rs b/packages/cli/src/bundler/mod.rs
+index 3b033fa02958f67d9920f8f7df83556aab78d506..603b47b2b230c209b6e9cb05d9578ca31ed1be84 100644
+--- a/packages/cli/src/bundler/mod.rs
++++ b/packages/cli/src/bundler/mod.rs
+@@ -224,7 +224,7 @@ impl<'a> BundleContext<'a> {
+     }
+ 
+     /// The bundle identifier (e.g. "com.example.app").
+-    pub(crate) fn bundle_identifier(&self) -> String {
++    pub(crate) fn bundle_identifier(&self) -> Result<String> {
+         self.build.bundle_identifier()
+     }
+ 
+diff --git a/packages/cli/src/bundler/windows.rs b/packages/cli/src/bundler/windows.rs
+index e867b0c7f251c04f98fa4bdbd90bfed4342000ce..167e9df5603a2cfaebcc34b650c09a07e54117c9 100644
+--- a/packages/cli/src/bundler/windows.rs
++++ b/packages/cli/src/bundler/windows.rs
+@@ -122,7 +122,7 @@ impl BundleContext<'_> {
+         );
+         data.insert(
+             "bundle_id".to_string(),
+-            serde_json::Value::String(self.bundle_identifier()),
++            serde_json::Value::String(self.bundle_identifier()?),
+         );
+ 
+         let publisher = self
+@@ -448,7 +448,7 @@ impl BundleContext<'_> {
+         );
+         data.insert(
+             "bundle_id".to_string(),
+-            JsonValue::String(self.bundle_identifier()),
++            JsonValue::String(self.bundle_identifier()?),
+         );
+ 
+         let publisher = self
+diff --git a/packages/cli/src/cli/hotpatch.rs b/packages/cli/src/cli/hotpatch.rs
+index 310c6a990ff548ad6c6e27843a8e9bf704e2d07b..a259bca9aa5f690dd740053098a7c749f59d736d 100644
+--- a/packages/cli/src/cli/hotpatch.rs
++++ b/packages/cli/src/cli/hotpatch.rs
+@@ -106,7 +106,7 @@ impl HotpatchTip {
+             let staged = crate::build::ohos_deploy::stage_ohos_file_to_sandbox(
+                 &hdc,
+                 request.device_name.as_deref(),
+-                &request.bundle_identifier(),
++                &request.bundle_identifier()?,
+                 &patch_exe,
+                 Path::new(name),
+             )
+diff --git a/packages/cli/src/serve/runner.rs b/packages/cli/src/serve/runner.rs
+index 0b720d862f3ec076ad944c6aacb5cf7d9eb94e84..498a4a2a0630c760c87cdb2ad54c85c963e00362 100644
+--- a/packages/cli/src/serve/runner.rs
++++ b/packages/cli/src/serve/runner.rs
+@@ -1020,11 +1020,20 @@ impl AppServer {
+         // Assign the runtime asset dir to the runner
+         if self.client.build.bundle == BundleFormat::Ios {
+             // xcrun simctl get_app_container booted com.dioxuslabs
++            let bundle_id = match self.client.build.bundle_identifier() {
++                Ok(bundle_id) => bundle_id,
++                Err(err) => {
++                    tracing::warn!(
++                        "Skipping iOS runtime asset directory lookup: failed to resolve bundle identifier: {err}"
++                    );
++                    return;
++                }
++            };
+             let res = Command::new("xcrun")
+                 .arg("simctl")
+                 .arg("get_app_container")
+                 .arg("booted")
+-                .arg(self.client.build.bundle_identifier())
++                .arg(bundle_id)
+                 .output()
+                 .await;
+ 
+@@ -1788,4 +1797,32 @@ mod tests {
+             PathBuf::from("/foo")
+         );
+     }
++
++    /// UT (source): `client_connected` degrades explicitly when the bundle
++    /// identifier cannot be resolved instead of panicking or falling back.
++    #[test]
++    fn client_connected_skips_ios_container_lookup_on_bundle_identifier_error() {
++        const SOURCE: &str = include_str!("runner.rs");
++        let prod = SOURCE.split("#[cfg(test)]").next().unwrap_or(SOURCE);
++        let start = prod
++            .find("pub(crate) async fn client_connected(")
++            .expect("client_connected must exist");
++        let rest = &prod[start..];
++        let end = rest
++            .find("\n    }\n")
++            .map(|index| index + 7)
++            .unwrap_or(rest.len());
++        let body = &rest[..end];
++        assert!(
++            body.contains("match self.client.build.bundle_identifier()"),
++            "{body}"
++        );
++        assert!(body.contains("Err(err) =>"), "{body}");
++        assert!(body.contains("tracing::warn!"), "{body}");
++        assert!(body.contains("return;"), "{body}");
++        assert!(
++            !body.contains(".arg(self.client.build.bundle_identifier())"),
++            "{body}"
++        );
++    }
+ }

@@ -1,0 +1,200 @@
+From dc40b3a73760b5ebb481b10862d6a1aa1014ff2a Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 13:02:27 +0800
+Subject: [PATCH 113/143] =?UTF-8?q?fix(cli):=20=E6=94=B6=E6=95=9B=20r5-p1?=
+ =?UTF-8?q?=20=E5=AE=A1=E6=9F=A5=E5=8F=91=E7=8E=B0=E7=9A=84=E6=B5=8B?=
+ =?UTF-8?q?=E8=AF=95=E6=96=AD=E8=A8=80=E4=B8=8E=E8=BE=B9=E7=95=8C=E5=A4=84?=
+ =?UTF-8?q?=E7=90=86?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 修复 rb-auditor 审查提出的 minor 发现：补强测试断言、跳过空 env 目录、避免轮询间隔溢出
+
+改动概述:
+- ohos_open_command_plan 跳过规范化后为空的远端 env 目录，并更新文档与边界测试
+- bftpd 轮询间隔改用 saturating_mul；OhosLldbServerHandle stop/Drop 补充忽略错误说明
+- cli-config 探针写失败测试断言 remove 回调被调用；ohos_dirs 测试按目标平台选择解析断言
+- log_ohos_lldb_exit 测试覆盖成功/失败分支并源码断言 debug/warn 分支
+
+测试情况:
+- cargo test -p dioxus-cli-config --lib 22 passed；cargo test -p dioxus-cli --bin dx 405 passed
+- cargo clippy -p dioxus-cli -p dioxus-cli-config --all-targets -- -D warnings 通过
+
+关联:
+- Change: ohos-adaptation-fixes-r5-p1
+---
+ packages/cli-config/src/tests.rs        | 32 ++++++++++++++++++++-----
+ packages/cli/src/build/builder.rs       |  3 +++
+ packages/cli/src/build/builder/tests.rs | 21 +++++++++++++++-
+ packages/cli/src/build/ohos_deploy.rs   | 19 ++++++++-------
+ 4 files changed, 60 insertions(+), 15 deletions(-)
+
+diff --git a/packages/cli-config/src/tests.rs b/packages/cli-config/src/tests.rs
+index 1d63197d1986ece32f6544908f8816e1c6b468f4..fa296538ef01e46ae8df75fe5ab1f2a1bba61fa1 100644
+--- a/packages/cli-config/src/tests.rs
++++ b/packages/cli-config/src/tests.rs
+@@ -38,11 +38,19 @@ fn ohos_dirs_return_documented_constants() {
+     );
+     let session_env = std::env::var(OHOS_SESSION_CACHE_DIR_ENV).ok();
+     let resolved = ohos_session_cache_dir();
+-    assert_eq!(
+-        resolved,
+-        resolve_ohos_planned_session_cache_dir(session_env.as_deref()),
+-        "unexpected session cache dir: {resolved:?}"
+-    );
++    if cfg!(target_env = "ohos") {
++        assert_eq!(
++            resolved,
++            resolve_ohos_session_cache_dir(session_env.as_deref(), probe_writable_dir),
++            "unexpected session cache dir: {resolved:?}"
++        );
++    } else {
++        assert_eq!(
++            resolved,
++            resolve_ohos_planned_session_cache_dir(session_env.as_deref()),
++            "unexpected session cache dir: {resolved:?}"
++        );
++    }
+     let asset_env = std::env::var(OHOS_ASSET_OVERRIDE_DIR_ENV).ok();
+     let override_dir = ohos_asset_override_dir();
+     assert_eq!(
+@@ -383,7 +391,19 @@ fn ut_probe_writable_dir_removal_failure_is_still_writable() {
+ #[test]
+ fn ut_probe_writable_dir_write_failure_is_not_writable() {
+     let dir = unique_temp_dir("probe_write_failure");
+-    assert!(!probe_writable_dir_with(&dir, |_| false, |_| true));
++    let remove_called = std::sync::atomic::AtomicBool::new(false);
++    assert!(!probe_writable_dir_with(
++        &dir,
++        |_| false,
++        |_| {
++            remove_called.store(true, Ordering::Relaxed);
++            true
++        }
++    ));
++    assert!(
++        remove_called.load(Ordering::Relaxed),
++        "a failed write must still attempt to remove the probe file"
++    );
+     let leftovers: Vec<_> = std::fs::read_dir(&dir)
+         .map(|entries| {
+             entries
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index 5c29c9f797e5aeeadd6f023e09ca1beba64b0e77..ee55988c199ce32a7cb0c08199187ee014698498 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -249,8 +249,10 @@ impl OhosLldbServerHandle {
+     /// Signal the monitor task to stop the child and wait for it to finish.
+     pub(crate) async fn stop(mut self) {
+         if let Some(stop) = self.stop.take() {
++            // The receiver is gone when the monitor task already exited; nothing left to signal.
+             let _ = stop.send(());
+         }
++        // The monitor task handles its own errors; awaiting only waits for it to finish.
+         let _ = (&mut self.task).await;
+     }
+ }
+@@ -258,6 +260,7 @@ impl OhosLldbServerHandle {
+ impl Drop for OhosLldbServerHandle {
+     fn drop(&mut self) {
+         if let Some(stop) = self.stop.take() {
++            // Best-effort signal: the receiver may already be gone, and Drop cannot await.
+             let _ = stop.send(());
+         }
+     }
+diff --git a/packages/cli/src/build/builder/tests.rs b/packages/cli/src/build/builder/tests.rs
+index 6534b20c871121180c759374d3a595e4c0e41384..2a7b467cf78453c539a6691df1a5c408016c8aba 100644
+--- a/packages/cli/src/build/builder/tests.rs
++++ b/packages/cli/src/build/builder/tests.rs
+@@ -289,14 +289,33 @@ async fn execute_ohos_open_commands_spawn_failure_propagates() {
+     assert!(error.contains("hdc shell aa"), "{error}");
+ }
+ 
+-/// UT: a non-zero lldb-server exit is logged through the warning branch.
++/// UT: lldb-server exit logs route success to debug and failure to warn without panicking.
+ #[test]
+ fn log_ohos_lldb_exit_handles_failure() {
++    log_ohos_lldb_exit(LldbServerExit {
++        success: true,
++        summary: "OpenHarmony lldb-server exited with status 0".to_string(),
++        stderr: String::new(),
++    });
+     log_ohos_lldb_exit(LldbServerExit {
+         success: false,
+         summary: "OpenHarmony lldb-server exited with status 1".to_string(),
+         stderr: "boom".to_string(),
+     });
++
++    let source = include_str!("../builder.rs").replace("\r\n", "\n");
++    let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
++    let start = production
++        .find("fn log_ohos_lldb_exit(")
++        .expect("log_ohos_lldb_exit must exist in production source");
++    let rest = &production[start..];
++    let end = rest
++        .find("\n}\n")
++        .map(|index| index + 3)
++        .unwrap_or(rest.len());
++    let body = &rest[..end];
++    assert!(body.contains("tracing::debug!"));
++    assert!(body.contains("tracing::warn!"));
+ }
+ 
+ /// UT: a mid-plan failure runs the rollback commands after the failing command.
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index b9a5c65360d547d772b8e2b3896d89883b75181c..078a5f4cd03954e6c8e5a933b1bea840cff5d996 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -301,11 +301,11 @@ pub(crate) fn ohos_asset_push_outcome(bundled_name: &Path, result: Result<PathBu
+ 
+ /// Build the ordered list of `hdc` commands used to launch an OpenHarmony app.
+ ///
+-/// The plan establishes the devserver `rport`, then for every directory in
++/// The plan establishes the devserver `rport`, then for every non-empty directory in
+ /// `remote_env_dirs` creates it with `mkdir -p` and sends `env_file` to its
+-/// `.env`; device paths are normalized with [`ohos_device_path`]. Finally it
+-/// force-stops the app, installs the HAP and starts the ability with any
+-/// encoded want args.
++/// `.env`; device paths are normalized with [`ohos_device_path`] and empty
++/// directory entries are skipped. Finally it force-stops the app, installs the
++/// HAP and starts the ability with any encoded want args.
+ pub(crate) fn ohos_open_command_plan(
+     device: Option<&str>,
+     application_id: &str,
+@@ -344,8 +344,11 @@ pub(crate) fn ohos_open_command_plan(
+     ])];
+     let env_source = env_file.display().to_string();
+     for dir in remote_env_dirs {
+-        let env_target = ohos_device_path(dir, ".env");
+         let dir = ohos_device_path(dir, "");
++        if dir.is_empty() {
++            continue;
++        }
++        let env_target = ohos_device_path(Path::new(&dir), ".env");
+         commands.push(command(&[
+             "shell".to_string(),
+             "mkdir".to_string(),
+@@ -730,7 +733,7 @@ pub(crate) async fn ensure_ohos_bftpd_with(
+         {
+             return Ok(());
+         }
+-        interval = (interval * 2).min(max_interval);
++        interval = interval.saturating_mul(2).min(max_interval);
+     }
+     bail!("bftpd did not start in time; ps output: {last_output}");
+ }
+@@ -1157,10 +1160,10 @@ mod tests {
+             &[PathBuf::from("/"), PathBuf::from("")],
+             &[],
+         );
++        assert_eq!(boundary.len(), 6);
+         assert_eq!(boundary[1], vec!["shell", "mkdir", "-p", "/"]);
+         assert_eq!(boundary[2], vec!["file", "send", "/tmp/.env", "/.env"]);
+-        assert_eq!(boundary[3], vec!["shell", "mkdir", "-p", ""]);
+-        assert_eq!(boundary[4], vec!["file", "send", "/tmp/.env", ".env"]);
++        assert!(boundary.iter().flatten().all(|arg| !arg.is_empty()));
+         assert!(boundary.iter().flatten().all(|arg| !arg.contains("//")));
+     }
+ 

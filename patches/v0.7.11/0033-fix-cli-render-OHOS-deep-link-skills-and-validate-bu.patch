@@ -1,7 +1,7 @@
 From 6dd9f6d55c2fa419e13403b84c073297da52d4e0 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 16:54:17 +0800
-Subject: [PATCH 033/103] fix(cli): render OHOS deep link skills and validate
+Subject: [PATCH 033/143] fix(cli): render OHOS deep link skills and validate
  bundle identifier (phase 2 group 4)
 
 ---

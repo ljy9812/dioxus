@@ -1,7 +1,7 @@
 From cc39eb12ca5d1ff51f7ad64ed376233122d23f17 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 15:17:29 +0800
-Subject: [PATCH 092/103] fix(asset-resolver): import rawfile helper in OHOS
+Subject: [PATCH 092/143] fix(asset-resolver): import rawfile helper in OHOS
  module and mark task 17 complete
 
 ---

@@ -1,0 +1,335 @@
+From be3fcec9128649a01dbd38744d58070945e11363 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 14:42:54 +0800
+Subject: [PATCH 118/143] =?UTF-8?q?feat(desktop):=20=E6=96=87=E4=BB=B6?=
+ =?UTF-8?q?=E4=B8=8A=E4=BC=A0=20URI=20=E6=98=A0=E5=B0=84=E3=80=81metadata?=
+ =?UTF-8?q?=20=E9=99=8D=E7=BA=A7=E6=96=87=E6=A1=A3=E4=B8=8E=E6=A8=A1?=
+ =?UTF-8?q?=E5=9D=97=E5=8D=AB=E7=94=9F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 新增 map_ohos_file_selection：空选择为取消，坏 URI 跳过保序，全部不可映射视为对话框失败
+- try_get_file_event_async 复用该映射并保留选项/picker 错误前缀；删除 OHOS get_file_event_async 兼容包装
+- spawn_blocking_io 用 cfg 取代 allow(dead_code)，移除 impl FileDialogRequest 的 allow(unused)
+- 非 OHOS tokio 构建下同步文件对话框 helper 标注带依据的 cfg_attr allow(dead_code)
+- DesktopFileData/NativeFileData 文档说明同步 metadata 读取降级为 0 与异步内容读取策略
+
+改动概述:
+- packages/desktop/src/file_upload.rs: 新增映射函数与 5 个单测、清理死包装与 allow、补充文档
+
+测试情况:
+- cargo test -p dioxus-desktop --lib: 234 passed, 0 failed
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/desktop/src/file_upload.rs | 220 +++++++++++++++++++++++-----
+ 1 file changed, 187 insertions(+), 33 deletions(-)
+
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index a6fde821a443e8effd9856abdb792f503e966ab1..398586cae1512a0de08c5073f1de8d1f5d648e15 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -25,7 +25,6 @@ pub(crate) struct FileDialogRequest {
+     pub values: Vec<SerializedFormObject>,
+ }
+ 
+-#[allow(unused)]
+ impl FileDialogRequest {
+     #[cfg(all(
+         not(target_env = "ohos"),
+@@ -75,6 +74,12 @@ impl FileDialogRequest {
+         vec![]
+     }
+ 
++    // With the tokio runtime the async dialog path is always used, so the
++    // synchronous dialog helpers are dead on non-OHOS tokio builds.
++    #[cfg_attr(
++        all(not(target_env = "ohos"), feature = "tokio_runtime"),
++        allow(dead_code)
++    )]
+     #[cfg(any(
+         target_os = "windows",
+         target_os = "macos",
+@@ -165,6 +170,12 @@ impl FileDialogRequest {
+         }
+     }
+ 
++    // Only reachable through `get_file_event_sync`, so dead on non-OHOS tokio
++    // builds for the same reason.
++    #[cfg_attr(
++        all(not(target_env = "ohos"), feature = "tokio_runtime"),
++        allow(dead_code)
++    )]
+     #[cfg(any(
+         target_os = "windows",
+         target_os = "macos",
+@@ -205,6 +216,12 @@ impl FileDialogRequest {
+         files
+     }
+ 
++    // Only reachable through `get_file_event_sync`, so dead on non-OHOS tokio
++    // builds for the same reason.
++    #[cfg_attr(
++        all(not(target_env = "ohos"), feature = "tokio_runtime"),
++        allow(dead_code)
++    )]
+     #[cfg(any(
+         target_os = "windows",
+         target_os = "macos",
+@@ -235,6 +252,37 @@ pub(crate) enum FileDialogOutcome {
+     Failed(String),
+ }
+ 
++/// Maps OHOS picker URIs to filesystem paths, preserving selection order.
++///
++/// An empty selection means the user canceled. URIs that cannot be mapped to a
++/// path are dropped with a warning; if the picker returned at least one URI
++/// but none could be mapped, the dialog is treated as failed rather than
++/// canceled.
++#[cfg(any(target_env = "ohos", test))]
++pub(crate) fn map_ohos_file_selection(uris: &[String]) -> Result<Vec<PathBuf>, String> {
++    use crate::file_dialog::file_uri_to_path;
++
++    if uris.is_empty() {
++        return Ok(Vec::new());
++    }
++    let paths: Vec<PathBuf> = uris
++        .iter()
++        .filter_map(|uri| match file_uri_to_path(uri) {
++            Ok(path) => Some(path),
++            Err(error) => {
++                tracing::warn!("dropping OHOS file selection '{uri}': {error}");
++                None
++            }
++        })
++        .collect();
++    if paths.is_empty() {
++        return Err(
++            "OHOS file dialog failed: no selected file URI could be mapped to a path".to_string(),
++        );
++    }
++    Ok(paths)
++}
++
+ /// Classifies a raw file dialog result into selected, canceled or failed.
+ #[cfg(any(target_env = "ohos", test))]
+ pub(crate) fn classify_file_dialog_result(
+@@ -253,15 +301,15 @@ impl FileDialogRequest {
+     ///
+     /// Option validation failures and picker failures are returned as errors
+     /// prefixed with `"invalid OHOS file dialog options: "` and
+-    /// `"OHOS file dialog failed: "` respectively. URIs that cannot map to a
+-    /// path are dropped with a warning.
++    /// `"OHOS file dialog failed: "` respectively. An empty selection maps to
++    /// an empty path list (user cancel); URIs that cannot map to a path are
++    /// dropped with a warning, and a non-empty selection with no mappable URI
++    /// is an error.
+     pub(crate) async fn try_get_file_event_async(
+         &self,
+         parent_window_id: i32,
+     ) -> Result<Vec<PathBuf>, String> {
+-        use crate::file_dialog::{
+-            accept_to_filters, file_uri_to_path, show, FileDialogOptions, FileDialogType,
+-        };
++        use crate::file_dialog::{accept_to_filters, show, FileDialogOptions, FileDialogType};
+ 
+         let dialog_type = if self.directory {
+             FileDialogType::OpenFolder
+@@ -281,35 +329,10 @@ impl FileDialogRequest {
+             .map_err(|error| format!("invalid OHOS file dialog options: {error}"))?;
+ 
+         match show(options).await {
+-            Ok(selection) => Ok(selection
+-                .files
+-                .iter()
+-                .filter_map(|uri| match file_uri_to_path(uri) {
+-                    Ok(path) => Some(path),
+-                    Err(error) => {
+-                        tracing::warn!("dropping OHOS file selection '{uri}': {error}");
+-                        None
+-                    }
+-                })
+-                .collect()),
++            Ok(selection) => map_ohos_file_selection(&selection.files),
+             Err(error) => Err(format!("OHOS file dialog failed: {error}")),
+         }
+     }
+-
+-    /// Compatibility wrapper returning an empty selection on failure.
+-    ///
+-    /// The protocol path uses [`Self::try_get_file_event_async`] to keep
+-    /// failures distinct from user cancellation.
+-    #[cfg_attr(not(test), allow(dead_code))]
+-    pub(crate) async fn get_file_event_async(&self, parent_window_id: i32) -> Vec<PathBuf> {
+-        match self.try_get_file_event_async(parent_window_id).await {
+-            Ok(paths) => paths,
+-            Err(err) => {
+-                tracing::warn!("{err}");
+-                Vec::new()
+-            }
+-        }
+-    }
+ }
+ 
+ /// Maps a MIME type to its file extensions.
+@@ -549,7 +572,7 @@ fn file_size_or_zero(path: &std::path::Path) -> u64 {
+ ///
+ /// Returns `Err` when the thread cannot be spawned or when its result channel
+ /// is canceled. The work closure's own result is wrapped in `Ok`.
+-#[cfg_attr(not(any(test, target_env = "ohos")), allow(dead_code))]
++#[cfg(any(target_env = "ohos", test, not(feature = "tokio_runtime")))]
+ fn spawn_blocking_io<T: Send + 'static>(
+     work: impl FnOnce() -> T + Send + 'static,
+ ) -> impl std::future::Future<Output = Result<T, String>> {
+@@ -570,6 +593,16 @@ fn spawn_blocking_io<T: Send + 'static>(
+     }
+ }
+ 
++/// A desktop file handle that reads its bytes lazily.
++///
++/// # Metadata degradation
++///
++/// `NativeFileData::size` and `last_modified` are synchronous trait methods
++/// that read file metadata on the caller thread (a single `stat`) and degrade
++/// to `0` when the metadata cannot be read, without panicking. File contents
++/// (`read_bytes`/`read_string`/`byte_stream`) stay asynchronous and never run
++/// blocking reads on the caller thread: with `tokio_runtime` they use
++/// `tokio::fs`, otherwise `spawn_blocking_io`.
+ #[derive(Clone)]
+ pub struct DesktopFileData(pub(crate) PathBuf);
+ 
+@@ -594,6 +627,9 @@ async fn read_bytes_inner(path: PathBuf) -> Result<bytes::Bytes, dioxus_core::Ca
+     }
+ }
+ 
++/// Implements `NativeFileData`; `size`/`last_modified` are synchronous metadata
++/// reads on the caller thread that degrade to `0`, while content reads are
++/// asynchronous (see [`DesktopFileData`]).
+ impl NativeFileData for DesktopFileData {
+     fn name(&self) -> String {
+         self.0
+@@ -876,4 +912,122 @@ mod tests {
+             Ok(Err("x".to_string()))
+         );
+     }
++
++    /// UT for `map_ohos_file_selection` empty, partial-bad and all-bad URIs.
++    /// # Brief: empty is cancel, bad URIs are skipped keeping order, and all-bad is an error.
++    #[test]
++    fn ut_map_ohos_file_selection_matrix() {
++        assert_eq!(map_ohos_file_selection(&[]), Ok(vec![]));
++
++        let mixed = vec![
++            "file://docs/a/b.txt".to_string(),
++            "file://media/x".to_string(),
++            "file://docs/c d.txt".to_string(),
++        ];
++        assert_eq!(
++            map_ohos_file_selection(&mixed),
++            Ok(vec![
++                PathBuf::from("/a/b.txt"),
++                PathBuf::from("/c d.txt"),
++            ])
++        );
++
++        let all_bad = vec!["file://media/x".to_string(), "http://x".to_string()];
++        assert_eq!(
++            map_ohos_file_selection(&all_bad),
++            Err(
++                "OHOS file dialog failed: no selected file URI could be mapped to a path"
++                    .to_string()
++            )
++        );
++    }
++
++    /// UT for `DesktopFileData` metadata on an existing file.
++    /// # Brief: size matches content length and last_modified matches the filesystem timestamp.
++    #[test]
++    fn ut_desktop_file_data_metadata_matches_existing_file() {
++        let path = unique_temp_path("metadata");
++        std::fs::write(&path, b"hello").expect("temp file should be writable");
++        let data = DesktopFileData(path.clone());
++        assert_eq!(data.size(), 5);
++        let expected = std::fs::metadata(&path)
++            .expect("metadata should exist")
++            .modified()
++            .expect("modified time should exist")
++            .duration_since(std::time::UNIX_EPOCH)
++            .expect("mtime should be after the epoch")
++            .as_secs();
++        assert_eq!(data.last_modified(), expected);
++        let _ = std::fs::remove_file(&path);
++    }
++
++    /// Source assertion for metadata degradation documentation.
++    /// # Brief: docs state synchronous caller-thread metadata reads that degrade to 0
++    /// and asynchronous content reads via spawn_blocking_io.
++    #[test]
++    fn ut_desktop_file_data_metadata_degradation_documented_source() {
++        let production = include_str!("file_upload.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let start = production.find("/// A desktop file handle").unwrap();
++        let end = production[start..].find("fn name(&self)").unwrap() + start;
++        let docs = &production[start..end];
++        assert!(docs.contains("synchronous"), "docs: {docs}");
++        assert!(docs.contains("caller thread"), "docs: {docs}");
++        assert!(docs.contains("`0`"), "docs: {docs}");
++        assert!(docs.contains("spawn_blocking_io"), "docs: {docs}");
++    }
++
++    /// Source assertion for file upload module hygiene.
++    /// # Brief: no module-level allow(unused), no unused tokio imports, cfg replaces
++    /// the spawn_blocking_io allow, and impl FileDialogRequest has no allow(unused).
++    #[test]
++    fn ut_file_upload_module_hygiene_source() {
++        let production = include_str!("file_upload.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!production.contains("#![allow(unused)]"));
++        assert!(!production.contains("tokio::{fs::File, io::AsyncReadExt}"));
++        assert!(production.contains(
++            "#[cfg(any(target_env = \"ohos\", test, not(feature = \"tokio_runtime\")))]\nfn spawn_blocking_io"
++        ));
++        let spawn_idx = production.find("fn spawn_blocking_io").unwrap();
++        let spawn_header = &production[spawn_idx.saturating_sub(200)..spawn_idx];
++        assert!(
++            !spawn_header.contains("allow(dead_code)"),
++            "header: {spawn_header}"
++        );
++        assert!(!production.contains("#[allow(unused)]\nimpl FileDialogRequest"));
++    }
++
++    /// Source assertion for `try_get_file_event_async` error prefixes and URI mapping.
++    /// # Brief: option and picker failures use distinct prefixes and the selection is
++    /// mapped through `map_ohos_file_selection` without inline filter_map.
++    #[test]
++    fn ut_try_get_file_event_error_prefixes_source() {
++        let production = include_str!("file_upload.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let start = production
++            .find("pub(crate) async fn try_get_file_event_async(")
++            .unwrap();
++        let end = production[start..].find("/// Maps a MIME type").unwrap() + start;
++        let body = &production[start..end];
++        assert!(
++            body.contains("invalid OHOS file dialog options: {error}"),
++            "body: {body}"
++        );
++        assert!(
++            body.contains("OHOS file dialog failed: {error}"),
++            "body: {body}"
++        );
++        assert!(
++            body.contains("map_ohos_file_selection(&selection.files)"),
++            "body: {body}"
++        );
++        assert!(!body.contains("filter_map"), "body: {body}");
++    }
+ }

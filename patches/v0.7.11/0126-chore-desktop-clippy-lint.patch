@@ -1,0 +1,236 @@
+From 8fbcb6e15cdf7b2af047eae94e68d9d433814715 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 15:29:49 +0800
+Subject: [PATCH 126/143] =?UTF-8?q?chore(desktop):=20=E6=94=B6=E6=95=9B?=
+ =?UTF-8?q?=E5=89=AA=E8=B4=B4=E6=9D=BF=20clippy=20lint=20=E5=B9=B6?=
+ =?UTF-8?q?=E6=A0=BC=E5=BC=8F=E5=8C=96=E6=B5=8B=E8=AF=95=E4=BB=A3=E7=A0=81?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- read_error_degrades 使用 tokens.contains(&"api13") 消除 clippy::manual_contains
+- 对 p2 涉及的桌面源码执行 cargo fmt，仅调整测试代码格式
+
+改动概述：
+- packages/desktop/src/clipboard.rs：contains 收敛
+- app.rs/file_upload.rs/menubar.rs/ohos_boot.rs/protocol.rs/trayicon.rs：rustfmt 格式化
+
+测试情况：
+- cargo clippy -p dioxus-desktop -p dioxus --all-targets -- -D warnings：通过
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/desktop/src/app.rs         | 12 +++++-------
+ packages/desktop/src/clipboard.rs   |  4 ++--
+ packages/desktop/src/file_upload.rs | 15 ++++-----------
+ packages/desktop/src/menubar.rs     |  4 +++-
+ packages/desktop/src/ohos_boot.rs   | 10 ++++++++--
+ packages/desktop/src/protocol.rs    | 13 +++++--------
+ packages/desktop/src/trayicon.rs    | 13 ++++++++++---
+ 7 files changed, 37 insertions(+), 34 deletions(-)
+
+diff --git a/packages/desktop/src/app.rs b/packages/desktop/src/app.rs
+index f17fe21743fc2fe99fd8ddeaef15591864a79984..25cc4e54122da2c3264cd5f2cfdb75fa3e1f0c53 100644
+--- a/packages/desktop/src/app.rs
++++ b/packages/desktop/src/app.rs
+@@ -1008,7 +1008,9 @@ mod tests {
+             "failed to create the root window: boom"
+         );
+         let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+-        let new_idx = production.find("let webview = WebviewInstance::new(").unwrap();
++        let new_idx = production
++            .find("let webview = WebviewInstance::new(")
++            .unwrap();
+         let gate_idx = production[..new_idx]
+             .rfind("#[cfg(not(target_env = \"ohos\"))]")
+             .unwrap();
+@@ -1067,9 +1069,7 @@ mod tests {
+     #[test]
+     fn ut_root_window_failure_path_source() {
+         let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+-        let start = production
+-            .find("pub fn handle_start_cause_init")
+-            .unwrap();
++        let start = production.find("pub fn handle_start_cause_init").unwrap();
+         let end = production[start..]
+             .find("pub fn handle_ohos_deep_link")
+             .unwrap()
+@@ -1077,9 +1077,7 @@ mod tests {
+         let body = &production[start..end];
+ 
+         let decision = body.find("next_root_window_init_action(").unwrap();
+-        let binding = body
+-            .find("let (Some(virtual_dom), Some(mut cfg))")
+-            .unwrap();
++        let binding = body.find("let (Some(virtual_dom), Some(mut cfg))").unwrap();
+         let visible = body.find("self.is_visible_before_start =").unwrap();
+         let with_visible = body.find("with_visible(false)").unwrap();
+         let explicit_size = body.find("explicit_window_size =").unwrap();
+diff --git a/packages/desktop/src/clipboard.rs b/packages/desktop/src/clipboard.rs
+index 5a7ba7d3088b23b6f56d069f4e70aecfd2250fd2..a13e669e852548010d58444efcbc10446a612c4b 100644
+--- a/packages/desktop/src/clipboard.rs
++++ b/packages/desktop/src/clipboard.rs
+@@ -88,8 +88,8 @@ pub(crate) fn read_error_degrades(message: &str) -> bool {
+     let has_201 = lower
+         .split(|c: char| !c.is_ascii_digit())
+         .any(|token| token == "201");
+-    let has_api_13_context = tokens.windows(2).any(|window| window == ["api", "13"])
+-        || tokens.iter().any(|token| *token == "api13");
++    let has_api_13_context =
++        tokens.windows(2).any(|window| window == ["api", "13"]) || tokens.contains(&"api13");
+     has_201 && has_api_13_context
+ }
+ 
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index ec109bbf428b7cb59c6d1cea52637891e07446ca..f20fb00f8f4e615cab24a3c0ae6038a5db203fc2 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -926,10 +926,7 @@ mod tests {
+         ];
+         assert_eq!(
+             map_ohos_file_selection(&mixed),
+-            Ok(vec![
+-                PathBuf::from("/a/b.txt"),
+-                PathBuf::from("/c d.txt"),
+-            ])
++            Ok(vec![PathBuf::from("/a/b.txt"), PathBuf::from("/c d.txt"),])
+         );
+ 
+         let all_bad = vec!["file://media/x".to_string(), "http://x".to_string()];
+@@ -1012,10 +1009,7 @@ mod tests {
+             .unwrap();
+         assert!(!production.contains("fn get_file_event_async(&self, parent_window_id: i32)"));
+         assert!(production.contains("map_ohos_file_selection"));
+-        let app = include_str!("app.rs")
+-            .split("#[cfg(test)]")
+-            .next()
+-            .unwrap();
++        let app = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
+         assert!(!app.contains("fn persist_window_state_enabled"));
+     }
+ 
+@@ -1032,9 +1026,8 @@ mod tests {
+             let header = &production[index.saturating_sub(200)..index];
+             assert!(
+                 header.contains("cfg_attr(")
+-                    && header.contains(
+-                        "all(not(target_env = \"ohos\"), feature = \"tokio_runtime\")"
+-                    ),
++                    && header
++                        .contains("all(not(target_env = \"ohos\"), feature = \"tokio_runtime\")"),
+                 "unscoped allow(dead_code): {header}"
+             );
+         }
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index 5ad405c4886344297e2fc10c103d16d460b78299..96a55150ae6b7ea87cc6672db0d4883746f21111 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -620,7 +620,9 @@ mod tests {
+             + ohos_start;
+         let ohos = &production[ohos_start..ohos_end];
+         assert!(
+-            ohos.contains("pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String>"),
++            ohos.contains(
++                "pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String>"
++            ),
+             "OHOS init_menu_bar must return Result: {ohos}"
+         );
+         assert!(ohos.contains("menu_bar_window_error"), "ohos: {ohos}");
+diff --git a/packages/desktop/src/ohos_boot.rs b/packages/desktop/src/ohos_boot.rs
+index 5e4dc138f1f59be4c7741fafacd43d32a8e04ce3..99ea291c59db9c8a580ef54582995c0513238749 100644
+--- a/packages/desktop/src/ohos_boot.rs
++++ b/packages/desktop/src/ohos_boot.rs
+@@ -449,7 +449,10 @@ mod tests {
+             assert!(!signature.contains("-> !"), "{name}: {signature}");
+         }
+ 
+-        let desktop = include_str!("launch.rs").split("#[cfg(test)]").next().unwrap();
++        let desktop = include_str!("launch.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
+         for name in [
+             "pub fn launch_virtual_dom_blocking(",
+             "pub fn launch_virtual_dom(",
+@@ -487,7 +490,10 @@ mod tests {
+             .next()
+             .unwrap();
+         let start = launch.find("fn load_debug_env_file()").unwrap();
+-        let end = launch[start..].find("/// Registers a bridge plugin").unwrap() + start;
++        let end = launch[start..]
++            .find("/// Registers a bridge plugin")
++            .unwrap()
++            + start;
+         let body = &launch[start..end];
+         assert!(body.contains("read_env_file(&env_file)"));
+         assert!(body.contains("parse_env_file_error(&env_file"));
+diff --git a/packages/desktop/src/protocol.rs b/packages/desktop/src/protocol.rs
+index d9a28f4a1596fd846bcd97470fc52a54e6774d1d..60b9a5ba96bf04ed1b28417548802885e463dd58 100644
+--- a/packages/desktop/src/protocol.rs
++++ b/packages/desktop/src/protocol.rs
+@@ -774,13 +774,8 @@ mod tests {
+         let _ = std::fs::remove_file(&missing_b);
+ 
+         let mut values = vec![form_entry("keep", "/keep")];
+-        let err = append_ohos_file_entries(
+-            &mut values,
+-            "upload",
+-            0,
+-            vec![missing_a, missing_b],
+-        )
+-        .expect_err("all unreadable entries should fail");
++        let err = append_ohos_file_entries(&mut values, "upload", 0, vec![missing_a, missing_b])
++            .expect_err("all unreadable entries should fail");
+         assert!(
+             err.starts_with("failed to read any OHOS file selection entry: "),
+             "err: {err}"
+@@ -840,7 +835,9 @@ mod tests {
+             "ohos: {ohos}"
+         );
+         assert!(
+-            ohos.contains("tracing::error!(\"failed to spawn the OHOS file dialog thread: {err}\")"),
++            ohos.contains(
++                "tracing::error!(\"failed to spawn the OHOS file dialog thread: {err}\")"
++            ),
+             "ohos: {ohos}"
+         );
+         assert!(
+diff --git a/packages/desktop/src/trayicon.rs b/packages/desktop/src/trayicon.rs
+index 4b9e560f2c49f110ca24650f32f0856b8e023f03..f684a4f09aacca45e1766624418dddea128d133b 100644
+--- a/packages/desktop/src/trayicon.rs
++++ b/packages/desktop/src/trayicon.rs
+@@ -1296,7 +1296,9 @@ mod tests {
+         let source = include_str!("trayicon.rs");
+         let production = source.split("#[cfg(test)]").next().unwrap();
+         let block_before = |needle: &str| -> String {
+-            let index = production.find(needle).unwrap_or_else(|| panic!("missing: {needle}"));
++            let index = production
++                .find(needle)
++                .unwrap_or_else(|| panic!("missing: {needle}"));
+             let start = production[..index]
+                 .rfind("\n\n")
+                 .map(|position| position + 2)
+@@ -1310,7 +1312,10 @@ mod tests {
+         ] {
+             let block = block_before(needle);
+             assert!(block.contains("Placeholder"), "{needle}: {block}");
+-            assert!(block.contains("API name compatibility"), "{needle}: {block}");
++            assert!(
++                block.contains("API name compatibility"),
++                "{needle}: {block}"
++            );
+             assert!(block.contains("OHOS"), "{needle}: {block}");
+             assert!(block.contains(model_hint), "{needle}: {block}");
+         }
+@@ -1332,7 +1337,9 @@ mod tests {
+             "init_tray_icon OHOS branch: {body}"
+         );
+         assert!(
+-            body.contains("#[cfg(any(target_os = \"ios\", target_os = \"android\", target_env = \"ohos\"))]"),
++            body.contains(
++                "#[cfg(any(target_os = \"ios\", target_os = \"android\", target_env = \"ohos\"))]"
++            ),
+             "init_tray_icon mobile/OHOS cfg: {body}"
+         );
+ 

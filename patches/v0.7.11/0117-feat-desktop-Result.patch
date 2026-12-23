@@ -1,0 +1,286 @@
+From 8d65616f25fbc5f5710d502d7bbeb6ea790c4fde Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 14:40:07 +0800
+Subject: [PATCH 117/143] =?UTF-8?q?feat(desktop):=20=E8=8F=9C=E5=8D=95?=
+ =?UTF-8?q?=E6=A0=8F=E5=88=9D=E5=A7=8B=E5=8C=96=E8=BF=94=E5=9B=9E=20Result?=
+ =?UTF-8?q?=20=E5=B9=B6=E5=9C=A8=E7=AA=97=E5=8F=A3=E5=88=9B=E5=BB=BA?=
+ =?UTF-8?q?=E9=93=BE=E8=B7=AF=E4=BC=A0=E6=92=AD?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- init_menu_bar 与桌面/OHOS 平台实现改为 Result<(), String>，错误向上传播到 webview 创建
+- Linux GTK 初始化失败由 panic 改为 Err 传播；Windows 失败同样映射为 Err
+- OHOS 窗口 id/线程 spawn 失败返回 Err，异步设置失败保留 tracing::error 日志并记录文档
+- 移除 init_menu_bar/default_menu_bar/desktop_platforms::init_menu_bar 的 #[allow(unused)]
+
+改动概述:
+- packages/desktop/src/menubar.rs: 签名与分发改造、Linux/Windows 错误映射、OHOS 实现、文档与 2 个源断言测试
+- packages/desktop/src/webview.rs: try_new 传播 init_menu_bar 错误并新增源断言测试
+- packages/desktop/src/ohos_boot.rs: ut_menu_bar_error_messages 单测
+
+测试情况:
+- cargo test -p dioxus-desktop --lib: 229 passed, 0 failed
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/desktop/src/menubar.rs   | 116 +++++++++++++++++++++++++-----
+ packages/desktop/src/ohos_boot.rs |  14 ++++
+ packages/desktop/src/webview.rs   |  29 +++++++-
+ 3 files changed, 139 insertions(+), 20 deletions(-)
+
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index bf0d58bcc83a611486574f0666b826a30a248068..42170a16765306d0013ad03fb04503f2f1b8415e 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -26,15 +26,22 @@ pub type DioxusMenuIcon = muda::Icon;
+ pub type DioxusMenuIcon = ();
+ 
+ /// Initializes the menu bar for the window.
+-#[allow(unused)]
+-pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) {
++///
++/// Returns an error when the platform menu bar initialization fails so the
++/// caller can abort window creation.
++pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) -> Result<(), String> {
+     #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+     {
+-        desktop_platforms::init_menu_bar(menu, window);
++        desktop_platforms::init_menu_bar(menu, window)
++    }
++    #[cfg(any(target_os = "ios", target_os = "android"))]
++    {
++        let _ = (menu, window);
++        Ok(())
+     }
+     #[cfg(target_env = "ohos")]
+     {
+-        ohos_platforms::init_menu_bar(menu, window);
++        ohos_platforms::init_menu_bar(menu, window)
+     }
+ }
+ 
+@@ -43,7 +50,6 @@ pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) {
+ /// > Note: The default menu bar enables macOS shortcuts like cut/copy/paste.
+ /// > The menu bar differs per platform because of constraints introduced
+ /// > by [`MenuItem`](muda::MenuItem).
+-#[allow(unused)]
+ pub fn default_menu_bar() -> DioxusMenu {
+     #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+     {
+@@ -60,19 +66,21 @@ mod desktop_platforms {
+     use super::*;
+     use muda::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+ 
+-    #[allow(unused)]
+-    pub fn init_menu_bar(menu: &Menu, window: &Window) {
++    /// Initializes the desktop menu bar, returning an error when the platform
++    /// rejects it.
++    pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String> {
+         #[cfg(target_os = "windows")]
+         unsafe {
+             use tao::platform::windows::WindowExtWindows;
+-            menu.init_for_hwnd(window.hwnd());
++            menu.init_for_hwnd(window.hwnd())
++                .map_err(|err| format!("failed to initialize the Windows menu bar: {err}"))?;
+         }
+ 
+         #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+         {
+             use tao::platform::unix::WindowExtUnix;
+             menu.init_for_gtk_window(window.gtk_window(), window.default_vbox())
+-                .unwrap();
++                .map_err(|err| format!("failed to initialize the GTK menu bar: {err}"))?;
+         }
+ 
+         #[cfg(target_os = "macos")]
+@@ -80,6 +88,8 @@ mod desktop_platforms {
+             use tao::platform::macos::WindowExtMacOS;
+             menu.init_for_nsapp();
+         }
++
++        Ok(())
+     }
+ 
+     pub fn default_menu_bar() -> Menu {
+@@ -469,26 +479,28 @@ mod ohos_platforms {
+     }
+ 
+     /// Initializes the menu bar from a worker thread without blocking the caller.
+-    pub fn init_menu_bar(menu: &Menu, window: &Window) {
+-        let Ok(key) = window_key_for(window) else {
+-            tracing::warn!("cannot initialize the OHOS menu bar: window id unavailable");
+-            return;
+-        };
++    ///
++    /// Window id lookup and thread spawn failures are returned as `Err` so the
++    /// window creation path can abort before showing an uninitialized menu bar.
++    /// The asynchronous `set_menubar_key` call runs on the worker thread and its
++    /// failure is only logged: non-blocking initialization cannot propagate an
++    /// asynchronous failure back to the caller.
++    pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String> {
++        let key = window_key_for(window).map_err(crate::ohos_boot::menu_bar_window_error)?;
+         let token = coordinator()
+             .lock()
+             .unwrap_or_else(|e| e.into_inner())
+             .schedule_default(key.clone());
+         let menu = menu.clone();
+-        let spawn_result = std::thread::Builder::new()
++        std::thread::Builder::new()
+             .name("dioxus-menu-init".to_string())
+             .spawn(move || {
+                 if let Err(err) = futures::executor::block_on(set_menubar_key(menu, key, token)) {
+                     tracing::error!("failed to set the OHOS menu bar: {err}");
+                 }
+-            });
+-        if let Err(err) = spawn_result {
+-            tracing::error!("failed to spawn the OHOS menu init thread: {err}");
+-        }
++            })
++            .map_err(crate::ohos_boot::menu_bar_spawn_error)?;
++        Ok(())
+     }
+ 
+     /// Injects a synthetic menu click into the registered sender (autotest only).
+@@ -583,4 +595,70 @@ mod tests {
+             }
+         );
+     }
++
++    /// Source assertion for `init_menu_bar` Result signatures and error propagation.
++    /// # Brief: the dispatcher and OHOS implementation return `Result<(), String>`,
++    /// OHOS maps window id and spawn failures to errors, and async failures stay logged.
++    #[test]
++    fn ut_init_menu_bar_result_and_propagation_source() {
++        let production = include_str!("menubar.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(production.contains(
++            "pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) -> Result<(), String>"
++        ));
++
++        let ohos_start = production
++            .find("/// Initializes the menu bar from a worker thread")
++            .unwrap();
++        let ohos_end = production[ohos_start..]
++            .find("/// Injects a synthetic menu click")
++            .unwrap()
++            + ohos_start;
++        let ohos = &production[ohos_start..ohos_end];
++        assert!(
++            ohos.contains("pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String>"),
++            "OHOS init_menu_bar must return Result: {ohos}"
++        );
++        assert!(ohos.contains("menu_bar_window_error"), "ohos: {ohos}");
++        assert!(ohos.contains("menu_bar_spawn_error"), "ohos: {ohos}");
++        assert!(
++            ohos.contains("tracing::error!(\"failed to set the OHOS menu bar: {err}\")"),
++            "ohos: {ohos}"
++        );
++        let doc_end = ohos.find("pub fn init_menu_bar").unwrap();
++        let doc = &ohos[..doc_end];
++        assert!(doc.contains("non-blocking"), "doc: {doc}");
++        assert!(doc.contains("cannot propagate"), "doc: {doc}");
++    }
++
++    /// Source assertion for Linux GTK menu bar error mapping.
++    /// # Brief: Linux maps `init_for_gtk_window` errors to `Err` instead of panicking.
++    #[test]
++    fn ut_init_menu_bar_linux_maps_gtk_error_source() {
++        let production = include_str!("menubar.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let desktop_start = production.find("mod desktop_platforms {").unwrap();
++        let fn_start = production[desktop_start..]
++            .find("pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String>")
++            .unwrap()
++            + desktop_start;
++        let fn_end = production[fn_start..]
++            .find("pub fn default_menu_bar()")
++            .unwrap()
++            + fn_start;
++        let body = &production[fn_start..fn_end];
++        assert!(body.contains("init_for_gtk_window"), "body: {body}");
++        assert!(
++            body.contains("failed to initialize the GTK menu bar: {err}"),
++            "body: {body}"
++        );
++        assert!(body.contains("map_err"), "body: {body}");
++        assert!(body.contains("init_for_hwnd"), "body: {body}");
++        assert!(body.contains("init_for_nsapp"), "body: {body}");
++        assert!(!body.contains(".unwrap()"), "body: {body}");
++    }
+ }
+diff --git a/packages/desktop/src/ohos_boot.rs b/packages/desktop/src/ohos_boot.rs
+index 76c529db90158a3b3a515bbacdab562b2e2fd199..ae591372406371477939a59d20cbb6209e965c81 100644
+--- a/packages/desktop/src/ohos_boot.rs
++++ b/packages/desktop/src/ohos_boot.rs
+@@ -414,6 +414,20 @@ mod tests {
+         );
+     }
+ 
++    /// UT for OHOS menu bar initialization error formatting.
++    /// # Brief: window lookup and thread spawn failures keep their exact prefixes.
++    #[test]
++    fn ut_menu_bar_error_messages() {
++        assert_eq!(
++            menu_bar_window_error("boom"),
++            "failed to initialize the OHOS menu bar: boom"
++        );
++        assert_eq!(
++            menu_bar_spawn_error("boom"),
++            "failed to spawn the OHOS menu init thread: boom"
++        );
++    }
++
+     /// Source assertion for OHOS launch signatures and the non-OHOS `-> !` contract.
+     /// # Brief: OHOS launch entry points declare no explicit `-> ()` or `-> !`, while
+     /// the non-OHOS entry points keep `-> !`.
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index 6c1453927722120730fb821bce644f71ba27e092..85bba3ab2f9e11cd489dea88bcef084f1931bc94 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -645,7 +645,8 @@ impl WebviewInstance {
+         let menu = if cfg!(not(any(target_os = "android", target_os = "ios"))) {
+             let menu_option = cfg.menu.into();
+             if let Some(menu) = &menu_option {
+-                crate::menubar::init_menu_bar(menu, &window);
++                crate::menubar::init_menu_bar(menu, &window)
++                    .map_err(|err| format!("failed to initialize the menu bar: {err}"))?;
+             }
+             menu_option
+         } else {
+@@ -976,4 +977,30 @@ mod tests {
+         let value = serde_json::to_value(response).expect("response should serialize");
+         assert_eq!(value["preventDefault"], serde_json::json!(false));
+     }
++
++    /// Source assertion for menu bar error propagation in `try_new`.
++    /// # Brief: `init_menu_bar` errors abort window creation with a prefixed message
++    /// and no bare call ignoring the result remains.
++    #[test]
++    fn ut_init_menu_bar_result_and_propagation_source() {
++        let production = include_str!("webview.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let idx = production
++            .find("crate::menubar::init_menu_bar(menu, &window)")
++            .unwrap();
++        let end = production[idx..].find("menu_option").unwrap() + idx;
++        let snippet = &production[idx..end];
++        assert!(
++            snippet.contains("failed to initialize the menu bar: {err}"),
++            "snippet: {snippet}"
++        );
++        assert!(snippet.contains("map_err"), "snippet: {snippet}");
++        assert!(snippet.contains('?'), "snippet: {snippet}");
++        assert!(
++            !production.contains("crate::menubar::init_menu_bar(menu, &window);"),
++            "bare init_menu_bar call must be removed"
++        );
++    }
+ }

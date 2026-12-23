@@ -1,0 +1,44 @@
+From c2f5750f830f72c9e761138c57edade171c7d5f3 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 15:32:09 +0800
+Subject: [PATCH 127/143] =?UTF-8?q?test(ohos-runner):=20=E9=80=82=E9=85=8D?=
+ =?UTF-8?q?=E4=B8=BB=E7=AA=97=E5=8F=A3=20Close=20=E7=9A=84=20Unsupported?=
+ =?UTF-8?q?=20=E9=94=99=E8=AF=AF=E6=96=AD=E8=A8=80?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 将 example-ohos-runner 主窗口 Close 断言从已移除的 WindowOpError::MainWindowCloseRequiresAppEvent 更新为匹配 WindowOpError::Unsupported { op: WindowOp::Close, kind: WindowKind::UiAbility, reason }，并校验 reason 文案与 operation_support 一致
+
+改动概述：
+- examples/ohos/example-ohos-runner/src/tests/window.rs：仅更新该测试断言
+- p3 范围跨 phase 例外：example-ohos-runner 断言适配 p2 错误模型变更
+
+测试情况：
+- scripts/host-check.ps1（加载 env.ps1 与 DIOXUS_OHOS_ABILITY_SRC）：全部子项 PASS（含 runner ohos target）
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ examples/ohos/example-ohos-runner/src/tests/window.rs | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/examples/ohos/example-ohos-runner/src/tests/window.rs b/examples/ohos/example-ohos-runner/src/tests/window.rs
+index 8967a850b140697976c692a13ccfe2a1c78cfdcc..674a6bb583f44258564cd1218b831f5b211330e6 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/window.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/window.rs
+@@ -304,7 +304,13 @@ pub fn visible() -> TestFuture {
+             );
+         }
+         match window_ops::perform(main, WindowOp::Close) {
+-            Err(WindowOpError::MainWindowCloseRequiresAppEvent) => {}
++            Err(WindowOpError::Unsupported {
++                op: WindowOp::Close,
++                kind: WindowKind::UiAbility,
++                reason,
++            }) if reason
++                == "closing the main UIAbility window must go through the app close event path" => {
++            }
+             other => {
+                 return TestOutcome::Fail(format!(
+                     "perform(main, Close) returned unexpected result: {other:?}"

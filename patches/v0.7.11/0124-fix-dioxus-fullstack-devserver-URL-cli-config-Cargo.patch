@@ -1,0 +1,391 @@
+From 8be9d256b42f9117308f200b820a03f52fec5998 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 15:01:56 +0800
+Subject: [PATCH 124/143] =?UTF-8?q?fix(dioxus):=20fullstack=20devserver=20?=
+ =?UTF-8?q?URL=20=E5=A4=8D=E7=94=A8=20cli-config=20=E5=B9=B6=E4=BF=AE?=
+ =?UTF-8?q?=E6=AD=A3=20Cargo=20=E6=B3=A8=E9=87=8A?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 新增 server_url_from_devserver/server_url_from_env/resolve_devserver_url，cli-config 下复用 devserver_raw_addr()，否则回退环境变量
+- fullstack native 块改用 resolve_devserver_url()，补充 OHOS NAPI 回调返回模型文档
+- 移除 launch.rs 文件级 #![allow(unused)] 与未使用导入，新增返回类型归一化包装
+- 修正 dioxus Cargo.toml desktop/mobile 与目标依赖注释（仅注释）
+
+改动概述：
+- packages/dioxus/src/launch.rs：URL helper、fullstack 接线、launch/LaunchBuilder::launch 文档、新增 5 个测试
+- packages/dioxus/Cargo.toml：desktop/mobile feature 与 tokio_runtime 目标依赖注释
+- tasks.md：勾选 11.1-11.4
+
+测试情况：
+- cargo test -p dioxus --features desktop：10 passed, 0 failed（launch.rs 5 项含 env 矩阵与 Cargo 源码断言）
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/dioxus/Cargo.toml    |   9 +-
+ packages/dioxus/src/launch.rs | 280 ++++++++++++++++++++++++++++++++--
+ 2 files changed, 272 insertions(+), 17 deletions(-)
+
+diff --git a/packages/dioxus/Cargo.toml b/packages/dioxus/Cargo.toml
+index 8b6dbbeb34551c3955d7095f9631b2116ffc2c55..314d8128c168a75baa7e2733b7ec3202d9dfa103 100644
+--- a/packages/dioxus/Cargo.toml
++++ b/packages/dioxus/Cargo.toml
+@@ -92,8 +92,11 @@ fullstack = [
+   "dioxus-web?/mounted",
+   "dioxus-web?/document"
+ ]
+-# `desktop` is only for non-OHOS desktop targets; OHOS apps use the `mobile`
+-# feature, which pulls dioxus-desktop without the tokio runtime.
++# `desktop` is only for non-OHOS desktop targets and has no cfg guard: enabling it on an
++# OHOS target still pulls the desktop runtime. OHOS apps use the `mobile` feature instead,
++# which pulls `dioxus-desktop` without the `tokio_runtime` feature. The workspace root
++# `Cargo.toml` default feature enables `desktop`, so OHOS builds pass `--no-default-features`
++# and `dx` injects `dioxus/mobile`.
+ desktop = ["dep:dioxus-desktop", "dioxus-desktop/transparent", "dioxus-desktop/devtools", "dioxus-config-macro/desktop"]
+ mobile = ["dep:dioxus-desktop", "dioxus-config-macro/mobile"]
+ web = [
+@@ -126,7 +129,7 @@ autotest = ["dioxus-desktop?/autotest"]
+ dioxus-desktop = { workspace = true, default-features = false, optional = true }
+ 
+ [target.'cfg(not(any(target_env = "ohos", target_os = "android", target_os = "ios")))'.dependencies]
+-# Non-mobile desktops keep the tokio runtime for async webview/protocol support.
++# Non-mobile desktops keep the `tokio_runtime` feature for async webview/protocol support.
+ dioxus-desktop = { workspace = true, default-features = false, features = ["tokio_runtime"], optional = true }
+ 
+ [dev-dependencies]
+diff --git a/packages/dioxus/src/launch.rs b/packages/dioxus/src/launch.rs
+index b51ec1218a1025bd91f76d3b13d2fef6d80f4f1b..dbbd70ecc9edfd68d713787403a71cfba52c9353 100644
+--- a/packages/dioxus/src/launch.rs
++++ b/packages/dioxus/src/launch.rs
+@@ -1,6 +1,4 @@
+ #![allow(clippy::new_without_default)]
+-#![allow(unused)]
+-use dioxus_config_macro::*;
+ use dioxus_core::{Element, LaunchConfig};
+ use std::any::Any;
+ 
+@@ -38,6 +36,14 @@ use crate::prelude::*;
+ /// However, we don't recommend enabling multiple renderers at the same time due to feature conflicts
+ /// and bloating of the binary size.
+ ///
++/// # Return behavior
++///
++/// On desktop, mobile, web, server, liveview, and native platforms the selected platform
++/// launcher diverges. On OpenHarmony (OHOS) `launch` returns unit after the NAPI ability
++/// callback has been registered: the tao event loop is driven by the ability lifecycle
++/// instead of blocking, so callers return to the NAPI ability callback rather than never
++/// returning.
++///
+ /// # Example
+ /// ```rust, no_run
+ /// use dioxus::prelude::*;
+@@ -57,6 +63,68 @@ pub fn launch(app: fn() -> Element) {
+     LaunchBuilder::new().launch(app)
+ }
+ 
++/// Formats the fullstack server URL from the CLI devserver address.
++///
++/// `Some(addr)` formats as `http://{addr}` (IPv6 socket addresses keep their `[..]` brackets);
++/// `None` falls back to `http://127.0.0.1:8080`.
++#[cfg(any(feature = "fullstack", test))]
++fn server_url_from_devserver(addr: Option<std::net::SocketAddr>) -> String {
++    match addr {
++        Some(addr) => format!("http://{addr}"),
++        None => "http://127.0.0.1:8080".to_string(),
++    }
++}
++
++/// Formats the fullstack server URL from the `DIOXUS_DEVSERVER_IP`/`DIOXUS_DEVSERVER_PORT`
++/// environment values when the `cli-config` feature is unavailable.
++///
++/// Missing values fall back to `127.0.0.1` and `8080` independently.
++#[cfg(any(feature = "fullstack", test))]
++fn server_url_from_env(ip: Option<&str>, port: Option<&str>) -> String {
++    format!(
++        "http://{}:{}",
++        ip.unwrap_or("127.0.0.1"),
++        port.unwrap_or("8080")
++    )
++}
++
++/// Resolves the fullstack devserver URL, reusing `dioxus_cli_config::devserver_raw_addr()`
++/// when the `cli-config` feature is enabled.
++///
++/// With `cli-config`, OHOS/Android always resolve to `127.0.0.1:<port|8080>` through
++/// `devserver_raw_addr()`, while desktops need both `DIOXUS_DEVSERVER_IP` and
++/// `DIOXUS_DEVSERVER_PORT` set (otherwise `None` falls back to `http://127.0.0.1:8080`).
++/// Without `cli-config`, the environment variables are read directly with the same defaults.
++#[cfg(any(feature = "fullstack", test))]
++fn resolve_devserver_url() -> String {
++    #[cfg(feature = "cli-config")]
++    {
++        server_url_from_devserver(dioxus_cli_config::devserver_raw_addr())
++    }
++    #[cfg(not(feature = "cli-config"))]
++    {
++        server_url_from_env(
++            std::env::var("DIOXUS_DEVSERVER_IP").ok().as_deref(),
++            std::env::var("DIOXUS_DEVSERVER_PORT").ok().as_deref(),
++        )
++    }
++}
++
++/// Launches the desktop/mobile webview runtime and normalizes its return type.
++///
++/// On desktop targets `dioxus_desktop::launch::launch` diverges, while on OHOS it returns unit
++/// after registering the NAPI ability callback. Wrapping the call keeps
++/// `LaunchBuilder::launch` warning-free on both targets without a file-level
++/// `allow(unused)` attribute.
++#[cfg(any(feature = "desktop", feature = "mobile"))]
++fn launch_dioxus_desktop(
++    app: fn() -> Element,
++    contexts: Vec<ContextFn>,
++    configs: Vec<Box<dyn Any>>,
++) {
++    dioxus_desktop::launch::launch(app, contexts, configs)
++}
++
+ /// A builder for a fullstack app.
+ #[must_use]
+ pub struct LaunchBuilder {
+@@ -287,6 +355,10 @@ impl LaunchBuilder {
+     }
+ 
+     /// Launch your application.
++    ///
++    /// On OpenHarmony (OHOS) this returns unit after registering the NAPI ability callback
++    /// through the mobile launch path; on other platforms the platform launcher diverges.
++    /// See [`launch`] for details.
+     #[allow(clippy::diverging_sub_expression)]
+     pub fn launch(self, app: fn() -> Element) {
+         let Self {
+@@ -305,18 +377,12 @@ impl LaunchBuilder {
+             use dioxus_fullstack::{get_server_url, set_server_url};
+ 
+             // Make sure to set the server_fn endpoint if the user specified the fullstack feature
+-            // We only set this on native targets
++            // We only set this on native targets. The URL reuses
++            // `dioxus_cli_config::devserver_raw_addr()` when `cli-config` is enabled and falls back
++            // to `http://127.0.0.1:8080` when no devserver address is available.
+             #[cfg(any(feature = "desktop", feature = "mobile", feature = "native"))]
+             if get_server_url().is_empty() {
+-                let serverurl = format!(
+-                    "http://{}:{}",
+-                    std::env::var("DIOXUS_DEVSERVER_IP")
+-                        .unwrap_or_else(|_| "127.0.0.1".to_string()),
+-                    std::env::var("DIOXUS_DEVSERVER_PORT").unwrap_or_else(|_| "8080".to_string())
+-                )
+-                .leak();
+-
+-                set_server_url(serverurl);
++                set_server_url(resolve_devserver_url().leak());
+             }
+ 
+             // If there is a base path set, call server functions from that base path
+@@ -335,12 +401,12 @@ impl LaunchBuilder {
+ 
+         #[cfg(feature = "mobile")]
+         if matches!(platform, KnownPlatform::Mobile) {
+-            return dioxus_desktop::launch::launch(app, contexts, configs);
++            return launch_dioxus_desktop(app, contexts, configs);
+         }
+ 
+         #[cfg(feature = "desktop")]
+         if matches!(platform, KnownPlatform::Desktop) {
+-            return dioxus_desktop::launch::launch(app, contexts, configs);
++            return launch_dioxus_desktop(app, contexts, configs);
+         }
+ 
+         #[cfg(feature = "server")]
+@@ -371,3 +437,189 @@ impl LaunchBuilder {
+         panic!("No platform feature enabled. Please enable one of the following features: liveview, desktop, mobile, web, tui, fullstack to use the launch API.")
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::net::SocketAddr;
++    use std::sync::Mutex;
++
++    /// Serializes tests that read or mutate the `DIOXUS_DEVSERVER_*` environment variables.
++    static ENV_LOCK: Mutex<()> = Mutex::new(());
++
++    fn parse_addr(addr: &str) -> Option<SocketAddr> {
++        Some(addr.parse().expect("test socket address should parse"))
++    }
++
++    #[test]
++    fn ut_server_url_from_devserver_matrix() {
++        assert_eq!(
++            server_url_from_devserver(parse_addr("192.168.1.5:9123")),
++            "http://192.168.1.5:9123"
++        );
++        assert_eq!(
++            server_url_from_devserver(parse_addr("[::1]:8080")),
++            "http://[::1]:8080"
++        );
++        assert_eq!(
++            server_url_from_devserver(parse_addr("127.0.0.1:8080")),
++            "http://127.0.0.1:8080"
++        );
++        assert_eq!(server_url_from_devserver(None), "http://127.0.0.1:8080");
++    }
++
++    #[test]
++    fn ut_server_url_from_env_matrix() {
++        assert_eq!(
++            server_url_from_env(Some("10.0.0.2"), Some("9000")),
++            "http://10.0.0.2:9000"
++        );
++        assert_eq!(
++            server_url_from_env(Some("10.0.0.2"), None),
++            "http://10.0.0.2:8080"
++        );
++        assert_eq!(
++            server_url_from_env(None, Some("9000")),
++            "http://127.0.0.1:9000"
++        );
++        assert_eq!(server_url_from_env(None, None), "http://127.0.0.1:8080");
++    }
++
++    /// Captures and restores the devserver environment variables so a failing test cannot leak
++    /// state to the rest of the test binary.
++    struct DevserverEnvGuard {
++        ip: Option<std::ffi::OsString>,
++        port: Option<std::ffi::OsString>,
++    }
++
++    impl DevserverEnvGuard {
++        fn capture() -> Self {
++            Self {
++                ip: std::env::var_os("DIOXUS_DEVSERVER_IP"),
++                port: std::env::var_os("DIOXUS_DEVSERVER_PORT"),
++            }
++        }
++
++        /// Centralizes env mutation; callers must hold `ENV_LOCK` for the whole mutation window.
++        fn set(&self, ip: Option<&str>, port: Option<&str>) {
++            match ip {
++                Some(value) => std::env::set_var("DIOXUS_DEVSERVER_IP", value),
++                None => std::env::remove_var("DIOXUS_DEVSERVER_IP"),
++            }
++            match port {
++                Some(value) => std::env::set_var("DIOXUS_DEVSERVER_PORT", value),
++                None => std::env::remove_var("DIOXUS_DEVSERVER_PORT"),
++            }
++        }
++    }
++
++    impl Drop for DevserverEnvGuard {
++        fn drop(&mut self) {
++            match &self.ip {
++                Some(value) => std::env::set_var("DIOXUS_DEVSERVER_IP", value),
++                None => std::env::remove_var("DIOXUS_DEVSERVER_IP"),
++            }
++            match &self.port {
++                Some(value) => std::env::set_var("DIOXUS_DEVSERVER_PORT", value),
++                None => std::env::remove_var("DIOXUS_DEVSERVER_PORT"),
++            }
++        }
++    }
++
++    #[test]
++    fn ut_resolve_devserver_url_env_combinations() {
++        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        let env = DevserverEnvGuard::capture();
++
++        env.set(Some("0.0.0.0"), Some("9123"));
++        assert_eq!(resolve_devserver_url(), "http://0.0.0.0:9123");
++
++        env.set(Some("0.0.0.0"), None);
++        #[cfg(feature = "cli-config")]
++        assert_eq!(resolve_devserver_url(), "http://127.0.0.1:8080");
++        #[cfg(not(feature = "cli-config"))]
++        assert_eq!(resolve_devserver_url(), "http://0.0.0.0:8080");
++
++        env.set(None, Some("9123"));
++        #[cfg(feature = "cli-config")]
++        assert_eq!(resolve_devserver_url(), "http://127.0.0.1:8080");
++        #[cfg(not(feature = "cli-config"))]
++        assert_eq!(resolve_devserver_url(), "http://127.0.0.1:9123");
++
++        env.set(None, None);
++        assert_eq!(resolve_devserver_url(), "http://127.0.0.1:8080");
++
++        // Invalid addresses must fall back instead of panicking.
++        env.set(Some("not-an-ip"), Some("9123"));
++        #[cfg(feature = "cli-config")]
++        assert_eq!(resolve_devserver_url(), "http://127.0.0.1:8080");
++        #[cfg(not(feature = "cli-config"))]
++        assert_eq!(resolve_devserver_url(), "http://not-an-ip:9123");
++    }
++
++    #[test]
++    fn ut_dioxus_cargo_desktop_feature_comment_source() {
++        let cargo = include_str!("../Cargo.toml");
++        let comments: String = cargo
++            .lines()
++            .filter(|line| line.trim_start().starts_with('#'))
++            .collect::<Vec<_>>()
++            .join("\n");
++        for needle in [
++            "non-OHOS",
++            "no cfg guard",
++            "mobile",
++            "default",
++            "--no-default-features",
++            "tokio_runtime",
++        ] {
++            assert!(
++                comments.contains(needle),
++                "Cargo.toml comments missing `{needle}`:\n{comments}"
++            );
++        }
++
++        assert!(cargo.contains(
++            "desktop = [\"dep:dioxus-desktop\", \"dioxus-desktop/transparent\", \"dioxus-desktop/devtools\", \"dioxus-config-macro/desktop\"]"
++        ));
++        assert!(cargo.contains("mobile = [\"dep:dioxus-desktop\", \"dioxus-config-macro/mobile\"]"));
++
++        let mobile_target = "[target.'cfg(any(target_env = \"ohos\", target_os = \"android\", target_os = \"ios\"))'.dependencies]";
++        let mobile_start = cargo.find(mobile_target).expect("mobile target deps");
++        let mobile_end = cargo[mobile_start..]
++            .find("\n[")
++            .map(|offset| offset + mobile_start)
++            .unwrap_or(cargo.len());
++        let mobile_section = &cargo[mobile_start..mobile_end];
++        assert!(mobile_section.contains(
++            "dioxus-desktop = { workspace = true, default-features = false, optional = true }"
++        ));
++        assert!(!mobile_section.contains("tokio_runtime"));
++
++        let desktop_target = "[target.'cfg(not(any(target_env = \"ohos\", target_os = \"android\", target_os = \"ios\")))'.dependencies]";
++        let desktop_start = cargo.find(desktop_target).expect("desktop target deps");
++        let desktop_end = cargo[desktop_start..]
++            .find("\n[")
++            .map(|offset| offset + desktop_start)
++            .unwrap_or(cargo.len());
++        let desktop_section = &cargo[desktop_start..desktop_end];
++        assert!(desktop_section.contains("features = [\"tokio_runtime\"]"));
++    }
++
++    #[test]
++    fn ut_launch_fullstack_url_and_docs_source() {
++        let production = include_str!("launch.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .expect("production section");
++        assert!(production.contains("dioxus_cli_config::devserver_raw_addr()"));
++        assert!(production.contains("set_server_url(resolve_devserver_url().leak())"));
++        assert!(production.contains("OpenHarmony (OHOS)"));
++        assert!(production.contains("returns unit"));
++        assert!(production.contains("NAPI ability callback"));
++        assert!(
++            !production.contains("#![allow(unused)]"),
++            "file-level #![allow(unused)] must be removed or narrowed with a documented reason"
++        );
++    }
++}

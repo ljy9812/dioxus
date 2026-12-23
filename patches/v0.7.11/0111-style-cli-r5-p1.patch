@@ -1,0 +1,486 @@
+From 23bb877e0f228f8d2e83c182a94152a6a890fe2b Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 12:51:05 +0800
+Subject: [PATCH 111/143] =?UTF-8?q?style(cli):=20=E6=A0=BC=E5=BC=8F?=
+ =?UTF-8?q?=E5=8C=96=20r5-p1=20=E5=8F=98=E6=9B=B4=E6=96=87=E4=BB=B6?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 对 r5-p1 变更文件执行 cargo fmt 统一格式
+
+改动概述:
+- cli 与 cli-config 共 8 个文件仅格式调整，无逻辑变更
+
+测试情况:
+- cargo fmt --all 通过；门控测试见后续验证
+
+关联:
+- Change: ohos-adaptation-fixes-r5-p1
+---
+ packages/cli-config/src/lib.rs               | 26 ++----
+ packages/cli/src/build/builder/tests.rs      | 25 +++--
+ packages/cli/src/build/ohos.rs               |  7 +-
+ packages/cli/src/build/ohos_deploy.rs        | 98 ++++++++++----------
+ packages/cli/src/build/ohos_project/tests.rs |  5 +-
+ packages/cli/src/build/request.rs            | 28 ++----
+ packages/cli/src/cli/ohos_scaffold.rs        |  5 +-
+ packages/cli/src/cli/ohos_scaffold/tests.rs  |  3 +-
+ 8 files changed, 90 insertions(+), 107 deletions(-)
+
+diff --git a/packages/cli-config/src/lib.rs b/packages/cli-config/src/lib.rs
+index 81995f23716997fba171ee8dcef33ea11a274bcc..5f20ee717cc4f214563fb337b789d25ae535f17d 100644
+--- a/packages/cli-config/src/lib.rs
++++ b/packages/cli-config/src/lib.rs
+@@ -599,7 +599,10 @@ mod tests {
+             .find(signature)
+             .unwrap_or_else(|| panic!("missing function `{signature}` in source"));
+         let rest = &source[start..];
+-        let end = rest.find("\n}\n").map(|index| index + 3).unwrap_or(rest.len());
++        let end = rest
++            .find("\n}\n")
++            .map(|index| index + 3)
++            .unwrap_or(rest.len());
+         &rest[..end]
+     }
+ 
+@@ -786,13 +789,7 @@ mod tests {
+         let android = PathBuf::from("/android");
+         let ohos = PathBuf::from("/ohos");
+         assert_eq!(
+-            session_cache_dir_from(
+-                true,
+-                false,
+-                Some("/x"),
+-                android.clone(),
+-                ohos.clone()
+-            ),
++            session_cache_dir_from(true, false, Some("/x"), android.clone(), ohos.clone()),
+             Some(android.clone())
+         );
+         assert_eq!(
+@@ -818,13 +815,7 @@ mod tests {
+             Some(PathBuf::from("/x"))
+         );
+         assert_eq!(
+-            session_cache_dir_from(
+-                false,
+-                false,
+-                None,
+-                PathBuf::from("/a"),
+-                PathBuf::from("/b")
+-            ),
++            session_cache_dir_from(false, false, None, PathBuf::from("/a"), PathBuf::from("/b")),
+             None
+         );
+     }
+@@ -848,10 +839,7 @@ mod tests {
+                 .filter(|value| !value.is_empty())
+                 .is_none()
+             {
+-                assert_eq!(
+-                    resolved,
+-                    PathBuf::from(OHOS_SESSION_CACHE_FALLBACK_DIR)
+-                );
++                assert_eq!(resolved, PathBuf::from(OHOS_SESSION_CACHE_FALLBACK_DIR));
+             }
+             if !existed_before {
+                 assert!(
+diff --git a/packages/cli/src/build/builder/tests.rs b/packages/cli/src/build/builder/tests.rs
+index 9641bbb124e57b9a2ee2cfefbb682e22bcfbf30d..6534b20c871121180c759374d3a595e4c0e41384 100644
+--- a/packages/cli/src/build/builder/tests.rs
++++ b/packages/cli/src/build/builder/tests.rs
+@@ -216,10 +216,7 @@ async fn open_ohos_propagates_hdc_failure() {
+         !open_body.contains("execute_ohos_open_commands("),
+         "{open_body}"
+     );
+-    assert!(
+-        open_body.contains("ohos_planned_env_dirs"),
+-        "{open_body}"
+-    );
++    assert!(open_body.contains("ohos_planned_env_dirs"), "{open_body}");
+     assert!(
+         open_body.contains("ohos_env_with_override_dirs"),
+         "{open_body}"
+@@ -348,7 +345,10 @@ async fn execute_ohos_open_commands_skips_rollback_on_first_failure() {
+     let calls = read_hdc_log(&log);
+     assert_eq!(calls.len(), 1, "{calls:?}");
+     assert!(calls[0].contains("cmd1"), "{calls:?}");
+-    assert!(!calls.iter().any(|call| call.contains("rport")), "{calls:?}");
++    assert!(
++        !calls.iter().any(|call| call.contains("rport")),
++        "{calls:?}"
++    );
+ }
+ 
+ /// UT: rollback failures are merged into the original launch error.
+@@ -398,7 +398,10 @@ async fn execute_ohos_open_commands_success_runs_no_rollback() {
+         .expect("successful plan must pass without rollback");
+     let calls = read_hdc_log(&log);
+     assert_eq!(calls.len(), 2, "{calls:?}");
+-    assert!(!calls.iter().any(|call| call.contains("rport")), "{calls:?}");
++    assert!(
++        !calls.iter().any(|call| call.contains("rport")),
++        "{calls:?}"
++    );
+ }
+ 
+ /// UT: soft_kill force-stop failures return an error naming the bundle.
+@@ -585,11 +588,17 @@ fn open_debugger_uses_lldb_server_resolution_and_kills_child() {
+             .find("\n            }\n        };")
+             .expect("OHOS arm must end");
+     let arm = &production[ohos_arm_start..ohos_arm_end];
+-    assert!(arm.contains("tools.lldb_server(&self.build.triple)?"), "{arm}");
++    assert!(
++        arm.contains("tools.lldb_server(&self.build.triple)?"),
++        "{arm}"
++    );
+     assert!(arm.contains(".kill_on_drop(true)"), "{arm}");
+     assert!(!arm.contains(".kill_on_drop(false)"), "{arm}");
+     assert!(arm.contains("spawn_ohos_lldb_server(child)"), "{arm}");
+-    assert!(arm.contains("self.ohos_lldb_server = Some(handle)"), "{arm}");
++    assert!(
++        arm.contains("self.ohos_lldb_server = Some(handle)"),
++        "{arm}"
++    );
+     let stop_call = arm
+         .find("self.stop_ohos_lldb_server().await;")
+         .expect("OHOS arm must stop the previous lldb-server");
+diff --git a/packages/cli/src/build/ohos.rs b/packages/cli/src/build/ohos.rs
+index acc260d38eaafa6ad4508c3d1941e3ced5de065e..4945590a9e372545b6e598546b92b96df349abc1 100644
+--- a/packages/cli/src/build/ohos.rs
++++ b/packages/cli/src/build/ohos.rs
+@@ -450,12 +450,7 @@ impl OhosTools {
+     /// candidates and the HMS fallback candidate is still appended.
+     pub(crate) fn lldb_server_candidates(&self, triple: &Triple) -> Result<Vec<PathBuf>> {
+         let clang_versions = list_versions_desc(&self.native_root.join(LLDB_CLANG_RESOURCE_ROOT));
+-        ohos_lldb_server_candidates_with(
+-            &self.native_root,
+-            &self.sdk_root,
+-            triple,
+-            &clang_versions,
+-        )
++        ohos_lldb_server_candidates_with(&self.native_root, &self.sdk_root, triple, &clang_versions)
+     }
+ 
+     /// Resolve the device `lldb-server` binary for `triple`.
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index c39ca56631cbb81692ae20c149f4238d006b8b42..b9a5c65360d547d772b8e2b3896d89883b75181c 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -99,10 +99,7 @@ pub(crate) fn ohos_env_with_override_dirs(
+     let mut result = envs.to_vec();
+     let key = dioxus_cli_config::OHOS_ASSET_OVERRIDE_DIR_ENV;
+     if !result.iter().any(|(name, _)| name == key) {
+-        result.push((
+-            key.to_string(),
+-            ohos_device_path(asset_override_dir, ""),
+-        ));
++        result.push((key.to_string(), ohos_device_path(asset_override_dir, "")));
+     }
+     result
+ }
+@@ -947,7 +944,14 @@ mod tests {
+         let config = OhosBftpdPollConfig::from_env(|_| Some(" 250 ".to_string()));
+         assert_eq!(config.total_timeout, Duration::from_millis(250));
+ 
+-        for invalid in ["", "   ", "0", "-5", "abc", "999999999999999999999999999999"] {
++        for invalid in [
++            "",
++            "   ",
++            "0",
++            "-5",
++            "abc",
++            "999999999999999999999999999999",
++        ] {
+             let config = OhosBftpdPollConfig::from_env(|_| Some(invalid.to_string()));
+             assert_eq!(
+                 config.total_timeout, OHOS_BFTPD_START_TIMEOUT,
+@@ -1094,7 +1098,12 @@ mod tests {
+         assert_eq!(plan.len(), 8);
+         assert_eq!(
+             plan[1],
+-            vec!["shell", "mkdir", "-p", "/data/storage/el2/base/files/dx/session"]
++            vec![
++                "shell",
++                "mkdir",
++                "-p",
++                "/data/storage/el2/base/files/dx/session"
++            ]
+         );
+         assert_eq!(
+             plan[2],
+@@ -1110,10 +1119,7 @@ mod tests {
+             plan[4],
+             vec!["file", "send", "/tmp/.env", "/data/local/tmp/dx/.env"]
+         );
+-        assert_eq!(
+-            plan[5].join(" "),
+-            "shell aa force-stop com.example.app"
+-        );
++        assert_eq!(plan[5].join(" "), "shell aa force-stop com.example.app");
+         assert_eq!(plan[6].join(" "), "install -r /tmp/app.hap");
+         assert_eq!(
+             plan[7].join(" "),
+@@ -1172,10 +1178,7 @@ mod tests {
+         assert_eq!(ohos_device_path(Path::new("/a//b"), "x"), "/a/b/x");
+         assert_eq!(ohos_device_path(Path::new("/a/b/"), ""), "/a/b");
+         assert_eq!(ohos_device_path(Path::new("/"), ""), "/");
+-        assert_eq!(
+-            ohos_device_path(Path::new("/a"), r"\b\c.so"),
+-            "/a/b/c.so"
+-        );
++        assert_eq!(ohos_device_path(Path::new("/a"), r"\b\c.so"), "/a/b/c.so");
+         assert_eq!(ohos_device_path(Path::new(""), "x"), "x");
+         assert_eq!(ohos_device_path(Path::new(""), ""), "");
+     }
+@@ -1208,10 +1211,8 @@ mod tests {
+     /// UT: asset override env injection adds only the missing key.
+     #[test]
+     fn ohos_env_with_override_dirs_injects_missing_keys_only() {
+-        let injected = ohos_env_with_override_dirs(
+-            &[],
+-            Path::new("/data/storage/el2/base/files/dx/"),
+-        );
++        let injected =
++            ohos_env_with_override_dirs(&[], Path::new("/data/storage/el2/base/files/dx/"));
+         assert_eq!(
+             injected,
+             vec![(
+@@ -1219,9 +1220,9 @@ mod tests {
+                 "/data/storage/el2/base/files/dx".to_string()
+             )]
+         );
+-        assert!(injected.iter().all(|(key, _)| {
+-            key != dioxus_cli_config::OHOS_SESSION_CACHE_DIR_ENV
+-        }));
++        assert!(injected
++            .iter()
++            .all(|(key, _)| { key != dioxus_cli_config::OHOS_SESSION_CACHE_DIR_ENV }));
+ 
+         let existing = vec![
+             (
+@@ -1255,7 +1256,10 @@ mod tests {
+     fn ohos_staged_patch_target_uses_asset_override_dir() {
+         assert_eq!(
+             ohos_staged_patch_target("libfoo-patch.so"),
+-            ohos_device_path(&dioxus_cli_config::ohos_asset_override_dir(), "libfoo-patch.so")
++            ohos_device_path(
++                &dioxus_cli_config::ohos_asset_override_dir(),
++                "libfoo-patch.so"
++            )
+         );
+         assert_eq!(
+             ohos_device_path(
+@@ -1527,7 +1531,8 @@ mod tests {
+     /// UT: a valid pid and lldb-server produce the attach plan without errors.
+     #[test]
+     fn ohos_debugger_attach_plan_or_err_returns_plan_on_success() {
+-        let server = Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
++        let server =
++            Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
+         let plan = ohos_debugger_attach_plan_or_err(
+             "vscode",
+             Some("SERIAL"),
+@@ -1555,9 +1560,8 @@ mod tests {
+             "/data/local/tmp/dx/lldb-server"
+         );
+ 
+-        let lldb = Path::new(
+-            "/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server",
+-        );
++        let lldb =
++            Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
+         let plan = ohos_debugger_attach_plan("vscode", Some("SERIAL"), 4321, lldb);
+         assert_eq!(plan.setup_commands.len(), 4);
+         assert_eq!(
+@@ -1621,12 +1625,10 @@ mod tests {
+     #[test]
+     fn ohos_debugger_plan_uses_single_host_port_constant() {
+         assert_eq!(OHOS_DEBUGGER_HOST_PORT, 10086);
+-        let lldb = Path::new(
+-            "/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server",
+-        );
++        let lldb =
++            Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
+         let plan = ohos_debugger_attach_plan("vscode", None, 4321, lldb);
+-        assert!(plan.setup_commands[3]
+-            .contains(&format!("tcp:{}", OHOS_DEBUGGER_HOST_PORT)));
++        assert!(plan.setup_commands[3].contains(&format!("tcp:{}", OHOS_DEBUGGER_HOST_PORT)));
+         assert!(plan
+             .attach_url
+             .contains(&format!("localhost:{}", OHOS_DEBUGGER_HOST_PORT)));
+@@ -1653,7 +1655,10 @@ mod tests {
+             .find("async fn cleanup_ohos_port_forwards(")
+             .expect("cleanup_ohos_port_forwards must exist");
+         let rest = &runner[start..];
+-        let end = rest.find("\n    }\n").map(|index| index + 7).unwrap_or(rest.len());
++        let end = rest
++            .find("\n    }\n")
++            .map(|index| index + 7)
++            .unwrap_or(rest.len());
+         let body = &rest[..end];
+         assert!(body.contains("OHOS_DEBUGGER_HOST_PORT"), "{body}");
+         assert!(!body.contains("10086"), "{body}");
+@@ -1684,16 +1689,11 @@ mod tests {
+             );
+         }
+ 
+-        let server = Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
+-        let error = ohos_debugger_attach_plan_or_err(
+-            "vscode",
+-            None,
+-            "com.example.app",
+-            "",
+-            server,
+-        )
+-        .expect_err("empty pid output must fail")
+-        .to_string();
++        let server =
++            Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
++        let error = ohos_debugger_attach_plan_or_err("vscode", None, "com.example.app", "", server)
++            .expect_err("empty pid output must fail")
++            .to_string();
+         assert!(error.contains("com.example.app"), "{error}");
+     }
+ 
+@@ -2101,10 +2101,11 @@ exit 0
+             "{start_error}"
+         );
+ 
+-        let not_started = ensure_ohos_bftpd_with(&hdc, Some("ps_missing"), "com.example.app", config)
+-            .await
+-            .expect_err("missing bftpd should time out")
+-            .to_string();
++        let not_started =
++            ensure_ohos_bftpd_with(&hdc, Some("ps_missing"), "com.example.app", config)
++                .await
++                .expect_err("missing bftpd should time out")
++                .to_string();
+         assert!(
+             not_started.contains("bftpd did not start in time"),
+             "{not_started}"
+@@ -2186,7 +2187,10 @@ exit 0
+             .expect_err("polling ps failure must time out")
+             .to_string();
+         assert!(error.contains("bftpd did not start in time"), "{error}");
+-        assert!(!error.contains("Failed to inspect OpenHarmony processes"), "{error}");
++        assert!(
++            !error.contains("Failed to inspect OpenHarmony processes"),
++            "{error}"
++        );
+     }
+ 
+     #[tokio::test]
+diff --git a/packages/cli/src/build/ohos_project/tests.rs b/packages/cli/src/build/ohos_project/tests.rs
+index 8542522c59215a1dae7a2cecf5e92a68cdf9b4c7..39ed0a292f9fc127d844999c727b0840a564ea1a 100644
+--- a/packages/cli/src/build/ohos_project/tests.rs
++++ b/packages/cli/src/build/ohos_project/tests.rs
+@@ -728,5 +728,8 @@ fn placeholder_icon_writes_when_missing() {
+     let missing = dir.path().join("missing.png");
+     assert!(!missing.exists());
+     write_ohos_placeholder_png(&missing).expect("write placeholder");
+-    assert_eq!(fs::read(&missing).expect("read placeholder"), PLACEHOLDER_PNG);
++    assert_eq!(
++        fs::read(&missing).expect("read placeholder"),
++        PLACEHOLDER_PNG
++    );
+ }
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 63242ed15997138b9a5b5763d691811263125ccf..71975b06a589a3c06522eeadd675cebea070febf 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -717,10 +717,7 @@ impl BuildRequest {
+ 
+         let target_kinds = if args.example.is_some() {
+             vec![TargetKind::Example]
+-        } else if matches!(
+-            platform,
+-            Platform::Ios | Platform::Android | Platform::Ohos
+-        ) {
++        } else if matches!(platform, Platform::Ios | Platform::Android | Platform::Ohos) {
+             vec![TargetKind::CDyLib, TargetKind::Bin]
+         } else {
+             vec![TargetKind::Bin]
+@@ -737,10 +734,7 @@ impl BuildRequest {
+                     return Some(default_run.to_string());
+                 }
+ 
+-                if matches!(
+-                    platform,
+-                    Platform::Ios | Platform::Android | Platform::Ohos
+-                ) {
++                if matches!(platform, Platform::Ios | Platform::Android | Platform::Ohos) {
+                     let mobile_libraries = main_package
+                         .targets
+                         .iter()
+@@ -4169,9 +4163,7 @@ impl BuildRequest {
+     /// cdylib links against, so a path-pinned tao/wry needs the matching
+     /// checkout here as well.
+     fn ohos_ability_setup(root: &Path) -> Result<(Vec<OhosAbilityDep>, Vec<OhosAbilityModule>)> {
+-        let Some(source) =
+-            std::env::var_os(super::OHOS_ABILITY_SRC_ENV).map(PathBuf::from)
+-        else {
++        let Some(source) = std::env::var_os(super::OHOS_ABILITY_SRC_ENV).map(PathBuf::from) else {
+             return Ok((
+                 OHOS_ABILITY_PACKAGES
+                     .iter()
+@@ -5222,9 +5214,7 @@ mod tests {
+         let source = SOURCE.replace("\r\n", "\n");
+         let prod = source.split("#[cfg(test)]").next().unwrap();
+         let signature = "pub(crate) async fn new(args: &TargetArgs, workspace: Arc<Workspace>) -> Result<Self> {";
+-        let start = prod
+-            .find(signature)
+-            .expect("BuildRequest::new must exist");
++        let start = prod.find(signature).expect("BuildRequest::new must exist");
+         let rest = &prod[start..];
+         let end = rest
+             .find("\n    }\n")
+@@ -6365,14 +6355,8 @@ mod tests {
+         );
+         assert!(rewrite_doc.contains("workspace:*"), "{rewrite_doc}");
+         let hap_doc = doc_block_before(production, "resolve_ohos_hap_path");
+-        assert!(
+-            hap_doc.contains("Resolve the final HAP path"),
+-            "{hap_doc}"
+-        );
+-        assert!(
+-            !hap_doc.contains("Upstream plugin packages"),
+-            "{hap_doc}"
+-        );
++        assert!(hap_doc.contains("Resolve the final HAP path"), "{hap_doc}");
++        assert!(!hap_doc.contains("Upstream plugin packages"), "{hap_doc}");
+     }
+ 
+     /// UT: default description uses a neutral suffix and never a placeholder sentence.
+diff --git a/packages/cli/src/cli/ohos_scaffold.rs b/packages/cli/src/cli/ohos_scaffold.rs
+index 6027f17983bbbad8657930512a7e6895bc3eb837..397481e812c3e15aae3aff61b83c584aceec5bac 100644
+--- a/packages/cli/src/cli/ohos_scaffold.rs
++++ b/packages/cli/src/cli/ohos_scaffold.rs
+@@ -270,8 +270,9 @@ fn update_ohos_cargo_toml_with_env(
+ 
+     let sibling_crates = match options.dioxus_path.as_deref() {
+         Some(path) => find_sibling_ability_crates(path),
+-        None => env_ability_src
+-            .and_then(|src| ability_crates_in(&src.join(OHOS_ABILITY_CRATES_SUBDIR))),
++        None => {
++            env_ability_src.and_then(|src| ability_crates_in(&src.join(OHOS_ABILITY_CRATES_SUBDIR)))
++        }
+     };
+     let target = ensure_table(&mut doc["target"])?;
+     let ohos_target = ensure_child_table(target, r#"cfg(target_env = "ohos")"#)?;
+diff --git a/packages/cli/src/cli/ohos_scaffold/tests.rs b/packages/cli/src/cli/ohos_scaffold/tests.rs
+index 268f66c6630f383aaaf72a7365acd5c7d34bb091..44df3220dc462bc7219f8a4a928f884fa0f42cfd 100644
+--- a/packages/cli/src/cli/ohos_scaffold/tests.rs
++++ b/packages/cli/src/cli/ohos_scaffold/tests.rs
+@@ -921,8 +921,7 @@ fn ability_src_env_constant_is_used() {
+     let ohos = include_str!("../../build/ohos.rs").replace("\r\n", "\n");
+     let ohos_production = ohos.split("#[cfg(test)]").next().unwrap_or(&ohos);
+     assert!(
+-        ohos_production
+-            .contains("const OHOS_ABILITY_SRC_ENV: &str = \"DIOXUS_OHOS_ABILITY_SRC\";"),
++        ohos_production.contains("const OHOS_ABILITY_SRC_ENV: &str = \"DIOXUS_OHOS_ABILITY_SRC\";"),
+         "ohos.rs must define OHOS_ABILITY_SRC_ENV with the env name"
+     );
+ 

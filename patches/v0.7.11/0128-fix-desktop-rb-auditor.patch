@@ -1,0 +1,289 @@
+From acc7a4d4d8de820e872c8cf52f6c8779d1327645 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 15:59:40 +0800
+Subject: [PATCH 128/143] =?UTF-8?q?fix(desktop):=20=E6=94=B6=E6=95=9B=20rb?=
+ =?UTF-8?q?-auditor=20=E5=AE=A1=E6=9F=A5=E5=8F=91=E7=8E=B0=E5=B9=B6?=
+ =?UTF-8?q?=E8=A1=A5=E9=BD=90=E6=B3=A8=E9=87=8A=E4=B8=8E=E9=94=99=E8=AF=AF?=
+ =?UTF-8?q?=E8=B7=AF=E5=BE=84?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 按 rb-auditor 审查意见修正文档、注释、安全说明与错误处理路径，保持实现与产物一致。
+
+改动概述:
+- protocol: 非 OHOS 文件对话框 metadata 读取失败时返回 500 错误响应并记录日志。
+- app/menubar/launch_ohos: 合并重复文档、修正失效文档链接，补充 PANIC-SAFETY 与 SAFETY 说明。
+- clipboard/shortcut/trayicon: 移除无依据 allow，统一注销路径与占位类型文档。
+- dioxus launch: 为新增单测补齐 UT/Brief 文档头。
+- openspec: 同步 proposal/design/spec 中的 Windows 菜单错误、空响应测试 helper、HotKey API 与 set_var 说明。
+
+测试情况:
+- cargo fmt
+- cargo test -p dioxus-desktop (257 lib + 3 integration passed)
+- cargo test -p dioxus --features desktop (5 lib + 5 integration passed)
+- cargo clippy -p dioxus-desktop -p dioxus --all-targets -- -D warnings
+- scripts/host-check.ps1 全子项 PASS（含 runner ohos target）
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/desktop/src/app.rs         | 28 ++++++++++++----------------
+ packages/desktop/src/clipboard.rs   |  1 -
+ packages/desktop/src/launch_ohos.rs | 21 +++++++++++++--------
+ packages/desktop/src/menubar.rs     |  3 +++
+ packages/desktop/src/protocol.rs    | 18 +++++++++++++++++-
+ packages/desktop/src/shortcut.rs    |  2 +-
+ packages/desktop/src/trayicon.rs    |  5 +++--
+ packages/dioxus/src/launch.rs       | 10 ++++++++++
+ 8 files changed, 59 insertions(+), 29 deletions(-)
+
+diff --git a/packages/desktop/src/app.rs b/packages/desktop/src/app.rs
+index 25cc4e54122da2c3264cd5f2cfdb75fa3e1f0c53..82482297ec4d4ac2361d767b4ec3eb99269676af 100644
+--- a/packages/desktop/src/app.rs
++++ b/packages/desktop/src/app.rs
+@@ -142,20 +142,13 @@ impl App {
+     /// Applies an event to the shared handlers and resets the control flow to
+     /// `ControlFlow::Wait`.
+     ///
+-    /// On OHOS a failed root window creation sets `ControlFlow::Exit` during the
+-    /// `Init` start cause; the OHOS event loop callback copies `app.control_flow`
+-    /// back to tao at the end of that callback. Even though `tick` resets the
+-    /// flow to `Wait` for later events, `root_window_failed` makes any repeated
+-    /// `Init` decide `Exit` again without touching the consumed config.
+-    /// Resets `control_flow` to `Wait` for the current event and dispatches the
+-    /// event to handlers.
+-    ///
+-    /// The reset is intentional: on OHOS a root window creation failure sets
+-    /// `ControlFlow::Exit` for that callback via [`apply_root_window_failure`],
+-    /// and the event loop copies `app.control_flow` after every callback. If
+-    /// the platform delivers another `Init` later, `tick` resets to `Wait`
+-    /// first and [`next_root_window_init_action`] sees `root_window_failed`
+-    /// and re-enters `Exit`.
++    /// The reset is intentional: on OHOS a failed root window creation sets
++    /// `ControlFlow::Exit` during the `Init` start cause via
++    /// `apply_root_window_failure`, and the OHOS event loop callback copies
++    /// `app.control_flow` back to tao after every callback. Even though `tick`
++    /// resets the flow to `Wait` for later events, `root_window_failed` makes
++    /// any repeated `Init` call `next_root_window_init_action` and re-enter
++    /// `Exit` without touching the consumed config.
+     pub fn tick(&mut self, window_event: &Event<'_, UserWindowEvent>) {
+         self.control_flow = ControlFlow::Wait;
+         self.shared
+@@ -414,12 +407,12 @@ impl App {
+     /// Handles the event loop's `Init` start cause by creating the root window.
+     ///
+     /// On OpenHarmony the root window creation is fallible. The
+-    /// [`next_root_window_init_action`] decision is taken before any `cfg` field
++    /// `next_root_window_init_action` decision is taken before any `cfg` field
+     /// is read: `Ignore` and `Exit` return without touching `cfg`, and `Create`
+     /// reads the `cfg.window` fields only after the
+     /// `let (Some(virtual_dom), Some(mut cfg))` binding. A `try_new` failure
+     /// records `root_window_failed`, forces `ControlFlow::Exit` via
+-    /// [`apply_root_window_failure`], logs the message and returns without
++    /// `apply_root_window_failure`, logs the message and returns without
+     /// inserting into `webviews`.
+     ///
+     /// Non-OHOS targets keep the fail-fast `WebviewInstance::new` path.
+@@ -482,6 +475,9 @@ impl App {
+ 
+         #[cfg(not(target_env = "ohos"))]
+         {
++            // PANIC-SAFETY: the non-OHOS `Init` handler runs after `App::new`
++            // has stored the VirtualDom and Config; missing inputs are a
++            // fail-fast contract inherited from the previous implementation.
+             let virtual_dom = virtual_dom.expect("Virtualdom should be set before initialization");
+             #[allow(unused_mut)]
+             let mut cfg = cfg.expect("Config should be set before initialization");
+diff --git a/packages/desktop/src/clipboard.rs b/packages/desktop/src/clipboard.rs
+index a13e669e852548010d58444efcbc10446a612c4b..d4057f6f2de7a80ec34fdc73b40ee8bf04384e79 100644
+--- a/packages/desktop/src/clipboard.rs
++++ b/packages/desktop/src/clipboard.rs
+@@ -71,7 +71,6 @@ pub fn validate_rgba(rgba: &[u8], width: u32, height: u32) -> Result<(), String>
+ /// (`API 13`, `API-13`, `API_13`) or the single token `api13`, so `API 130`
+ /// does not match. A bare `authorization` or isolated `201` is not treated
+ /// as a permission refusal.
+-#[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ pub(crate) fn read_error_degrades(message: &str) -> bool {
+     let lower = message.to_ascii_lowercase();
+     if lower.contains("read_pasteboard")
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+index dda72c97c14f7a21af36f0266e2a8c244c7e9129..d6c59f6a81a330979229abd86bc54c253cf96daa 100644
+--- a/packages/desktop/src/launch_ohos.rs
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -66,6 +66,9 @@ fn load_debug_env_file() {
+     };
+ 
+     for (key, value) in entries {
++        // SAFETY: startup runs on the single NAPI main thread before any app
++        // threads or windows are created, so no other thread reads the
++        // environment while these variables are set.
+         unsafe { std::env::set_var(key, value) };
+     }
+ }
+@@ -262,10 +265,10 @@ fn setup_ohos_runtime(desktop_config: &mut Config) -> Result<(), String> {
+ ///
+ /// OHOS's tao `EventLoop::run` registers a platform callback and returns
+ /// immediately, so this entry point returns unit instead of `!`. The NAPI
+-/// `#[ability]` init callback calls this function synchronously and then
+-/// installs the lifecycle callback via `create_lifecycle_handle`; the Ability
+-/// lifecycle drives the app through that callback channel after this function
+-/// has returned.
++/// `#[ability]` init callback calls this function synchronously and installs
++/// the lifecycle handle via `create_lifecycle_handle`; the Ability lifecycle
++/// drives the app through that callback channel after this function has
++/// returned.
+ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) {
+     load_debug_env_file();
+ 
+@@ -349,8 +352,9 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+ /// Launches the WebView and runs the event loop, with configuration and root props.
+ ///
+ /// OHOS's `EventLoop::run` registers a platform callback and returns
+-/// immediately, so this entry point returns unit. The NAPI init callback has
+-/// already installed the lifecycle handle via `create_lifecycle_handle`.
++/// immediately, so this entry point returns unit. The NAPI `#[ability]` init
++/// callback calls this function synchronously and installs the lifecycle handle
++/// via `create_lifecycle_handle`.
+ pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) {
+     {
+         launch_virtual_dom_blocking(virtual_dom, desktop_config);
+@@ -360,8 +364,9 @@ pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) {
+ /// Launches the WebView and runs the event loop, with configuration and root props.
+ ///
+ /// OHOS's `EventLoop::run` registers a platform callback and returns
+-/// immediately, so this entry point returns unit. The NAPI init callback has
+-/// already installed the lifecycle handle via `create_lifecycle_handle`.
++/// immediately, so this entry point returns unit. The NAPI `#[ability]` init
++/// callback calls this function synchronously and installs the lifecycle handle
++/// via `create_lifecycle_handle`.
+ pub fn launch(
+     root: fn() -> Element,
+     contexts: Vec<Box<dyn Fn() -> Box<dyn Any> + Send + Sync>>,
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index 96a55150ae6b7ea87cc6672db0d4883746f21111..31d93cba9225d9af2111953710d52ae8a3407673 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -73,6 +73,9 @@ mod desktop_platforms {
+     pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String> {
+         #[cfg(target_os = "windows")]
+         unsafe {
++            // SAFETY: `window.hwnd()` is valid for the live tao window on the
++            // main thread during window creation, and `init_for_hwnd` requires
++            // that HWND for this window.
+             use tao::platform::windows::WindowExtWindows;
+             menu.init_for_hwnd(window.hwnd())
+                 .map_err(|err| format!("failed to initialize the Windows menu bar: {err}"))?;
+diff --git a/packages/desktop/src/protocol.rs b/packages/desktop/src/protocol.rs
+index 60b9a5ba96bf04ed1b28417548802885e463dd58..cda3b488939fe02b1c21bcceb4be7a3a9e9f6a10 100644
+--- a/packages/desktop/src/protocol.rs
++++ b/packages/desktop/src/protocol.rs
+@@ -367,7 +367,15 @@ fn respond_to_file_dialog(
+ 
+     #[cfg(not(target_env = "ohos"))]
+     for path in file_list {
+-        let entry = serialized_file_entry(path, &file_dialog.target_name)?;
++        let entry = match serialized_file_entry(path, &file_dialog.target_name) {
++            Ok(entry) => entry,
++            Err(err) => {
++                let message = format!("failed to read the selected file metadata: {err:?}");
++                tracing::error!("{message}");
++                responder.respond(file_dialog_error_response(&message));
++                return Err(err);
++            }
++        };
+         file_dialog.values.insert(position_of_entry, entry);
+     }
+ 
+@@ -864,5 +872,13 @@ mod tests {
+             respond.contains("failed to build the file dialog response"),
+             "respond: {respond}"
+         );
++        assert!(
++            respond.contains("failed to read the selected file metadata"),
++            "respond: {respond}"
++        );
++        assert!(
++            respond.contains("responder.respond(file_dialog_error_response(&message))"),
++            "respond: {respond}"
++        );
+     }
+ }
+diff --git a/packages/desktop/src/shortcut.rs b/packages/desktop/src/shortcut.rs
+index 8a1abb53d45ff2f8843dc919da089979f5934b06..3a0918e88fe8534a3d11768d70fa6866a133d320 100644
+--- a/packages/desktop/src/shortcut.rs
++++ b/packages/desktop/src/shortcut.rs
+@@ -460,7 +460,7 @@ pub mod ohos_model {
+         /// Successful entries are removed; failed or missing entries stay and
+         /// the first error is returned.
+         ///
+-        /// Only host tests call this directly: the OHOS
++        /// Only host tests call this directly; on OHOS the production
+         /// `GlobalHotKeyManager::unregister_all` validates hotkeys first through
+         /// `unregister_all_hotkeys`.
+         #[cfg(any(test, not(target_env = "ohos")))]
+diff --git a/packages/desktop/src/trayicon.rs b/packages/desktop/src/trayicon.rs
+index f684a4f09aacca45e1766624418dddea128d133b..4cdaddd6cb429ae0c3bc6bf55e7484ecf5abf2a8 100644
+--- a/packages/desktop/src/trayicon.rs
++++ b/packages/desktop/src/trayicon.rs
+@@ -13,8 +13,9 @@ pub type DioxusTrayMenu = tray_icon::menu::Menu;
+ ///
+ /// Placeholder kept only for API name compatibility with desktop builds. On
+ /// OHOS use `TrayItem`/`TrayIconImage` with `add`/`remove`/`update_*` instead;
+-/// `init_tray_icon` and `default_tray_icon` are compiled only for desktop
+-/// non-OHOS targets.
++/// `init_tray_icon` and `default_tray_icon` compile on all targets, with the
++/// desktop non-OHOS branch building the real tray and the iOS/Android/OHOS
++/// branch consuming the placeholder.
+ #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+ pub type DioxusTrayMenu = ();
+ 
+diff --git a/packages/dioxus/src/launch.rs b/packages/dioxus/src/launch.rs
+index dbbd70ecc9edfd68d713787403a71cfba52c9353..f41065014a06bbc2b82cd2a632722c0b8ec0c0bb 100644
+--- a/packages/dioxus/src/launch.rs
++++ b/packages/dioxus/src/launch.rs
+@@ -451,6 +451,8 @@ mod tests {
+         Some(addr.parse().expect("test socket address should parse"))
+     }
+ 
++    /// UT for `server_url_from_devserver`.
++    /// # Brief: IPv4, IPv6 and default fallback URLs are formatted from optional socket addresses.
+     #[test]
+     fn ut_server_url_from_devserver_matrix() {
+         assert_eq!(
+@@ -468,6 +470,8 @@ mod tests {
+         assert_eq!(server_url_from_devserver(None), "http://127.0.0.1:8080");
+     }
+ 
++    /// UT for `server_url_from_env`.
++    /// # Brief: all IP/port presence combinations use defaults independently.
+     #[test]
+     fn ut_server_url_from_env_matrix() {
+         assert_eq!(
+@@ -526,6 +530,8 @@ mod tests {
+         }
+     }
+ 
++    /// UT for `resolve_devserver_url`.
++    /// # Brief: env combinations are serialized and restored, with cli-config fallback behavior.
+     #[test]
+     fn ut_resolve_devserver_url_env_combinations() {
+         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+@@ -557,6 +563,8 @@ mod tests {
+         assert_eq!(resolve_devserver_url(), "http://not-an-ip:9123");
+     }
+ 
++    /// UT for `packages/dioxus/Cargo.toml` feature and target dependency comments.
++    /// # Brief: comments cover non-OHOS/no cfg guard/mobile/default/--no-default-features/tokio_runtime and feature lists stay unchanged.
+     #[test]
+     fn ut_dioxus_cargo_desktop_feature_comment_source() {
+         let cargo = include_str!("../Cargo.toml");
+@@ -606,6 +614,8 @@ mod tests {
+         assert!(desktop_section.contains("features = [\"tokio_runtime\"]"));
+     }
+ 
++    /// UT for fullstack server URL wiring and launch docs.
++    /// # Brief: production uses devserver_raw_addr via resolve_devserver_url, documents the OHOS NAPI unit return, and has no file-level allow(unused).
+     #[test]
+     fn ut_launch_fullstack_url_and_docs_source() {
+         let production = include_str!("launch.rs")

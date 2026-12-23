@@ -1,0 +1,238 @@
+From b16d48b423178650be5a23b7fce99ffbfa0de80d Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 12:47:08 +0800
+Subject: [PATCH 110/143] =?UTF-8?q?test(cli):=20=E8=A1=A5=E9=BD=90=20OHOS?=
+ =?UTF-8?q?=20=E5=90=AF=E5=8A=A8=E8=A7=84=E5=88=92=E4=B8=8E=E6=8E=A2?=
+ =?UTF-8?q?=E9=92=88=E8=BE=B9=E7=95=8C=E6=B5=8B=E8=AF=95=E5=B9=B6=E6=94=B6?=
+ =?UTF-8?q?=E6=95=9B=E4=BB=A3=E7=A0=81=E5=8D=AB=E7=94=9F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 补齐 OHOS 启动规划、设备路径、回滚计划与探针清理的对抗性边界测试
+- 移除 TempKeychain 无依据的 allow(dead_code) 与未使用 password 字段
+
+改动概述:
+- ohos_open_command_plan 改用 ohos_device_path(dir, ".env") 生成 env 目标，避免根目录/空目录出现 //.env
+- 修正 probe_writable_dir 与 ability_crates_candidates 文档与实现语义一致
+- 新增 session_cache_dir、清理不可读目录、hdc 启动失败传播、lldb 退出日志测试
+
+测试情况:
+- cargo test -p dioxus-cli-config --lib 22 passed
+- cargo test -p dioxus-cli --bin dx 405 passed
+- cargo clippy -p dioxus-cli -p dioxus-cli-config --all-targets -- -D warnings 通过
+
+关联:
+- Change: ohos-adaptation-fixes-r5-p1
+---
+ packages/cli-config/src/lib.rs          | 27 ++++++++++++--
+ packages/cli/src/build/builder/tests.rs | 27 ++++++++++++++
+ packages/cli/src/build/ohos_deploy.rs   | 47 +++++++++++++++++++++++--
+ packages/cli/src/bundler/macos.rs       |  3 --
+ packages/cli/src/cli/ohos_scaffold.rs   |  6 ++--
+ 5 files changed, 101 insertions(+), 9 deletions(-)
+
+diff --git a/packages/cli-config/src/lib.rs b/packages/cli-config/src/lib.rs
+index b4c9d5d74c05c358949abaf99b76687b85d658af..81995f23716997fba171ee8dcef33ea11a274bcc 100644
+--- a/packages/cli-config/src/lib.rs
++++ b/packages/cli-config/src/lib.rs
+@@ -525,8 +525,9 @@ fn cleanup_stale_probe_files(dir: &Path, current_pid: u32) {
+ ///
+ /// Creates `dir` if needed and best-effort removes stale probe files left by other processes
+ /// (unrelated files and other probes owned by the current process are kept). A successful write
+-/// counts as writable even when removing the probe fails; any leftover probe is cleaned up by a
+-/// later probe. A failed write removes any partially written file and returns `false`.
++/// counts as writable even when removing the probe fails; a leftover probe is kept while its
++/// owning process lives and is removed by a later probe from another process. A failed write
++/// removes any partially written file and returns `false`.
+ pub fn probe_writable_dir(dir: &Path) -> bool {
+     probe_writable_dir_with(
+         dir,
+@@ -1047,4 +1048,26 @@ mod tests {
+             assert!(addr.is_some());
+         }
+     }
++
++    /// UT: `session_cache_dir` delegates to the pure precedence helper on the current target.
++    #[test]
++    fn ut_session_cache_dir_matches_platform_precedence() {
++        let env = std::env::var(SESSION_CACHE_DIR).ok();
++        let expected = session_cache_dir_from(
++            cfg!(target_os = "android"),
++            cfg!(target_env = "ohos"),
++            env.as_deref(),
++            android_session_cache_dir(),
++            ohos_session_cache_dir(),
++        );
++        assert_eq!(session_cache_dir(), expected);
++    }
++
++    /// UT: stale probe cleanup is a no-op when the directory cannot be read.
++    #[test]
++    fn ut_cleanup_stale_probe_files_ignores_unreadable_dir() {
++        let missing = unique_temp_dir("cleanup_missing");
++        cleanup_stale_probe_files(&missing, std::process::id());
++        assert!(!missing.exists());
++    }
+ }
+diff --git a/packages/cli/src/build/builder/tests.rs b/packages/cli/src/build/builder/tests.rs
+index e5e628a88473d9d381f866c2982b266350d3a0d2..9641bbb124e57b9a2ee2cfefbb682e22bcfbf30d 100644
+--- a/packages/cli/src/build/builder/tests.rs
++++ b/packages/cli/src/build/builder/tests.rs
+@@ -275,6 +275,33 @@ fn read_hdc_log(log: &Path) -> Vec<String> {
+         .collect()
+ }
+ 
++/// UT: a missing hdc executable is reported with the failing command label.
++#[tokio::test]
++async fn execute_ohos_open_commands_spawn_failure_propagates() {
++    let dir = tempfile::tempdir().expect("tempdir");
++    let missing = dir.path().join("missing-hdc");
++    let commands = vec![vec!["shell".to_string(), "aa".to_string()]];
++    let rollback = vec![vec!["rport".to_string(), "rm".to_string()]];
++    let error = format!(
++        "{:#}",
++        execute_ohos_open_commands_with_cleanup(&missing, &commands, &rollback)
++            .await
++            .expect_err("missing hdc must fail")
++    );
++    assert!(error.contains("Failed to run"), "{error}");
++    assert!(error.contains("hdc shell aa"), "{error}");
++}
++
++/// UT: a non-zero lldb-server exit is logged through the warning branch.
++#[test]
++fn log_ohos_lldb_exit_handles_failure() {
++    log_ohos_lldb_exit(LldbServerExit {
++        success: false,
++        summary: "OpenHarmony lldb-server exited with status 1".to_string(),
++        stderr: "boom".to_string(),
++    });
++}
++
+ /// UT: a mid-plan failure runs the rollback commands after the failing command.
+ #[tokio::test]
+ async fn execute_ohos_open_commands_runs_rollback_on_mid_plan_failure() {
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index 006f51187269c50b1577e59878138f7aa5b6ac91..c39ca56631cbb81692ae20c149f4238d006b8b42 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -347,18 +347,19 @@ pub(crate) fn ohos_open_command_plan(
+     ])];
+     let env_source = env_file.display().to_string();
+     for dir in remote_env_dirs {
++        let env_target = ohos_device_path(dir, ".env");
+         let dir = ohos_device_path(dir, "");
+         commands.push(command(&[
+             "shell".to_string(),
+             "mkdir".to_string(),
+             "-p".to_string(),
+-            dir.clone(),
++            dir,
+         ]));
+         commands.push(command(&[
+             "file".to_string(),
+             "send".to_string(),
+             env_source.clone(),
+-            format!("{dir}/.env"),
++            env_target,
+         ]));
+     }
+     commands.push(command(&ohos_force_stop_args(application_id)));
+@@ -1140,6 +1141,21 @@ mod tests {
+             vec!["file", "send", "/tmp/.env", "/data/local/tmp/dx/.env"]
+         );
+         assert!(plan.iter().flatten().all(|arg| !arg.contains('\\')));
++
++        let boundary = ohos_open_command_plan(
++            None,
++            "com.example.app",
++            8080,
++            Path::new("/tmp/app.hap"),
++            Path::new("/tmp/.env"),
++            &[PathBuf::from("/"), PathBuf::from("")],
++            &[],
++        );
++        assert_eq!(boundary[1], vec!["shell", "mkdir", "-p", "/"]);
++        assert_eq!(boundary[2], vec!["file", "send", "/tmp/.env", "/.env"]);
++        assert_eq!(boundary[3], vec!["shell", "mkdir", "-p", ""]);
++        assert_eq!(boundary[4], vec!["file", "send", "/tmp/.env", ".env"]);
++        assert!(boundary.iter().flatten().all(|arg| !arg.contains("//")));
+     }
+ 
+     /// UT: device path normalization handles Windows separators and empty components.
+@@ -1160,6 +1176,33 @@ mod tests {
+             ohos_device_path(Path::new("/a"), r"\b\c.so"),
+             "/a/b/c.so"
+         );
++        assert_eq!(ohos_device_path(Path::new(""), "x"), "x");
++        assert_eq!(ohos_device_path(Path::new(""), ""), "");
++    }
++
++    /// UT: the rollback plan removes the devserver `rport`, honoring a device selector.
++    #[test]
++    fn ohos_open_rollback_plan_removes_devserver_port() {
++        assert_eq!(
++            ohos_open_rollback_plan(None, 8080),
++            vec![vec![
++                "rport".to_string(),
++                "rm".to_string(),
++                "tcp:8080".to_string(),
++                "tcp:8080".to_string(),
++            ]]
++        );
++        assert_eq!(
++            ohos_open_rollback_plan(Some("SERIAL"), 10086),
++            vec![vec![
++                "-t".to_string(),
++                "SERIAL".to_string(),
++                "rport".to_string(),
++                "rm".to_string(),
++                "tcp:10086".to_string(),
++                "tcp:10086".to_string(),
++            ]]
++        );
+     }
+ 
+     /// UT: asset override env injection adds only the missing key.
+diff --git a/packages/cli/src/bundler/macos.rs b/packages/cli/src/bundler/macos.rs
+index 2cad2341d87830ad85beb75918474338cb0af145..0677ddea0ea9a7dfbd6c320a1e328ebc455725cf 100644
+--- a/packages/cli/src/bundler/macos.rs
++++ b/packages/cli/src/bundler/macos.rs
+@@ -754,7 +754,6 @@ async fn setup_temp_keychain(cert_base64: &str, password: &str) -> Result<TempKe
+ 
+     Ok(TempKeychain {
+         path: keychain_path,
+-        password: keychain_password.to_string(),
+     })
+ }
+ 
+@@ -965,10 +964,8 @@ struct SigningIdentity {
+ }
+ 
+ /// A temporary keychain created for CI certificate import.
+-#[allow(dead_code)]
+ struct TempKeychain {
+     path: PathBuf,
+-    password: String,
+ }
+ 
+ impl Drop for TempKeychain {
+diff --git a/packages/cli/src/cli/ohos_scaffold.rs b/packages/cli/src/cli/ohos_scaffold.rs
+index 880fb4a94fcdb276c0cbf9287620998db87d8619..6027f17983bbbad8657930512a7e6895bc3eb837 100644
+--- a/packages/cli/src/cli/ohos_scaffold.rs
++++ b/packages/cli/src/cli/ohos_scaffold.rs
+@@ -804,8 +804,10 @@ pub(crate) fn ability_crates_in(crates_dir: &Path) -> Option<AbilityCrates> {
+ ///
+ /// The explicit `DIOXUS_OHOS_ABILITY_SRC` override comes first, then
+ /// `deps-tauri3/openharmony-ability/crates` under every ancestor, then a
+-/// sibling `openharmony-ability/crates` under every ancestor. An override that
+-/// does not contain both crates is skipped in favour of the later candidates.
++/// sibling `openharmony-ability/crates` under every ancestor. Candidates are
++/// returned unvalidated; callers pick the first one that contains both crates
++/// via [`ability_crates_in`], so an override missing either crate falls through
++/// to the later candidates.
+ pub(crate) fn ability_crates_candidates(
+     dioxus_path: &Path,
+     env_src: Option<&Path>,

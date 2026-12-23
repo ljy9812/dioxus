@@ -1,0 +1,93 @@
+From 45bb5060a772f1460b6bded87b24fe9e2d8d10c7 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 16:22:35 +0800
+Subject: [PATCH 133/143] =?UTF-8?q?fix(manganis):=20invoker=20=E7=BC=BA?=
+ =?UTF-8?q?=E5=A4=B1=E9=94=99=E8=AF=AF=E6=96=87=E6=A1=88=E6=8C=87=E5=90=91?=
+ =?UTF-8?q?=E5=85=AC=E5=BC=80=20set=5Finvoker?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 未安装 invoker 时 ensure_available 与 invoke_plugin_method 的错误文案改为指向公开 API set_invoker。
+- 新增精确文案测试并扩展安装/清理行为断言。
+
+改动概述：
+- packages/manganis/manganis/src/ohos.rs：not_available_error 文案更新。
+- packages/manganis/manganis/src/ohos/tests.rs：新增 ohos_invoker_missing_error_message_is_stable，扩展 ohos_invoker_set_replace_clear。
+
+测试情况：
+- cargo test -p manganis --lib：13 passed，0 failed（doctest 失败为基线既有 README 资产缺失，另行处理）。
+
+关联 Change: ohos-adaptation-fixes-r5-p3
+---
+ packages/manganis/manganis/src/ohos.rs       |  2 +-
+ packages/manganis/manganis/src/ohos/tests.rs | 27 ++++++++++++++++++--
+ 2 files changed, 26 insertions(+), 3 deletions(-)
+
+diff --git a/packages/manganis/manganis/src/ohos.rs b/packages/manganis/manganis/src/ohos.rs
+index fd79214176b72ae76e2c4046e477c17ec7f9d9d3..d118e9e9f9220a9785ba2034aa2386f05b9918fc 100644
+--- a/packages/manganis/manganis/src/ohos.rs
++++ b/packages/manganis/manganis/src/ohos.rs
+@@ -23,7 +23,7 @@ pub type FfiInvoker = dyn Fn(&str, &str, &str) -> Pin<Box<dyn Future<Output = Re
+ static INVOKER: RwLock<Option<Arc<FfiInvoker>>> = RwLock::new(None);
+ 
+ fn not_available_error() -> String {
+-    "manganis OHOS FFI invoker is not available; call `install_ohos_ffi_invoker` from the desktop runtime".to_string()
++    "manganis OHOS FFI invoker is not available; install one via `set_invoker` from the desktop runtime".to_string()
+ }
+ 
+ /// Install or replace the global OHOS FFI invoker.
+diff --git a/packages/manganis/manganis/src/ohos/tests.rs b/packages/manganis/manganis/src/ohos/tests.rs
+index 1755617cdef46b98d342386f82dc1ecf4fb4989a..7282f8d63e1fe431370f4632885e9de070e0baca 100644
+--- a/packages/manganis/manganis/src/ohos/tests.rs
++++ b/packages/manganis/manganis/src/ohos/tests.rs
+@@ -61,6 +61,28 @@ impl Future for PendingThenReady {
+     }
+ }
+ 
++const EXPECTED_MISSING_ERROR: &str = "manganis OHOS FFI invoker is not available; install one via `set_invoker` from the desktop runtime";
++
++/// UT for the missing invoker error message.
++/// # Brief: both entry points return the exact message pointing at the public `set_invoker`.
++#[test]
++fn ohos_invoker_missing_error_message_is_stable() {
++    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++    clear_invoker();
++
++    let ensure_err = ensure_available().expect_err("invoker should be missing");
++    assert_eq!(ensure_err, EXPECTED_MISSING_ERROR);
++    assert!(ensure_err.contains("`set_invoker`"));
++    assert!(!ensure_err.contains("install_ohos_ffi_invoker"));
++
++    let invoke_err = block_on_ready(invoke_plugin_method("echo", "echo", &[]))
++        .expect_err("invoker should be missing");
++    assert_eq!(invoke_err, EXPECTED_MISSING_ERROR);
++    assert!(!invoke_err.contains("install_ohos_ffi_invoker"));
++
++    clear_invoker();
++}
++
+ #[test]
+ fn ohos_invoker_set_replace_clear() {
+     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+@@ -68,6 +90,7 @@ fn ohos_invoker_set_replace_clear() {
+ 
+     install_ffi_invoker_with(|_plugin, _method, _args| async { Ok("A".to_string()) });
+     assert!(is_available());
++    assert_eq!(ensure_available(), Ok(()));
+     assert_eq!(
+         block_on_ready(invoke_plugin_method("echo", "echo", &[])),
+         Ok("A".to_string())
+@@ -81,9 +104,9 @@ fn ohos_invoker_set_replace_clear() {
+ 
+     clear_invoker();
+     assert!(!is_available());
+-    assert_eq!(ensure_available(), Err(not_available_error()));
++    assert_eq!(ensure_available(), Err(EXPECTED_MISSING_ERROR.to_string()));
+     let err = block_on_ready(invoke_plugin_method("echo", "echo", &[])).unwrap_err();
+-    assert!(err.contains("not available"), "unexpected error: {err}");
++    assert_eq!(err, EXPECTED_MISSING_ERROR);
+     clear_invoker();
+ }
+ 

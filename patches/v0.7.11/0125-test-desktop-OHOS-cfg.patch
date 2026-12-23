@@ -1,0 +1,77 @@
+From 8c133ab31978c2fafcc4d0fb53a898e917ab8332 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 15:29:44 +0800
+Subject: [PATCH 125/143] =?UTF-8?q?test(desktop):=20=E8=A1=A5=E9=BD=90?=
+ =?UTF-8?q?=E5=BF=AB=E6=8D=B7=E9=94=AE=E6=B3=A8=E9=94=80=E6=88=90=E5=8A=9F?=
+ =?UTF-8?q?=E8=B7=AF=E5=BE=84=E6=B5=8B=E8=AF=95=E5=B9=B6=E6=94=B6=E6=95=9B?=
+ =?UTF-8?q?=20OHOS=20cfg?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 新增 ut_hotkey_table_unregister_hotkey_and_all_success，覆盖 unregister_hotkey 与 unregister_all_hotkeys 成功路径
+- 将 HotkeyTable::unregister_all 标注为仅 host 测试/非 OHOS 编译，消除 OHOS 目标 dead_code warning
+
+改动概述：
+- packages/desktop/src/shortcut.rs：新增成功路径单测；补充方法文档与 cfg 门控
+
+测试情况：
+- cargo test -p dioxus-desktop --lib ut_hotkey_table_unregister_hotkey_and_all_success：1 passed
+- cargo clippy -p dioxus-desktop -p dioxus --all-targets -- -D warnings：通过
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/desktop/src/shortcut.rs | 32 ++++++++++++++++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/packages/desktop/src/shortcut.rs b/packages/desktop/src/shortcut.rs
+index 3c75abb4be1624d6d6ad8fbbb83a73db030351be..8a1abb53d45ff2f8843dc919da089979f5934b06 100644
+--- a/packages/desktop/src/shortcut.rs
++++ b/packages/desktop/src/shortcut.rs
+@@ -459,6 +459,11 @@ pub mod ohos_model {
+         ///
+         /// Successful entries are removed; failed or missing entries stay and
+         /// the first error is returned.
++        ///
++        /// Only host tests call this directly: the OHOS
++        /// `GlobalHotKeyManager::unregister_all` validates hotkeys first through
++        /// `unregister_all_hotkeys`.
++        #[cfg(any(test, not(target_env = "ohos")))]
+         pub fn unregister_all(&mut self, ids: &[u32]) -> Result<(), HotkeyError> {
+             let mut first_error = None;
+             for &id in ids {
+@@ -2200,6 +2205,33 @@ mod tests {
+         assert!(state.released.is_empty());
+     }
+ 
++    /// UT for successful `unregister_hotkey` and `unregister_all_hotkeys` paths.
++    /// # Brief: valid registered hotkeys are released and removed; an all-valid list returns Ok.
++    #[test]
++    fn ut_hotkey_table_unregister_hotkey_and_all_success() {
++        let (backend, state) = MockBackend::new();
++        let mut table = HotkeyTable::new(backend);
++        let first = HotKey::from_str("ctrl+a").unwrap();
++        let second = HotKey::from_str("ctrl+b").unwrap();
++        assert!(table.register(first.clone()).is_ok());
++        assert!(table.register(second.clone()).is_ok());
++
++        assert!(table.unregister_hotkey(&first).is_ok());
++        assert!(!table.contains(first.id()));
++        assert!(table.contains(second.id()));
++
++        assert_eq!(
++            unregister_all_hotkeys(&mut table, std::slice::from_ref(&second)),
++            Ok(())
++        );
++        assert!(!table.contains(second.id()));
++        assert_eq!(unregister_all_hotkeys(&mut table, &[]), Ok(()));
++
++        let state = state.lock().unwrap_or_else(|e| e.into_inner());
++        assert_eq!(state.released, vec![first.id(), second.id()]);
++        assert!(state.active.is_empty());
++    }
++
+     /// UT for ShortcutRegistry validation order and manager unregister_all wiring.
+     /// # Brief: OHOS add_shortcut validates before the shortcuts lookup and removes the later validate call; manager unregister_all delegates to unregister_all_hotkeys without mapping ids.
+     #[test]

@@ -1,0 +1,73 @@
+From 320e05449bbb271ba2db3b2cab0bf43c09ad425a Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 16:13:08 +0800
+Subject: [PATCH 129/143] =?UTF-8?q?docs(openspec):=20=E4=BF=AE=E6=AD=A3?=
+ =?UTF-8?q?=E4=BA=8C=E8=BD=AE=E5=AE=A1=E8=AE=A1=E5=8F=91=E7=8E=B0=E7=9A=84?=
+ =?UTF-8?q?=E6=96=87=E6=A1=A3=E5=81=8F=E5=B7=AE=E4=B8=8E=E6=BA=90=E7=A0=81?=
+ =?UTF-8?q?=E6=96=AD=E8=A8=80?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 修正 openspec 中取消路径响应、Windows 菜单错误与 DevserverEnvGuard 说明，并加强源码断言。
+
+改动概述:
+- spec/design: 取消路径描述为序列化完整请求对象且 values 为空；精确 body 仅限定 empty_file_dialog_response() helper。
+- design/proposal: Windows 菜单初始化改为 map_err + "failed to initialize the Windows menu bar: {err}"；DevserverEnvGuard 说明覆盖 set/Drop。
+- menubar 测试: 断言 Windows 菜单错误文案。
+- protocol 测试: 移除重复断言，改为校验非 OHOS metadata 错误分支的文案、respond 与 return Err 顺序。
+
+测试情况:
+- cargo fmt
+- cargo test -p dioxus-desktop (257 + 3 passed)
+- cargo test -p dioxus --features desktop (5 + 5 passed)
+- cargo clippy -p dioxus-desktop -p dioxus --all-targets -- -D warnings
+- openspec validate ohos-adaptation-fixes-r5-p2 --strict
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/desktop/src/menubar.rs  |  4 ++++
+ packages/desktop/src/protocol.rs | 15 +++++++++++----
+ 2 files changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index 31d93cba9225d9af2111953710d52ae8a3407673..d5b8312618cfebe8aae3175fbb35ed57cdf9abfa 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -665,6 +665,10 @@ mod tests {
+         );
+         assert!(body.contains("map_err"), "body: {body}");
+         assert!(body.contains("init_for_hwnd"), "body: {body}");
++        assert!(
++            body.contains("failed to initialize the Windows menu bar: {err}"),
++            "body: {body}"
++        );
+         assert!(body.contains("init_for_nsapp"), "body: {body}");
+         assert!(!body.contains(".unwrap()"), "body: {body}");
+     }
+diff --git a/packages/desktop/src/protocol.rs b/packages/desktop/src/protocol.rs
+index cda3b488939fe02b1c21bcceb4be7a3a9e9f6a10..3fe5a6f5200372206307c32e296ccb281fca8eac 100644
+--- a/packages/desktop/src/protocol.rs
++++ b/packages/desktop/src/protocol.rs
+@@ -876,9 +876,16 @@ mod tests {
+             respond.contains("failed to read the selected file metadata"),
+             "respond: {respond}"
+         );
+-        assert!(
+-            respond.contains("responder.respond(file_dialog_error_response(&message))"),
+-            "respond: {respond}"
+-        );
++        let non_ohos_start = respond.find("#[cfg(not(target_env = \"ohos\"))]").unwrap();
++        let non_ohos = &respond[non_ohos_start..];
++        let metadata_pos = non_ohos
++            .find("failed to read the selected file metadata")
++            .unwrap();
++        let respond_pos = non_ohos[metadata_pos..]
++            .find("responder.respond(file_dialog_error_response(&message))")
++            .unwrap()
++            + metadata_pos;
++        let return_pos = non_ohos[respond_pos..].find("return Err(err);").unwrap() + respond_pos;
++        assert!(metadata_pos < respond_pos && respond_pos < return_pos);
+     }
+ }

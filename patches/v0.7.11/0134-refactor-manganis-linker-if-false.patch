@@ -1,0 +1,112 @@
+From 2c0a3487e7a4b427dbb37eb8628aa96d66778c2c Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 16:23:31 +0800
+Subject: [PATCH 134/143] =?UTF-8?q?refactor(manganis):=20=E5=88=A0?=
+ =?UTF-8?q?=E9=99=A4=20linker=20=E7=94=9F=E6=88=90=E5=99=A8=E4=B8=AD?=
+ =?UTF-8?q?=E7=9A=84=20if=20false=20=E6=AD=BB=E5=88=86=E6=94=AF?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 删除恒假的 used_attr 分支与两处插值，资产 link section 输出 token 保持不变。
+- 新增输出保持、内部 helper 保留 #[used] 与源码守卫测试。
+
+改动概述：
+- packages/manganis/manganis-macro/src/linker.rs：移除 used_attr 与测试模块新增。
+
+测试情况：
+- cargo test -p manganis-macro：24 + 2 + 7 passed，0 failed。
+
+关联 Change: ohos-adaptation-fixes-r5-p3
+---
+ .../manganis/manganis-macro/src/linker.rs     | 59 ++++++++++++++++---
+ 1 file changed, 51 insertions(+), 8 deletions(-)
+
+diff --git a/packages/manganis/manganis-macro/src/linker.rs b/packages/manganis/manganis-macro/src/linker.rs
+index c1b0e80d1757e1abfb7926810e9cbc67902bdb93..b346c79e8e1def2e8b8d93dac74af39a701c3c6d 100644
+--- a/packages/manganis/manganis-macro/src/linker.rs
++++ b/packages/manganis/manganis-macro/src/linker.rs
+@@ -51,12 +51,6 @@ pub fn generate_link_section(asset: impl ToTokens, asset_hash: &str) -> TokenStr
+     let export_name = syn::LitStr::new(&format!("{}{}", prefix_current, hash), position);
+     let legacy_export_name = syn::LitStr::new(&format!("{}{}", prefix_legacy, hash), position);
+ 
+-    let used_attr = if false {
+-        quote! { #[used] }
+-    } else {
+-        quote! {}
+-    };
+-
+     quote! {
+         // We bundle both the legacy and new link sections for compatibility.
+         static __LEGACY_LINK_SECTION: &'static [u8] = {
+@@ -64,7 +58,6 @@ pub fn generate_link_section(asset: impl ToTokens, asset_hash: &str) -> TokenStr
+             const __BYTES: &[u8] = __BUFFER.as_ref();
+             const __LEN: usize = __BYTES.len();
+ 
+-            #used_attr
+             #[unsafe(export_name = #legacy_export_name)]
+             static __LINK_SECTION: [u8; __LEN] = #copy_bytes_fn(__BYTES);
+             &__LINK_SECTION
+@@ -75,10 +68,60 @@ pub fn generate_link_section(asset: impl ToTokens, asset_hash: &str) -> TokenStr
+             const __BYTES: &[u8] = __BUFFER.as_ref();
+             const __LEN: usize = __BYTES.len();
+ 
+-            #used_attr
+             #[unsafe(export_name = #export_name)]
+             static __LINK_SECTION: [u8; __LEN] = #copy_bytes_fn(__BYTES);
+             &__LINK_SECTION
+         };
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use quote::quote;
++
++    /// UT for asset link section output.
++    /// # Brief: both export symbols are emitted without `#[used]`.
++    #[test]
++    fn linker_asset_section_output_unchanged() {
++        let output = generate_link_section(quote! { MANGANIS_ASSET }, "deadbeef").to_string();
++        assert!(
++            output.contains("export_name = \"__ASSETS__deadbeef\""),
++            "missing __ASSETS__ symbol: {output}"
++        );
++        assert!(
++            output.contains("export_name = \"__MANGANIS__deadbeef\""),
++            "missing __MANGANIS__ symbol: {output}"
++        );
++        assert!(!output.contains("used"), "unexpected used attribute: {output}");
++    }
++
++    /// UT for the generic link section helper.
++    /// # Brief: the inner helper keeps both `#[used]` attributes.
++    #[test]
++    fn linker_inner_section_keeps_used() {
++        let output = generate_link_section_inner(
++            quote! { ITEM },
++            "deadbeef",
++            "__ASSETS__",
++            quote! { serialize_item },
++            quote! { copy_bytes },
++            quote! { Buffer },
++        )
++        .to_string();
++        assert_eq!(output.matches("# [used]").count(), 2, "output: {output}");
++    }
++
++    /// UT for the linker source guard.
++    /// # Brief: the production segment has no `if false` dead branch or `used_attr` binding.
++    #[test]
++    fn linker_source_has_no_dead_branch() {
++        let source = include_str!("linker.rs");
++        let production = source
++            .split("#[cfg(test)]")
++            .next()
++            .expect("production segment");
++        assert!(!production.contains("if false"), "dead branch still present");
++        assert!(!production.contains("used_attr"), "used_attr still present");
++    }
++}

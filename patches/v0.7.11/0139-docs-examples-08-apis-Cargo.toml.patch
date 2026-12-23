@@ -1,0 +1,224 @@
+From 5fd55dea83a07b74034fd2a3467f66a0fd0f5ebc Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 16:37:19 +0800
+Subject: [PATCH 139/143] =?UTF-8?q?docs(examples):=20=E8=A1=A5=E5=85=85=20?=
+ =?UTF-8?q?08-apis=20=E5=8D=A0=E4=BD=8D=E7=A4=BA=E4=BE=8B=E5=B9=B3?=
+ =?UTF-8?q?=E5=8F=B0=E6=94=AF=E6=8C=81=E4=B8=8E=E6=A0=B9=20Cargo.toml=20?=
+ =?UTF-8?q?=E9=85=8D=E7=BD=AE=E6=B3=A8=E9=87=8A?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 8 个桌面专属占位示例顶部追加 Platform support 文档，说明 desktop（wgpu_child_window 含 gpu）依赖、fallback 提示、未挂载 example-ohos-runner 与 OHOS 编译检查命令。
+- 根 Cargo.toml 仅在 OHOS stack、[features] 与 08-apis [[example]] 段首新增注释，说明 default = ["desktop"]、--no-default-features --features mobile、无 required-features 的原因与裸 cargo 风险。
+
+改动概述：
+- examples/08-apis/{custom_html,window_event,window_focus,window_popup,window_zoom,overlay,video_stream,wgpu_child_window}.rs：仅追加 //! 文档。
+- Cargo.toml：仅新增 # 注释，未改 feature 默认值与示例声明。
+- openspec/changes/ohos-adaptation-fixes-r5-p3/tasks.md：勾选 9.1–9.3。
+
+测试情况：
+- cargo metadata --no-deps：通过，26 个 08-apis 示例均无 required-features。
+- cargo run --no-default-features --example window_popup：exit 0，stderr 含 fallback 文案。
+- cargo check --no-default-features --features mobile --example wgpu_child_window --target aarch64-unknown-linux-ohos：通过。
+
+关联 Change: ohos-adaptation-fixes-r5-p3
+---
+ Cargo.toml                            | 11 +++++++++++
+ examples/08-apis/custom_html.rs       |  8 ++++++++
+ examples/08-apis/overlay.rs           |  8 ++++++++
+ examples/08-apis/video_stream.rs      |  8 ++++++++
+ examples/08-apis/wgpu_child_window.rs |  8 ++++++++
+ examples/08-apis/window_event.rs      |  8 ++++++++
+ examples/08-apis/window_focus.rs      |  8 ++++++++
+ examples/08-apis/window_popup.rs      |  8 ++++++++
+ examples/08-apis/window_zoom.rs       |  8 ++++++++
+ 9 files changed, 75 insertions(+)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 56a1470f409aa15244e8ea06a1c9d970b246582a..8e0b447358ba1f67db7452b8c5b7e3cbd675d898 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -344,6 +344,8 @@ winnow = "0.7.14"
+ 
+ # desktop
+ # OHOS stack: Tauri 3.0 checkouts (tao/wry/openharmony-ability; see deps-tauri3/).
++# The sibling deps-tauri3 checkout is materialized in CI via OHOS_DEPS_REPO (optional
++# OHOS_DEPS_REF) or OHOS_DEPS_ARCHIVE_URL; see README.md "OpenHarmony workspace dependencies".
+ wry = { path = "../deps-tauri3/wry", default-features = false }
+ tao = { path = "../deps-tauri3/tao", features = ["rwh_06"] }
+ 
+@@ -523,6 +525,9 @@ tokio = { version = "1.48", features = ["full"] }
+ 
+ # To make most examples faster to compile, we split out assets and http-related stuff
+ # This trims off like 270 dependencies, leading to a significant speedup in compilation time
++# `default = ["desktop"]` targets desktop only. OHOS builds must pass
++# `--no-default-features --features mobile` (dx already does); 裸 cargo (bare cargo) on an
++# OHOS target falls back to the `desktop` default feature and pulls in the desktop runtime.
+ [features]
+ default = ["desktop"]
+ desktop = ["dioxus/desktop"]
+@@ -941,6 +946,12 @@ name = "websocket"
+ path = "examples/07-fullstack/websocket.rs"
+ doc-scrape-examples = true
+ 
++# The 26 examples under examples/08-apis intentionally have no `required-features` (removed in
++# r4, because it made dx `--no-default-features --features mobile` fail with
++# "requires the features: 'desktop'"). As a result, 裸 cargo (bare cargo) on an OHOS target
++# falls back to the default `desktop` feature, and the 8 desktop-only examples compile to
++# their fallback `main`. Use the explicit command instead:
++# `cargo check --no-default-features --features mobile --example <name> --target aarch64-unknown-linux-ohos`
+ [[example]]
+ name = "drag_and_drop"
+ path = "examples/08-apis/drag_and_drop.rs"
+diff --git a/examples/08-apis/custom_html.rs b/examples/08-apis/custom_html.rs
+index d0feee754cfb6a367e3d59670d508d9269681caa..af13cb33bec2a315d4e45e018080d4c53b2d3796 100644
+--- a/examples/08-apis/custom_html.rs
++++ b/examples/08-apis/custom_html.rs
+@@ -1,5 +1,13 @@
+ //! This example shows how to use a custom index.html and custom <HEAD> extensions
+ //! to add things like stylesheets, scripts, and third-party JS libraries.
++//!
++//! # Platform support
++//!
++//! This example is desktop-only: it requires the `desktop` feature and prints a fallback
++//! hint when run without it. It is not mounted in `example-ohos-runner`, so OpenHarmony
++//! builds only verify compilation with
++//! `cargo check --no-default-features --features mobile --example custom_html --target aarch64-unknown-linux-ohos`.
++//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
+ 
+ #[cfg(feature = "desktop")]
+ mod desktop_app {
+diff --git a/examples/08-apis/overlay.rs b/examples/08-apis/overlay.rs
+index 56639bb15570fe1adf9267e576666019b432e4ea..10d10c8e350038c301cc3e43a18c623cfb27ad53 100644
+--- a/examples/08-apis/overlay.rs
++++ b/examples/08-apis/overlay.rs
+@@ -4,6 +4,14 @@
+ //! then we can draw whatever we want on it. In this case, we're drawing a simple overlay with a draggable header.
+ //!
+ //! We also add a global shortcut to toggle the overlay on and off, so you could build a raycast-type app with this.
++//!
++//! # Platform support
++//!
++//! This example is desktop-only: it requires the `desktop` feature and prints a fallback
++//! hint when run without it. It is not mounted in `example-ohos-runner`, so OpenHarmony
++//! builds only verify compilation with
++//! `cargo check --no-default-features --features mobile --example overlay --target aarch64-unknown-linux-ohos`.
++//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
+ 
+ #[cfg(feature = "desktop")]
+ mod desktop_app {
+diff --git a/examples/08-apis/video_stream.rs b/examples/08-apis/video_stream.rs
+index 837942f7bd5320bf7614ebf12c20e63f9b62e7d9..622955b8adf815fe211ed87273915282a39a094a 100644
+--- a/examples/08-apis/video_stream.rs
++++ b/examples/08-apis/video_stream.rs
+@@ -1,6 +1,14 @@
+ //! Using `wry`'s http module, we can stream a video file from the local file system.
+ //!
+ //! You could load in any file type, but this example uses a video file.
++//!
++//! # Platform support
++//!
++//! This example is desktop-only: it requires the `desktop` feature and prints a fallback
++//! hint when run without it. It is not mounted in `example-ohos-runner`, so OpenHarmony
++//! builds only verify compilation with
++//! `cargo check --no-default-features --features mobile --example video_stream --target aarch64-unknown-linux-ohos`.
++//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
+ 
+ #[cfg(feature = "desktop")]
+ mod desktop_app {
+diff --git a/examples/08-apis/wgpu_child_window.rs b/examples/08-apis/wgpu_child_window.rs
+index 47d0e08eb9d0542477b4125c1c4b48721074571a..e205384e9a66705daf081c13d5961ed3507492a3 100644
+--- a/examples/08-apis/wgpu_child_window.rs
++++ b/examples/08-apis/wgpu_child_window.rs
+@@ -4,6 +4,14 @@
+ //! https://github.com/tauri-apps/wry/blob/dev/examples/wgpu.rs
+ //!
+ //! To use this feature set `with_as_child_window()` on your desktop config which will then let you
++//!
++//! # Platform support
++//!
++//! This example is desktop-only: it requires the `desktop` feature and the `gpu` feature and
++//! prints a fallback hint when run without them. It is not mounted in `example-ohos-runner`, so
++//! OpenHarmony builds only verify compilation with
++//! `cargo check --no-default-features --features mobile --example wgpu_child_window --target aarch64-unknown-linux-ohos`.
++//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
+ 
+ #[cfg(all(feature = "desktop", feature = "gpu"))]
+ mod desktop_app {
+diff --git a/examples/08-apis/window_event.rs b/examples/08-apis/window_event.rs
+index 01566467c92624a76e6a970d2f80135ac571bedd..3ed654995269f76d4186b4a5505dfd0199281377 100644
+--- a/examples/08-apis/window_event.rs
++++ b/examples/08-apis/window_event.rs
+@@ -8,6 +8,14 @@
+ //! - change the window title
+ //!
+ //! The entire featuresuite of wry and tao is available to you
++//!
++//! # Platform support
++//!
++//! This example is desktop-only: it requires the `desktop` feature and prints a fallback
++//! hint when run without it. It is not mounted in `example-ohos-runner`, so OpenHarmony
++//! builds only verify compilation with
++//! `cargo check --no-default-features --features mobile --example window_event --target aarch64-unknown-linux-ohos`.
++//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
+ 
+ #[cfg(feature = "desktop")]
+ mod desktop_app {
+diff --git a/examples/08-apis/window_focus.rs b/examples/08-apis/window_focus.rs
+index 59b336df0978da7c3caf10ba8123ff174e1acc77..708902306a32cceb183f5ee5bd5216470a5f1fea 100644
+--- a/examples/08-apis/window_focus.rs
++++ b/examples/08-apis/window_focus.rs
+@@ -4,6 +4,14 @@
+ //! We can intercept any Wry event, but in this case we're only interested in the WindowEvent::Focused event.
+ //!
+ //! This lets you do things like backgrounding tasks, pausing animations, or changing the UI when the window is focused or not.
++//!
++//! # Platform support
++//!
++//! This example is desktop-only: it requires the `desktop` feature and prints a fallback
++//! hint when run without it. It is not mounted in `example-ohos-runner`, so OpenHarmony
++//! builds only verify compilation with
++//! `cargo check --no-default-features --features mobile --example window_focus --target aarch64-unknown-linux-ohos`.
++//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
+ 
+ #[cfg(feature = "desktop")]
+ mod desktop_app {
+diff --git a/examples/08-apis/window_popup.rs b/examples/08-apis/window_popup.rs
+index 766727de5d188e7b1603c6fcaa32aeae554a3e4f..3713c5ca713e3c8d3274e1991e29eade7fb3df56 100644
+--- a/examples/08-apis/window_popup.rs
++++ b/examples/08-apis/window_popup.rs
+@@ -1,5 +1,13 @@
+ //! This example shows how to create a popup window and send data back to the parent window.
+ //! Currently Dioxus doesn't support nested renderers, hence the need to create popups as separate windows.
++//!
++//! # Platform support
++//!
++//! This example is desktop-only: it requires the `desktop` feature and prints a fallback
++//! hint when run without it. It is not mounted in `example-ohos-runner`, so OpenHarmony
++//! builds only verify compilation with
++//! `cargo check --no-default-features --features mobile --example window_popup --target aarch64-unknown-linux-ohos`.
++//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
+ 
+ #[cfg(feature = "desktop")]
+ mod desktop_app {
+diff --git a/examples/08-apis/window_zoom.rs b/examples/08-apis/window_zoom.rs
+index f68e5aafe620a2b1206416a9f8db8c3c42e437f2..65e0b5e58809a4738880a63bb6840fa30e88a6e5 100644
+--- a/examples/08-apis/window_zoom.rs
++++ b/examples/08-apis/window_zoom.rs
+@@ -1,6 +1,14 @@
+ //! Adjust the zoom of a desktop app
+ //!
+ //! This example shows how to adjust the zoom of a desktop app using the webview.zoom method.
++//!
++//! # Platform support
++//!
++//! This example is desktop-only: it requires the `desktop` feature and prints a fallback
++//! hint when run without it. It is not mounted in `example-ohos-runner`, so OpenHarmony
++//! builds only verify compilation with
++//! `cargo check --no-default-features --features mobile --example window_zoom --target aarch64-unknown-linux-ohos`.
++//! See `examples/ohos/README.md` for the OpenHarmony example matrix.
+ 
+ #[cfg(feature = "desktop")]
+ mod desktop_app {

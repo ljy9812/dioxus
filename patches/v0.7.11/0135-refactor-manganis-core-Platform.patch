@@ -1,0 +1,123 @@
+From 72383e84b672748041d72d7b9a0ca775f8877454 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 16:27:16 +0800
+Subject: [PATCH 135/143] =?UTF-8?q?refactor(manganis-core):=20=E7=A7=BB?=
+ =?UTF-8?q?=E9=99=A4=E9=9B=B6=E6=B6=88=E8=B4=B9=E7=9A=84=20Platform=20?=
+ =?UTF-8?q?=E5=B9=B3=E5=8F=B0=E6=A8=A1=E5=9E=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 删除 Platform、PlatformFlags、PlatformIdentifiers 及对应测试，仅保留 SymbolData 与 OhosPluginMetadata。
+- 全仓 grep 确认无代码消费，dioxus-cli 独立枚举不受影响。
+
+改动概述：
+- packages/manganis/manganis-core/src/ffi.rs：删除平台模型定义与 use std::hash::Hash。
+- openspec/changes/ohos-adaptation-fixes-r5-p3/tasks.md：勾选 5.1–5.3。
+
+测试情况：
+- cargo test -p manganis-core：14 passed，0 failed。
+- cargo check -p manganis-core -p manganis -p manganis-macro -p dioxus-cli：通过。
+
+关联 Change: ohos-adaptation-fixes-r5-p3
+---
+ packages/manganis/manganis-core/src/ffi.rs | 71 ----------------------
+ 1 file changed, 71 deletions(-)
+
+diff --git a/packages/manganis/manganis-core/src/ffi.rs b/packages/manganis/manganis-core/src/ffi.rs
+index 0648b5dd756b3a3f23504e5c23c8641aead735e7..e39963569e3ed3da550e475701ef29dd7a89910a 100644
+--- a/packages/manganis/manganis-core/src/ffi.rs
++++ b/packages/manganis/manganis-core/src/ffi.rs
+@@ -2,7 +2,6 @@ use crate::BundledAsset;
+ use const_serialize::{ConstStr, SerializeConst};
+ use const_serialize_08 as const_serialize;
+ use serde::{Deserialize, Serialize};
+-use std::hash::Hash;
+ 
+ /// Unified symbol data that can represent both assets and permissions
+ ///
+@@ -30,58 +29,6 @@ pub enum SymbolData {
+     OhosPlugin(OhosPluginMetadata),
+ }
+ 
+-/// Platform categories for permission mapping
+-#[repr(u8)]
+-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SerializeConst)]
+-pub enum Platform {
+-    Android,
+-    Ios,
+-    Macos,
+-}
+-
+-/// Bit flags for supported platforms
+-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SerializeConst)]
+-pub struct PlatformFlags(u8);
+-
+-impl PlatformFlags {
+-    pub const fn new() -> Self {
+-        Self(0)
+-    }
+-}
+-
+-impl Default for PlatformFlags {
+-    fn default() -> Self {
+-        Self::new()
+-    }
+-}
+-
+-impl PlatformFlags {
+-    pub const fn with_platform(mut self, platform: Platform) -> Self {
+-        self.0 |= 1 << platform as u8;
+-        self
+-    }
+-
+-    pub const fn supports(&self, platform: Platform) -> bool {
+-        (self.0 & (1 << platform as u8)) != 0
+-    }
+-
+-    pub const fn all() -> Self {
+-        Self(0b000111) // Android + iOS + macOS
+-    }
+-
+-    pub const fn mobile() -> Self {
+-        Self(0b000011) // Android + iOS
+-    }
+-}
+-
+-/// Platform-specific permission identifiers
+-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+-pub struct PlatformIdentifiers {
+-    pub android: Option<ConstStr>,
+-    pub ios: Option<ConstStr>,
+-    pub macos: Option<ConstStr>,
+-}
+-
+ /// Metadata describing an Android plugin artifact (.aar) that must be copied into the host Gradle project.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, SerializeConst, Serialize, Deserialize)]
+ pub struct AndroidArtifactMetadata {
+@@ -146,24 +93,6 @@ impl OhosPluginMetadata {
+ mod tests {
+     use super::*;
+ 
+-    #[test]
+-    fn platform_flags_masks_match_platform_variants() {
+-        assert_eq!(PlatformFlags::all().0, 0b000111);
+-        assert_eq!(PlatformFlags::mobile().0, 0b000011);
+-        assert!(PlatformFlags::all().supports(Platform::Android));
+-        assert!(PlatformFlags::all().supports(Platform::Ios));
+-        assert!(PlatformFlags::all().supports(Platform::Macos));
+-        assert!(PlatformFlags::mobile().supports(Platform::Android));
+-        assert!(PlatformFlags::mobile().supports(Platform::Ios));
+-        assert!(!PlatformFlags::mobile().supports(Platform::Macos));
+-        let flags = PlatformFlags::new()
+-            .with_platform(Platform::Macos)
+-            .with_platform(Platform::Android);
+-        assert!(flags.supports(Platform::Macos));
+-        assert!(flags.supports(Platform::Android));
+-        assert!(!flags.supports(Platform::Ios));
+-    }
+-
+     #[test]
+     fn ohos_plugin_metadata_const_new_fields() {
+         const META: OhosPluginMetadata = OhosPluginMetadata::new("echo", "/src/ohos");

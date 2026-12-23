@@ -1,0 +1,183 @@
+From ddd75380ab1f313b1950324c636b39e8269bc619 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 17:18:44 +0800
+Subject: [PATCH 143/143] =?UTF-8?q?fix(p3):=20=E4=BF=AE=E5=A4=8D=E5=AE=A1?=
+ =?UTF-8?q?=E6=9F=A5=E5=8F=91=E7=8E=B0=E5=B9=B6=E5=8A=A0=E5=9B=BA=E6=BA=90?=
+ =?UTF-8?q?=E7=A0=81=E5=AE=88=E5=8D=AB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 修复 OHOS release 下 read_ohos_debug_override 无调用方导致的 dead_code 风险，并按审查意见加固 T13/T25/T27 源码守卫与清理 spec 个人路径。
+
+改动概述：
+- packages/asset-resolver/src/native.rs：helper cfg 改为 any(all(target_env = "ohos", debug_assertions), test)，补充文档与源码守卫断言。
+- packages/manganis/manganis-macro/src/ffi/ohos/tests.rs：按生产段扫描 ohos.rs（避开顶部 cfg(test) 条件导入）并保留文档/无 DefaultHasher 守卫。
+- packages/native/src/lib.rs：hot-reload cfg 守卫改用括号配对截取属性；文档守卫限定 //! 行。
+- openspec p3 design/spec/tasks 与 specs：同步 cfg 与 notes 相对路径，补记两处基线 doctest 修复。
+
+测试情况：
+- cargo test -p manganis-macro/manganis/manganis-core/dioxus-asset-resolver(--features native)/dioxus-native --lib 全部 0 failed；clippy -D warnings 通过；host-check.ps1 PASS；OHOS release cargo check 0 warning；bot-gate 逐包 passed。
+
+关联 Change: ohos-adaptation-fixes-r5-p3
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ packages/asset-resolver/src/native.rs         | 15 ++++++-
+ .../manganis-macro/src/ffi/ohos/tests.rs      | 15 +++++--
+ packages/native/src/lib.rs                    | 44 ++++++++++++++-----
+ 3 files changed, 56 insertions(+), 18 deletions(-)
+
+diff --git a/packages/asset-resolver/src/native.rs b/packages/asset-resolver/src/native.rs
+index a4047905b99f4a50666b27ce91894401027cbab6..55c410af481c467eedbe904a139d136b411e52c8 100644
+--- a/packages/asset-resolver/src/native.rs
++++ b/packages/asset-resolver/src/native.rs
+@@ -382,9 +382,12 @@ pub fn set_ohos_resource_manager_provider(provider: ohos_resource::ResourceManag
+ 
+ /// Reads a debug asset override from the OHOS asset override directory.
+ ///
++/// Only compiled for OHOS debug builds and tests, matching its sole caller in
++/// `to_ohos_load_asset`'s `#[cfg(debug_assertions)]` block so release builds have no
++/// dead function.
+ /// Returns `None` when no override file exists. A read failure is reported through
+ /// `warn` and also returns `None` so the caller can fall back to rawfile lookup.
+-#[cfg(any(target_env = "ohos", test))]
++#[cfg(any(all(target_env = "ohos", debug_assertions), test))]
+ pub(crate) fn read_ohos_debug_override(
+     override_root: &Path,
+     normalized: &str,
+@@ -645,7 +648,8 @@ mod tests {
+ 
+     /// UT source guard for dead-code allowances and OHOS cfg gating.
+     /// # Brief: lib/util/native production segments contain no `allow(dead_code)`, `mod util` is cfg-gated,
+-    /// and both OHOS helpers use `#[cfg(any(target_env = "ohos", test))]`.
++    /// both OHOS helpers use `#[cfg(any(target_env = "ohos", test))]`, and the debug-only override
++    /// helper is additionally gated on `debug_assertions` to avoid OHOS release dead code.
+     #[test]
+     fn ut_asset_resolver_has_no_dead_code_allow() {
+         fn production_source(source: &'static str) -> String {
+@@ -679,6 +683,13 @@ mod tests {
+                 format!("#[cfg(any(target_env = \"ohos\", test))]\npub(crate) fn {helper}(");
+             assert!(native.contains(&needle), "native.rs {helper} cfg missing");
+         }
++
++        assert!(
++            native.contains(
++                "#[cfg(any(all(target_env = \"ohos\", debug_assertions), test))]\npub(crate) fn read_ohos_debug_override("
++            ),
++            "native.rs read_ohos_debug_override cfg missing debug_assertions gate"
++        );
+     }
+ }
+ 
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+index 796578c3258a42da72028d9040d5b565cc02734e..40da7eefe6f7918e8a55469c3a17f9cd9638a8b1 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+@@ -681,17 +681,24 @@ fn ohos_plugin_hash_length_prefix_unambiguous() {
+ /// # Brief: `ffi/ohos.rs` no longer uses DefaultHasher and documents the deterministic FNV-1a hash.
+ #[test]
+ fn ohos_plugin_hash_doc_and_no_default_hasher() {
+-    let source = include_str!("../ohos.rs");
++    // `ohos.rs` uses `#[cfg(test)]` on conditional imports/test helpers instead of a trailing
++    // `mod tests`, so `split("#[cfg(test)]").next()` would stop at the imports and drop the
++    // production hash implementation. Stop at the test-only helper block instead.
++    let source = include_str!("../ohos.rs").replace("\r\n", "\n");
++    let production = source
++        .split("#[cfg(test)]\nstruct ArktsInput")
++        .next()
++        .expect("production segment");
+     assert!(
+-        !source.contains("DefaultHasher"),
++        !production.contains("DefaultHasher"),
+         "DefaultHasher still present"
+     );
+     assert!(
+-        !source.contains("std::hash::Hash"),
++        !production.contains("std::hash::Hash"),
+         "std::hash::Hash still present"
+     );
+     for needle in ["FNV-1a", "deterministic", "not cryptographic"] {
+-        assert!(source.contains(needle), "missing doc phrase: {needle}");
++        assert!(production.contains(needle), "missing doc phrase: {needle}");
+     }
+ }
+ 
+diff --git a/packages/native/src/lib.rs b/packages/native/src/lib.rs
+index 2e434cb5640cdb2081f45e2b66e597189edd5d32..6c7c45fd60337bc452f81c394a82aa6395ff9c1f 100644
+--- a/packages/native/src/lib.rs
++++ b/packages/native/src/lib.rs
+@@ -170,6 +170,24 @@ pub fn launch_cfg_with_props<P: Clone + 'static, M: 'static>(
+ 
+ #[cfg(test)]
+ mod tests {
++    fn cfg_attribute_at(source: &str, attr_start: usize) -> &str {
++        let bytes = source.as_bytes();
++        let mut depth = 0usize;
++        for (offset, &byte) in bytes[attr_start..].iter().enumerate() {
++            match byte {
++                b'[' => depth += 1,
++                b']' => {
++                    depth = depth.saturating_sub(1);
++                    if depth == 0 {
++                        return &source[attr_start..=attr_start + offset];
++                    }
++                }
++                _ => {}
++            }
++        }
++        panic!("unterminated cfg attribute at {attr_start}");
++    }
++
+     fn assert_hot_reload_cfgs_exclude_ohos(name: &str, source: &str, expected: usize) {
+         let production = source
+             .split("#[cfg(test)]")
+@@ -188,11 +206,11 @@ mod tests {
+             let attr_start = production[..index]
+                 .rfind("#[cfg")
+                 .unwrap_or_else(|| panic!("{name} missing #[cfg before hot-reload at {index}"));
+-            let attr_end = production[index..]
+-                .find("))]")
+-                .map(|offset| index + offset + 3)
+-                .unwrap_or_else(|| panic!("{name} missing cfg end after hot-reload at {index}"));
+-            let attr = &production[attr_start..attr_end];
++            let attr = cfg_attribute_at(production, attr_start);
++            assert!(
++                attr.contains("feature = \"hot-reload\""),
++                "{name} cfg at {index} does not contain hot-reload: {attr}"
++            );
+             assert!(
+                 attr.contains("not(target_env = \"ohos\")"),
+                 "{name} cfg at {index} missing OHOS exclusion: {attr}"
+@@ -248,7 +266,7 @@ mod tests {
+     }
+ 
+     /// UT source guard for the native backend documentation.
+-    /// # Brief: lib.rs production docs state that OpenHarmony has no native backend and name the cfg.
++    /// # Brief: lib.rs production `//!` docs state that OpenHarmony has no native backend and name the cfg.
+     #[test]
+     fn docs_describe_missing_ohos_native_backend() {
+         let source = include_str!("lib.rs");
+@@ -256,13 +274,15 @@ mod tests {
+             .split("#[cfg(test)]")
+             .next()
+             .expect("production segment");
++        let doc_line = production
++            .lines()
++            .find(|line| {
++                line.trim_start().starts_with("//!") && line.contains("no OpenHarmony backend")
++            })
++            .expect("missing //! doc line stating no OpenHarmony backend");
+         assert!(
+-            production.contains("no OpenHarmony backend"),
+-            "missing no OpenHarmony backend doc"
+-        );
+-        assert!(
+-            production.contains("target_env = \"ohos\""),
+-            "missing target_env = \"ohos\" doc"
++            doc_line.contains("target_env = \"ohos\""),
++            "doc line missing target_env = \"ohos\": {doc_line}"
+         );
+     }
+ }

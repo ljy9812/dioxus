@@ -1,0 +1,38 @@
+From c974707aa1306c10e121fddbd17b86c954bad991 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 16:39:56 +0800
+Subject: [PATCH 141/143] =?UTF-8?q?docs(manganis):=20=E6=A0=87=E8=AE=B0=20?=
+ =?UTF-8?q?README=20=E7=A4=BA=E4=BE=8B=E4=BB=A3=E7=A0=81=E5=9D=97=E4=B8=BA?=
+ =?UTF-8?q?=20ignore=20=E9=81=BF=E5=85=8D=E7=BC=BA=E5=A4=B1=E8=B5=84?=
+ =?UTF-8?q?=E6=BA=90=E6=96=87=E4=BB=B6=E9=98=BB=E5=A1=9E=20doctest?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 将 packages/manganis/manganis/README.md 中依赖 /assets/sweetalert2.all.min.js 与 /assets/app.js 的示例块标记为 rust,ignore，使 cargo test -p manganis 的 doctest 通过。
+
+改动概述：
+- packages/manganis/manganis/README.md：代码块围栏由 rust 改为 rust,ignore（既有基线问题，未改示例内容）。
+
+测试情况：
+- cargo test -p manganis：13 passed + 3 passed（1 ignored），0 failed。
+
+关联 Change: ohos-adaptation-fixes-r5-p3
+---
+ packages/manganis/manganis/README.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/packages/manganis/manganis/README.md b/packages/manganis/manganis/README.md
+index c3e1b3882e9da90ad147a8f88711d7c38e5fc061..0351d324ba88ce94c7787c0c2d68106000c44808 100644
+--- a/packages/manganis/manganis/README.md
++++ b/packages/manganis/manganis/README.md
+@@ -62,7 +62,7 @@ accordingly.
+   Files named `*.mjs` are always treated as modules; files named `*.cjs` are
+   always treated as classic.
+ 
+-```rust
++```rust,ignore
+ use manganis::{asset, Asset, AssetOptions};
+ 
+ // Vendored UMD library: copy verbatim, emitted as a classic <script>.

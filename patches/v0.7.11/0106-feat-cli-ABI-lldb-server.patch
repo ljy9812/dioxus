@@ -1,0 +1,837 @@
+From b29df10558638ce80ce58efb4922d2d9e2c21125 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 12:17:40 +0800
+Subject: [PATCH 106/143] =?UTF-8?q?feat(cli):=20=E6=8C=89=E7=9B=AE?=
+ =?UTF-8?q?=E6=A0=87=20ABI=20=E8=A7=A3=E6=9E=90=E8=AE=BE=E5=A4=87=20lldb-s?=
+ =?UTF-8?q?erver=20=E5=B9=B6=E7=BB=9F=E4=B8=80=E8=B0=83=E8=AF=95=E7=AB=AF?=
+ =?UTF-8?q?=E5=8F=A3=E5=B8=B8=E9=87=8F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 按构建 triple 从 SDK clang 资源目录/HMS 目录解析设备 ABI lldb-server，缺失错误列出候选路径
+- debugger setup 增加 mkdir -p /data/local/tmp/dx，端口收敛到 OHOS_DEBUGGER_HOST_PORT
+
+改动概述:
+- ohos.rs 新增 ABI 映射、候选生成、解析函数与常量；OhosTools 新增 lldb_server(_candidates)
+- ohos_deploy.rs 简化 attach plan 签名并新增调试器常量
+- builder open_debugger 使用 tools.lldb_server；runner 清理使用常量
+- 更新/删除旧 debugger 测试并新增 ABI/候选/端口常量测试
+
+测试情况:
+- cargo test -p dioxus-cli --bin dx -- ohos_lldb_server ohos_debugger runner_shutdown 全部通过
+
+关联:
+- Change: ohos-adaptation-fixes-r5-p1
+---
+ packages/cli/src/build/builder.rs     |   7 +-
+ packages/cli/src/build/ohos.rs        | 127 ++++++++++++++
+ packages/cli/src/build/ohos/tests.rs  | 197 ++++++++++++++++++++++
+ packages/cli/src/build/ohos_deploy.rs | 228 +++++++++++++++++++-------
+ packages/cli/src/serve/runner.rs      |  24 ++-
+ 5 files changed, 518 insertions(+), 65 deletions(-)
+
+diff --git a/packages/cli/src/build/builder.rs b/packages/cli/src/build/builder.rs
+index 7d7a75c872a576e415577f49e4e861e848dd7b71..abd8c87eeeab9bfcb38a65a25d01f08da547ad0b 100644
+--- a/packages/cli/src/build/builder.rs
++++ b/packages/cli/src/build/builder.rs
+@@ -2159,16 +2159,13 @@ impl AppBuilder {
+                 let pid_output =
+                     ohos_debugger_pid_output(&bundle_id, pidof.status.success(), &stdout, &stderr)?;
+ 
+-                let expected_lldb = tools.llvm_bin().join("lldb-server");
+-                let lldb_server = expected_lldb.is_file().then_some(expected_lldb.as_path());
++                let lldb_server = tools.lldb_server(&self.build.triple)?;
+                 let plan = ohos_debugger_attach_plan_or_err(
+                     url_scheme,
+                     device,
+                     &bundle_id,
+                     &pid_output,
+-                    lldb_server,
+-                    &expected_lldb,
+-                    10086,
++                    &lldb_server,
+                 )?;
+ 
+                 for args in &plan.setup_commands {
+diff --git a/packages/cli/src/build/ohos.rs b/packages/cli/src/build/ohos.rs
+index 9333c2f4a7121ead62a139311e9781a8b6181e18..acc260d38eaafa6ad4508c3d1941e3ced5de065e 100644
+--- a/packages/cli/src/build/ohos.rs
++++ b/packages/cli/src/build/ohos.rs
+@@ -42,6 +42,16 @@ pub(crate) fn resolve_ohos_native_root_with(
+ /// Compatibility SDK directory kept in sync with local `.meat` tooling.
+ const MEAT_SDK_DIR: &str = ".meat";
+ 
++/// Device-side `lldb-server` executable name.
++pub(crate) const LLDB_SERVER_FILE: &str = "lldb-server";
++/// Clang resource directory (relative to the native root) containing per-ABI
++/// device `lldb-server` binaries.
++pub(crate) const LLDB_CLANG_RESOURCE_ROOT: &str = "llvm/lib/clang";
++/// HMS SDK lldb directory (relative to the SDK root) used as a fallback.
++pub(crate) const LLDB_HMS_ROOT: &str = "hms/native/lldb";
++/// Environment variable overriding the sibling ability crate source directory.
++pub(crate) const OHOS_ABILITY_SRC_ENV: &str = "DIOXUS_OHOS_ABILITY_SRC";
++
+ /// Parse an `hdc shell param get const.product.cpu.abilist` response into the
+ /// first recognizable OHOS Rust triple.
+ pub(crate) fn parse_ohos_abilist_triple(abilist: &str) -> Option<Triple> {
+@@ -101,6 +111,99 @@ pub(crate) fn ohos_lib_dir(triple: &Triple) -> Result<&'static str> {
+     }
+ }
+ 
++/// Device ABI subdirectory name for an OpenHarmony target triple.
++///
++/// Rejects triples that do not end in `-ohos`, 32-bit x86 (`i686`) targets
++/// (there is no device `lldb-server` for them) and unknown architectures.
++pub(crate) fn ohos_lldb_server_abi_dir(triple: &Triple) -> Result<&'static str> {
++    if !triple.to_string().ends_with("-ohos") {
++        anyhow::bail!(
++            "OpenHarmony lldb-server requires an OpenHarmony target triple, got {triple}"
++        );
++    }
++    match triple.architecture {
++        Architecture::Aarch64(_) => Ok("aarch64-linux-ohos"),
++        Architecture::Arm(_) => Ok("arm-linux-ohos"),
++        Architecture::X86_64 => Ok("x86_64-linux-ohos"),
++        Architecture::X86_32(_) => anyhow::bail!(
++            "OpenHarmony lldb-server is not available for i686/32-bit x86 targets ({triple}); supported device ABIs: aarch64-linux-ohos, arm-linux-ohos, x86_64-linux-ohos"
++        ),
++        _ => anyhow::bail!("Unsupported OpenHarmony architecture for lldb-server: {triple}"),
++    }
++}
++
++/// Build ordered device `lldb-server` candidate paths for `triple`.
++///
++/// Candidates are `native_root/llvm/lib/clang/<version>/bin/<abi>/lldb-server`
++/// in the given `clang_versions` order, followed by the HMS fallback
++/// `sdk_root/hms/native/lldb/<abi>/lldb-server`. The host
++/// `native_root/llvm/bin/lldb-server` is never a candidate.
++pub(crate) fn ohos_lldb_server_candidates_with(
++    native_root: &Path,
++    sdk_root: &Path,
++    triple: &Triple,
++    clang_versions: &[String],
++) -> Result<Vec<PathBuf>> {
++    let abi = ohos_lldb_server_abi_dir(triple)?;
++    let mut candidates: Vec<PathBuf> = clang_versions
++        .iter()
++        .map(|version| {
++            native_root
++                .join(LLDB_CLANG_RESOURCE_ROOT)
++                .join(version)
++                .join("bin")
++                .join(abi)
++                .join(LLDB_SERVER_FILE)
++        })
++        .collect();
++    candidates.push(
++        sdk_root
++            .join(LLDB_HMS_ROOT)
++            .join(abi)
++            .join(LLDB_SERVER_FILE),
++    );
++    Ok(candidates)
++}
++
++/// Resolve the first existing device `lldb-server` candidate for `triple`.
++///
++/// Candidates are checked in [`ohos_lldb_server_candidates_with`] order using
++/// `exists`. When none exists, the error lists the concrete candidates (or,
++/// when no clang version directory exists, the clang pattern
++/// `native_root/llvm/lib/clang/<version>/bin/<abi>/lldb-server`) together with
++/// the HMS candidate path.
++pub(crate) fn resolve_ohos_lldb_server_with(
++    tools: &OhosTools,
++    triple: &Triple,
++    exists: impl Fn(&Path) -> bool,
++) -> Result<PathBuf> {
++    let candidates = tools.lldb_server_candidates(triple)?;
++    if let Some(found) = candidates.iter().find(|path| exists(path)) {
++        return Ok(found.clone());
++    }
++
++    let mut expected: Vec<String> = candidates
++        .iter()
++        .map(|path| path.display().to_string())
++        .collect();
++    if candidates.len() == 1 {
++        let abi = ohos_lldb_server_abi_dir(triple)?;
++        let pattern = tools
++            .native_root
++            .join(LLDB_CLANG_RESOURCE_ROOT)
++            .join("<version>")
++            .join("bin")
++            .join(abi)
++            .join(LLDB_SERVER_FILE);
++        expected.insert(0, pattern.display().to_string());
++    }
++
++    anyhow::bail!(
++        "OpenHarmony lldb-server not found for {triple}; expected one of: {}. Install or update the OpenHarmony SDK native toolchain or set OHOS_SDK_HOME.",
++        expected.join(", ")
++    )
++}
++
+ pub(crate) fn get_ohos_tools() -> Option<Arc<OhosTools>> {
+     let native_root = resolve_ohos_native_root_with(var_or_debug, autodetect_ohos_native_root)?;
+ 
+@@ -339,6 +442,30 @@ impl OhosTools {
+             _ => anyhow::bail!("Unsupported OpenHarmony architecture: {triple}"),
+         }
+     }
++
++    /// Ordered device `lldb-server` candidates for `triple`.
++    ///
++    /// Clang resource versions are listed newest-first from
++    /// `native_root/llvm/lib/clang`; a missing directory yields no clang
++    /// candidates and the HMS fallback candidate is still appended.
++    pub(crate) fn lldb_server_candidates(&self, triple: &Triple) -> Result<Vec<PathBuf>> {
++        let clang_versions = list_versions_desc(&self.native_root.join(LLDB_CLANG_RESOURCE_ROOT));
++        ohos_lldb_server_candidates_with(
++            &self.native_root,
++            &self.sdk_root,
++            triple,
++            &clang_versions,
++        )
++    }
++
++    /// Resolve the device `lldb-server` binary for `triple`.
++    ///
++    /// Uses [`resolve_ohos_lldb_server_with`] with `is_file()`, so directories
++    /// named `lldb-server` are not accepted. Rejects `i686`/32-bit x86 and
++    /// non-OpenHarmony triples.
++    pub(crate) fn lldb_server(&self, triple: &Triple) -> Result<PathBuf> {
++        resolve_ohos_lldb_server_with(self, triple, |path| path.is_file())
++    }
+ }
+ 
+ fn resolve_ohos_native_root(path: &Path) -> Option<PathBuf> {
+diff --git a/packages/cli/src/build/ohos/tests.rs b/packages/cli/src/build/ohos/tests.rs
+index 868e65e81809caccacb9defeb8e47d9324f41c61..eeed5242e75557c1639f8277716a21074bcce0fc 100644
+--- a/packages/cli/src/build/ohos/tests.rs
++++ b/packages/cli/src/build/ohos/tests.rs
+@@ -685,3 +685,200 @@ fn first_device_serial_parses_targets_output() {
+         "first_device_serial must check hdc exit status"
+     );
+ }
++
++fn triple(text: &str) -> Triple {
++    text.parse().expect("valid triple")
++}
++
++fn write_lldb_candidate(root: &Path, relative: &str) {
++    let path = root.join(relative);
++    if let Some(parent) = path.parent() {
++        std::fs::create_dir_all(parent).expect("create lldb candidate dir");
++    }
++    std::fs::write(&path, b"lldb").expect("write lldb-server candidate");
++}
++
++fn ohos_tools_for_test(sdk_root: &Path) -> OhosTools {
++    let native_root = sdk_root.join("native");
++    std::fs::create_dir_all(native_root.join("llvm").join("bin")).expect("create native root");
++    OhosTools {
++        sdk_root: sdk_root.to_path_buf(),
++        native_root,
++    }
++}
++
++/// UT: device lldb-server resolves from the clang resource directory for the
++/// target ABI, preferring newer clang versions and never host `llvm/bin`.
++#[test]
++fn ohos_lldb_server_resolves_device_abi_from_clang_resource_dir() {
++    let dir = tempfile::TempDir::new().expect("tempdir");
++    let tools = ohos_tools_for_test(dir.path());
++    for abi in ["aarch64-linux-ohos", "arm-linux-ohos", "x86_64-linux-ohos"] {
++        write_lldb_candidate(
++            dir.path(),
++            &format!("native/llvm/lib/clang/15.0.4/bin/{abi}/lldb-server"),
++        );
++    }
++    write_lldb_candidate(
++        dir.path(),
++        "native/llvm/lib/clang/20.0.0/bin/aarch64-linux-ohos/lldb-server",
++    );
++
++    assert_eq!(
++        tools
++            .lldb_server(&triple("aarch64-unknown-linux-ohos"))
++            .expect("aarch64 lldb-server"),
++        dir.path()
++            .join("native/llvm/lib/clang/20.0.0/bin/aarch64-linux-ohos/lldb-server")
++    );
++    assert_eq!(
++        tools
++            .lldb_server(&triple("armv7-unknown-linux-ohos"))
++            .expect("arm lldb-server"),
++        dir.path()
++            .join("native/llvm/lib/clang/15.0.4/bin/arm-linux-ohos/lldb-server")
++    );
++    assert_eq!(
++        tools
++            .lldb_server(&triple("x86_64-unknown-linux-ohos"))
++            .expect("x86_64 lldb-server"),
++        dir.path()
++            .join("native/llvm/lib/clang/15.0.4/bin/x86_64-linux-ohos/lldb-server")
++    );
++
++    let candidates = ohos_lldb_server_candidates_with(
++        &dir.path().join("native"),
++        dir.path(),
++        &triple("aarch64-unknown-linux-ohos"),
++        &["20.0.0".to_string(), "15.0.4".to_string()],
++    )
++    .expect("candidates");
++    assert_eq!(
++        candidates,
++        vec![
++            dir.path()
++                .join("native/llvm/lib/clang/20.0.0/bin/aarch64-linux-ohos/lldb-server"),
++            dir.path()
++                .join("native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server"),
++            dir.path()
++                .join("hms/native/lldb/aarch64-linux-ohos/lldb-server"),
++        ]
++    );
++    assert!(candidates
++        .iter()
++        .all(|path| !path.ends_with("llvm/bin/lldb-server")));
++}
++
++/// UT: HMS lldb directory is used when the clang resource directory has no
++/// matching device lldb-server.
++#[test]
++fn ohos_lldb_server_falls_back_to_hms_lldb_dir() {
++    let dir = tempfile::TempDir::new().expect("tempdir");
++    let tools = ohos_tools_for_test(dir.path());
++    write_lldb_candidate(dir.path(), "hms/native/lldb/aarch64-linux-ohos/lldb-server");
++
++    assert_eq!(
++        tools
++            .lldb_server(&triple("aarch64-unknown-linux-ohos"))
++            .expect("HMS lldb-server"),
++        dir.path()
++            .join("hms/native/lldb/aarch64-linux-ohos/lldb-server")
++    );
++}
++
++/// UT: a host `llvm/bin/lldb-server(.exe)` is never selected as a device binary.
++#[test]
++fn ohos_lldb_server_ignores_host_llvm_bin_lldb_server() {
++    let dir = tempfile::TempDir::new().expect("tempdir");
++    let tools = ohos_tools_for_test(dir.path());
++    write_lldb_candidate(dir.path(), "native/llvm/bin/lldb-server.exe");
++    write_lldb_candidate(dir.path(), "native/llvm/bin/lldb-server");
++
++    let error = tools
++        .lldb_server(&triple("aarch64-unknown-linux-ohos"))
++        .expect_err("host llvm/bin/lldb-server must not be used")
++        .to_string()
++        .replace('\\', "/");
++    assert!(
++        error.contains("llvm/lib/clang/<version>/bin/aarch64-linux-ohos/lldb-server"),
++        "{error}"
++    );
++    assert!(
++        error.contains("hms/native/lldb/aarch64-linux-ohos/lldb-server"),
++        "{error}"
++    );
++    assert!(!error.contains("llvm/bin/lldb-server"), "{error}");
++}
++
++/// UT: i686 and unsupported/non-OHOS triples fail with explicit errors.
++#[test]
++fn ohos_lldb_server_rejects_i686_and_non_ohos_triple() {
++    let i686 = ohos_lldb_server_abi_dir(&triple("i686-unknown-linux-ohos"))
++        .expect_err("i686 has no device lldb-server")
++        .to_string();
++    assert!(i686.contains("i686"), "{i686}");
++    assert!(i686.contains("32-bit"), "{i686}");
++
++    let riscv = ohos_lldb_server_abi_dir(&triple("riscv64-unknown-linux-ohos"))
++        .expect_err("unsupported architecture must fail")
++        .to_string();
++    assert!(riscv.contains("riscv64-unknown-linux-ohos"), "{riscv}");
++
++    let gnu = ohos_lldb_server_abi_dir(&triple("aarch64-unknown-linux-gnu"))
++        .expect_err("non-OHOS triple must fail")
++        .to_string();
++    assert!(gnu.contains("OpenHarmony target triple"), "{gnu}");
++}
++
++/// UT: missing lldb-server errors list concrete candidates or the clang
++/// `<version>` pattern plus the HMS path.
++#[test]
++fn ohos_lldb_server_missing_lists_candidate_paths() {
++    let dir = tempfile::TempDir::new().expect("tempdir");
++    let tools = ohos_tools_for_test(dir.path());
++
++    let error = tools
++        .lldb_server(&triple("aarch64-unknown-linux-ohos"))
++        .expect_err("empty SDK must fail")
++        .to_string()
++        .replace('\\', "/");
++    assert!(
++        error.contains("llvm/lib/clang/<version>/bin/aarch64-linux-ohos/lldb-server"),
++        "{error}"
++    );
++    assert!(
++        error.contains("hms/native/lldb/aarch64-linux-ohos/lldb-server"),
++        "{error}"
++    );
++    assert!(error.contains("OHOS_SDK_HOME"), "{error}");
++
++    std::fs::create_dir_all(dir.path().join("native/llvm/lib/clang/15.0.4"))
++        .expect("create clang version dir");
++    let error = tools
++        .lldb_server(&triple("aarch64-unknown-linux-ohos"))
++        .expect_err("missing binary must fail")
++        .to_string()
++        .replace('\\', "/");
++    assert!(
++        error.contains("llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server"),
++        "{error}"
++    );
++    assert!(!error.contains("<version>"), "{error}");
++}
++
++/// UT: known OHOS architectures map to their device ABI directory names.
++#[test]
++fn ohos_lldb_server_abi_dir_maps_known_architectures() {
++    assert_eq!(
++        ohos_lldb_server_abi_dir(&triple("aarch64-unknown-linux-ohos")).expect("aarch64"),
++        "aarch64-linux-ohos"
++    );
++    assert_eq!(
++        ohos_lldb_server_abi_dir(&triple("armv7-unknown-linux-ohos")).expect("arm"),
++        "arm-linux-ohos"
++    );
++    assert_eq!(
++        ohos_lldb_server_abi_dir(&triple("x86_64-unknown-linux-ohos")).expect("x86_64"),
++        "x86_64-linux-ohos"
++    );
++}
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index 155666e2d8701b90752c9e817bfa5dba5a4259eb..7ece4d78de07e1bab3fc11d98c4c8f83a20a037d 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -16,6 +16,12 @@ use super::ohos::ohos_hdc_target_args;
+ pub(crate) const OHOS_BFTPD_PORT: u16 = 9021;
+ /// Want parameter key carrying CLI arguments to the OpenHarmony ability.
+ pub(crate) const OHOS_WANT_ARGS_KEY: &str = "dioxus.args";
++/// Host and device port forwarded with `hdc fport` for the OpenHarmony debugger.
++pub(crate) const OHOS_DEBUGGER_HOST_PORT: u16 = 10086;
++/// Device directory holding the pushed `lldb-server` binary.
++pub(crate) const OHOS_DEBUGGER_DEVICE_DIR: &str = "/data/local/tmp/dx";
++/// Device path of the pushed `lldb-server` binary.
++pub(crate) const OHOS_DEBUGGER_DEVICE_LLDB_SERVER: &str = "/data/local/tmp/dx/lldb-server";
+ 
+ /// Absolute sandbox path where a staged hot-patch artifact is stored on device.
+ pub(crate) fn ohos_staged_patch_target(name: &str) -> String {
+@@ -298,12 +304,16 @@ pub(crate) fn parse_ohos_pidof_output(output: &str) -> Result<u32> {
+ }
+ 
+ /// Build the `hdc` commands and CodeLLDB URL for attaching to an OHOS app.
++///
++/// The setup commands first create [`OHOS_DEBUGGER_DEVICE_DIR`] (`mkdir -p`),
++/// then push the device-ABI `lldb_server` binary to
++/// [`OHOS_DEBUGGER_DEVICE_LLDB_SERVER`], `chmod 755` it and forward
++/// [`OHOS_DEBUGGER_HOST_PORT`] with `fport`.
+ pub(crate) fn ohos_debugger_attach_plan(
+     url_scheme: &str,
+     device: Option<&str>,
+     pid: u32,
+     lldb_server: &Path,
+-    host_port: u16,
+ ) -> OhosDebuggerPlan {
+     let prefix = ohos_hdc_target_args(device);
+     let command = |parts: &[String]| {
+@@ -311,36 +321,43 @@ pub(crate) fn ohos_debugger_attach_plan(
+         args.extend(parts.iter().cloned());
+         args
+     };
++    let port = OHOS_DEBUGGER_HOST_PORT;
+ 
+     let setup_commands = vec![
++        command(&[
++            "shell".to_string(),
++            "mkdir".to_string(),
++            "-p".to_string(),
++            OHOS_DEBUGGER_DEVICE_DIR.to_string(),
++        ]),
+         command(&[
+             "file".to_string(),
+             "send".to_string(),
+             lldb_server.display().to_string(),
+-            "/data/local/tmp/dx/lldb-server".to_string(),
++            OHOS_DEBUGGER_DEVICE_LLDB_SERVER.to_string(),
+         ]),
+         command(&[
+             "shell".to_string(),
+             "chmod".to_string(),
+             "755".to_string(),
+-            "/data/local/tmp/dx/lldb-server".to_string(),
++            OHOS_DEBUGGER_DEVICE_LLDB_SERVER.to_string(),
+         ]),
+         command(&[
+             "fport".to_string(),
+-            format!("tcp:{host_port}"),
+-            format!("tcp:{host_port}"),
++            format!("tcp:{port}"),
++            format!("tcp:{port}"),
+         ]),
+     ];
+ 
+     let server_command = command(&[
+         "shell".to_string(),
+         format!(
+-            "cd /data/local/tmp/dx && ./lldb-server platform --server --listen '*:{host_port}'"
++            "cd {OHOS_DEBUGGER_DEVICE_DIR} && ./lldb-server platform --server --listen '*:{port}'"
+         ),
+     ]);
+ 
+     let attach_url = format!(
+-        "{url_scheme}://vadimcn.vscode-lldb/launch/config?{{'name':'Attach to OpenHarmony','type':'lldb','request':'attach','pid':'{pid}','processCreateCommands':['platform select remote-linux','platform connect connect://localhost:{host_port}','settings set target.inherit-env false','settings set target.inline-breakpoint-strategy always','attach --pid {pid}','continue']}}"
++        "{url_scheme}://vadimcn.vscode-lldb/launch/config?{{'name':'Attach to OpenHarmony','type':'lldb','request':'attach','pid':'{pid}','processCreateCommands':['platform select remote-linux','platform connect connect://localhost:{port}','settings set target.inherit-env false','settings set target.inline-breakpoint-strategy always','attach --pid {pid}','continue']}}"
+     );
+ 
+     OhosDebuggerPlan {
+@@ -350,34 +367,28 @@ pub(crate) fn ohos_debugger_attach_plan(
+     }
+ }
+ 
+-/// Validate the running app PID and `lldb-server` availability, then build the
+-/// debugger attach plan or return a directive error.
++/// Validate the running app PID and build the debugger attach plan.
++///
++/// Missing or unsupported device `lldb-server` binaries are reported earlier
++/// by `OhosTools::lldb_server`; this function only validates the PID and
++/// builds the plan with [`ohos_debugger_attach_plan`].
+ pub(crate) fn ohos_debugger_attach_plan_or_err(
+     url_scheme: &str,
+     device: Option<&str>,
+     bundle_id: &str,
+     pid_output: &str,
+-    lldb_server: Option<&Path>,
+-    lldb_server_expected: &Path,
+-    host_port: u16,
++    lldb_server: &Path,
+ ) -> Result<OhosDebuggerPlan> {
+     let pid = parse_ohos_pidof_output(pid_output).with_context(|| {
+         format!(
+             "cannot attach OpenHarmony debugger: application {bundle_id} is not running (pidof output: {pid_output:?})"
+         )
+     })?;
+-    let lldb_server = lldb_server.ok_or_else(|| {
+-        anyhow::anyhow!(
+-            "OpenHarmony debugger attach requires lldb-server at {}; install the OpenHarmony SDK native toolchain or set OHOS_SDK_HOME",
+-            lldb_server_expected.display()
+-        )
+-    })?;
+     Ok(ohos_debugger_attach_plan(
+         url_scheme,
+         device,
+         pid,
+         lldb_server,
+-        host_port,
+     ))
+ }
+ 
+@@ -801,20 +812,34 @@ mod tests {
+     /// UT: port forward cleanup removes rport and fport for the selected device.
+     #[test]
+     fn ohos_port_forward_cleanup_plan_removes_rport_and_fport() {
+-        let plan = ohos_port_forward_cleanup_plan(Some("SERIAL"), 8080, 10086);
++        assert_eq!(OHOS_DEBUGGER_HOST_PORT, 10086);
++        let debugger_port = OHOS_DEBUGGER_HOST_PORT;
++        let plan = ohos_port_forward_cleanup_plan(Some("SERIAL"), 8080, debugger_port);
+         assert_eq!(
+             plan,
+             vec![
+                 vec!["-t", "SERIAL", "rport", "rm", "tcp:8080", "tcp:8080"],
+-                vec!["-t", "SERIAL", "fport", "rm", "tcp:10086", "tcp:10086"],
++                vec![
++                    "-t",
++                    "SERIAL",
++                    "fport",
++                    "rm",
++                    &format!("tcp:{debugger_port}"),
++                    &format!("tcp:{debugger_port}")
++                ],
+             ]
+         );
+-        let implicit = ohos_port_forward_cleanup_plan(None, 8080, 10086);
++        let implicit = ohos_port_forward_cleanup_plan(None, 8080, debugger_port);
+         assert_eq!(
+             implicit,
+             vec![
+                 vec!["rport", "rm", "tcp:8080", "tcp:8080"],
+-                vec!["fport", "rm", "tcp:10086", "tcp:10086"],
++                vec![
++                    "fport",
++                    "rm",
++                    &format!("tcp:{debugger_port}"),
++                    &format!("tcp:{debugger_port}")
++                ],
+             ]
+         );
+     }
+@@ -1095,40 +1120,16 @@ mod tests {
+             .all(|command| command.first().map(String::as_str) != Some("-t")));
+     }
+ 
+-    /// UT: missing lldb-server produces an explicit error naming the expected path.
+-    #[test]
+-    fn ohos_debugger_plan_errors_without_lldb_server() {
+-        let expected = Path::new("/sdk/native/llvm/bin/lldb-server");
+-        let error = ohos_debugger_attach_plan_or_err(
+-            "vscode",
+-            None,
+-            "com.example.app",
+-            "4321",
+-            None,
+-            expected,
+-            10086,
+-        )
+-        .expect_err("missing lldb-server must fail")
+-        .to_string();
+-        assert!(error.contains("lldb-server"), "{error}");
+-        assert!(
+-            error.contains("/sdk/native/llvm/bin/lldb-server"),
+-            "{error}"
+-        );
+-    }
+-
+     /// UT: a valid pid and lldb-server produce the attach plan without errors.
+     #[test]
+     fn ohos_debugger_attach_plan_or_err_returns_plan_on_success() {
+-        let server = Path::new("/sdk/native/llvm/bin/lldb-server");
++        let server = Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
+         let plan = ohos_debugger_attach_plan_or_err(
+             "vscode",
+             Some("SERIAL"),
+             "com.example.app",
+             "4321\n",
+-            Some(server),
+             server,
+-            10086,
+         )
+         .expect("valid debugger inputs must produce a plan");
+         assert!(plan.attach_url.contains("'pid':'4321'"));
+@@ -1140,6 +1141,120 @@ mod tests {
+         }
+     }
+ 
++    /// UT: debugger setup starts with mkdir -p and sends the device-ABI lldb-server.
++    #[test]
++    fn ohos_debugger_attach_plan_starts_with_mkdir_and_uses_device_abi() {
++        assert_eq!(OHOS_DEBUGGER_HOST_PORT, 10086);
++        assert_eq!(OHOS_DEBUGGER_DEVICE_DIR, "/data/local/tmp/dx");
++        assert_eq!(
++            OHOS_DEBUGGER_DEVICE_LLDB_SERVER,
++            "/data/local/tmp/dx/lldb-server"
++        );
++
++        let lldb = Path::new(
++            "/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server",
++        );
++        let plan = ohos_debugger_attach_plan("vscode", Some("SERIAL"), 4321, lldb);
++        assert_eq!(plan.setup_commands.len(), 4);
++        assert_eq!(
++            plan.setup_commands[0],
++            vec![
++                "-t",
++                "SERIAL",
++                "shell",
++                "mkdir",
++                "-p",
++                OHOS_DEBUGGER_DEVICE_DIR
++            ]
++        );
++        assert!(plan.setup_commands[1].ends_with(&[
++            "file".to_string(),
++            "send".to_string(),
++            lldb.display().to_string(),
++            OHOS_DEBUGGER_DEVICE_LLDB_SERVER.to_string(),
++        ]));
++        assert_eq!(
++            plan.setup_commands[2],
++            vec![
++                "-t",
++                "SERIAL",
++                "shell",
++                "chmod",
++                "755",
++                OHOS_DEBUGGER_DEVICE_LLDB_SERVER
++            ]
++        );
++        assert_eq!(
++            plan.setup_commands[3],
++            vec!["-t", "SERIAL", "fport", "tcp:10086", "tcp:10086"]
++        );
++        assert_eq!(
++            plan.server_command,
++            vec![
++                "-t",
++                "SERIAL",
++                "shell",
++                "cd /data/local/tmp/dx && ./lldb-server platform --server --listen '*:10086'"
++            ]
++        );
++
++        let implicit = ohos_debugger_attach_plan("vscode", None, 4321, lldb);
++        assert_eq!(
++            implicit.setup_commands[0],
++            vec!["shell", "mkdir", "-p", OHOS_DEBUGGER_DEVICE_DIR]
++        );
++        assert_eq!(
++            implicit.server_command,
++            vec![
++                "shell",
++                "cd /data/local/tmp/dx && ./lldb-server platform --server --listen '*:10086'"
++            ]
++        );
++    }
++
++    /// UT (source): the OHOS debugger plan and runner cleanup use the single
++    /// debugger port constant instead of a `10086` literal.
++    #[test]
++    fn ohos_debugger_plan_uses_single_host_port_constant() {
++        assert_eq!(OHOS_DEBUGGER_HOST_PORT, 10086);
++        let lldb = Path::new(
++            "/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server",
++        );
++        let plan = ohos_debugger_attach_plan("vscode", None, 4321, lldb);
++        assert!(plan.setup_commands[3]
++            .contains(&format!("tcp:{}", OHOS_DEBUGGER_HOST_PORT)));
++        assert!(plan
++            .attach_url
++            .contains(&format!("localhost:{}", OHOS_DEBUGGER_HOST_PORT)));
++
++        let builder = include_str!("builder.rs").replace("\r\n", "\n");
++        let open_debugger = builder
++            .find("pub(crate) async fn open_debugger(")
++            .expect("open_debugger must exist");
++        let start = builder[open_debugger..]
++            .find("BundleFormat::Ohos => {")
++            .map(|index| open_debugger + index)
++            .expect("OHOS debugger arm must exist");
++        let rest = &builder[start..];
++        let end = rest
++            .find("\n            }\n        };")
++            .map(|index| index + "\n            }\n        };".len())
++            .unwrap_or(rest.len());
++        let arm = &rest[..end];
++        assert!(arm.contains("lldb_server("), "{arm}");
++        assert!(!arm.contains("10086"), "{arm}");
++
++        let runner = include_str!("../serve/runner.rs").replace("\r\n", "\n");
++        let start = runner
++            .find("async fn cleanup_ohos_port_forwards(")
++            .expect("cleanup_ohos_port_forwards must exist");
++        let rest = &runner[start..];
++        let end = rest.find("\n    }\n").map(|index| index + 7).unwrap_or(rest.len());
++        let body = &rest[..end];
++        assert!(body.contains("OHOS_DEBUGGER_HOST_PORT"), "{body}");
++        assert!(!body.contains("10086"), "{body}");
++    }
++
+     /// UT: pidof output takes the first PID and rejects non-numeric values.
+     #[test]
+     fn pidof_multiple_values_takes_first() {
+@@ -1165,42 +1280,39 @@ mod tests {
+             );
+         }
+ 
+-        let server = Path::new("/sdk/native/llvm/bin/lldb-server");
++        let server = Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server");
+         let error = ohos_debugger_attach_plan_or_err(
+             "vscode",
+             None,
+             "com.example.app",
+             "",
+-            Some(server),
+             server,
+-            10086,
+         )
+         .expect_err("empty pid output must fail")
+         .to_string();
+         assert!(error.contains("com.example.app"), "{error}");
+     }
+ 
+-    /// UT: the full debugger plan includes fport and the exact CodeLLDB URL.
++    /// UT: the full debugger plan includes mkdir, fport and the exact CodeLLDB URL.
+     #[test]
+     fn ohos_debugger_plan_contains_fport_and_attach_url() {
+         let plan = ohos_debugger_attach_plan(
+             "vscode",
+             Some("SERIAL"),
+             4321,
+-            Path::new("/sdk/native/llvm/bin/lldb-server"),
+-            10086,
++            Path::new("/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server"),
+         );
+-        assert_eq!(plan.setup_commands.len(), 3);
++        assert_eq!(plan.setup_commands.len(), 4);
+         for command in &plan.setup_commands {
+             assert_eq!(&command[..2], ["-t", "SERIAL"]);
+         }
+-        assert!(plan.setup_commands[0].ends_with(&[
++        assert!(plan.setup_commands[1].ends_with(&[
+             "file".to_string(),
+             "send".to_string(),
+-            "/sdk/native/llvm/bin/lldb-server".to_string(),
++            "/sdk/native/llvm/lib/clang/15.0.4/bin/aarch64-linux-ohos/lldb-server".to_string(),
+             "/data/local/tmp/dx/lldb-server".to_string(),
+         ]));
+-        assert!(plan.setup_commands[2].ends_with(&[
++        assert!(plan.setup_commands[3].ends_with(&[
+             "fport".to_string(),
+             "tcp:10086".to_string(),
+             "tcp:10086".to_string(),
+diff --git a/packages/cli/src/serve/runner.rs b/packages/cli/src/serve/runner.rs
+index 498a4a2a0630c760c87cdb2ad54c85c963e00362..bf555daa083795a33ac534c1550869792e79e835 100644
+--- a/packages/cli/src/serve/runner.rs
++++ b/packages/cli/src/serve/runner.rs
+@@ -1,5 +1,7 @@
+ use super::{AppBuilder, ServeUpdate, WebServer};
+-use crate::build::ohos_deploy::{ensure_hdc_success, ohos_port_forward_cleanup_plan};
++use crate::build::ohos_deploy::{
++    ensure_hdc_success, ohos_port_forward_cleanup_plan, OHOS_DEBUGGER_HOST_PORT,
++};
+ use crate::{
+     platform_override::CommandWithPlatformOverrides, BuildArtifacts, BuildId, BuildMode,
+     BuildTargets, BuilderUpdate, BundleFormat, HotpatchModuleCache, Result, ServeArgs, TailwindCli,
+@@ -830,7 +832,7 @@ impl AppServer {
+         let plan = ohos_port_forward_cleanup_plan(
+             self.client.build.device_name.as_deref(),
+             self.devserver_port,
+-            10086,
++            OHOS_DEBUGGER_HOST_PORT,
+         );
+         for command in plan {
+             let label = format!("hdc {}", command.join(" "));
+@@ -1825,4 +1827,22 @@ mod tests {
+             "{body}"
+         );
+     }
++
++    /// UT (source): runner shutdown uses the shared debugger port constant.
++    #[test]
++    fn runner_shutdown_uses_debugger_port_constant() {
++        const SOURCE: &str = include_str!("runner.rs");
++        let prod = SOURCE.split("#[cfg(test)]").next().unwrap_or(SOURCE);
++        let start = prod
++            .find("async fn cleanup_ohos_port_forwards(")
++            .expect("cleanup_ohos_port_forwards must exist");
++        let rest = &prod[start..];
++        let end = rest
++            .find("\n    }\n")
++            .map(|index| index + 7)
++            .unwrap_or(rest.len());
++        let body = &rest[..end];
++        assert!(body.contains("OHOS_DEBUGGER_HOST_PORT"), "{body}");
++        assert!(!body.contains("10086"), "{body}");
++    }
+ }

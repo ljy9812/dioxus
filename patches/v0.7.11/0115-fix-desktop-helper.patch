@@ -1,0 +1,137 @@
+From 1b9e8ebd590f6889a51da271c143ab305c534d8a Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 14:32:37 +0800
+Subject: [PATCH 115/143] =?UTF-8?q?fix(desktop):=20=E7=BD=AE=E9=A1=B6=20he?=
+ =?UTF-8?q?lper=20=E7=9B=AE=E6=A0=87=E9=97=A8=E6=8E=A7=E4=B8=8E=E6=A0=87?=
+ =?UTF-8?q?=E9=A2=98=E5=B9=B3=E5=8F=B0=E9=99=90=E5=88=B6=E6=B3=A8=E9=87=8A?=
+ =?UTF-8?q?=E6=A0=B8=E5=AF=B9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- debug_always_on_top 以 #[cfg(not(target_env = "ohos"))] 门控并移除 allow(dead_code)
+- 核对 document.rs set_title 文档与 warn 实现一致，记录无装饰窗口标题平台限制
+
+改动概述：
+- config.rs 补全 9 组合真值表测试并断言源码 cfg 与无 dead_code allow
+- document.rs 新增源码断言测试，set_title 文档说明 title_support/undecorated 拒绝语义
+- 核对 window_ops/desktop_context/autostart/query 平台限制注释与实现一致
+
+测试情况：
+- cargo test -p dioxus-desktop --lib：220 passed, 0 failed
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/desktop/src/config.rs   | 36 +++++++++++++++++++++++++-------
+ packages/desktop/src/document.rs | 33 +++++++++++++++++++++++++++--
+ 2 files changed, 60 insertions(+), 9 deletions(-)
+
+diff --git a/packages/desktop/src/config.rs b/packages/desktop/src/config.rs
+index 4c148b8d3c6ac0eb93593177a8daaa82d7be6745..3a31a366ba5eaf28d89f77c6261f9cfb91ec3786 100644
+--- a/packages/desktop/src/config.rs
++++ b/packages/desktop/src/config.rs
+@@ -96,9 +96,11 @@ impl LaunchConfig for Config {}
+ 
+ /// Decides whether to enable `always_on_top` for a new window in debug mode.
+ ///
+-/// OpenHarmony maps `always_on_top` to `set_window_topmost`, which requires
+-/// `WINDOW_TOPMOST` and fails for sub-windows, so it is disabled there.
+-#[cfg_attr(not(test), allow(dead_code))]
++/// Only compiled for non-OHOS targets: OpenHarmony maps `always_on_top` to
++/// `set_window_topmost`, which requires `WINDOW_TOPMOST` and fails for
++/// sub-windows, so debug builds do not enable it there and the call site is
++/// gated with `#[cfg(not(target_env = "ohos"))]`.
++#[cfg(not(target_env = "ohos"))]
+ fn debug_always_on_top(target_ohos: bool, env_value: Option<bool>, debug: bool) -> Option<bool> {
+     if target_ohos || !debug {
+         None
+@@ -470,15 +472,35 @@ impl Default for Config {
+ mod tests {
+     use super::*;
+ 
+-    /// UT for `debug_always_on_top` truth table.
+-    /// # Brief: always-on-top is only enabled for debug non-OHOS builds and defaults to true.
++    /// UT for `debug_always_on_top` truth table and target gating.
++    /// # Brief: always-on-top is only enabled for debug non-OHOS builds and defaults to
++    /// true; the helper is gated to non-OHOS targets without a dead-code allow.
+     #[test]
+     fn ut_debug_always_on_top_matrix() {
+         assert_eq!(debug_always_on_top(true, Some(true), true), None);
+         assert_eq!(debug_always_on_top(true, None, true), None);
+-        assert_eq!(debug_always_on_top(false, Some(true), false), None);
+-        assert_eq!(debug_always_on_top(false, Some(false), true), Some(false));
++        assert_eq!(debug_always_on_top(true, Some(false), true), None);
+         assert_eq!(debug_always_on_top(false, Some(true), true), Some(true));
+         assert_eq!(debug_always_on_top(false, None, true), Some(true));
++        assert_eq!(debug_always_on_top(false, Some(false), true), Some(false));
++        assert_eq!(debug_always_on_top(false, Some(true), false), None);
++        assert_eq!(debug_always_on_top(false, None, false), None);
++        assert_eq!(debug_always_on_top(false, Some(false), false), None);
++
++        let production = include_str!("config.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let start = production.find("fn debug_always_on_top(").unwrap();
++        let attr_start = production[..start].rfind("/// Decides whether").unwrap();
++        let header = &production[attr_start..start];
++        assert!(
++            header.contains("#[cfg(not(target_env = \"ohos\"))]"),
++            "debug_always_on_top must be gated to non-OHOS targets: {header}"
++        );
++        assert!(
++            !header.contains("allow(dead_code)"),
++            "debug_always_on_top must not carry a dead-code allow: {header}"
++        );
+     }
+ }
+diff --git a/packages/desktop/src/document.rs b/packages/desktop/src/document.rs
+index 0e237d0ddd4f29b8830adac096943e0a9e9268ff..a65c44f01be2ab664c400456eb1c3e61a70c06ec 100644
+--- a/packages/desktop/src/document.rs
++++ b/packages/desktop/src/document.rs
+@@ -43,8 +43,11 @@ impl Document for DesktopDocument {
+     /// Sets the window title, logging a warning when the platform rejects it.
+     ///
+     /// On OHOS the title update goes through `window_ops::set_title`, which
+-    /// rejects undecorated windows; the rejection is logged as a warning
+-    /// instead of being silently ignored.
++    /// checks `title_support` and rejects undecorated windows; the rejection is
++    /// logged as a warning (`"failed to set window title: {error}"`) instead of
++    /// panicking or being silently ignored. Undecorated windows have no title
++    /// bar to display, which is a platform limitation rather than an error the
++    /// caller can handle.
+     fn set_title(&self, title: String) {
+         if let Some(ctx) = self.desktop_ctx.upgrade() {
+             #[cfg(target_env = "ohos")]
+@@ -246,4 +249,30 @@ mod tests {
+             other => panic!("expected communication error, got {other:?}"),
+         }
+     }
++
++    /// Source assertion for `set_title` warn behavior and documentation.
++    /// # Brief: OHOS uses `window_ops::set_title`, logs a warning on rejection, and
++    /// the docs describe the undecorated `title_support` platform limit.
++    #[test]
++    fn ut_document_set_title_warn_doc_matches_impl() {
++        let production = include_str!("document.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(production.contains("crate::window_ops::set_title"));
++        assert!(production.contains("tracing::warn!(\"failed to set window title: {error}\")"));
++
++        let start = production
++            .find("fn set_title(&self, title: String)")
++            .unwrap();
++        let doc_start = production.find("/// Sets the window title").unwrap();
++        let doc = &production[doc_start..start];
++        assert!(doc.contains("title_support"), "doc: {doc}");
++        assert!(doc.contains("undecorated"), "doc: {doc}");
++
++        let end = production[start..].find("fn create_meta").unwrap() + start;
++        let body = &production[start..end];
++        assert!(!body.contains("panic!"));
++        assert!(!body.contains(".unwrap()"));
++    }
+ }

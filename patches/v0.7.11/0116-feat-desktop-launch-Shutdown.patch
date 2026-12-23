@@ -1,0 +1,375 @@
+From 1a503843d34414f3ddd04979bdf6abaad47b8d23 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 14:35:50 +0800
+Subject: [PATCH 116/143] =?UTF-8?q?feat(desktop):=20=E6=94=B6=E6=95=9B=20l?=
+ =?UTF-8?q?aunch=20=E8=BF=94=E5=9B=9E=E6=A8=A1=E5=9E=8B=E3=80=81Shutdown?=
+ =?UTF-8?q?=20=E5=A4=84=E7=BD=AE=E4=B8=8E=E6=B7=B1=E9=93=BE=E6=B3=A8?=
+ =?UTF-8?q?=E9=87=8A?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 将 UserWindowEvent::Shutdown 及其单测限定为非 OHOS 目标，删除 OHOS 事件循环空分支
+- OHOS launch 文档改为说明 NAPI 同步 init 与 create_lifecycle_handle 生命周期回调、返回 unit
+- 深链文档改为仅启动期事件，说明运行时需轮询 latest_uri()，无 plugin-deep-link 推送订阅
+- load_debug_env_file 复用 ohos_boot 读取/解析错误 helper，补充会话目录缺失 debug 日志与路径化 warn
+
+改动概述:
+- packages/desktop/src/ipc.rs: Shutdown cfg 门控与文档、OhosDeepLink 启动期文档、新增 3 个单测
+- packages/desktop/src/launch_ohos.rs: 移除 Shutdown 分支、注释 OhosDeepLink 分支、更新 launch 文档与 .env 加载
+- packages/desktop/src/deep_link.rs: 模块与 latest_uri 文档
+- packages/desktop/src/ohos_boot.rs: 新增 read_env_file/parse_env_file_error/menu_bar 错误 helper 与 launch 源断言测试
+
+测试情况:
+- cargo test -p dioxus-desktop --lib: 225 passed, 0 failed
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/desktop/src/deep_link.rs   |   7 ++
+ packages/desktop/src/ipc.rs         |  70 ++++++++++++++++--
+ packages/desktop/src/launch_ohos.rs |  33 +++++----
+ packages/desktop/src/ohos_boot.rs   | 106 ++++++++++++++++++++++++++++
+ 4 files changed, 197 insertions(+), 19 deletions(-)
+
+diff --git a/packages/desktop/src/deep_link.rs b/packages/desktop/src/deep_link.rs
+index 565b32ae9c82dc6ecdb145921cf9f3cc3047eb10..edf60d74b9497cb46559f2b052be06fb666553fb 100644
+--- a/packages/desktop/src/deep_link.rs
++++ b/packages/desktop/src/deep_link.rs
+@@ -4,6 +4,10 @@
+ //! overwritten); `latest_uri` returns the most recent `want.uri`. A normal
+ //! launch without a deep link normalizes to `None`.
+ //!
++//! Deep links are startup-only on OHOS: there is no runtime push subscription
++//! from the `plugin-deep-link` bridge into the event loop. Runtime links must
++//! be polled with `latest_uri()`.
++//!
+ //! `take_initial_uri` and `take_want_parameters` consume the startup state
+ //! exactly once so the launch path can capture the startup event before the
+ //! root window is created.
+@@ -37,6 +41,9 @@ pub async fn initial_uri() -> anyhow::Result<Option<String>> {
+ }
+ 
+ /// Returns the most recent deep-link URI, if any.
++///
++/// OHOS has no runtime push subscription from `plugin-deep-link`; callers
++/// that want runtime deep links must poll this function.
+ #[cfg(target_env = "ohos")]
+ pub async fn latest_uri() -> anyhow::Result<Option<String>> {
+     client()?
+diff --git a/packages/desktop/src/ipc.rs b/packages/desktop/src/ipc.rs
+index dbbb9c596cf19b8a60c1ac123da1dbf971a5f016..ad1e6e50a60891a136eedaa6cf995f37202dd5c6 100644
+--- a/packages/desktop/src/ipc.rs
++++ b/packages/desktop/src/ipc.rs
+@@ -47,7 +47,11 @@ pub enum UserWindowEvent {
+     #[cfg(target_env = "ohos")]
+     OhosHotKey(crate::shortcut::GlobalHotKeyEvent),
+ 
+-    /// An OHOS deep-link startup or runtime event.
++    /// An OHOS deep-link startup event, delivered once from the startup want
++    /// before the root window exists.
++    ///
++    /// Runtime deep links are not pushed into the event loop on OHOS; use
++    /// `deep_link::latest_uri()` polling instead.
+     #[cfg(target_env = "ohos")]
+     OhosDeepLink(crate::deep_link::DeepLinkEvent),
+ 
+@@ -77,8 +81,10 @@ pub enum UserWindowEvent {
+ 
+     /// Gracefully shutdown the entire app.
+     ///
+-    /// OHOS does not emit this event today, but the variant exists on all
+-    /// targets so event matches do not drift behind cfg gates.
++    /// Only available on non-OHOS targets: OpenHarmony exits through the
++    /// Ability lifecycle rather than a `Shutdown` user event, so the variant
++    /// and its match arms are not compiled there.
++    #[cfg(not(target_env = "ohos"))]
+     Shutdown,
+ }
+ 
+@@ -121,11 +127,65 @@ impl IpcMessage {
+ mod tests {
+     use super::*;
+ 
+-    /// UT for `UserWindowEvent::Shutdown` on all targets.
+-    /// # Brief: the Shutdown variant exists and can be matched on every target.
++    /// UT for `UserWindowEvent::Shutdown` on non-OHOS targets.
++    /// # Brief: the Shutdown variant exists and can be matched outside OHOS.
++    #[cfg(not(target_env = "ohos"))]
+     #[test]
+     fn ut_shutdown_variant_exists() {
+         let event = UserWindowEvent::Shutdown;
+         assert!(matches!(event, UserWindowEvent::Shutdown));
+     }
++
++    /// Source assertion that `Shutdown` is non-OHOS only and OHOS has no match arm.
++    /// # Brief: the variant is gated with `#[cfg(not(target_env = "ohos"))]` and
++    /// `launch_ohos.rs` does not reference it.
++    #[test]
++    fn ut_shutdown_variant_is_non_ohos_only_source() {
++        let production = include_str!("ipc.rs").split("#[cfg(test)]").next().unwrap();
++        let idx = production.find("    Shutdown,").unwrap();
++        let before = production[..idx].trim_end();
++        assert!(
++            before.ends_with("#[cfg(not(target_env = \"ohos\"))]"),
++            "Shutdown must be gated to non-OHOS targets: {before}"
++        );
++        let launch = include_str!("launch_ohos.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!launch.contains("UserWindowEvent::Shutdown"));
++    }
++
++    /// Source assertion for startup-only deep-link docs and runtime limitation.
++    /// # Brief: docs describe a startup event, runtime push is documented as
++    /// unavailable, and the OHOS event loop arm documents who delivers the event.
++    #[test]
++    fn ut_deep_link_startup_only_docs_source() {
++        let ipc = include_str!("ipc.rs").split("#[cfg(test)]").next().unwrap();
++        let doc_start = ipc.find("/// An OHOS deep-link").unwrap();
++        let doc_end = ipc[doc_start..].find("OhosDeepLink(").unwrap() + doc_start;
++        let doc = &ipc[doc_start..doc_end];
++        assert!(doc.contains("startup"), "doc: {doc}");
++        assert!(!doc.contains("runtime event"), "doc: {doc}");
++
++        let deep_link = include_str!("deep_link.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(deep_link.contains("latest_uri"));
++        assert!(deep_link.contains("no runtime push subscription"));
++        assert!(deep_link.contains("plugin-deep-link"));
++        assert!(!deep_link.contains("send_event(UserWindowEvent::OhosDeepLink"));
++
++        let launch = include_str!("launch_ohos.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let arm_start = launch
++            .find("UserWindowEvent::OhosDeepLink(_) => {}")
++            .unwrap();
++        let comment_start = launch[..arm_start].rfind("// Delivered").unwrap();
++        let comment = &launch[comment_start..arm_start];
++        assert!(comment.contains("app.tick"), "comment: {comment}");
++        assert!(comment.contains("apply_event"), "comment: {comment}");
++    }
+ }
+diff --git a/packages/desktop/src/launch_ohos.rs b/packages/desktop/src/launch_ohos.rs
+index 5dc93776503dcabe56b0a6b50f744d3170df29fa..dda72c97c14f7a21af36f0266e2a8c244c7e9129 100644
+--- a/packages/desktop/src/launch_ohos.rs
++++ b/packages/desktop/src/launch_ohos.rs
+@@ -1,5 +1,6 @@
+ use crate::ohos_boot::{
+-    parse_env_file, probe_failure_message, register_failure_message, runtime_init_failure_message,
++    parse_env_file, parse_env_file_error, probe_failure_message, read_env_file,
++    register_failure_message, runtime_init_failure_message,
+ };
+ use crate::util::{classify_plugin_probe, PluginProbe, RefreshableSlot};
+ use crate::Config;
+@@ -42,15 +43,16 @@ fn load_debug_env_file() {
+     }
+ 
+     let Some(session_dir) = dioxus_cli_config::session_cache_dir() else {
++        tracing::debug!("debug .env skipped: session cache directory is unavailable");
+         return;
+     };
+ 
+     let env_file = session_dir.join(".env");
+-    let env_contents = match std::fs::read_to_string(&env_file) {
+-        std::result::Result::Ok(contents) => contents,
+-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
++    let env_contents = match read_env_file(&env_file) {
++        Ok(Some(contents)) => contents,
++        Ok(None) => return,
+         Err(err) => {
+-            tracing::warn!("failed to read the debug .env file: {err}");
++            tracing::warn!("{err}");
+             return;
+         }
+     };
+@@ -58,7 +60,7 @@ fn load_debug_env_file() {
+     let entries = match parse_env_file(&env_contents) {
+         Ok(entries) => entries,
+         Err(err) => {
+-            tracing::warn!("failed to parse the debug .env file: {err}");
++            tracing::warn!("{}", parse_env_file_error(&env_file, &err));
+             return;
+         }
+     };
+@@ -259,8 +261,11 @@ fn setup_ohos_runtime(desktop_config: &mut Config) -> Result<(), String> {
+ /// # OpenHarmony
+ ///
+ /// OHOS's tao `EventLoop::run` registers a platform callback and returns
+-/// immediately, so this entry point returns unit instead of `!` (see design
+-/// D12). The Ability lifecycle is driven by the NAPI callback channel.
++/// immediately, so this entry point returns unit instead of `!`. The NAPI
++/// `#[ability]` init callback calls this function synchronously and then
++/// installs the lifecycle callback via `create_lifecycle_handle`; the Ability
++/// lifecycle drives the app through that callback channel after this function
++/// has returned.
+ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: Config) {
+     load_debug_env_file();
+ 
+@@ -318,6 +323,8 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+                 #[cfg(target_env = "ohos")]
+                 UserWindowEvent::OhosHotKey(evnt) => app.handle_ohos_hotkey(evnt),
+ 
++                // Delivered to `use_deep_link_event_handler` by `app.tick`'s
++                // `apply_event`; this arm only keeps the match exhaustive.
+                 #[cfg(target_env = "ohos")]
+                 UserWindowEvent::OhosDeepLink(_) => {}
+ 
+@@ -331,10 +338,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+                     IpcMethod::BrowserOpen => app.handle_browser_open(msg),
+                     IpcMethod::Other(_) => {}
+                 },
+-
+-                // OHOS does not emit this event today; the variant exists on all
+-                // targets to avoid cfg drift.
+-                UserWindowEvent::Shutdown => {}
+             },
+             _ => {}
+         }
+@@ -346,7 +349,8 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config:
+ /// Launches the WebView and runs the event loop, with configuration and root props.
+ ///
+ /// OHOS's `EventLoop::run` registers a platform callback and returns
+-/// immediately, so this entry point returns unit.
++/// immediately, so this entry point returns unit. The NAPI init callback has
++/// already installed the lifecycle handle via `create_lifecycle_handle`.
+ pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) {
+     {
+         launch_virtual_dom_blocking(virtual_dom, desktop_config);
+@@ -356,7 +360,8 @@ pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) {
+ /// Launches the WebView and runs the event loop, with configuration and root props.
+ ///
+ /// OHOS's `EventLoop::run` registers a platform callback and returns
+-/// immediately, so this entry point returns unit.
++/// immediately, so this entry point returns unit. The NAPI init callback has
++/// already installed the lifecycle handle via `create_lifecycle_handle`.
+ pub fn launch(
+     root: fn() -> Element,
+     contexts: Vec<Box<dyn Fn() -> Box<dyn Any> + Send + Sync>>,
+diff --git a/packages/desktop/src/ohos_boot.rs b/packages/desktop/src/ohos_boot.rs
+index 230cd2fd08ca6f232a3acf62c265a75f652cd696..76c529db90158a3b3a515bbacdab562b2e2fd199 100644
+--- a/packages/desktop/src/ohos_boot.rs
++++ b/packages/desktop/src/ohos_boot.rs
+@@ -55,6 +55,36 @@ pub(crate) fn notification_client_init_error(err: impl Display) -> String {
+     format!("failed to create the OHOS notification client: {err}")
+ }
+ 
++/// Formats the error emitted when creating the OHOS menu bar window fails.
++pub(crate) fn menu_bar_window_error(err: impl Display) -> String {
++    format!("failed to initialize the OHOS menu bar: {err}")
++}
++
++/// Formats the error emitted when spawning the OHOS menu init thread fails.
++pub(crate) fn menu_bar_spawn_error(err: impl Display) -> String {
++    format!("failed to spawn the OHOS menu init thread: {err}")
++}
++
++/// Reads the debug `.env` file, treating a missing file as `Ok(None)`.
++pub(crate) fn read_env_file(path: &std::path::Path) -> Result<Option<String>, String> {
++    match std::fs::read_to_string(path) {
++        Ok(contents) => Ok(Some(contents)),
++        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
++        Err(err) => Err(format!(
++            "failed to read the debug .env file '{}': {err}",
++            path.display()
++        )),
++    }
++}
++
++/// Formats a debug `.env` parse error with the file path.
++pub(crate) fn parse_env_file_error(path: &std::path::Path, err: impl Display) -> String {
++    format!(
++        "failed to parse the debug .env file '{}': {err}",
++        path.display()
++    )
++}
++
+ /// Unescapes a `.env` value, handling `\\`, `\n` and `\r`.
+ fn unescape_env_value(key: &str, raw: &str) -> Result<String, String> {
+     let mut out = String::with_capacity(raw.len());
+@@ -383,4 +413,80 @@ mod tests {
+             Err("dioxus.args want parameter must be a string".to_string())
+         );
+     }
++
++    /// Source assertion for OHOS launch signatures and the non-OHOS `-> !` contract.
++    /// # Brief: OHOS launch entry points declare no explicit `-> ()` or `-> !`, while
++    /// the non-OHOS entry points keep `-> !`.
++    #[test]
++    fn ut_launch_signatures_no_explicit_unit_and_non_ohos_bang_source() {
++        let ohos = include_str!("launch_ohos.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        for name in [
++            "pub fn launch_virtual_dom_blocking(",
++            "pub fn launch_virtual_dom(",
++            "pub fn launch(",
++        ] {
++            let start = ohos.find(name).unwrap();
++            let brace = ohos[start..].find('{').unwrap() + start;
++            let signature = &ohos[start..brace];
++            assert!(!signature.contains("-> ()"), "{name}: {signature}");
++            assert!(!signature.contains("-> !"), "{name}: {signature}");
++        }
++
++        let desktop = include_str!("launch.rs").split("#[cfg(test)]").next().unwrap();
++        for name in [
++            "pub fn launch_virtual_dom_blocking(",
++            "pub fn launch_virtual_dom(",
++            "pub fn launch(",
++        ] {
++            let start = desktop.find(name).unwrap();
++            let brace = desktop[start..].find('{').unwrap() + start;
++            let signature = &desktop[start..brace];
++            assert!(signature.contains("-> !"), "{name}: {signature}");
++        }
++    }
++
++    /// Source assertion for the NAPI callback return contract docs.
++    /// # Brief: launch_ohos docs explain the NAPI sync init + lifecycle handle and
++    /// no longer reference a missing design decision.
++    #[test]
++    fn ut_launch_ohos_docs_document_napi_contract_source() {
++        let ohos = include_str!("launch_ohos.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!ohos.contains("design D12"));
++        assert!(ohos.contains("create_lifecycle_handle"));
++        assert!(ohos.contains("returns unit") || ohos.contains("return unit"));
++        assert!(ohos.contains("NAPI"));
++    }
++
++    /// Source assertion for `load_debug_env_file` helper usage and log semantics.
++    /// # Brief: missing files are silent, session dir absence logs debug, read/parse
++    /// failures warn with path and never log `.env` values.
++    #[test]
++    fn ut_load_debug_env_file_uses_helpers_source() {
++        let launch = include_str!("launch_ohos.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let start = launch.find("fn load_debug_env_file()").unwrap();
++        let end = launch[start..].find("/// Registers a bridge plugin").unwrap() + start;
++        let body = &launch[start..end];
++        assert!(body.contains("read_env_file(&env_file)"));
++        assert!(body.contains("parse_env_file_error(&env_file"));
++        assert!(body.contains(
++            "tracing::debug!(\"debug .env skipped: session cache directory is unavailable\")"
++        ));
++        assert!(body.contains("Ok(None) => return"));
++        assert!(body.contains("tracing::warn!(\"{err}\")"));
++        for line in body.lines().filter(|line| line.contains("tracing::")) {
++            assert!(
++                !line.contains("value"),
++                "log line must not contain values: {line}"
++            );
++        }
++    }
+ }

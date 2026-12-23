@@ -1,7 +1,7 @@
 From 11b2917ea4688b6aa8db64277d29a25be799f250 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 16:17:33 +0800
-Subject: [PATCH 029/103] fix(ohos): harden p1 hotkey, menu session and mobile
+Subject: [PATCH 029/143] fix(ohos): harden p1 hotkey, menu session and mobile
  runtime gates
 
 Keep OHOS monitors restorable after failed release, reject stale menu tokens with a session epoch, narrow internal menu coordination types, gate tokio_runtime off all mobile targets, and stop discarding sender cleanup errors.

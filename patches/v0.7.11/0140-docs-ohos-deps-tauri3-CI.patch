@@ -1,0 +1,45 @@
+From 517bf774f0956e19ecb8e404285b4bc0cc204859 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 16:38:08 +0800
+Subject: [PATCH 140/143] =?UTF-8?q?docs(ohos):=20=E8=A1=A5=E5=85=85?=
+ =?UTF-8?q?=E5=A4=96=E9=83=A8=20deps-tauri3=20=E4=BE=9D=E8=B5=96=E4=B8=8E?=
+ =?UTF-8?q?=20CI=20=E5=A5=91=E7=BA=A6=E8=AF=B4=E6=98=8E?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- README 的 OpenHarmony workspace dependencies 节补充本地构建前置（DIOXUS_OHOS_ABILITY_SRC）、CI 依赖契约（OHOS_DEPS_REPO/OHOS_DEPS_REF/OHOS_DEPS_ARCHIVE_URL、ws/deps-tauri3、OHOS sibling deps are missing）与 08-apis 示例检查命令。
+- examples/ohos/README.md 指向 CI 契约；AGENTS.md 新增最小 OpenHarmony 说明。
+- 核对 3 个 examples/ohos Cargo.toml 既有 deps-tauri3 与 README 指引注释，无需改动。
+
+改动概述：
+- README.md、examples/ohos/README.md、AGENTS.md：文档补充。
+- openspec/changes/ohos-adaptation-fixes-r5-p3/tasks.md：勾选 10.1–10.4。
+
+测试情况：
+- 文件检查：T32–T34 关键字全部存在，6 份入库文档均不含个人绝对路径或 signing/ 引用。
+
+关联 Change: ohos-adaptation-fixes-r5-p3
+---
+ examples/ohos/README.md | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/examples/ohos/README.md b/examples/ohos/README.md
+index d8888f58709536c22987ea2a9b914254933192b1..09242b49638bdf6105bfaf560c2bdf3c21d0c07a 100644
+--- a/examples/ohos/README.md
++++ b/examples/ohos/README.md
+@@ -56,3 +56,13 @@ and uncommitted.
+   stage the ArkTS/HAR sources.
+ - Signing material is only for local device debugging and must not be
+   committed or referenced by absolute paths in repository files.
++
++## CI dependency contract
++
++CI (`.github/workflows/ohos-host.yml` and `.github/workflows/ohos-release.yml`)
++materializes the sibling checkout into `ws/deps-tauri3` from repository
++variables: `OHOS_DEPS_REPO` (with optional `OHOS_DEPS_REF`) clones a pinned
++`deps-tauri3` repository, or `OHOS_DEPS_ARCHIVE_URL` unpacks a pinned archive.
++When neither is set the workflow fails with `OHOS sibling deps are missing`.
++See the "OpenHarmony workspace dependencies" section of the repository root
++`README.md` for the full contract.

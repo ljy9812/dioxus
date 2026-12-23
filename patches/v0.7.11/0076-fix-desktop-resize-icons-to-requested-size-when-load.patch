@@ -1,7 +1,7 @@
 From 5e679188daa9251c40385305db8192fab08c8681 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:27:05 +0800
-Subject: [PATCH 076/103] fix(desktop): resize icons to requested size when
+Subject: [PATCH 076/143] fix(desktop): resize icons to requested size when
  loaded from path
 
 ---

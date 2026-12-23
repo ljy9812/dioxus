@@ -1,7 +1,7 @@
 From cca5953e58caf1dff02d9dcf79bc7f2c1bd11293 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 21:43:27 +0800
-Subject: [PATCH 057/103] ohos p3 audit round 1: wire FFI demo end-to-end
+Subject: [PATCH 057/143] ohos p3 audit round 1: wire FFI demo end-to-end
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 ---

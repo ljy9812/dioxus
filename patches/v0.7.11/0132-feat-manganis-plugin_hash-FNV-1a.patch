@@ -1,0 +1,167 @@
+From 06269c76f17b84f09cc6c1b49c33cba953bdbf66 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 16:21:54 +0800
+Subject: [PATCH 132/143] =?UTF-8?q?feat(manganis):=20plugin=5Fhash=20?=
+ =?UTF-8?q?=E6=94=B9=E4=B8=BA=E7=A1=AE=E5=AE=9A=E6=80=A7=20FNV-1a=20?=
+ =?UTF-8?q?=E5=B9=B6=E8=A1=A5=E5=9B=BA=E5=AE=9A=E5=90=91=E9=87=8F=E6=B5=8B?=
+ =?UTF-8?q?=E8=AF=95?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 以 64-bit FNV-1a（长度前缀编码 source_path/plugin_name）替换 DefaultHasher，输出保持 16 位小写十六进制。
+- 新增固定向量、长度前缀无歧义、跨平台前缀一致性与文档/无 DefaultHasher 守卫测试。
+
+改动概述：
+- packages/manganis/manganis-macro/src/ffi/ohos.rs：新增 plugin_hash_for，plugin_hash 改为薄包装，更新文档并移除 DefaultHasher 导入。
+- packages/manganis/manganis-macro/src/ffi/ohos/tests.rs：新增 4 个测试。
+
+测试情况：
+- cargo test -p manganis-macro：21 + 2 + 7 passed，0 failed。
+
+关联 Change: ohos-adaptation-fixes-r5-p3
+---
+ .../manganis/manganis-macro/src/ffi/ohos.rs   | 36 +++++++--
+ .../manganis-macro/src/ffi/ohos/tests.rs      | 73 +++++++++++++++++++
+ 2 files changed, 103 insertions(+), 6 deletions(-)
+
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos.rs b/packages/manganis/manganis-macro/src/ffi/ohos.rs
+index a388507c0e316b678ba549fbe1e81c3be4fdb9df..9a3a86913cb6264a618dc3e2913cf581df8069dc 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos.rs
+@@ -4,7 +4,6 @@ use super::{FfiBridgeParser, ForeignFunctionDecl, ForeignType, ForeignTypeDecl};
+ use proc_macro2::{Span, TokenStream as TokenStream2};
+ use quote::quote;
+ use std::collections::HashSet;
+-use std::hash::{DefaultHasher, Hash, Hasher};
+ 
+ #[cfg(test)]
+ use super::FfiAttribute;
+@@ -202,12 +201,37 @@ fn generate_metadata(parser: &FfiBridgeParser, plugin_name: &str) -> TokenStream
+     }
+ }
+ 
+-/// Stable 16-char lowercase hex hash for a plugin declaration.
++const FNV1A_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
++const FNV1A_PRIME: u64 = 0x100000001b3;
++
++fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
++    for &byte in bytes {
++        hash ^= u64::from(byte);
++        // Wrapping is the FNV-1a specification for the 64-bit multiply step.
++        hash = hash.wrapping_mul(FNV1A_PRIME);
++    }
++    hash
++}
++
++/// Deterministic 64-bit FNV-1a hash for a plugin declaration.
++///
++/// The hash covers length-prefixed `source_path` and `plugin_name` fields (each encoded as an
++/// 8-byte little-endian length followed by its UTF-8 bytes). This deterministic hash is stable
++/// across Rust releases and hosts, is not cryptographic, and collisions surface as duplicate
++/// module or symbol compile errors.
++pub(crate) fn plugin_hash_for(source_path: &str, plugin_name: &str) -> String {
++    let mut hash = FNV1A_OFFSET_BASIS;
++    for field in [source_path, plugin_name] {
++        let len = u64::try_from(field.len()).unwrap_or(u64::MAX);
++        hash = fnv1a_update(hash, &len.to_le_bytes());
++        hash = fnv1a_update(hash, field.as_bytes());
++    }
++    format!("{hash:016x}")
++}
++
++/// Deterministic 16-char lowercase hex hash for a plugin declaration.
+ pub(crate) fn plugin_hash(parser: &FfiBridgeParser, plugin_name: &str) -> String {
+-    let mut hash = DefaultHasher::new();
+-    parser.source_path.hash(&mut hash);
+-    plugin_name.hash(&mut hash);
+-    format!("{:016x}", hash.finish())
++    plugin_hash_for(&parser.source_path, plugin_name)
+ }
+ 
+ /// Builds a module identifier unique to this plugin declaration and source path.
+diff --git a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+index 4896cb32f63b81bb4eed2f435ea3722b2e53abfb..c6b1a80475cfca80e5f36ca2c0b9b7c6ba8ed298 100644
+--- a/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
++++ b/packages/manganis/manganis-macro/src/ffi/ohos/tests.rs
+@@ -645,6 +645,79 @@ fn ohos_ffi_non_ohos_generates_no_items() {
+     assert!(output[..pub_use].ends_with("# [cfg (target_env = \"ohos\")] "));
+ }
+ 
++/// UT for fixed FNV-1a plugin hash vectors.
++/// # Brief: documented (source_path, plugin_name) pairs map to the fixed 16-char hex values.
++#[test]
++fn ohos_plugin_hash_fixed_vectors() {
++    use super::ohos::plugin_hash_for;
++    for (source_path, plugin_name, expected) in [
++        ("/src/ohos", "echo", "c1605a6cf503c1d6"),
++        ("/src/ohos", "ping", "ee71791e52853d33"),
++        ("/src/other", "echo", "b195014620ff34ea"),
++        ("/src/ohos", "plugin", "b7a3d5495994c272"),
++    ] {
++        assert_eq!(
++            plugin_hash_for(source_path, plugin_name),
++            expected,
++            "unexpected hash for ({source_path:?}, {plugin_name:?})"
++        );
++    }
++}
++
++/// UT for length-prefix encoding in the plugin hash.
++/// # Brief: concatenation-ambiguous field pairs hash differently and the empty pair is fixed.
++#[test]
++fn ohos_plugin_hash_length_prefix_unambiguous() {
++    use super::ohos::plugin_hash_for;
++    let ab_c = plugin_hash_for("/src/ab", "c");
++    let a_bc = plugin_hash_for("/src/a", "bc");
++    assert_eq!(ab_c, "3d513fca1f6e5267");
++    assert_eq!(a_bc, "82ce0542f26600ef");
++    assert_ne!(ab_c, a_bc);
++    assert_eq!(plugin_hash_for("", ""), "88201fb960ff6465");
++}
++
++/// UT for the plugin hash documentation and implementation guard.
++/// # Brief: `ffi/ohos.rs` no longer uses DefaultHasher and documents the deterministic FNV-1a hash.
++#[test]
++fn ohos_plugin_hash_doc_and_no_default_hasher() {
++    let source = include_str!("../ohos.rs");
++    assert!(!source.contains("DefaultHasher"), "DefaultHasher still present");
++    assert!(!source.contains("std::hash::Hash"), "std::hash::Hash still present");
++    for needle in ["FNV-1a", "deterministic", "not cryptographic"] {
++        assert!(source.contains(needle), "missing doc phrase: {needle}");
++    }
++}
++
++/// UT for hash sharing across platform module prefixes.
++/// # Brief: OHOS, Android and Darwin module identifiers share the same hash suffix.
++#[test]
++fn ohos_plugin_hash_shared_across_platform_prefixes() {
++    use super::ohos::module_ident;
++    use super::{FfiAttribute, FfiBridgeParser};
++
++    let attr: FfiAttribute = syn::parse_quote!("/src/ohos");
++    let item: syn::ItemForeignMod = syn::parse_quote! {
++        extern "ArkTS" {
++            pub type Echo;
++        }
++    };
++    let parser = FfiBridgeParser::parse_with_attr(attr, item).expect("parse ArkTS bridge");
++    let ohos = module_ident("__ffi_ohos", &parser, "echo").to_string();
++    let android = module_ident("__ffi_android", &parser, "echo").to_string();
++    let darwin = module_ident("__ffi_darwin", &parser, "echo").to_string();
++    let ohos_hash = ohos.strip_prefix("__ffi_ohos_").expect("ohos prefix");
++    assert_eq!(
++        ohos_hash,
++        android.strip_prefix("__ffi_android_").expect("android prefix")
++    );
++    assert_eq!(
++        ohos_hash,
++        darwin.strip_prefix("__ffi_darwin_").expect("darwin prefix")
++    );
++    assert_eq!(ohos_hash, "c1605a6cf503c1d6");
++}
++
+ #[test]
+ fn arkts_abi_dispatches_to_ohos_generator() {
+     use super::{FfiAttribute, FfiBridgeParser, ForeignAbi};

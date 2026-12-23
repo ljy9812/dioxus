@@ -1,0 +1,116 @@
+From f5ff5b0414beba40df61cb924417eb9f190a61fe Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 14:50:57 +0800
+Subject: [PATCH 121/143] =?UTF-8?q?fix(desktop):=20=E5=89=AA=E8=B4=B4?=
+ =?UTF-8?q?=E6=9D=BF=E6=9D=83=E9=99=90=E5=90=AF=E5=8F=91=E5=BC=8F=E6=94=B6?=
+ =?UTF-8?q?=E7=B4=A7=E4=B8=BA=E7=8B=AC=E7=AB=8B=20API=2013=20token?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- read_error_degrades 的 API 13 上下文改为按非字母数字切分的独立 token 判定
+- api 与 13 相邻或单 token api13 才匹配，API 130 不再误命中 201 权限降级
+- 函数文档同步为独立 token 口径
+
+改动概述：
+- clipboard.rs：token 化判定与文档更新；新增 ut_clipboard_read_error_degrades_boundary_tokens，扩展 ut_201_requires_api13_context 边界用例
+
+测试情况：
+- cargo test -p dioxus-desktop --lib：248 passed, 0 failed
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/desktop/src/clipboard.rs | 52 ++++++++++++++++++++++++++++---
+ 1 file changed, 48 insertions(+), 4 deletions(-)
+
+diff --git a/packages/desktop/src/clipboard.rs b/packages/desktop/src/clipboard.rs
+index 8e2687fb8e34adfa11afb5094a045fbbaaabf036..5a7ba7d3088b23b6f56d069f4e70aecfd2250fd2 100644
+--- a/packages/desktop/src/clipboard.rs
++++ b/packages/desktop/src/clipboard.rs
+@@ -66,8 +66,11 @@ pub fn validate_rgba(rgba: &[u8], width: u32, height: u32) -> Result<(), String>
+ /// Matches a `READ_PASTEBOARD` hint, `permission denied`, an `authorization`
+ /// error that also mentions `clipboard`/`pasteboard`, or a standalone `201`
+ /// token (split on non-digits, so `4201` does not match) accompanied by an
+-/// `API 13` / `API-13` context. A bare `authorization` or isolated `201` is
+-/// not treated as a permission refusal.
++/// API 13 context. The API 13 context uses standalone tokens split on
++/// non-alphanumeric characters: either `api` immediately followed by `13`
++/// (`API 13`, `API-13`, `API_13`) or the single token `api13`, so `API 130`
++/// does not match. A bare `authorization` or isolated `201` is not treated
++/// as a permission refusal.
+ #[cfg_attr(not(target_env = "ohos"), allow(dead_code))]
+ pub(crate) fn read_error_degrades(message: &str) -> bool {
+     let lower = message.to_ascii_lowercase();
+@@ -78,10 +81,16 @@ pub(crate) fn read_error_degrades(message: &str) -> bool {
+     {
+         return true;
+     }
++    let tokens: Vec<&str> = lower
++        .split(|c: char| !c.is_ascii_alphanumeric())
++        .filter(|token| !token.is_empty())
++        .collect();
+     let has_201 = lower
+         .split(|c: char| !c.is_ascii_digit())
+         .any(|token| token == "201");
+-    has_201 && (lower.contains("api 13") || lower.contains("api-13"))
++    let has_api_13_context = tokens.windows(2).any(|window| window == ["api", "13"])
++        || tokens.iter().any(|token| *token == "api13");
++    has_201 && has_api_13_context
+ }
+ 
+ #[cfg(target_env = "ohos")]
+@@ -271,17 +280,52 @@ mod tests {
+     }
+ 
+     /// UT for the 201 heuristic requiring API 13 context.
+-    /// # Brief: 201 only degrades when an API 13 context is also present.
++    /// # Brief: 201 only degrades when an API 13 context is also present; API 130 is not API 13.
+     #[test]
+     fn ut_201_requires_api13_context() {
+         assert!(read_error_degrades(
+             "native clipboard requires OpenHarmony API 13 or later (201)"
+         ));
+         assert!(read_error_degrades("OpenHarmony API-13 required (201)"));
++        assert!(read_error_degrades("api13 (201)"));
+         assert!(!read_error_degrades("OpenHarmony API 18 (201)"));
++        assert!(!read_error_degrades("OpenHarmony API 130 (201)"));
++        assert!(!read_error_degrades("API 130 (201)"));
++        assert!(!read_error_degrades("API 13 without token"));
+         assert!(!read_error_degrades("201"));
+     }
+ 
++    /// UT for `read_error_degrades` token and context boundaries.
++    /// # Brief: API 13 context must be standalone adjacent tokens or `api13`; case and separators normalize; digit boundaries keep 201 exact.
++    #[test]
++    fn ut_clipboard_read_error_degrades_boundary_tokens() {
++        for message in [
++            "API 13 (201)",
++            "OPENHARMONY API 13 (201)",
++            "OpenHarmony API_13 (201)",
++            "OpenHarmony API\t13 (201)",
++            "OpenHarmony api-13 (201)",
++            "api13 (201)",
++            "API 13 (201) trailing text",
++        ] {
++            assert!(read_error_degrades(message), "{message}");
++        }
++        for message in [
++            "OpenHarmony API 130 (201)",
++            "API 130 (201)",
++            "api13x (201)",
++            "api 13 (2010)",
++            "api 1301 (201)",
++            "api 201 13",
++            "api 1 3 (201)",
++            "API 13 without token",
++        ] {
++            assert!(!read_error_degrades(message), "{message}");
++        }
++        assert!(!read_error_degrades("201"));
++        assert!(!read_error_degrades("4201 api 13"));
++    }
++
+     /// UT for new clipboard API error mapping.
+     /// # Brief: permission messages map to ClipboardPermissionDenied for read_mime/read_records.
+     #[test]

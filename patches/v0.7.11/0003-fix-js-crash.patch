@@ -1,7 +1,7 @@
 From 2eb92f81e1259ccb410c3bc27b703b5826231823 Mon Sep 17 00:00:00 2001
 From: richerfu <southorange0929@foxmail.com>
 Date: Wed, 6 Aug 2025 19:23:54 +0800
-Subject: [PATCH 003/103] fix: js crash
+Subject: [PATCH 003/143] fix: js crash
 
 (cherry picked from commit bd92a3cd28239333754649153e0420159f825b7f)
 ---

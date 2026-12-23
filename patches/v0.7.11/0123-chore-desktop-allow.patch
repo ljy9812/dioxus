@@ -1,0 +1,310 @@
+From 2f7576a86448fcd2c5a8a1a31f090e939bb0df20 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 14:55:20 +0800
+Subject: [PATCH 123/143] =?UTF-8?q?chore(desktop):=20=E6=B8=85=E7=90=86?=
+ =?UTF-8?q?=E6=97=A0=E4=BE=9D=E6=8D=AE=20allow=20=E5=B9=B6=E8=A1=A5?=
+ =?UTF-8?q?=E9=BD=90=E5=8D=A0=E4=BD=8D=E7=B1=BB=E5=9E=8B=E4=B8=8E=E6=B3=A8?=
+ =?UTF-8?q?=E9=87=8A=E4=B8=80=E8=87=B4=E6=80=A7?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能：
+- 移除 trayicon::init_tray_icon 的 #[allow(unused)]，OHOS/iOS/Android 分支显式消费参数
+- 补齐 trayicon 占位类型与 init_tray_icon、menubar init_menu_bar、App::tick、webview try_new 注释
+- 新增死包装/helper 移除与 p2 范围 allow 卫生源码断言
+
+改动概述：
+- trayicon.rs：init_tray_icon OHOS 分支 let _ = (menu, icon)、文档与 ut_placeholder_types_documented_source
+- file_upload.rs/window_ops.rs/shortcut.rs：allow 卫生与死代码移除断言
+- app.rs/webview.rs/menubar.rs：注释与实现一致性核对（design 清单 1-18）
+
+测试情况：
+- cargo test -p dioxus-desktop --lib：256 passed, 0 failed
+
+关联 Change: ohos-adaptation-fixes-r5-p2
+---
+ packages/desktop/src/app.rs         |  9 ++++
+ packages/desktop/src/file_upload.rs | 38 +++++++++++++
+ packages/desktop/src/menubar.rs     |  6 ++-
+ packages/desktop/src/shortcut.rs    | 34 ++++++++++++
+ packages/desktop/src/trayicon.rs    | 82 ++++++++++++++++++++++++++++-
+ packages/desktop/src/webview.rs     |  4 ++
+ packages/desktop/src/window_ops.rs  | 18 +++++++
+ 7 files changed, 187 insertions(+), 4 deletions(-)
+
+diff --git a/packages/desktop/src/app.rs b/packages/desktop/src/app.rs
+index bcaf4d25e33b675782e21cd66a61193784932dff..f17fe21743fc2fe99fd8ddeaef15591864a79984 100644
+--- a/packages/desktop/src/app.rs
++++ b/packages/desktop/src/app.rs
+@@ -147,6 +147,15 @@ impl App {
+     /// back to tao at the end of that callback. Even though `tick` resets the
+     /// flow to `Wait` for later events, `root_window_failed` makes any repeated
+     /// `Init` decide `Exit` again without touching the consumed config.
++    /// Resets `control_flow` to `Wait` for the current event and dispatches the
++    /// event to handlers.
++    ///
++    /// The reset is intentional: on OHOS a root window creation failure sets
++    /// `ControlFlow::Exit` for that callback via [`apply_root_window_failure`],
++    /// and the event loop copies `app.control_flow` after every callback. If
++    /// the platform delivers another `Init` later, `tick` resets to `Wait`
++    /// first and [`next_root_window_init_action`] sees `root_window_failed`
++    /// and re-enters `Exit`.
+     pub fn tick(&mut self, window_event: &Event<'_, UserWindowEvent>) {
+         self.control_flow = ControlFlow::Wait;
+         self.shared
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index 398586cae1512a0de08c5073f1de8d1f5d648e15..ec109bbf428b7cb59c6d1cea52637891e07446ca 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -1002,6 +1002,44 @@ mod tests {
+         assert!(!production.contains("#[allow(unused)]\nimpl FileDialogRequest"));
+     }
+ 
++    /// Source assertion for removed dead wrapper and helper.
++    /// # Brief: the OHOS-only get_file_event_async(parent_window_id) wrapper and persist_window_state_enabled are gone; map_ohos_file_selection is present.
++    #[test]
++    fn ut_dead_wrapper_and_helper_removed_source() {
++        let production = include_str!("file_upload.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!production.contains("fn get_file_event_async(&self, parent_window_id: i32)"));
++        assert!(production.contains("map_ohos_file_selection"));
++        let app = include_str!("app.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!app.contains("fn persist_window_state_enabled"));
++    }
++
++    /// Source assertion for allow hygiene in file_upload.rs.
++    /// # Brief: remaining allow(dead_code) attributes are scoped cfg_attr for non-OHOS tokio builds, not bare allows.
++    #[test]
++    fn ut_no_unjustified_allow_in_p2_scope_source() {
++        let production = include_str!("file_upload.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!production.contains("#[allow(unused)]"));
++        for (index, _) in production.match_indices("allow(dead_code)") {
++            let header = &production[index.saturating_sub(200)..index];
++            assert!(
++                header.contains("cfg_attr(")
++                    && header.contains(
++                        "all(not(target_env = \"ohos\"), feature = \"tokio_runtime\")"
++                    ),
++                "unscoped allow(dead_code): {header}"
++            );
++        }
++    }
++
+     /// Source assertion for `try_get_file_event_async` error prefixes and URI mapping.
+     /// # Brief: option and picker failures use distinct prefixes and the selection is
+     /// mapped through `map_ohos_file_selection` without inline filter_map.
+diff --git a/packages/desktop/src/menubar.rs b/packages/desktop/src/menubar.rs
+index 42170a16765306d0013ad03fb04503f2f1b8415e..5ad405c4886344297e2fc10c103d16d460b78299 100644
+--- a/packages/desktop/src/menubar.rs
++++ b/packages/desktop/src/menubar.rs
+@@ -27,8 +27,10 @@ pub type DioxusMenuIcon = ();
+ 
+ /// Initializes the menu bar for the window.
+ ///
+-/// Returns an error when the platform menu bar initialization fails so the
+-/// caller can abort window creation.
++/// Returns an error when synchronous platform menu bar initialization fails so
++/// the caller can abort window creation. On OHOS the native menu is set on a
++/// worker thread, so an asynchronous failure cannot be propagated and is only
++/// logged as an error (see `ohos_platforms::init_menu_bar`).
+ pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) -> Result<(), String> {
+     #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+     {
+diff --git a/packages/desktop/src/shortcut.rs b/packages/desktop/src/shortcut.rs
+index c51f8eb90118e42b0f83d3fae737a731b2393eb7..3c75abb4be1624d6d6ad8fbbb83a73db030351be 100644
+--- a/packages/desktop/src/shortcut.rs
++++ b/packages/desktop/src/shortcut.rs
+@@ -2283,4 +2283,38 @@ mod tests {
+         assert!(doc.contains("validate()"), "doc: {doc}");
+         assert!(doc.contains("HotKeyParseError"), "doc: {doc}");
+     }
++
++    /// Source assertion for allow hygiene in shortcut.rs.
++    /// # Brief: only the documented ohos_model host-test cfg_attr allow(dead_code) remains; ShortcutInner has no allow.
++    #[test]
++    fn ut_no_unjustified_allow_in_p2_scope_source() {
++        let production = include_str!("shortcut.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(!production.contains("#[allow(unused)]"));
++        let mut allowed = 0;
++        for (index, _) in production.match_indices("allow(dead_code)") {
++            let header = &production[index.saturating_sub(260)..index];
++            assert!(
++                header.contains("#[cfg_attr(not(target_env = \"ohos\"), "),
++                "unexpected allow(dead_code): {header}"
++            );
++            assert!(
++                header.contains("runtime-only"),
++                "ohos_model allow must stay documented: {header}"
++            );
++            allowed += 1;
++        }
++        assert_eq!(
++            allowed, 1,
++            "only the documented ohos_model allow should remain"
++        );
++        let inner_start = production.find("struct ShortcutInner").unwrap();
++        let inner_header = &production[inner_start.saturating_sub(120)..inner_start];
++        assert!(
++            !inner_header.contains("allow("),
++            "ShortcutInner: {inner_header}"
++        );
++    }
+ }
+diff --git a/packages/desktop/src/trayicon.rs b/packages/desktop/src/trayicon.rs
+index a92ca13aeae6a6906f15ab4bf0363dc6123d78a7..4b9e560f2c49f110ca24650f32f0856b8e023f03 100644
+--- a/packages/desktop/src/trayicon.rs
++++ b/packages/desktop/src/trayicon.rs
+@@ -39,8 +39,12 @@ pub type DioxusTray = tray_icon::TrayIcon;
+ #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
+ pub type DioxusTray = ();
+ 
+-/// initializes a tray icon
+-#[allow(unused)]
++/// Initializes a desktop tray icon and provides it as context.
++///
++/// On desktop non-OHOS targets this builds the `tray-icon` handle from `menu`
++/// and `icon`. On iOS/Android/OHOS there is no desktop tray API: the
++/// parameters are consumed and ignored, and the placeholder `()` handle is
++/// returned (the OHOS status bar tray uses the `TrayItem` model instead).
+ pub fn init_tray_icon(menu: DioxusTrayMenu, icon: Option<DioxusTrayIcon>) -> DioxusTray {
+     #[cfg(all(
+         any(target_os = "windows", target_os = "linux", target_os = "macos"),
+@@ -63,6 +67,12 @@ pub fn init_tray_icon(menu: DioxusTrayMenu, icon: Option<DioxusTrayIcon>) -> Dio
+ 
+         provide_context(tray.build().expect("tray icon builder failed"))
+     }
++    #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
++    {
++        // Desktop tray icons are unavailable on mobile/OHOS; the OHOS status
++        // bar tray is managed through the `TrayItem` model instead.
++        let _ = (menu, icon);
++    }
+ }
+ 
+ /// Returns a default tray icon menu
+@@ -1276,3 +1286,71 @@ pub(crate) use ohos_platforms::init;
+ pub use ohos_platforms::query_statusbar_items;
+ #[cfg(target_env = "ohos")]
+ pub use ohos_platforms::{add, execute_predefined, remove, update_icon, update_menu, update_tips};
++
++#[cfg(test)]
++mod tests {
++    /// Source assertion for placeholder type docs and OHOS tray parameter consumption.
++    /// # Brief: DioxusTrayMenu/TrayIcon/Tray placeholders document API compatibility and the status bar model; DioxusMenuIcon documents MenuItemData bytes rather than muda Icon; init_tray_icon has no allow(unused) and consumes params on OHOS.
++    #[test]
++    fn ut_placeholder_types_documented_source() {
++        let source = include_str!("trayicon.rs");
++        let production = source.split("#[cfg(test)]").next().unwrap();
++        let block_before = |needle: &str| -> String {
++            let index = production.find(needle).unwrap_or_else(|| panic!("missing: {needle}"));
++            let start = production[..index]
++                .rfind("\n\n")
++                .map(|position| position + 2)
++                .unwrap_or(0);
++            production[start..index].to_string()
++        };
++        for (needle, model_hint) in [
++            ("pub type DioxusTrayMenu = ();", "TrayItem"),
++            ("pub type DioxusTrayIcon = ();", "TrayIconImage"),
++            ("pub type DioxusTray = ();", "status bar item"),
++        ] {
++            let block = block_before(needle);
++            assert!(block.contains("Placeholder"), "{needle}: {block}");
++            assert!(block.contains("API name compatibility"), "{needle}: {block}");
++            assert!(block.contains("OHOS"), "{needle}: {block}");
++            assert!(block.contains(model_hint), "{needle}: {block}");
++        }
++
++        let fn_start = production
++            .find("pub fn init_tray_icon(")
++            .expect("init_tray_icon present");
++        let header = &production[fn_start.saturating_sub(200)..fn_start];
++        assert!(
++            !header.contains("allow(unused)"),
++            "init_tray_icon header: {header}"
++        );
++        let fn_end = production
++            .find("/// Returns a default tray icon menu")
++            .expect("default_tray_icon doc present");
++        let body = &production[fn_start..fn_end];
++        assert!(
++            body.contains("let _ = (menu, icon);"),
++            "init_tray_icon OHOS branch: {body}"
++        );
++        assert!(
++            body.contains("#[cfg(any(target_os = \"ios\", target_os = \"android\", target_env = \"ohos\"))]"),
++            "init_tray_icon mobile/OHOS cfg: {body}"
++        );
++
++        let menubar = include_str!("menubar.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        let icon_index = menubar
++            .find("pub type DioxusMenuIcon = ();")
++            .expect("DioxusMenuIcon placeholder present");
++        let icon_start = menubar[..icon_index]
++            .rfind("\n\n")
++            .map(|position| position + 2)
++            .unwrap_or(0);
++        let icon_block = &menubar[icon_start..icon_index];
++        assert!(icon_block.contains("Placeholder"), "{icon_block}");
++        assert!(icon_block.contains("MenuItemData"), "{icon_block}");
++        assert!(icon_block.contains("muda"), "{icon_block}");
++        assert!(icon_block.contains("not through"), "{icon_block}");
++    }
++}
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index 85bba3ab2f9e11cd489dea88bcef084f1931bc94..453a92e1d67c01cf02311fc55f63398d68d41cf7 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -645,6 +645,10 @@ impl WebviewInstance {
+         let menu = if cfg!(not(any(target_os = "android", target_os = "ios"))) {
+             let menu_option = cfg.menu.into();
+             if let Some(menu) = &menu_option {
++                // Menu bar init errors abort this window's creation and are
++                // returned from `try_new`: on OHOS the root window path records
++                // `root_window_failed` and exits the event loop, while a child
++                // window surfaces the error to `try_create_window`'s caller.
+                 crate::menubar::init_menu_bar(menu, &window)
+                     .map_err(|err| format!("failed to initialize the menu bar: {err}"))?;
+             }
+diff --git a/packages/desktop/src/window_ops.rs b/packages/desktop/src/window_ops.rs
+index 85c04cdf8fc4fba8b2342fe7785c6ebc0a8f4dd9..875bf4f2654132de41df3d9f46781d8fa9644147 100644
+--- a/packages/desktop/src/window_ops.rs
++++ b/packages/desktop/src/window_ops.rs
+@@ -858,4 +858,22 @@ mod tests {
+             Some((0xFF, 0x80, 0x00, 0xC8))
+         );
+     }
++
++    /// Source assertion for allow hygiene in window_ops.rs.
++    /// # Brief: the module is compiled only for OHOS or tests, so no allow(dead_code)/allow(unused) attributes remain.
++    #[test]
++    fn ut_no_unjustified_allow_in_p2_scope_source() {
++        let production = include_str!("window_ops.rs")
++            .split("#[cfg(test)]")
++            .next()
++            .unwrap();
++        assert!(
++            !production.contains("allow(dead_code)"),
++            "window_ops.rs still has allow(dead_code)"
++        );
++        assert!(
++            !production.contains("allow(unused)"),
++            "window_ops.rs still has allow(unused)"
++        );
++    }
+ }

@@ -1,0 +1,713 @@
+From a942877c943a13b61c94dc87fcd8cd5e817811c1 Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Wed, 23 Dec 2026 12:27:15 +0800
+Subject: [PATCH 109/143] =?UTF-8?q?refactor(cli):=20=E6=94=B6=E6=95=9B=20O?=
+ =?UTF-8?q?HOS=20=E8=84=9A=E6=89=8B=E6=9E=B6=E5=B8=B8=E9=87=8F=E3=80=81?=
+ =?UTF-8?q?=E6=B3=A8=E9=87=8A=E4=B8=8E=E6=B5=8B=E8=AF=95=E5=A4=B9=E5=85=B7?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+实现功能:
+- 脚手架 README 更正设备 ABI lldb-server 路径与占位图标写入语义
+- OHOS_ABILITY_SRC_ENV 单一常量来源并在 build 模块 re-export
+- 候选布局目录常量收敛，注释与实现逐条对齐
+
+改动概述:
+- ohos_scaffold.rs 新增 deps-tauri3/openharmony-ability/crates/ability/derive 常量并更新 README
+- request.rs 将 OHOS_PLUGIN_FACTORIES 移入测试模块、归位 rewrite_ohos_workspace_spec 文档、更新默认 description 文档
+- ohos_manifest.rs 移除 ohos_permission_entries 未用参数并同步文档
+- 新增脚手架/源码断言/占位图边界测试
+
+测试情况:
+- cargo test -p dioxus-cli --bin dx 相关过滤 61 项全部通过
+
+关联:
+- Change: ohos-adaptation-fixes-r5-p1
+---
+ packages/cli/src/build/mod.rs                |   1 +
+ packages/cli/src/build/ohos_deploy.rs        |  19 +++
+ packages/cli/src/build/ohos_manifest.rs      |  59 ++++++--
+ packages/cli/src/build/ohos_project.rs       |   8 +-
+ packages/cli/src/build/ohos_project/tests.rs |  20 +++
+ packages/cli/src/build/request.rs            | 147 ++++++++++++++-----
+ packages/cli/src/cli/ohos_scaffold.rs        |  54 +++++--
+ packages/cli/src/cli/ohos_scaffold/tests.rs  | 103 +++++++++++++
+ 8 files changed, 342 insertions(+), 69 deletions(-)
+
+diff --git a/packages/cli/src/build/mod.rs b/packages/cli/src/build/mod.rs
+index 9e7425ed80ea23bc14ac69a916dba7e87e4ac44b..a31304e169d1d3d4cbe38d9234f8bddc5ae0f159 100644
+--- a/packages/cli/src/build/mod.rs
++++ b/packages/cli/src/build/mod.rs
+@@ -33,6 +33,7 @@ pub(crate) use builder::*;
+ pub(crate) use context::*;
+ pub(crate) use ohos::{
+     choose_ohos_triple, get_ohos_tools, ohos_harness_skip_reason, ohos_lib_dir, OhosTools,
++    OHOS_ABILITY_SRC_ENV,
+ };
+ pub(crate) use ohos_manifest::ohos_deep_link_skills;
+ pub(crate) use patch::*;
+diff --git a/packages/cli/src/build/ohos_deploy.rs b/packages/cli/src/build/ohos_deploy.rs
+index db67d03be6e0f9a513e67cb87f3fbf2a2a22fca9..006f51187269c50b1577e59878138f7aa5b6ac91 100644
+--- a/packages/cli/src/build/ohos_deploy.rs
++++ b/packages/cli/src/build/ohos_deploy.rs
+@@ -612,6 +612,10 @@ pub(crate) async fn stage_ohos_file_to_sandbox(
+ }
+ 
+ /// Polling configuration for confirming that `bftpd` has started.
++///
++/// Defaults to a 5 second total timeout with exponential backoff from 200ms up
++/// to 1 second; [`OhosBftpdPollConfig::from_env`] can override the timeout via
++/// [`OHOS_BFTPD_TIMEOUT_ENV`].
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub(crate) struct OhosBftpdPollConfig {
+     /// Total time to wait for `bftpd` to appear in `ps -ef`.
+@@ -2184,4 +2188,19 @@ exit 0
+             "{copy_error}"
+         );
+     }
++
++    /// UT (source): the want-args decoder helpers stay inside the test module.
++    #[test]
++    fn decode_ohos_want_args_stays_test_only() {
++        let source = include_str!("ohos_deploy.rs").replace("\r\n", "\n");
++        let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
++        assert!(!production.contains("decode_ohos_want_args"));
++        assert!(!production.contains("hex_nibble"));
++        let tests = source
++            .split_once("#[cfg(test)]")
++            .map(|(_, tests)| tests)
++            .unwrap_or("");
++        assert!(tests.contains("fn decode_ohos_want_args("));
++        assert!(tests.contains("fn hex_nibble("));
++    }
+ }
+diff --git a/packages/cli/src/build/ohos_manifest.rs b/packages/cli/src/build/ohos_manifest.rs
+index efb77f55cd879b9037fcd738bf6cd5b00c417e7e..c4a4354a22e6459809dc44537a76e796fcc4a325 100644
+--- a/packages/cli/src/build/ohos_manifest.rs
++++ b/packages/cli/src/build/ohos_manifest.rs
+@@ -233,11 +233,9 @@ fn permission_reason_value(
+         .unwrap_or_else(|| format!("{app_name} needs this permission to run"))
+ }
+ 
+-/// Resolves requested permissions together with their reason string resources.
+-pub(crate) fn ohos_permission_entries(
+-    config: &DioxusConfig,
+-    _app_name: &str,
+-) -> Result<Vec<OhosPermissionEntry>> {
++/// Resolves requested permissions as `OhosPermissionEntry { name, reason_resource }`
++/// pairs; the human-readable reason text is produced by [`ohos_permission_reasons`].
++pub(crate) fn ohos_permission_entries(config: &DioxusConfig) -> Result<Vec<OhosPermissionEntry>> {
+     resolve_permission_reason_map(config)?;
+     let permissions = ohos_request_permissions(config)?;
+     Ok(permissions
+@@ -1057,7 +1055,7 @@ mod tests {
+             "Camera needed".to_string(),
+         );
+ 
+-        let entries = ohos_permission_entries(&config, "Demo").expect("permission entries");
++        let entries = ohos_permission_entries(&config).expect("permission entries");
+         assert_eq!(entries.len(), 2);
+         assert_eq!(entries[0].name, "ohos.permission.INTERNET");
+         assert_eq!(
+@@ -1135,7 +1133,7 @@ mod tests {
+             .ohos
+             .permission_reasons
+             .insert("ohos.permission.CAMERA".to_string(), "   ".to_string());
+-        let error = ohos_permission_entries(&config, "Demo")
++        let error = ohos_permission_entries(&config)
+             .expect_err("empty reason must fail")
+             .to_string();
+         assert!(error.contains("ohos.permission.CAMERA"), "{error}");
+@@ -1145,7 +1143,7 @@ mod tests {
+             "ohos.permission.CAMERA".to_string(),
+             "line\nbreak".to_string(),
+         );
+-        let error = ohos_permission_entries(&config, "Demo")
++        let error = ohos_permission_entries(&config)
+             .expect_err("control char reason must fail")
+             .to_string();
+         assert!(error.contains("ohos.permission.CAMERA"), "{error}");
+@@ -1155,7 +1153,7 @@ mod tests {
+             .ohos
+             .permission_reasons
+             .insert("bad-name".to_string(), "Reason".to_string());
+-        let error = ohos_permission_entries(&config, "Demo")
++        let error = ohos_permission_entries(&config)
+             .expect_err("invalid key must fail")
+             .to_string();
+         assert!(error.contains("bad-name"), "{error}");
+@@ -1165,7 +1163,7 @@ mod tests {
+             "ohos.permission.MICROPHONE".to_string(),
+             "Mic needed".to_string(),
+         );
+-        let entries = ohos_permission_entries(&config, "Demo").expect("entries");
++        let entries = ohos_permission_entries(&config).expect("entries");
+         assert_eq!(entries.len(), 1);
+         assert_eq!(entries[0].name, "ohos.permission.INTERNET");
+         let reasons = ohos_permission_reasons(&config, "Demo").expect("reasons");
+@@ -1176,6 +1174,42 @@ mod tests {
+         );
+     }
+ 
++    /// UT: permission entries need only the config and document their shape.
++    #[test]
++    fn ohos_permission_entries_requires_no_app_name() {
++        let config = config_with_permissions(&["ohos.permission.INTERNET"]);
++        let entries = ohos_permission_entries(&config).expect("permission entries");
++        assert_eq!(entries.len(), 1);
++        assert_eq!(entries[0].name, "ohos.permission.INTERNET");
++        assert_eq!(
++            entries[0].reason_resource,
++            "permission_reason_ohos_permission_internet"
++        );
++
++        let source = include_str!("ohos_manifest.rs").replace("\r\n", "\n");
++        let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
++        let start = production
++            .find("pub(crate) fn ohos_permission_entries(")
++            .expect("ohos_permission_entries must exist");
++        let signature_end = production[start..]
++            .find('{')
++            .map(|offset| start + offset)
++            .expect("signature end");
++        let signature = &production[start..signature_end];
++        assert!(!signature.contains("app_name"), "{signature}");
++        let doc_end = production[..start].trim_end().len();
++        let doc_start = production[..doc_end]
++            .rfind("\n\n")
++            .map(|index| index + 2)
++            .unwrap_or(0);
++        let doc = &production[doc_start..doc_end];
++        assert!(
++            doc.contains("OhosPermissionEntry { name, reason_resource }"),
++            "{doc}"
++        );
++        assert!(!doc.contains("reason string resources"), "{doc}");
++    }
++
+     /// UT: notification scheme defaults to `dioxus` and rejects invalid values.
+     #[test]
+     fn ohos_notification_scheme_defaults_and_validates() {
+@@ -1257,10 +1291,11 @@ mod tests {
+     /// returns instead of failing.
+     #[test]
+     fn vendored_plugins_do_not_declare_request_permissions() {
+-        let Some(source) = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC") else {
++        let Some(source) = std::env::var_os(crate::build::OHOS_ABILITY_SRC_ENV) else {
+             eprintln!(
+                 "skipping vendored_plugins_do_not_declare_request_permissions: \
+-                 DIOXUS_OHOS_ABILITY_SRC is not set"
++                 {} is not set",
++                crate::build::OHOS_ABILITY_SRC_ENV
+             );
+             return;
+         };
+diff --git a/packages/cli/src/build/ohos_project.rs b/packages/cli/src/build/ohos_project.rs
+index 966b8f1e50b032d4382b045be6c5f29214575b46..b24ebf243b5195f1f752be598dd8bcbc9da2b55b 100644
+--- a/packages/cli/src/build/ohos_project.rs
++++ b/packages/cli/src/build/ohos_project.rs
+@@ -274,9 +274,11 @@ pub(crate) const PLACEHOLDER_PNG: &[u8] = &[
+ /// already holds custom content.
+ ///
+ /// The default icon is written to `AppScope/resources/base/media/{background,
+-/// foreground}.png` and the entry media folder. Replacing those files (for
+-/// example with `background.png` / `foreground.png`) is preserved on later
+-/// builds; only the placeholder bytes are ever overwritten.
++/// foreground}.png` and the entry media folder. A file is written only when it
++/// is missing or its bytes still equal [`PLACEHOLDER_PNG`]; any other content
++/// (including an empty file) is custom and preserved on later builds. To
++/// replace an icon, overwrite the target with any non-placeholder bytes (for
++/// example a real `background.png` / `foreground.png`).
+ pub(crate) fn write_ohos_placeholder_png(path: &Path) -> Result<()> {
+     if let Ok(existing) = std::fs::read(path) {
+         if existing != PLACEHOLDER_PNG {
+diff --git a/packages/cli/src/build/ohos_project/tests.rs b/packages/cli/src/build/ohos_project/tests.rs
+index 499922ae12ab3ebf0ba88ddb0d108c0b027ec6ab..8542522c59215a1dae7a2cecf5e92a68cdf9b4c7 100644
+--- a/packages/cli/src/build/ohos_project/tests.rs
++++ b/packages/cli/src/build/ohos_project/tests.rs
+@@ -710,3 +710,23 @@ fn placeholder_icon_preserves_custom_png() {
+         PLACEHOLDER_PNG
+     );
+ }
++
++/// UT: an empty custom icon file is preserved instead of being overwritten.
++#[test]
++fn placeholder_icon_preserves_empty_custom_file() {
++    let dir = tempfile::tempdir().expect("tempdir");
++    let custom = dir.path().join("empty.png");
++    fs::write(&custom, b"").expect("write empty custom icon");
++    write_ohos_placeholder_png(&custom).expect("preserve empty custom icon");
++    assert!(fs::read(&custom).expect("read custom icon").is_empty());
++}
++
++/// UT: a missing icon file is written with the placeholder PNG bytes.
++#[test]
++fn placeholder_icon_writes_when_missing() {
++    let dir = tempfile::tempdir().expect("tempdir");
++    let missing = dir.path().join("missing.png");
++    assert!(!missing.exists());
++    write_ohos_placeholder_png(&missing).expect("write placeholder");
++    assert_eq!(fs::read(&missing).expect("read placeholder"), PLACEHOLDER_PNG);
++}
+diff --git a/packages/cli/src/build/request.rs b/packages/cli/src/build/request.rs
+index 44b060bb4d1442486a41db66b6292d95e187452a..63242ed15997138b9a5b5763d691811263125ccf 100644
+--- a/packages/cli/src/build/request.rs
++++ b/packages/cli/src/build/request.rs
+@@ -686,7 +686,7 @@ fn resolve_ohos_manifest_fields(
+ ) -> Result<OhosManifestFields> {
+     Ok(OhosManifestFields {
+         description: ohos_default_description(package_description, executable_name),
+-        request_permissions: super::ohos_manifest::ohos_permission_entries(config, app_name)?,
++        request_permissions: super::ohos_manifest::ohos_permission_entries(config)?,
+         permission_reasons: super::ohos_manifest::ohos_permission_reasons(config, app_name)?,
+         ohos_background_modes: super::ohos_manifest::ohos_background_modes(config)?,
+         notification_scheme: super::ohos_manifest::ohos_notification_scheme(config)?,
+@@ -4158,36 +4158,6 @@ pub(crate) const OHOS_ABILITY_PACKAGES: &[(&str, &str, &str, &str)] = &[
+     ),
+ ];
+ 
+-/// ArkTS factory names paired with the package that provides them. The
+-/// `EntryAbility.ets.hbs` template must register each factory exactly once in
+-/// `bridgePlugins`; the CLI tests walk this table.
+-#[cfg(test)]
+-const OHOS_PLUGIN_FACTORIES: &[(&str, &str)] = &[
+-    ("@ohos-rs/ability-plugin-window", "new WindowPlugin()"),
+-    (
+-        "@ohos-rs/ability-plugin-app-control",
+-        "new AppControlPlugin()",
+-    ),
+-    ("@ohos-rs/ability-plugin-webview", "new WebviewPlugin()"),
+-    ("@ohos-rs/ability-plugin-webview", "new WebviewSyncPlugin()"),
+-    ("@ohos-rs/ability-plugin-resource", "new ResourcePlugin()"),
+-    (
+-        "@ohos-rs/ability-plugin-notification",
+-        "new NotificationPlugin(",
+-    ),
+-    ("@ohos-rs/ability-plugin-files", "new FilesPlugin()"),
+-    ("@ohos-rs/ability-plugin-menu", "new MenuPlugin()"),
+-    ("@ohos-rs/ability-plugin-clipboard", "new ClipboardPlugin()"),
+-    ("@ohos-rs/ability-plugin-statusbar", "new StatusbarPlugin()"),
+-    ("@ohos-rs/ability-plugin-url", "new UrlPlugin()"),
+-    ("@ohos-rs/ability-plugin-deep-link", "new DeepLinkPlugin()"),
+-    ("@ohos-rs/ability-plugin-autostart", "new AutostartPlugin()"),
+-    (
+-        "@ohos-rs/ability-plugin-permission",
+-        "new PermissionPlugin()",
+-    ),
+-];
+-
+ impl BuildRequest {
+     /// Dependencies and local source modules for the generated ability.
+     ///
+@@ -4199,7 +4169,9 @@ impl BuildRequest {
+     /// cdylib links against, so a path-pinned tao/wry needs the matching
+     /// checkout here as well.
+     fn ohos_ability_setup(root: &Path) -> Result<(Vec<OhosAbilityDep>, Vec<OhosAbilityModule>)> {
+-        let Some(source) = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC").map(PathBuf::from) else {
++        let Some(source) =
++            std::env::var_os(super::OHOS_ABILITY_SRC_ENV).map(PathBuf::from)
++        else {
+             return Ok((
+                 OHOS_ABILITY_PACKAGES
+                     .iter()
+@@ -4214,7 +4186,8 @@ impl BuildRequest {
+ 
+         anyhow::ensure!(
+             source.join("native_ability").is_dir(),
+-            "DIOXUS_OHOS_ABILITY_SRC={} does not contain `native_ability`",
++            "{}={} does not contain `native_ability`",
++            super::OHOS_ABILITY_SRC_ENV,
+             source.display()
+         );
+ 
+@@ -4251,10 +4224,6 @@ impl BuildRequest {
+     }
+ }
+ 
+-/// Upstream plugin packages declare their `@ohos-rs/ability` dependency as
+-/// `workspace:*` (an ohpm-workspace protocol older checkouts resolve via
+-/// `file:` specs). The generated project has no workspace, so rewrite it to
+-/// the sibling path inside `vendor/`.
+ /// Resolve the final HAP path, preferring the signed artifact and failing when
+ /// neither candidate exists.
+ fn resolve_ohos_hap_path(entry_dir: &Path) -> Result<PathBuf> {
+@@ -4289,12 +4258,19 @@ fn encode_ohos_version_code(major: u64, minor: u64, patch: u64) -> Result<u64> {
+ }
+ 
+ /// Default app description used when `[package] description` is unset.
++///
++/// The executable name with the neutral `(Dioxus OHOS app)` suffix is the only
++/// default; when a package description exists it is used verbatim.
+ pub(crate) fn ohos_default_description(description: Option<&str>, executable_name: &str) -> String {
+     description
+         .map(str::to_string)
+         .unwrap_or_else(|| format!("{executable_name} (Dioxus OHOS app)"))
+ }
+ 
++/// Upstream plugin packages declare their `@ohos-rs/ability` dependency as
++/// `workspace:*` (an ohpm-workspace protocol older checkouts resolve via
++/// `file:` specs). The generated project has no workspace, so rewrite it to
++/// the sibling path inside `vendor/`.
+ fn rewrite_ohos_workspace_spec(module_dir: &Path) -> Result<()> {
+     let manifest = module_dir.join("oh-package.json5");
+     let source = match std::fs::read_to_string(&manifest) {
+@@ -4668,6 +4644,35 @@ fn copy_ohos_package_dir(src: &Path, dst: &Path) -> Result<()> {
+ mod tests {
+     use super::*;
+ 
++    /// Test-only registry of bridge plugin factories used by
++    /// `every_bridge_factory_is_registered`. The `EntryAbility.ets.hbs`
++    /// template must register each factory exactly once in `bridgePlugins`.
++    const OHOS_PLUGIN_FACTORIES: &[(&str, &str)] = &[
++        ("@ohos-rs/ability-plugin-window", "new WindowPlugin()"),
++        (
++            "@ohos-rs/ability-plugin-app-control",
++            "new AppControlPlugin()",
++        ),
++        ("@ohos-rs/ability-plugin-webview", "new WebviewPlugin()"),
++        ("@ohos-rs/ability-plugin-webview", "new WebviewSyncPlugin()"),
++        ("@ohos-rs/ability-plugin-resource", "new ResourcePlugin()"),
++        (
++            "@ohos-rs/ability-plugin-notification",
++            "new NotificationPlugin(",
++        ),
++        ("@ohos-rs/ability-plugin-files", "new FilesPlugin()"),
++        ("@ohos-rs/ability-plugin-menu", "new MenuPlugin()"),
++        ("@ohos-rs/ability-plugin-clipboard", "new ClipboardPlugin()"),
++        ("@ohos-rs/ability-plugin-statusbar", "new StatusbarPlugin()"),
++        ("@ohos-rs/ability-plugin-url", "new UrlPlugin()"),
++        ("@ohos-rs/ability-plugin-deep-link", "new DeepLinkPlugin()"),
++        ("@ohos-rs/ability-plugin-autostart", "new AutostartPlugin()"),
++        (
++            "@ohos-rs/ability-plugin-permission",
++            "new PermissionPlugin()",
++        ),
++    ];
++
+     const ENTRY_ABILITY_TEMPLATE: &str =
+         include_str!("../../assets/ohos/gen/entry/src/main/ets/entryability/EntryAbility.ets.hbs");
+ 
+@@ -4767,7 +4772,7 @@ mod tests {
+     /// snapshot used by the workspace. Returns `None` when neither exists
+     /// (e.g. Linux CI without the dependency archive).
+     fn ohos_ability_source_for_test() -> Option<PathBuf> {
+-        if let Some(source) = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC") {
++        if let Some(source) = std::env::var_os(crate::build::OHOS_ABILITY_SRC_ENV) {
+             return Some(PathBuf::from(source));
+         }
+         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+@@ -6312,4 +6317,70 @@ mod tests {
+             );
+         }
+     }
++
++    /// UT (source): the bridge factory registry is test-only and lives in `mod tests`.
++    #[test]
++    fn ohos_plugin_factories_in_test_module() {
++        let source = include_str!("request.rs").replace("\r\n", "\n");
++        let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
++        assert!(
++            !production.contains("OHOS_PLUGIN_FACTORIES"),
++            "production request.rs must not contain OHOS_PLUGIN_FACTORIES"
++        );
++        let tests = source
++            .split_once("mod tests {")
++            .map(|(_, tests)| tests)
++            .unwrap_or("");
++        assert!(
++            tests.contains("const OHOS_PLUGIN_FACTORIES"),
++            "OHOS_PLUGIN_FACTORIES must live inside mod tests"
++        );
++        assert!(tests.contains("fn every_bridge_factory_is_registered("));
++    }
++
++    fn doc_block_before<'a>(source: &'a str, fn_name: &str) -> &'a str {
++        let marker = format!("fn {fn_name}(");
++        let pos = source.find(&marker).expect("function must exist");
++        let prefix = &source[..pos];
++        let mut start = prefix.len();
++        for line in prefix.split_inclusive('\n').rev() {
++            if line.trim_start().starts_with("///") {
++                start -= line.len();
++            } else {
++                break;
++            }
++        }
++        &source[start..pos]
++    }
++
++    /// UT (source): doc comments sit on the functions they describe.
++    #[test]
++    fn rewrite_ohos_workspace_spec_doc_matches_function() {
++        let source = include_str!("request.rs").replace("\r\n", "\n");
++        let production = source.split("#[cfg(test)]").next().unwrap_or(&source);
++        let rewrite_doc = doc_block_before(production, "rewrite_ohos_workspace_spec");
++        assert!(
++            rewrite_doc.contains("Upstream plugin packages declare"),
++            "{rewrite_doc}"
++        );
++        assert!(rewrite_doc.contains("workspace:*"), "{rewrite_doc}");
++        let hap_doc = doc_block_before(production, "resolve_ohos_hap_path");
++        assert!(
++            hap_doc.contains("Resolve the final HAP path"),
++            "{hap_doc}"
++        );
++        assert!(
++            !hap_doc.contains("Upstream plugin packages"),
++            "{hap_doc}"
++        );
++    }
++
++    /// UT: default description uses a neutral suffix and never a placeholder sentence.
++    #[test]
++    fn ohos_default_description_keeps_neutral_suffix() {
++        let value = ohos_default_description(None, "my-app");
++        assert_eq!(value, "my-app (Dioxus OHOS app)");
++        assert!(!value.contains("Please describe the basic information."));
++        assert_eq!(ohos_default_description(Some("Custom"), "my-app"), "Custom");
++    }
+ }
+diff --git a/packages/cli/src/cli/ohos_scaffold.rs b/packages/cli/src/cli/ohos_scaffold.rs
+index 83d38b2863b2e67f35fafe6db9840ccf2b0a464c..880fb4a94fcdb276c0cbf9287620998db87d8619 100644
+--- a/packages/cli/src/cli/ohos_scaffold.rs
++++ b/packages/cli/src/cli/ohos_scaffold.rs
+@@ -19,6 +19,16 @@ pub(crate) const OHOS_ABILITY_REV: &str = "2a74f81d";
+ /// This must match the napi version used by openharmony-ability itself, or the
+ /// scaffolded cdylib links a second, incompatible napi runtime.
+ pub(crate) const OHOS_NAPI_VERSION: &str = "=1.2.0";
++/// Ancestor directory holding the synced ability source snapshot.
++pub(crate) const OHOS_ABILITY_DEPS_TAURI_DIR: &str = "deps-tauri3";
++/// Repository directory name of the OpenHarmony ability crates.
++pub(crate) const OHOS_ABILITY_CRATES_DIR: &str = "openharmony-ability";
++/// Subdirectory inside the ability repository holding the Rust crates.
++pub(crate) const OHOS_ABILITY_CRATES_SUBDIR: &str = "crates";
++/// Crate member providing the OpenHarmony runtime entrypoint.
++pub(crate) const OHOS_ABILITY_MEMBER: &str = "ability";
++/// Crate member providing the `#[ability]` attribute macro.
++pub(crate) const OHOS_ABILITY_DERIVE_MEMBER: &str = "derive";
+ pub(crate) const OHOS_README_SECTION: &str = r#"
+ ## OpenHarmony
+ 
+@@ -36,14 +46,17 @@ dx bundle --platform ohos
+ 
+ Pass `--ohos` to `dx new` / `dx init` to opt into the OpenHarmony scaffold.
+ Placeholder icons live under `AppScope/resources/base/media/` and
+-`entry/src/main/resources/base/media/` and are only written when absent, so
++`entry/src/main/resources/base/media/`. The built-in placeholder PNG is
++written when a file is missing or still contains the placeholder bytes, so
+ custom `background.png` / `foreground.png` (and `startIcon.png`) files are
+ preserved.
+ 
+-Debugger attachment depends on `lldb-server` shipped with the OpenHarmony SDK
+-native toolchain (`llvm/bin/lldb-server`). On a device, the CLI forwards port
+-10086 with `hdc fport` and opens a CodeLLDB attach URL; device side execution
+-from `/data/local/tmp/dx` must be verified manually.
++Debugger attachment uses the device `lldb-server` shipped with the OpenHarmony
++SDK native toolchain, selected for the build target ABI from
++`native/llvm/lib/clang/<version>/bin/<abi>-linux-ohos/lldb-server` (or the
++`hms/native/lldb/<abi>-linux-ohos/lldb-server` fallback). On a device, the CLI
++pushes it to `/data/local/tmp/dx/lldb-server`, forwards port 10086 with
++`hdc fport`, and opens a CodeLLDB attach URL.
+ "#;
+ pub(crate) const OHOS_LIB_BEGIN: &str = "// >>> dioxus ohos scaffold (managed block) >>>";
+ pub(crate) const OHOS_LIB_END: &str = "// <<< dioxus ohos scaffold <<<";
+@@ -227,7 +240,7 @@ pub(crate) fn adapt_ohos_scaffold_with_options_and_env(
+ }
+ 
+ fn ability_src_from_env() -> Option<PathBuf> {
+-    std::env::var_os("DIOXUS_OHOS_ABILITY_SRC").map(PathBuf::from)
++    std::env::var_os(crate::build::OHOS_ABILITY_SRC_ENV).map(PathBuf::from)
+ }
+ 
+ fn update_ohos_cargo_toml_with_env(
+@@ -257,7 +270,8 @@ fn update_ohos_cargo_toml_with_env(
+ 
+     let sibling_crates = match options.dioxus_path.as_deref() {
+         Some(path) => find_sibling_ability_crates(path),
+-        None => env_ability_src.and_then(|src| ability_crates_in(&src.join("crates"))),
++        None => env_ability_src
++            .and_then(|src| ability_crates_in(&src.join(OHOS_ABILITY_CRATES_SUBDIR))),
+     };
+     let target = ensure_table(&mut doc["target"])?;
+     let ohos_target = ensure_child_table(target, r#"cfg(target_env = "ohos")"#)?;
+@@ -776,9 +790,12 @@ fn upsert_inline_dep(
+ }
+ 
+ /// Locate the `ability` and `derive` crates inside a `crates` directory.
++///
++/// Both `<crates>/ability/Cargo.toml` and `<crates>/derive/Cargo.toml` must
++/// exist for the layout to be accepted.
+ pub(crate) fn ability_crates_in(crates_dir: &Path) -> Option<AbilityCrates> {
+-    let ability = crates_dir.join("ability");
+-    let derive = crates_dir.join("derive");
++    let ability = crates_dir.join(OHOS_ABILITY_MEMBER);
++    let derive = crates_dir.join(OHOS_ABILITY_DERIVE_MEMBER);
+     (ability.join("Cargo.toml").is_file() && derive.join("Cargo.toml").is_file())
+         .then_some(AbilityCrates { ability, derive })
+ }
+@@ -787,26 +804,31 @@ pub(crate) fn ability_crates_in(crates_dir: &Path) -> Option<AbilityCrates> {
+ ///
+ /// The explicit `DIOXUS_OHOS_ABILITY_SRC` override comes first, then
+ /// `deps-tauri3/openharmony-ability/crates` under every ancestor, then a
+-/// sibling `openharmony-ability/crates` under every ancestor.
++/// sibling `openharmony-ability/crates` under every ancestor. An override that
++/// does not contain both crates is skipped in favour of the later candidates.
+ pub(crate) fn ability_crates_candidates(
+     dioxus_path: &Path,
+     env_src: Option<&Path>,
+ ) -> Vec<PathBuf> {
+     let mut candidates = Vec::new();
+     if let Some(env_src) = env_src {
+-        candidates.push(env_src.join("crates"));
++        candidates.push(env_src.join(OHOS_ABILITY_CRATES_SUBDIR));
+     }
+     let ancestors: Vec<&Path> = dioxus_path.ancestors().collect();
+     for ancestor in &ancestors {
+         candidates.push(
+             ancestor
+-                .join("deps-tauri3")
+-                .join("openharmony-ability")
+-                .join("crates"),
++                .join(OHOS_ABILITY_DEPS_TAURI_DIR)
++                .join(OHOS_ABILITY_CRATES_DIR)
++                .join(OHOS_ABILITY_CRATES_SUBDIR),
+         );
+     }
+     for ancestor in &ancestors {
+-        candidates.push(ancestor.join("openharmony-ability").join("crates"));
++        candidates.push(
++            ancestor
++                .join(OHOS_ABILITY_CRATES_DIR)
++                .join(OHOS_ABILITY_CRATES_SUBDIR),
++        );
+     }
+     candidates
+ }
+@@ -821,7 +843,7 @@ fn find_sibling_ability_crates_with(
+ }
+ 
+ pub(crate) fn find_sibling_ability_crates(dioxus_path: &Path) -> Option<AbilityCrates> {
+-    let env_src = std::env::var_os("DIOXUS_OHOS_ABILITY_SRC").map(PathBuf::from);
++    let env_src = std::env::var_os(crate::build::OHOS_ABILITY_SRC_ENV).map(PathBuf::from);
+     find_sibling_ability_crates_with(dioxus_path, env_src.as_deref())
+ }
+ 
+diff --git a/packages/cli/src/cli/ohos_scaffold/tests.rs b/packages/cli/src/cli/ohos_scaffold/tests.rs
+index 566231e91e46e3010911b07c0065d3438e9a8a13..268f66c6630f383aaaf72a7365acd5c7d34bb091 100644
+--- a/packages/cli/src/cli/ohos_scaffold/tests.rs
++++ b/packages/cli/src/cli/ohos_scaffold/tests.rs
+@@ -818,6 +818,12 @@ fn scaffold_uses_synced_ability_rev_and_layout_candidates() -> Result<()> {
+         find_sibling_ability_crates_with(&dioxus_dir, Some(&env_root)).context("preferred")?;
+     assert_eq!(preferred.ability, env_root.join("crates").join("ability"));
+ 
++    // Env override pointing at an invalid directory falls back to ancestor deps-tauri3.
++    let invalid_env = root.join("missing-ability");
++    let from_invalid_env = find_sibling_ability_crates_with(&dioxus_dir, Some(&invalid_env))
++        .context("invalid env fallback")?;
++    assert_eq!(from_invalid_env.ability, deps_crates.join("ability"));
++
+     // Sibling layout hits when no env or deps-tauri3 candidate exists.
+     let dir = TempDir::new()?;
+     let root = dir.path();
+@@ -830,3 +836,100 @@ fn scaffold_uses_synced_ability_rev_and_layout_candidates() -> Result<()> {
+     assert_eq!(from_sibling.ability, sibling_crates.join("ability"));
+     Ok(())
+ }
++
++/// UT: scaffold README documents device ABI lldb-server and icon semantics.
++#[test]
++fn scaffold_readme_documents_device_abi_lldb_server_and_icon_semantics() -> Result<()> {
++    for needle in [
++        "native/llvm/lib/clang/",
++        "hms/native/lldb/",
++        "/data/local/tmp/dx",
++        "fport",
++        "10086",
++        "placeholder",
++        "custom",
++    ] {
++        assert!(
++            OHOS_README_SECTION.contains(needle),
++            "OHOS_README_SECTION missing {needle}: {OHOS_README_SECTION}"
++        );
++    }
++    for forbidden in ["llvm/bin/lldb-server", "only written when absent"] {
++        assert!(
++            !OHOS_README_SECTION.contains(forbidden),
++            "OHOS_README_SECTION must not contain {forbidden}: {OHOS_README_SECTION}"
++        );
++    }
++
++    let (_dir, app) = scaffold_fixture()?;
++    adapt_ohos_scaffold_with_options(&app, &OhosScaffoldOptions::default())?;
++    let readme = fs::read_to_string(app.join("README.md"))?;
++    assert!(readme.contains(OHOS_README_SECTION.trim()), "{readme}");
++    for needle in [
++        "native/llvm/lib/clang/",
++        "hms/native/lldb/",
++        "/data/local/tmp/dx",
++        "fport",
++        "10086",
++        "placeholder",
++        "custom",
++    ] {
++        assert!(readme.contains(needle), "generated README missing {needle}");
++    }
++    for forbidden in ["llvm/bin/lldb-server", "only written when absent"] {
++        assert!(
++            !readme.contains(forbidden),
++            "generated README must not contain {forbidden}"
++        );
++    }
++    Ok(())
++}
++
++/// UT (source): the ability source env var has a single constant definition
++/// and no production file repeats the literal.
++#[test]
++fn ability_src_env_constant_is_used() {
++    let scaffold = include_str!("../ohos_scaffold.rs").replace("\r\n", "\n");
++    let scaffold_production = scaffold.split("#[cfg(test)]").next().unwrap_or(&scaffold);
++    assert!(
++        !scaffold_production.contains("\"DIOXUS_OHOS_ABILITY_SRC\""),
++        "ohos_scaffold.rs must not repeat the ability src env literal"
++    );
++    assert!(
++        scaffold_production.contains("OHOS_ABILITY_SRC_ENV"),
++        "ohos_scaffold.rs must reference OHOS_ABILITY_SRC_ENV"
++    );
++
++    let request = include_str!("../../build/request.rs").replace("\r\n", "\n");
++    let request_production = request.split("#[cfg(test)]").next().unwrap_or(&request);
++    assert!(
++        !request_production.contains("\"DIOXUS_OHOS_ABILITY_SRC\""),
++        "request.rs must not repeat the ability src env literal"
++    );
++    assert!(
++        request_production.contains("OHOS_ABILITY_SRC_ENV"),
++        "request.rs must reference OHOS_ABILITY_SRC_ENV"
++    );
++
++    let manifest = include_str!("../../build/ohos_manifest.rs").replace("\r\n", "\n");
++    let manifest_production = manifest.split("#[cfg(test)]").next().unwrap_or(&manifest);
++    assert!(
++        !manifest_production.contains("\"DIOXUS_OHOS_ABILITY_SRC\""),
++        "ohos_manifest.rs must not repeat the ability src env literal"
++    );
++
++    let ohos = include_str!("../../build/ohos.rs").replace("\r\n", "\n");
++    let ohos_production = ohos.split("#[cfg(test)]").next().unwrap_or(&ohos);
++    assert!(
++        ohos_production
++            .contains("const OHOS_ABILITY_SRC_ENV: &str = \"DIOXUS_OHOS_ABILITY_SRC\";"),
++        "ohos.rs must define OHOS_ABILITY_SRC_ENV with the env name"
++    );
++
++    let build_mod = include_str!("../../build/mod.rs").replace("\r\n", "\n");
++    let build_production = build_mod.split("#[cfg(test)]").next().unwrap_or(&build_mod);
++    assert!(
++        build_production.contains("OHOS_ABILITY_SRC_ENV"),
++        "build/mod.rs must re-export OHOS_ABILITY_SRC_ENV"
++    );
++}
