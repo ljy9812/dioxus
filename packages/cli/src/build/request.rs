@@ -712,6 +712,9 @@ fn platform_exe_name_for(
 /// Resolved OHOS template fields derived from the config and package metadata.
 struct OhosManifestFields {
     description: String,
+    app_name: String,
+    version_name: String,
+    icon: Option<PathBuf>,
     request_permissions: Vec<super::ohos_manifest::OhosPermissionEntry>,
     permission_reasons: Vec<super::ohos_manifest::OhosPermissionReason>,
     ohos_background_modes: Vec<String>,
@@ -723,12 +726,20 @@ fn resolve_ohos_manifest_fields(
     config: &DioxusConfig,
     package_description: Option<&str>,
     executable_name: &str,
-    app_name: &str,
+    bundled_app_name: &str,
+    crate_version: &str,
+    crate_dir: &Path,
 ) -> Result<OhosManifestFields> {
+    let app_name = super::ohos_manifest::ohos_app_name(config, bundled_app_name)?;
+    let version_name = super::ohos_manifest::ohos_version_name(config, crate_version)?;
+    let icon = super::ohos_manifest::ohos_icon_source(config, crate_dir)?;
     Ok(OhosManifestFields {
         description: ohos_default_description(package_description, executable_name),
+        app_name: app_name.clone(),
+        version_name,
+        icon,
         request_permissions: super::ohos_manifest::ohos_permission_entries(config)?,
-        permission_reasons: super::ohos_manifest::ohos_permission_reasons(config, app_name)?,
+        permission_reasons: super::ohos_manifest::ohos_permission_reasons(config, &app_name)?,
         ohos_background_modes: super::ohos_manifest::ohos_background_modes(config)?,
         notification_scheme: super::ohos_manifest::ohos_notification_scheme(config)?,
     })
@@ -3281,9 +3292,14 @@ impl BuildRequest {
         create_dir_all(&entry_profile)?;
 
         let (ability_deps, ability_modules) = Self::ohos_ability_setup(&root)?;
-        let app_name = self.bundled_app_name();
+        let bundled_app_name = self.bundled_app_name();
+        let crate_version = self.crate_version();
+        let crate_dir = self.crate_dir();
         let OhosManifestFields {
             description,
+            app_name,
+            version_name,
+            icon: _,
             request_permissions,
             permission_reasons,
             ohos_background_modes,
@@ -3292,7 +3308,9 @@ impl BuildRequest {
             &self.config,
             self.package().description.as_deref(),
             self.executable_name(),
-            &app_name,
+            &bundled_app_name,
+            &crate_version,
+            &crate_dir,
         )?;
         let deep_link_skills = super::ohos_deep_link_skills(&self.config)?;
         let settings = super::ohos_manifest::ohos_template_settings(&self.config)?;
@@ -3308,7 +3326,7 @@ impl BuildRequest {
             bundle_name: self.bundle_identifier()?,
             description,
             module_name: self.ohos_module_name()?,
-            version: self.crate_version(),
+            version: version_name,
             version_code: self.ohos_version_code()?,
             ability_deps,
             ability_modules,
@@ -5770,9 +5788,23 @@ mod tests {
         config.ohos.permissions = vec!["ohos.permission.CAMERA".to_string()];
         config.ohos.background_modes = vec!["location".to_string()];
         config.ohos.notification_scheme = Some("custom".to_string());
-        let fields = resolve_ohos_manifest_fields(&config, Some("Custom"), "my-app", "MyApp")
-            .expect("manifest fields");
+        config.ohos.app_name = Some("Ohos App".to_string());
+        config.ohos.version_name = Some("9.9.9".to_string());
+        config.ohos.icon = Some("assets/icon.png".to_string());
+        let crate_dir = Path::new("crate-root");
+        let fields = resolve_ohos_manifest_fields(
+            &config,
+            Some("Custom"),
+            "my-app",
+            "MyApp",
+            "0.1.0",
+            crate_dir,
+        )
+        .expect("manifest fields");
         assert_eq!(fields.description, "Custom");
+        assert_eq!(fields.app_name, "Ohos App");
+        assert_eq!(fields.version_name, "9.9.9");
+        assert_eq!(fields.icon, Some(crate_dir.join("assets/icon.png")));
         assert_eq!(fields.notification_scheme, "custom");
         assert_eq!(fields.ohos_background_modes, vec!["location"]);
         let names: Vec<&str> = fields
@@ -5792,14 +5824,23 @@ mod tests {
             fields
                 .permission_reasons
                 .iter()
-                .any(|reason| reason.value.contains("MyApp")),
-            "default reason should name the app"
+                .any(|reason| reason.value.contains("Ohos App")),
+            "default reason should name the resolved app"
         );
 
-        let defaults =
-            resolve_ohos_manifest_fields(&DioxusConfig::default(), None, "my-app", "MyApp")
-                .expect("default fields");
+        let defaults = resolve_ohos_manifest_fields(
+            &DioxusConfig::default(),
+            None,
+            "my-app",
+            "MyApp",
+            "0.1.0",
+            crate_dir,
+        )
+        .expect("default fields");
         assert_eq!(defaults.description, "my-app (Dioxus OHOS app)");
+        assert_eq!(defaults.app_name, "MyApp");
+        assert_eq!(defaults.version_name, "0.1.0");
+        assert_eq!(defaults.icon, None);
         assert_eq!(defaults.notification_scheme, "dioxus");
         assert!(defaults.ohos_background_modes.is_empty());
     }

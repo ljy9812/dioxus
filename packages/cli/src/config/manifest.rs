@@ -1627,6 +1627,26 @@ pub struct OhosConfig {
     /// Defaults to `dioxus`.
     #[serde(default)]
     pub notification_scheme: Option<String>,
+
+    /// Application icon image used for the generated OHOS app icons.
+    ///
+    /// Relative paths resolve against the crate directory. Falls back to the
+    /// first `[bundle] icon` entry. The file must be a PNG; invalid or missing
+    /// files fall back to the built-in placeholder with a warning.
+    #[serde(default)]
+    pub icon: Option<String>,
+
+    /// Display name written into the generated OHOS app manifest.
+    ///
+    /// Falls back to `[application] name`, then to the bundled app name.
+    #[serde(default)]
+    pub app_name: Option<String>,
+
+    /// Version name written into `app.json5` and `oh-package.json5`.
+    ///
+    /// Falls back to `[bundle] version`, then to the crate version.
+    #[serde(default)]
+    pub version_name: Option<String>,
 }
 
 #[cfg(test)]
@@ -1699,6 +1719,32 @@ mod tests {
         assert!(default.ohos.lib_name.is_none());
         assert!(default.ohos.notification_scheme.is_none());
         assert!(default.ohos.permission_reasons.is_empty());
+    }
+
+    #[test]
+    fn test_parse_ohos_app_metadata_fields() {
+        let toml = r#"
+            [ohos]
+            icon = "assets/icon.png"
+            app_name = "My App"
+            version_name = "1.2.3"
+        "#;
+
+        #[derive(Deserialize)]
+        struct Config {
+            #[serde(default)]
+            ohos: OhosConfig,
+        }
+
+        let config: Config = toml::from_str(toml).unwrap();
+        assert_eq!(config.ohos.icon.as_deref(), Some("assets/icon.png"));
+        assert_eq!(config.ohos.app_name.as_deref(), Some("My App"));
+        assert_eq!(config.ohos.version_name.as_deref(), Some("1.2.3"));
+
+        let default: Config = toml::from_str("").unwrap();
+        assert!(default.ohos.icon.is_none());
+        assert!(default.ohos.app_name.is_none());
+        assert!(default.ohos.version_name.is_none());
     }
 
     #[test]
