@@ -565,6 +565,28 @@ mod tests {
         let previous_device = device();
         let previous_base = base_path();
 
+        struct GlobalStateRestore {
+            base: Option<std::path::PathBuf>,
+            device: DeviceInfo,
+        }
+        impl Drop for GlobalStateRestore {
+            fn drop(&mut self) {
+                set_device(self.device.clone());
+                match &self.base {
+                    Some(path) => set_base_path(path.clone()),
+                    None => {
+                        *BASE_PATH
+                            .write()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+                    }
+                }
+            }
+        }
+        let _restore = GlobalStateRestore {
+            base: previous_base,
+            device: previous_device,
+        };
+
         let first = std::env::temp_dir().join(format!("runner-refresh-a-{}", std::process::id()));
         let second = std::env::temp_dir().join(format!("runner-refresh-b-{}", std::process::id()));
         set_base_path(&first);
@@ -588,16 +610,6 @@ mod tests {
         assert_eq!(device(), first_device);
         set_device(second_device.clone());
         assert_eq!(device(), second_device);
-
-        set_device(previous_device);
-        match previous_base {
-            Some(path) => set_base_path(&path),
-            None => {
-                *BASE_PATH
-                    .write()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-            }
-        }
     }
 
     /// UT for runner dead-code allow cleanup.

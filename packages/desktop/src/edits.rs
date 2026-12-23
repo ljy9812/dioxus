@@ -836,18 +836,28 @@ mod tests {
         });
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        loop {
+        let port = loop {
             let port = current_location.lock().expect("location lock").port;
             if port != 0 {
-                break;
+                break port;
             }
             assert!(
                 std::time::Instant::now() < deadline,
                 "accept_loop must restart the edit server within 2s"
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_ne!(port, 0);
+        loop {
+            if matches!(poll_once(&mut waiter), Poll::Ready(())) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "accept_loop must notify location waiters after restarting within 2s"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(matches!(poll_once(&mut waiter), Poll::Ready(())));
     }
 
     fn ws_addr_and_path(path: &str) -> (SocketAddr, String) {
@@ -887,9 +897,9 @@ mod tests {
         let id = segments[0];
         let key = segments[1];
         let invalid_paths = [
-            (format!("/not-a-number/{key}"), "400"),
-            (format!("/{id}"), "400"),
-            (format!("/{id}/wrong-key"), "403"),
+            (format!("/not-a-number/{key}"), "400 Bad Request"),
+            (format!("/{id}"), "400 Bad Request"),
+            (format!("/{id}/wrong-key"), "403 Forbidden"),
         ];
         for (invalid, expected_status) in invalid_paths {
             let error = connect_with_timeout(addr, &invalid)
