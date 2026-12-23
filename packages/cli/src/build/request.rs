@@ -429,13 +429,8 @@ fn linux_rpath_link_args(is_ohos: bool) -> Vec<String> {
 /// Only architectures with a published OHOS target are accepted; unsupported
 /// hosts return an error instead of silently falling back to the host triple.
 fn host_ohos_triple(arch: Architecture) -> Result<Triple> {
-    let target = match arch {
-        Architecture::Aarch64(_) => "aarch64-unknown-linux-ohos",
-        Architecture::X86_64 => "x86_64-unknown-linux-ohos",
-        Architecture::Arm(_) => "armv7-unknown-linux-ohos",
-        Architecture::X86_32(_) => "i686-unknown-linux-ohos",
-        other => bail!("Unsupported OpenHarmony host architecture: {other:?}"),
-    };
+    let target = super::ohos::ohos_host_target(arch)
+        .ok_or_else(|| anyhow::anyhow!("Unsupported OpenHarmony host architecture: {arch:?}"))?;
     target
         .parse::<Triple>()
         .with_context(|| format!("failed to parse OpenHarmony triple {target}"))
@@ -5544,6 +5539,38 @@ mod tests {
                 error.contains("Unsupported OpenHarmony host architecture"),
                 "{host}: {error}"
             );
+        }
+    }
+
+    /// UT: `host_ohos_triple` agrees with the shared `ohos_host_target` table.
+    #[test]
+    fn host_ohos_triple_matches_ohos_host_target() {
+        let parse_arch = |triple: &str| -> Architecture {
+            triple
+                .parse::<Triple>()
+                .expect("valid host triple")
+                .architecture
+        };
+        for host in [
+            "aarch64-unknown-linux-gnu",
+            "armv7-unknown-linux-gnueabihf",
+            "x86_64-unknown-linux-gnu",
+            "i686-unknown-linux-gnu",
+            "riscv64gc-unknown-linux-gnu",
+        ] {
+            let arch = parse_arch(host);
+            match super::super::ohos::ohos_host_target(arch) {
+                Some(target) => {
+                    assert_eq!(
+                        host_ohos_triple(arch).expect("mapped").to_string(),
+                        target,
+                        "{host}"
+                    );
+                }
+                None => {
+                    assert!(host_ohos_triple(arch).is_err(), "{host}");
+                }
+            }
         }
     }
 

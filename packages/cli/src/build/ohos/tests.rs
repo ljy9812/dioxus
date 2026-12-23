@@ -81,71 +81,299 @@ fn ohos_openssl_prebuilt_asset_removed() {
     );
 }
 
+struct HarnessFixture {
+    _temp: tempfile::TempDir,
+    native: PathBuf,
+    deveco: PathBuf,
+    rustlib: PathBuf,
+}
+
+impl HarnessFixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let sdk = temp.path().join("sdk");
+        let native = sdk.join("native");
+        std::fs::create_dir_all(native.join("llvm/bin")).unwrap();
+        std::fs::create_dir_all(native.join("sysroot")).unwrap();
+        std::fs::create_dir_all(sdk.join("toolchains")).unwrap();
+        std::fs::write(sdk.join("toolchains/hdc"), b"").unwrap();
+        let deveco = temp.path().join("deveco");
+        std::fs::create_dir_all(deveco.join("tools/hvigor/bin")).unwrap();
+        std::fs::write(deveco.join("tools/hvigor/bin/hvigorw"), b"").unwrap();
+        std::fs::create_dir_all(deveco.join("tools/ohpm/bin")).unwrap();
+        std::fs::write(deveco.join("tools/ohpm/bin/ohpm"), b"").unwrap();
+        let rustlib = temp.path().join("rustlib");
+        std::fs::create_dir_all(rustlib.join("aarch64-unknown-linux-ohos")).unwrap();
+        Self {
+            _temp: temp,
+            native,
+            deveco,
+            rustlib,
+        }
+    }
+
+    fn skip_reason(&self, target: Option<&str>) -> Option<String> {
+        self.skip_reason_with(target, |path| path.is_dir())
+    }
+
+    fn skip_reason_with(
+        &self,
+        target: Option<&str>,
+        is_dir: impl Fn(&Path) -> bool,
+    ) -> Option<String> {
+        let native = self.native.clone();
+        let env = move |name: &str| -> Option<PathBuf> {
+            (name == "OHOS_SDK_NATIVE").then(|| native.clone())
+        };
+        let is_file = |path: &Path| path.is_file();
+        let which = |_: &str| -> Option<PathBuf> { None };
+        let probe = OhosHarnessProbe {
+            env: &env,
+            autodetect: None,
+            deveco_home: Some(&self.deveco),
+            is_dir: &is_dir,
+            is_file: &is_file,
+            which: &which,
+            rustlib: Some(&self.rustlib),
+            target,
+        };
+        ohos_harness_skip_reason_with(&probe)
+    }
+}
+
+const HOST_OHOS_TARGET: &str = "aarch64-unknown-linux-ohos";
+
 /// UT for OHOS harness skip reason formatting.
 #[test]
-fn ohos_harness_skip_reason_missing_sdk_is_reported() {
-    let reason = ohos_harness_skip_reason_with(|_| None, || None, |_| true);
-    assert!(reason.unwrap_or_default().contains("OHOS_SDK_NATIVE"));
+fn ohos_harness_skip_reason_missing_sdk() {
+    let env = |_: &str| -> Option<PathBuf> { None };
+    let is_dir = |_: &Path| true;
+    let is_file = |_: &Path| true;
+    let which = |_: &str| -> Option<PathBuf> { None };
+    let probe = OhosHarnessProbe {
+        env: &env,
+        autodetect: None,
+        deveco_home: None,
+        is_dir: &is_dir,
+        is_file: &is_file,
+        which: &which,
+        rustlib: None,
+        target: None,
+    };
+    let reason = ohos_harness_skip_reason_with(&probe).expect("missing SDK must skip");
+    assert!(reason.contains("OHOS SDK native root"), "{reason}");
+    assert!(reason.contains("OHOS_SDK_NATIVE"), "{reason}");
 }
 
 /// UT for OHOS harness skip detection through the SDK env var.
 #[test]
 fn ohos_harness_skip_reason_detects_ohos_sdk_env() {
-    let temp = tempfile::tempdir().unwrap();
-    let native = temp.path().join("native");
-    std::fs::create_dir_all(native.join("llvm/bin")).unwrap();
-
-    let native_for_env = native.clone();
-    let reason = ohos_harness_skip_reason_with(
-        move |name| {
-            if name == "OHOS_SDK_NATIVE" {
-                Some(native_for_env.clone())
-            } else {
-                None
-            }
-        },
-        || None,
-        |path| path.is_dir(),
-    );
-    assert_eq!(reason, None);
+    let fixture = HarnessFixture::new();
+    assert_eq!(fixture.skip_reason(Some(HOST_OHOS_TARGET)), None);
 }
 
 /// UT for OHOS harness skip detection through autodetection.
 #[test]
 fn ohos_harness_skip_reason_autodetect_path() {
-    let temp = tempfile::tempdir().unwrap();
-    let native = temp.path().join("native");
-    std::fs::create_dir_all(native.join("llvm/bin")).unwrap();
-
-    let native_for_detect = native.clone();
-    let reason = ohos_harness_skip_reason_with(
-        |_| None,
-        move || Some(native_for_detect.clone()),
-        |path| path.is_dir(),
-    );
-    assert_eq!(reason, None);
+    let fixture = HarnessFixture::new();
+    let native = fixture.native.clone();
+    let env = |_: &str| -> Option<PathBuf> { None };
+    let is_dir = |path: &Path| path.is_dir();
+    let is_file = |path: &Path| path.is_file();
+    let which = |_: &str| -> Option<PathBuf> { None };
+    let probe = OhosHarnessProbe {
+        env: &env,
+        autodetect: Some(native),
+        deveco_home: Some(&fixture.deveco),
+        is_dir: &is_dir,
+        is_file: &is_file,
+        which: &which,
+        rustlib: Some(&fixture.rustlib),
+        target: Some(HOST_OHOS_TARGET),
+    };
+    assert_eq!(ohos_harness_skip_reason_with(&probe), None);
 }
 
-/// UT for incomplete SDK detection.
+/// UT for incomplete SDK detection: a missing sysroot is reported.
 #[test]
 fn ohos_harness_skip_reason_ignores_incomplete_sdk() {
-    let temp = tempfile::tempdir().unwrap();
-    let incomplete = temp.path().join("native");
-    std::fs::create_dir_all(&incomplete).unwrap();
+    let fixture = HarnessFixture::new();
+    std::fs::remove_dir_all(fixture.native.join("sysroot")).unwrap();
+    let reason = fixture
+        .skip_reason(Some(HOST_OHOS_TARGET))
+        .expect("missing sysroot must skip");
+    assert!(reason.contains("sysroot"), "{reason}");
+}
 
-    let incomplete_for_env = incomplete.clone();
-    let reason = ohos_harness_skip_reason_with(
-        move |name| {
-            if name == "OHOS_SDK_NATIVE" {
-                Some(incomplete_for_env.clone())
-            } else {
-                None
-            }
-        },
-        || None,
-        |path| path.is_dir(),
+/// UT: a missing `llvm/bin` directory is reported.
+#[test]
+fn ohos_harness_skip_reason_missing_llvm_bin() {
+    let fixture = HarnessFixture::new();
+    let llvm_bin = fixture.native.join("llvm").join("bin");
+    let reason = fixture
+        .skip_reason_with(Some(HOST_OHOS_TARGET), move |path| {
+            path != llvm_bin && path.is_dir()
+        })
+        .expect("missing llvm/bin must skip");
+    assert!(reason.contains("llvm/bin"), "{reason}");
+}
+
+/// UT: a missing `sysroot` directory is reported.
+#[test]
+fn ohos_harness_skip_reason_missing_sysroot() {
+    let fixture = HarnessFixture::new();
+    std::fs::remove_dir_all(fixture.native.join("sysroot")).unwrap();
+    let reason = fixture
+        .skip_reason(Some(HOST_OHOS_TARGET))
+        .expect("missing sysroot must skip");
+    assert!(reason.contains("sysroot"), "{reason}");
+}
+
+/// UT: a missing hvigorw is reported.
+#[test]
+fn ohos_harness_skip_reason_missing_hvigorw() {
+    let fixture = HarnessFixture::new();
+    std::fs::remove_file(fixture.deveco.join("tools/hvigor/bin/hvigorw")).unwrap();
+    let reason = fixture
+        .skip_reason(Some(HOST_OHOS_TARGET))
+        .expect("missing hvigorw must skip");
+    assert!(reason.contains("hvigorw"), "{reason}");
+}
+
+/// UT: a missing ohpm is reported.
+#[test]
+fn ohos_harness_skip_reason_missing_ohpm() {
+    let fixture = HarnessFixture::new();
+    std::fs::remove_file(fixture.deveco.join("tools/ohpm/bin/ohpm")).unwrap();
+    let reason = fixture
+        .skip_reason(Some(HOST_OHOS_TARGET))
+        .expect("missing ohpm must skip");
+    assert!(reason.contains("ohpm"), "{reason}");
+}
+
+/// UT: a missing hdc is reported.
+#[test]
+fn ohos_harness_skip_reason_missing_hdc() {
+    let fixture = HarnessFixture::new();
+    std::fs::remove_file(fixture.native.parent().unwrap().join("toolchains/hdc")).unwrap();
+    let reason = fixture
+        .skip_reason(Some(HOST_OHOS_TARGET))
+        .expect("missing hdc must skip");
+    assert!(reason.contains("hdc"), "{reason}");
+}
+
+/// UT: a missing OHOS Rust target is reported with the rustup hint.
+#[test]
+fn ohos_harness_skip_reason_missing_rust_target() {
+    let fixture = HarnessFixture::new();
+    std::fs::remove_dir_all(fixture.rustlib.join(HOST_OHOS_TARGET)).unwrap();
+    let reason = fixture
+        .skip_reason(Some(HOST_OHOS_TARGET))
+        .expect("missing rust target must skip");
+    assert!(reason.contains("OHOS Rust target"), "{reason}");
+    assert!(reason.contains("rustup target add"), "{reason}");
+}
+
+/// UT: an unsupported host architecture is reported.
+#[test]
+fn ohos_harness_skip_reason_missing_host_target() {
+    let fixture = HarnessFixture::new();
+    let reason = fixture
+        .skip_reason(None)
+        .expect("unsupported host must skip");
+    assert!(reason.contains("unsupported host architecture"), "{reason}");
+}
+
+/// UT: a complete toolchain returns `None` (harness runs).
+#[test]
+fn ohos_harness_skip_reason_complete_toolchain_returns_none() {
+    let fixture = HarnessFixture::new();
+    assert_eq!(fixture.skip_reason(Some(HOST_OHOS_TARGET)), None);
+}
+
+/// UT: tools resolved through PATH are not treated as missing.
+#[test]
+fn ohos_harness_skip_reason_tool_fallback_to_path() {
+    let fixture = HarnessFixture::new();
+    std::fs::remove_file(fixture.deveco.join("tools/hvigor/bin/hvigorw")).unwrap();
+    std::fs::remove_file(fixture.deveco.join("tools/ohpm/bin/ohpm")).unwrap();
+    std::fs::remove_file(fixture.native.parent().unwrap().join("toolchains/hdc")).unwrap();
+
+    let native = fixture.native.clone();
+    let env = move |name: &str| -> Option<PathBuf> {
+        (name == "OHOS_SDK_NATIVE").then(|| native.clone())
+    };
+    let is_dir = |path: &Path| path.is_dir();
+    let is_file = |path: &Path| path.is_file();
+    let which = |name: &str| -> Option<PathBuf> {
+        matches!(name, "hvigorw" | "ohpm" | "hdc").then(|| PathBuf::from("/usr/bin").join(name))
+    };
+    let probe = OhosHarnessProbe {
+        env: &env,
+        autodetect: None,
+        deveco_home: Some(&fixture.deveco),
+        is_dir: &is_dir,
+        is_file: &is_file,
+        which: &which,
+        rustlib: Some(&fixture.rustlib),
+        target: Some(HOST_OHOS_TARGET),
+    };
+    assert_eq!(ohos_harness_skip_reason_with(&probe), None);
+}
+
+/// UT: `deveco_tool_in` prefers the DevEco directory over PATH.
+#[test]
+fn deveco_tool_in_prefers_deveco_dir() {
+    let temp = tempfile::tempdir().unwrap();
+    let deveco = temp.path().join("deveco");
+    let bin = deveco.join("tools").join("hvigor").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let expected = bin.join("hvigorw");
+    std::fs::write(&expected, b"").unwrap();
+
+    let is_file = |path: &Path| path.is_file();
+    let which = |_: &str| -> Option<PathBuf> { Some(PathBuf::from("/path/hvigorw")) };
+    let found = deveco_tool_in(
+        Some(&deveco),
+        &["tools", "hvigor", "bin"],
+        &["hvigorw.bat", "hvigorw"],
+        &is_file,
+        &which,
     );
-    assert!(reason.is_some());
+    assert_eq!(found, Some(expected));
+}
+
+/// UT: `deveco_tool_in` falls back to `which` when DevEco has no tool.
+#[test]
+fn deveco_tool_in_falls_back_to_which() {
+    let temp = tempfile::tempdir().unwrap();
+    let deveco = temp.path().join("deveco");
+    let is_file = |_: &Path| false;
+    let which_path = PathBuf::from("/path/ohpm");
+    let which_path_for_closure = which_path.clone();
+    let which = move |name: &str| -> Option<PathBuf> {
+        (name == "ohpm").then(|| which_path_for_closure.clone())
+    };
+    let found = deveco_tool_in(
+        Some(&deveco),
+        &["tools", "ohpm", "bin"],
+        &["ohpm.bat", "ohpm"],
+        &is_file,
+        &which,
+    );
+    assert_eq!(found, Some(which_path));
+
+    let none_which = |_: &str| -> Option<PathBuf> { None };
+    assert_eq!(
+        deveco_tool_in(
+            Some(&deveco),
+            &["tools", "ohpm", "bin"],
+            &["ohpm.bat", "ohpm"],
+            &is_file,
+            &none_which,
+        ),
+        None
+    );
 }
 
 /// UT for env over autodetect precedence.
