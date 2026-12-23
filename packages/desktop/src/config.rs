@@ -381,7 +381,10 @@ impl Config {
     /// > Note: Menu will be hidden if
     /// > [`with_decorations`](tao::window::WindowBuilder::with_decorations)
     /// > is set to false and passed into [`with_window`](Config::with_window)
-    #[allow(unused)]
+    ///
+    /// The `DioxusMenu` parameter is consumed read-only from the p2 menubar module; any
+    /// alias alignment lives in p2-owned files.
+    #[cfg_attr(any(target_os = "ios", target_os = "android"), allow(unused_variables))]
     pub fn with_menu(mut self, menu: impl Into<Option<DioxusMenu>>) -> Self {
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
@@ -405,12 +408,18 @@ impl Config {
     ///
     /// Defaults to true to avoid issues on some systems. If you want to enable DMA-BUF usage, set this to false.
     /// See <https://github.com/DioxusLabs/dioxus/issues/4528#issuecomment-3476430611>
+    ///
+    /// On OHOS this is a no-op: there is no Wayland compositor, so the value is stored but
+    /// never read.
     pub fn with_disable_dma_buf_on_wayland(mut self, disable: bool) -> Self {
         self.disable_dma_buf_on_wayland = disable;
         self
     }
 
-    /// Add additional windows only launch arguments for webview2
+    /// Add additional windows only launch arguments for webview2.
+    ///
+    /// On OHOS this is a no-op: the OHOS webview does not use WebView2, so the value is
+    /// stored but never read.
     pub fn with_windows_browser_args(mut self, additional_args: impl ToString) -> Self {
         self.additional_windows_args = Some(additional_args.to_string());
         self
@@ -470,13 +479,38 @@ impl Default for Config {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    /// UT source guard for `debug_always_on_top` target gating.
+    /// # Brief: compiled on every target; the helper is gated to non-OHOS targets
+    /// without a dead-code allow.
+    #[test]
+    fn ut_debug_always_on_top_source_guard() {
+        let production = include_str!("config.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment");
+        let start = production
+            .find("fn debug_always_on_top(")
+            .expect("debug_always_on_top present");
+        let attr_start = production[..start]
+            .rfind("/// Decides whether")
+            .expect("doc header present");
+        let header = &production[attr_start..start];
+        assert!(
+            header.contains("#[cfg(not(target_env = \"ohos\"))]"),
+            "debug_always_on_top must be gated to non-OHOS targets: {header}"
+        );
+        assert!(
+            !header.contains("allow(dead_code)"),
+            "debug_always_on_top must not carry a dead-code allow: {header}"
+        );
+    }
 
-    /// UT for `debug_always_on_top` truth table and target gating.
-    /// # Brief: always-on-top is only enabled for debug non-OHOS builds and defaults to
-    /// true; the helper is gated to non-OHOS targets without a dead-code allow.
+    /// UT for `debug_always_on_top` truth table on non-OHOS targets.
+    /// # Brief: always-on-top is only enabled for debug non-OHOS builds and defaults to true.
+    #[cfg(not(target_env = "ohos"))]
     #[test]
     fn ut_debug_always_on_top_matrix() {
+        use super::debug_always_on_top;
         assert_eq!(debug_always_on_top(true, Some(true), true), None);
         assert_eq!(debug_always_on_top(true, None, true), None);
         assert_eq!(debug_always_on_top(true, Some(false), true), None);
@@ -486,21 +520,72 @@ mod tests {
         assert_eq!(debug_always_on_top(false, Some(true), false), None);
         assert_eq!(debug_always_on_top(false, None, false), None);
         assert_eq!(debug_always_on_top(false, Some(false), false), None);
+    }
 
+    /// UT source guard for OHOS no-op builder method docs.
+    /// # Brief: `with_windows_browser_args` and `with_disable_dma_buf_on_wayland` document
+    /// that they are no-ops on OHOS.
+    #[test]
+    fn ut_ohos_noop_method_docs() {
         let production = include_str!("config.rs")
             .split("#[cfg(test)]")
             .next()
-            .unwrap();
-        let start = production.find("fn debug_always_on_top(").unwrap();
-        let attr_start = production[..start].rfind("/// Decides whether").unwrap();
-        let header = &production[attr_start..start];
+            .expect("production segment")
+            .replace("\r\n", "\n");
+        for method in [
+            "pub fn with_disable_dma_buf_on_wayland(",
+            "pub fn with_windows_browser_args(",
+        ] {
+            let start = production
+                .find(method)
+                .unwrap_or_else(|| panic!("missing method: {method}"));
+            let prefix = production[..start].trim_end();
+            let doc = prefix
+                .lines()
+                .rev()
+                .take_while(|line| line.trim_start().starts_with("///"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                doc.contains("OHOS"),
+                "{method} doc must mention OHOS: {doc}"
+            );
+            assert!(
+                doc.contains("no-op"),
+                "{method} doc must mention no-op: {doc}"
+            );
+        }
+    }
+
+    /// UT source guard for `with_menu` allow gating.
+    /// # Brief: the unused-variable allow is restricted to iOS/Android targets and the
+    /// production segment contains no blanket `#[allow(unused)]`.
+    #[test]
+    fn ut_with_menu_allow_cfg() {
+        let production = include_str!("config.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production segment")
+            .replace("\r\n", "\n");
         assert!(
-            header.contains("#[cfg(not(target_env = \"ohos\"))]"),
-            "debug_always_on_top must be gated to non-OHOS targets: {header}"
+            !production.contains("#[allow(unused)]"),
+            "blanket #[allow(unused)] still present"
         );
+        let start = production
+            .find("pub fn with_menu(")
+            .expect("with_menu present");
+        let header = &production[..start];
         assert!(
-            !header.contains("allow(dead_code)"),
-            "debug_always_on_top must not carry a dead-code allow: {header}"
+            header.trim_end().ends_with(
+                "#[cfg_attr(any(target_os = \"ios\", target_os = \"android\"), allow(unused_variables))]"
+            ),
+            "with_menu allow must be gated to iOS/Android: {}",
+            header
+                .lines()
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 }
