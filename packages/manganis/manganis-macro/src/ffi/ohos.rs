@@ -4,7 +4,6 @@ use super::{FfiBridgeParser, ForeignFunctionDecl, ForeignType, ForeignTypeDecl};
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::quote;
 use std::collections::HashSet;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[cfg(test)]
 use super::FfiAttribute;
@@ -202,12 +201,37 @@ fn generate_metadata(parser: &FfiBridgeParser, plugin_name: &str) -> TokenStream
     }
 }
 
-/// Stable 16-char lowercase hex hash for a plugin declaration.
+const FNV1A_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+const FNV1A_PRIME: u64 = 0x100000001b3;
+
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        // Wrapping is the FNV-1a specification for the 64-bit multiply step.
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+    }
+    hash
+}
+
+/// Deterministic 64-bit FNV-1a hash for a plugin declaration.
+///
+/// The hash covers length-prefixed `source_path` and `plugin_name` fields (each encoded as an
+/// 8-byte little-endian length followed by its UTF-8 bytes). This deterministic hash is stable
+/// across Rust releases and hosts, is not cryptographic, and collisions surface as duplicate
+/// module or symbol compile errors.
+pub(crate) fn plugin_hash_for(source_path: &str, plugin_name: &str) -> String {
+    let mut hash = FNV1A_OFFSET_BASIS;
+    for field in [source_path, plugin_name] {
+        let len = u64::try_from(field.len()).unwrap_or(u64::MAX);
+        hash = fnv1a_update(hash, &len.to_le_bytes());
+        hash = fnv1a_update(hash, field.as_bytes());
+    }
+    format!("{hash:016x}")
+}
+
+/// Deterministic 16-char lowercase hex hash for a plugin declaration.
 pub(crate) fn plugin_hash(parser: &FfiBridgeParser, plugin_name: &str) -> String {
-    let mut hash = DefaultHasher::new();
-    parser.source_path.hash(&mut hash);
-    plugin_name.hash(&mut hash);
-    format!("{:016x}", hash.finish())
+    plugin_hash_for(&parser.source_path, plugin_name)
 }
 
 /// Builds a module identifier unique to this plugin declaration and source path.

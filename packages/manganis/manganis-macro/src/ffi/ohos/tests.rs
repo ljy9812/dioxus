@@ -645,6 +645,79 @@ fn ohos_ffi_non_ohos_generates_no_items() {
     assert!(output[..pub_use].ends_with("# [cfg (target_env = \"ohos\")] "));
 }
 
+/// UT for fixed FNV-1a plugin hash vectors.
+/// # Brief: documented (source_path, plugin_name) pairs map to the fixed 16-char hex values.
+#[test]
+fn ohos_plugin_hash_fixed_vectors() {
+    use super::ohos::plugin_hash_for;
+    for (source_path, plugin_name, expected) in [
+        ("/src/ohos", "echo", "c1605a6cf503c1d6"),
+        ("/src/ohos", "ping", "ee71791e52853d33"),
+        ("/src/other", "echo", "b195014620ff34ea"),
+        ("/src/ohos", "plugin", "b7a3d5495994c272"),
+    ] {
+        assert_eq!(
+            plugin_hash_for(source_path, plugin_name),
+            expected,
+            "unexpected hash for ({source_path:?}, {plugin_name:?})"
+        );
+    }
+}
+
+/// UT for length-prefix encoding in the plugin hash.
+/// # Brief: concatenation-ambiguous field pairs hash differently and the empty pair is fixed.
+#[test]
+fn ohos_plugin_hash_length_prefix_unambiguous() {
+    use super::ohos::plugin_hash_for;
+    let ab_c = plugin_hash_for("/src/ab", "c");
+    let a_bc = plugin_hash_for("/src/a", "bc");
+    assert_eq!(ab_c, "3d513fca1f6e5267");
+    assert_eq!(a_bc, "82ce0542f26600ef");
+    assert_ne!(ab_c, a_bc);
+    assert_eq!(plugin_hash_for("", ""), "88201fb960ff6465");
+}
+
+/// UT for the plugin hash documentation and implementation guard.
+/// # Brief: `ffi/ohos.rs` no longer uses DefaultHasher and documents the deterministic FNV-1a hash.
+#[test]
+fn ohos_plugin_hash_doc_and_no_default_hasher() {
+    let source = include_str!("../ohos.rs");
+    assert!(!source.contains("DefaultHasher"), "DefaultHasher still present");
+    assert!(!source.contains("std::hash::Hash"), "std::hash::Hash still present");
+    for needle in ["FNV-1a", "deterministic", "not cryptographic"] {
+        assert!(source.contains(needle), "missing doc phrase: {needle}");
+    }
+}
+
+/// UT for hash sharing across platform module prefixes.
+/// # Brief: OHOS, Android and Darwin module identifiers share the same hash suffix.
+#[test]
+fn ohos_plugin_hash_shared_across_platform_prefixes() {
+    use super::ohos::module_ident;
+    use super::{FfiAttribute, FfiBridgeParser};
+
+    let attr: FfiAttribute = syn::parse_quote!("/src/ohos");
+    let item: syn::ItemForeignMod = syn::parse_quote! {
+        extern "ArkTS" {
+            pub type Echo;
+        }
+    };
+    let parser = FfiBridgeParser::parse_with_attr(attr, item).expect("parse ArkTS bridge");
+    let ohos = module_ident("__ffi_ohos", &parser, "echo").to_string();
+    let android = module_ident("__ffi_android", &parser, "echo").to_string();
+    let darwin = module_ident("__ffi_darwin", &parser, "echo").to_string();
+    let ohos_hash = ohos.strip_prefix("__ffi_ohos_").expect("ohos prefix");
+    assert_eq!(
+        ohos_hash,
+        android.strip_prefix("__ffi_android_").expect("android prefix")
+    );
+    assert_eq!(
+        ohos_hash,
+        darwin.strip_prefix("__ffi_darwin_").expect("darwin prefix")
+    );
+    assert_eq!(ohos_hash, "c1605a6cf503c1d6");
+}
+
 #[test]
 fn arkts_abi_dispatches_to_ohos_generator() {
     use super::{FfiAttribute, FfiBridgeParser, ForeignAbi};
