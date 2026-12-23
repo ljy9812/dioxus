@@ -20,6 +20,12 @@ use std::time::Duration;
 use crate::harness::{Category, TestCase};
 
 pub fn all() -> Vec<TestCase> {
+    let mut cases = basic_cases();
+    cases.extend(extended_cases());
+    cases
+}
+
+fn basic_cases() -> Vec<TestCase> {
     vec![
         TestCase {
             id: "core.eval_roundtrip",
@@ -169,6 +175,11 @@ pub fn all() -> Vec<TestCase> {
             run: webview::pdf_export,
             manual_reason: None,
         },
+    ]
+}
+
+fn extended_cases() -> Vec<TestCase> {
+    vec![
         TestCase {
             id: "window.operations_manual",
             name: "window operations manual checks",
