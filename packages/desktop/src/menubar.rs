@@ -206,8 +206,7 @@ mod ohos_platforms {
     use crate::muda;
     use crate::util::RefreshableSlot;
     use openharmony_ability_plugin_menu::{
-        MenuPopupCommandsRequest, MenuPopupMenubarRequest, MenuPopupRequest, MenuPredefinedRequest,
-        MenuSetMenubarRequest,
+        MenuPopupCommandsRequest, MenuPopupMenubarRequest, MenuPredefinedRequest,
     };
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1159,5 +1158,81 @@ mod tests {
         );
         assert!(body.contains("init_for_nsapp"), "body: {body}");
         assert!(!body.contains(".unwrap()"), "body: {body}");
+    }
+
+    /// Source assertion for the OHOS-compatible 08-apis examples.
+    /// # Brief: D14 uses a `platform` alias so both examples call the desktop-named menu/tray API on OHOS and desktop, without legacy mobile tray/menubar branches.
+    #[test]
+    fn ut_examples_use_desktop_api_source() {
+        let custom_menu = include_str!("../../../examples/08-apis/custom_menu.rs");
+        for token in [
+            "use dioxus::mobile as platform;",
+            "use dioxus::desktop as platform;",
+            "platform::muda::*",
+            "platform::use_muda_event_handler",
+            "platform::Config::new().with_menu(menu)",
+            "dioxus::LaunchBuilder::mobile().with_cfg(config)",
+        ] {
+            assert!(custom_menu.contains(token), "custom_menu missing {token}");
+        }
+        assert!(
+            !custom_menu.contains("dioxus::mobile::menubar"),
+            "custom_menu must not use the legacy OHOS menubar module"
+        );
+
+        let multiwindow = include_str!("../../../examples/08-apis/multiwindow_with_tray_icon.rs");
+        for token in [
+            "platform::trayicon::{default_tray_icon, init_tray_icon}",
+            "platform::use_tray_icon_event_handler",
+            "platform::trayicon::TrayIconEvent::Click",
+            "init_tray_icon(default_tray_icon(), None)",
+            "platform::window()",
+            "with_ohos_window_label",
+            "dioxus::LaunchBuilder::mobile()",
+        ] {
+            assert!(
+                multiwindow.contains(token),
+                "multiwindow_with_tray_icon missing {token}"
+            );
+        }
+        for forbidden in [
+            "TrayItem",
+            "TrayIconImage",
+            "TrayQuickOperation",
+            "trayicon::add(",
+        ] {
+            assert!(
+                !multiwindow.contains(forbidden),
+                "multiwindow_with_tray_icon must not use {forbidden}"
+            );
+        }
+    }
+
+    /// Source assertion for CI companion repository missing checks.
+    /// # Brief: D15 requires ohos-host.yml to check muda/Cargo.toml and tray-icon/Cargo.toml once each and ohos-release.yml to check both in bash and pwsh.
+    #[test]
+    fn ut_ci_companion_missing_checks_source() {
+        let host = include_str!("../../../.github/workflows/ohos-host.yml");
+        assert_eq!(host.matches("muda/Cargo.toml").count(), 1, "ohos-host muda check");
+        assert_eq!(
+            host.matches("tray-icon/Cargo.toml").count(),
+            1,
+            "ohos-host tray-icon check"
+        );
+        for token in ["OHOS_DEPS_REPO", "OHOS_DEPS_REF", "OHOS_DEPS_ARCHIVE_URL"] {
+            assert!(host.contains(token), "ohos-host missing {token}");
+        }
+
+        let release = include_str!("../../../.github/workflows/ohos-release.yml");
+        assert_eq!(
+            release.matches("muda/Cargo.toml").count(),
+            2,
+            "ohos-release muda checks (bash + pwsh)"
+        );
+        assert_eq!(
+            release.matches("tray-icon/Cargo.toml").count(),
+            2,
+            "ohos-release tray-icon checks (bash + pwsh)"
+        );
     }
 }

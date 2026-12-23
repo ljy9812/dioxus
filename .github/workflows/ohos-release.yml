@@ -70,9 +70,12 @@ jobs:
           fi
 
           missing=0
+          # The companion repo root must provide muda/ and tray-icon/ alongside tao/ and wry/.
           for f in \
             tao/Cargo.toml \
             wry/Cargo.toml \
+            muda/Cargo.toml \
+            tray-icon/Cargo.toml \
             openharmony-ability/crates/ability/Cargo.toml \
             openharmony-ability/crates/derive/Cargo.toml
           do
@@ -151,9 +154,12 @@ jobs:
             exit 1
           }
           $missing = 0
+          # The companion repo root must provide muda/ and tray-icon/ alongside tao/ and wry/.
           foreach ($f in @(
               "tao/Cargo.toml",
               "wry/Cargo.toml",
+              "muda/Cargo.toml",
+              "tray-icon/Cargo.toml",
               "openharmony-ability/crates/ability/Cargo.toml",
               "openharmony-ability/crates/derive/Cargo.toml"
             )) {
