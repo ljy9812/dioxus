@@ -566,7 +566,7 @@ mod tests {
     }
 
     /// UT for `packages/dioxus/Cargo.toml` feature and target dependency comments.
-    /// # Brief: comments cover non-OHOS/no cfg guard/mobile/default/--no-default-features/tokio_runtime and feature lists stay unchanged.
+    /// # Brief: comments cover non-OHOS/no cfg guard/mobile/default/--no-default-features/tokio_runtime; OHOS omits `tokio_runtime` while non-OHOS keeps upstream desktop default features.
     #[test]
     fn ut_dioxus_cargo_desktop_feature_comment_source() {
         let cargo = include_str!("../Cargo.toml");
@@ -589,31 +589,33 @@ mod tests {
             );
         }
 
-        assert!(cargo.contains(
-            "desktop = [\"dep:dioxus-desktop\", \"dioxus-desktop/transparent\", \"dioxus-desktop/devtools\", \"dioxus-config-macro/desktop\"]"
-        ));
+        assert!(
+            cargo.contains("desktop = [\"dep:dioxus-desktop\", \"dioxus-config-macro/desktop\"]")
+        );
         assert!(cargo.contains("mobile = [\"dep:dioxus-desktop\", \"dioxus-config-macro/mobile\"]"));
 
-        let mobile_target = "[target.'cfg(any(target_env = \"ohos\", target_os = \"android\", target_os = \"ios\"))'.dependencies]";
-        let mobile_start = cargo.find(mobile_target).expect("mobile target deps");
-        let mobile_end = cargo[mobile_start..]
+        let ohos_target = "[target.'cfg(target_env = \"ohos\")'.dependencies]";
+        let ohos_start = cargo.find(ohos_target).expect("ohos target deps");
+        let ohos_end = cargo[ohos_start..]
             .find("\n[")
-            .map(|offset| offset + mobile_start)
+            .map(|offset| offset + ohos_start)
             .unwrap_or(cargo.len());
-        let mobile_section = &cargo[mobile_start..mobile_end];
-        assert!(mobile_section.contains(
+        let ohos_section = &cargo[ohos_start..ohos_end];
+        assert!(ohos_section.contains(
             "dioxus-desktop = { workspace = true, default-features = false, optional = true }"
         ));
-        assert!(!mobile_section.contains("tokio_runtime"));
+        assert!(!ohos_section.contains("tokio_runtime"));
 
-        let desktop_target = "[target.'cfg(not(any(target_env = \"ohos\", target_os = \"android\", target_os = \"ios\")))'.dependencies]";
-        let desktop_start = cargo.find(desktop_target).expect("desktop target deps");
-        let desktop_end = cargo[desktop_start..]
+        let non_ohos_target = "[target.'cfg(not(target_env = \"ohos\"))'.dependencies]";
+        let non_ohos_start = cargo.find(non_ohos_target).expect("non-OHOS target deps");
+        let non_ohos_end = cargo[non_ohos_start..]
             .find("\n[")
-            .map(|offset| offset + desktop_start)
+            .map(|offset| offset + non_ohos_start)
             .unwrap_or(cargo.len());
-        let desktop_section = &cargo[desktop_start..desktop_end];
-        assert!(desktop_section.contains("features = [\"tokio_runtime\"]"));
+        let non_ohos_section = &cargo[non_ohos_start..non_ohos_end];
+        assert!(non_ohos_section.contains(
+            "dioxus-desktop = { workspace = true, default-features = false, features = [\"tokio_runtime\", \"transparent\", \"devtools\"], optional = true }"
+        ));
     }
 
     /// UT for fullstack server URL wiring and launch docs.

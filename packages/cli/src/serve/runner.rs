@@ -973,7 +973,9 @@ impl AppServer {
             msg.jump_table = self.client.patches.last().cloned();
             msg.for_build_id = Some(BuildId::PRIMARY.0 as _);
             if let Some(lib) = msg.jump_table.as_mut() {
-                lib.lib = hot_reload_lib_path(Path::new(&lib.lib));
+                if self.client.build.bundle == BundleFormat::Ohos {
+                    lib.lib = hot_reload_lib_path(Path::new(&lib.lib));
+                }
             }
         }
 
@@ -1803,6 +1805,17 @@ mod tests {
         assert_eq!(
             hot_reload_lib_path(Path::new("/foo")),
             PathBuf::from("/foo")
+        );
+
+        let source = include_str!("runner.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let start = production
+            .find("lib.lib = hot_reload_lib_path(Path::new(&lib.lib));")
+            .expect("hot reload path normalization call");
+        let context = &production[start.saturating_sub(200)..start];
+        assert!(
+            context.contains("self.client.build.bundle == BundleFormat::Ohos"),
+            "hot_reload_lib_path must only be applied for OHOS bundles: {context}"
         );
     }
 

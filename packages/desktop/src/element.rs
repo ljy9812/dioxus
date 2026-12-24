@@ -30,8 +30,15 @@ macro_rules! scripted_getter {
         ) -> std::pin::Pin<
             Box<dyn futures_util::Future<Output = dioxus_html::MountedResult<$output_type>>>,
         > {
-            let Some(webview) = self.webview.upgrade() else {
-                return ready_query_error(DesktopQueryError::Closed);
+            #[cfg(not(target_env = "ohos"))]
+            let webview = self
+                .webview
+                .upgrade()
+                .expect("Webview should be alive if the element is being queried");
+            #[cfg(target_env = "ohos")]
+            let webview = match self.webview.upgrade() {
+                Some(webview) => webview,
+                None => return ready_query_error(DesktopQueryError::Closed),
             };
             let script = format!($script, id = self.id.0);
             let fut = self
@@ -80,9 +87,19 @@ impl RenderedElementBacking for DesktopElement {
         &self,
         options: dioxus_html::ScrollToOptions,
     ) -> std::pin::Pin<Box<dyn futures_util::Future<Output = dioxus_html::MountedResult<()>>>> {
-        let Some(webview) = self.webview.upgrade() else {
-            return ready_query_error(DesktopQueryError::Closed);
+        #[cfg(not(target_env = "ohos"))]
+        let webview = self
+            .webview
+            .upgrade()
+            .expect("Webview should be alive if the element is being queried");
+        #[cfg(target_env = "ohos")]
+        let webview = match self.webview.upgrade() {
+            Some(webview) => webview,
+            None => return ready_query_error(DesktopQueryError::Closed),
         };
+        #[cfg(not(target_env = "ohos"))]
+        let options = serde_json::to_string(&options).expect("Failed to serialize ScrollToOptions");
+        #[cfg(target_env = "ohos")]
         let options = match serde_json::to_string(&options) {
             Ok(options) => options,
             Err(err) => return ready_query_error(DesktopQueryError::Serialize(err.to_string())),
@@ -110,9 +127,20 @@ impl RenderedElementBacking for DesktopElement {
         coordinates: PixelsVector2D,
         behavior: dioxus_html::ScrollBehavior,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = MountedResult<()>>>> {
-        let Some(webview) = self.webview.upgrade() else {
-            return ready_query_error(DesktopQueryError::Closed);
+        #[cfg(not(target_env = "ohos"))]
+        let webview = self
+            .webview
+            .upgrade()
+            .expect("Webview should be alive if the element is being queried");
+        #[cfg(target_env = "ohos")]
+        let webview = match self.webview.upgrade() {
+            Some(webview) => webview,
+            None => return ready_query_error(DesktopQueryError::Closed),
         };
+        #[cfg(not(target_env = "ohos"))]
+        let behavior =
+            serde_json::to_string(&behavior).expect("Failed to serialize ScrollBehavior");
+        #[cfg(target_env = "ohos")]
         let behavior = match serde_json::to_string(&behavior) {
             Ok(behavior) => behavior,
             Err(err) => return ready_query_error(DesktopQueryError::Serialize(err.to_string())),
@@ -139,8 +167,15 @@ impl RenderedElementBacking for DesktopElement {
         &self,
         focus: bool,
     ) -> std::pin::Pin<Box<dyn futures_util::Future<Output = dioxus_html::MountedResult<()>>>> {
-        let Some(webview) = self.webview.upgrade() else {
-            return ready_query_error(DesktopQueryError::Closed);
+        #[cfg(not(target_env = "ohos"))]
+        let webview = self
+            .webview
+            .upgrade()
+            .expect("Webview should be alive if the element is being queried");
+        #[cfg(target_env = "ohos")]
+        let webview = match self.webview.upgrade() {
+            Some(webview) => webview,
+            None => return ready_query_error(DesktopQueryError::Closed),
         };
         let script = format!(
             "return window.interpreter.setFocus({}, {});",
@@ -163,6 +198,7 @@ impl RenderedElementBacking for DesktopElement {
 }
 
 /// Builds an immediately resolved query future carrying `err`.
+#[cfg(target_env = "ohos")]
 fn ready_query_error<T: 'static>(
     err: DesktopQueryError,
 ) -> std::pin::Pin<Box<dyn futures_util::Future<Output = MountedResult<T>>>> {
@@ -173,7 +209,9 @@ fn ready_query_error<T: 'static>(
 
 #[derive(Debug)]
 enum DesktopQueryError {
+    #[cfg(target_env = "ohos")]
     Closed,
+    #[cfg(any(target_env = "ohos", test))]
     Serialize(String),
     FailedToQuery,
 }
@@ -181,7 +219,9 @@ enum DesktopQueryError {
 impl std::fmt::Display for DesktopQueryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            #[cfg(target_env = "ohos")]
             DesktopQueryError::Closed => write!(f, "Window is no longer available"),
+            #[cfg(any(target_env = "ohos", test))]
             DesktopQueryError::Serialize(reason) => {
                 write!(f, "Failed to serialize query result: {reason}")
             }
@@ -195,8 +235,10 @@ impl std::error::Error for DesktopQueryError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_env = "ohos")]
     use futures_util::FutureExt;
 
+    #[cfg(target_env = "ohos")]
     fn assert_closed<T>(result: Option<MountedResult<T>>) {
         match result.expect("closed context query should resolve immediately") {
             Err(dioxus_html::MountedError::OperationFailed(inner)) => {
@@ -212,6 +254,7 @@ mod tests {
 
     /// UT for `DesktopElement` queries with a dropped webview context.
     /// # Brief: every query method resolves to an operation failure instead of panicking.
+    #[cfg(target_env = "ohos")]
     #[test]
     fn ut_closed_context_queries_return_err() {
         let element = DesktopElement {
@@ -237,6 +280,19 @@ mod tests {
                 .now_or_never(),
         );
         assert_closed(element.set_focus(true).now_or_never());
+    }
+
+    /// UT for upstream panic behavior on non-OHOS with a dropped webview context.
+    #[cfg(not(target_env = "ohos"))]
+    #[test]
+    #[should_panic(expected = "Webview should be alive if the element is being queried")]
+    fn ut_closed_context_query_panics_like_upstream() {
+        let element = DesktopElement {
+            id: ElementId(0),
+            webview: std::rc::Weak::new(),
+            query: QueryEngine::default(),
+        };
+        drop(element.get_scroll_offset());
     }
 
     /// UT for the serialization error variant of `DesktopQueryError`.

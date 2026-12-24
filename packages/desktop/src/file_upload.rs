@@ -401,7 +401,7 @@ impl Filters {
     pub(crate) fn as_extensions(&self) -> Vec<&str> {
         match self {
             Filters::Extension(extension) => vec![extension.as_str()],
-            Filters::Mime(mime) => mime_to_extensions(mime).to_vec(),
+            Filters::Mime(_) => vec![],
             Filters::Audio => vec!["mp3", "wav", "ogg"],
             Filters::Video => vec!["mp4", "webm"],
             Filters::Image => vec!["png", "jpg", "jpeg", "gif", "webp"],
@@ -434,6 +434,7 @@ pub(crate) struct DesktopFormData {
 }
 
 impl DesktopFormData {
+    #[cfg(any(target_env = "ohos", test))]
     pub fn new(values: Vec<(String, FormValue)>) -> Self {
         Self {
             value: String::new(),

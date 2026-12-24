@@ -25,18 +25,24 @@ use rand::{RngCore, SeedableRng};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+#[cfg(any(target_env = "ohos", test))]
+use std::net::SocketAddr;
+use std::net::{TcpListener, TcpStream};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::AtomicU32;
 use std::sync::Mutex;
 use std::sync::{Arc, RwLock};
+#[cfg(not(target_env = "ohos"))]
+use tokio::sync::Notify;
 
 /// Minimal multi-waiter notification primitive that does not require a tokio runtime.
+#[cfg(any(target_env = "ohos", test))]
 struct ServerLocationNotify {
     waiters: Mutex<Vec<oneshot::Sender<()>>>,
 }
 
+#[cfg(any(target_env = "ohos", test))]
 impl ServerLocationNotify {
     fn new() -> Self {
         Self {
@@ -83,14 +89,17 @@ impl WryQueue {
     /// Send a list of mutations to the webview
     pub(crate) fn send_edits(&self) {
         let mut myself = self.inner.borrow_mut();
-        if !myself.websocket.is_enabled() {
-            // Hot-patch edits are disabled; resolve immediately so the caller does not wait.
-            let (tx, rx) = oneshot::channel();
-            if tx.send(()).is_err() {
-                tracing::debug!("edits disabled; immediate flush receiver already dropped");
+        #[cfg(target_env = "ohos")]
+        {
+            if !myself.websocket.is_enabled() {
+                // Hot-patch edits are disabled; resolve immediately so the caller does not wait.
+                let (tx, rx) = oneshot::channel();
+                if tx.send(()).is_err() {
+                    tracing::debug!("edits disabled; immediate flush receiver already dropped");
+                }
+                myself.edits_in_progress = Some(rx);
+                return;
             }
-            myself.edits_in_progress = Some(rx);
-            return;
         }
         let webview_id = myself.location.webview_id;
         let serialized_edits = myself.mutation_state.export_memory();
@@ -123,8 +132,16 @@ impl WryQueue {
             .poll_unpin(cx);
         if poll.is_ready() {
             // If the future is ready, we need to reset it to wait for the next change
-            self_mut.server_location_changed_future =
-                owned_notify_future(self_mut.server_location_changed.clone());
+            #[cfg(target_env = "ohos")]
+            {
+                self_mut.server_location_changed_future =
+                    owned_ohos_notify_future(self_mut.server_location_changed.clone());
+            }
+            #[cfg(not(target_env = "ohos"))]
+            {
+                self_mut.server_location_changed_future =
+                    owned_notify_future(self_mut.server_location_changed.clone());
+            }
         }
         poll
     }
@@ -134,7 +151,11 @@ impl WryQueue {
         let WebviewWebsocketLocation {
             webview_id, server, ..
         } = &self.inner.borrow().location;
+        #[cfg(not(target_env = "ohos"))]
+        let server = server.lock().unwrap();
+        #[cfg(target_env = "ohos")]
         let server = server.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(target_env = "ohos")]
         if server.port == 0 {
             return String::new();
         }
@@ -147,7 +168,11 @@ impl WryQueue {
     /// Get the key the client should expect from the server when connecting to the websocket.
     pub(crate) fn required_server_key(&self) -> String {
         let server = &self.inner.borrow().location.server;
+        #[cfg(not(target_env = "ohos"))]
+        let server = server.lock().unwrap();
+        #[cfg(target_env = "ohos")]
         let server = server.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(target_env = "ohos")]
         if server.port == 0 {
             return String::new();
         }
@@ -155,6 +180,7 @@ impl WryQueue {
     }
 
     /// Whether the edit socket is enabled for this webview.
+    #[cfg(any(target_env = "ohos", test))]
     pub(crate) fn is_enabled(&self) -> bool {
         let inner = self.inner.borrow();
         let enabled = inner
@@ -170,6 +196,7 @@ impl WryQueue {
     ///
     /// Returns `None` when the edit socket is disabled so callers skip injecting
     /// `waitForRequest`.
+    #[cfg(any(target_env = "ohos", test))]
     pub(crate) fn edits_script(&self) -> Option<String> {
         if !self.is_enabled() {
             return None;
@@ -189,7 +216,10 @@ pub(crate) struct WryQueueInner {
     // If this webview is currently waiting for an edit to be flushed. We don't run the virtual dom while this is true to avoid running effects before the dom has been updated
     edits_in_progress: Option<oneshot::Receiver<()>>,
     // The socket may be killed by the OS while running. If it does, this channel will receive the new server location
+    #[cfg(target_env = "ohos")]
     server_location_changed: Arc<ServerLocationNotify>,
+    #[cfg(not(target_env = "ohos"))]
+    server_location_changed: Arc<Notify>,
     server_location_changed_future: Pin<Box<dyn Future<Output = ()>>>,
     mutation_state: MutationState,
 }
@@ -213,6 +243,7 @@ pub(crate) struct ServerLocation {
     server_key: [u8; KEY_SIZE],
 }
 
+#[cfg(any(target_env = "ohos", test))]
 impl ServerLocation {
     /// The disabled location: port 0 with zeroed keys.
     const fn disabled() -> Self {
@@ -230,11 +261,29 @@ impl ServerLocation {
 }
 
 /// Start a new server on an available port on localhost. Return the server location and the TCP listener that is bound to the port.
+#[cfg(not(target_env = "ohos"))]
+pub(crate) fn start_server() -> (ServerLocation, TcpListener) {
+    let client_key = create_secure_key();
+    let server_key = create_secure_key();
+    let server = TcpListener::bind((std::net::IpAddr::from([127, 0, 0, 1]), 0))
+        .expect("Failed to bind local TCP listener for edit socket");
+    let port = server.local_addr().unwrap().port();
+    let location = ServerLocation {
+        port,
+        client_key,
+        server_key,
+    };
+    (location, server)
+}
+
+/// Start a new server on an available port on localhost. Return the server location and the TCP listener that is bound to the port.
+#[cfg(target_env = "ohos")]
 pub(crate) fn start_server() -> std::io::Result<(ServerLocation, TcpListener)> {
     start_server_on(SocketAddr::from(([127, 0, 0, 1], 0)))
 }
 
 /// Start a new server bound to `addr`. Return the server location and the bound TCP listener.
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) fn start_server_on(addr: SocketAddr) -> std::io::Result<(ServerLocation, TcpListener)> {
     let client_key = create_secure_key();
     let server_key = create_secure_key();
@@ -249,6 +298,7 @@ pub(crate) fn start_server_on(addr: SocketAddr) -> std::io::Result<(ServerLocati
 }
 
 /// Marks the edit socket as disabled and wakes every waiter.
+#[cfg(any(target_env = "ohos", test))]
 fn handle_server_restart_failure(
     current_location: &Mutex<ServerLocation>,
     notify: &ServerLocationNotify,
@@ -265,10 +315,37 @@ pub(crate) struct EditWebsocket {
     current_location: Arc<Mutex<ServerLocation>>,
     max_webview_id: Arc<AtomicU32>,
     connections: Arc<RwLock<HashMap<u32, WebviewConnectionState>>>,
+    #[cfg(target_env = "ohos")]
     server_location: Arc<ServerLocationNotify>,
+    #[cfg(not(target_env = "ohos"))]
+    server_location: Arc<Notify>,
 }
 
 impl EditWebsocket {
+    #[cfg(not(target_env = "ohos"))]
+    pub(crate) fn start() -> Self {
+        let connections = Arc::new(RwLock::new(HashMap::new()));
+
+        let notify = Arc::new(Notify::new());
+        let (location, server) = start_server();
+        let current_location = Arc::new(Mutex::new(location));
+
+        let connections_ = connections.clone();
+        let current_location_ = current_location.clone();
+        let notify_ = notify.clone();
+        std::thread::spawn(move || {
+            Self::accept_loop(notify_, server, current_location_, connections_)
+        });
+
+        Self {
+            connections,
+            max_webview_id: Default::default(),
+            current_location,
+            server_location: notify,
+        }
+    }
+
+    #[cfg(target_env = "ohos")]
     pub(crate) fn start() -> Self {
         Self::start_on(SocketAddr::from(([127, 0, 0, 1], 0)))
     }
@@ -277,6 +354,7 @@ impl EditWebsocket {
     ///
     /// If binding fails, logs the error and returns a disabled websocket
     /// (location port 0, no accept thread) instead of panicking.
+    #[cfg(target_env = "ohos")]
     pub(crate) fn start_on(addr: SocketAddr) -> Self {
         let connections = Arc::new(RwLock::new(HashMap::new()));
         let notify = Arc::new(ServerLocationNotify::new());
@@ -312,6 +390,7 @@ impl EditWebsocket {
     }
 
     /// Whether the edit socket has a live listener.
+    #[cfg(any(target_env = "ohos", test))]
     pub(crate) fn is_enabled(&self) -> bool {
         self.current_location
             .lock()
@@ -323,6 +402,33 @@ impl EditWebsocket {
     ///
     /// New sockets are accepted and then put in to a new thread to handle the connection.
     /// This is implemented using traditional sync code to allow us to be independent of the async runtime.
+    #[cfg(not(target_env = "ohos"))]
+    fn accept_loop(
+        notify: Arc<Notify>,
+        mut server: TcpListener,
+        current_location: Arc<Mutex<ServerLocation>>,
+        connections: Arc<RwLock<HashMap<u32, WebviewConnectionState>>>,
+    ) {
+        loop {
+            // Accept connections until we hit an error
+            while let Ok((stream, _)) = server.accept() {
+                Self::handle_connection(stream, current_location.clone(), connections.clone());
+            }
+
+            // Switch ports and reconnect on a different port if the server is killed by the OS. This
+            // will happen if an IOS device goes to sleep
+            //
+            // For security, it is important that the keys are also regenerated when the server is restarted.
+            // The client may try to reconnect to the old port that is now being used by an attacker who steals the client
+            // key and uses it to read the edits from the new port.
+            let (location, new_server) = start_server();
+            notify.notify_waiters();
+            *current_location.lock().unwrap() = location;
+            server = new_server;
+        }
+    }
+
+    #[cfg(target_env = "ohos")]
     fn accept_loop(
         notify: Arc<ServerLocationNotify>,
         mut server: TcpListener,
@@ -364,15 +470,23 @@ impl EditWebsocket {
         server_location: Arc<Mutex<ServerLocation>>,
         connections: Arc<RwLock<HashMap<u32, WebviewConnectionState>>>,
     ) {
+        #[cfg(target_env = "ohos")]
         use tungstenite::handshake::server::Request;
+        #[cfg(not(target_env = "ohos"))]
+        use tungstenite::handshake::server::{Request, Response};
+        #[cfg(target_env = "ohos")]
         use tungstenite::http::StatusCode;
 
+        #[cfg(not(target_env = "ohos"))]
+        let current_server_location = { *server_location.lock().unwrap() };
+        #[cfg(target_env = "ohos")]
         let current_server_location =
             { *server_location.lock().unwrap_or_else(|e| e.into_inner()) };
         let hex_encoded_client_key = encode_key_string(&current_server_location.client_key);
         let hex_encoded_server_key = encode_key_string(&current_server_location.server_key);
         let mut location = None;
 
+        #[cfg(target_env = "ohos")]
         let error_response = |status: StatusCode, message: &str| {
             let mut response = tungstenite::http::Response::new(Some(message.to_string()));
             *response.status_mut() = status;
@@ -390,10 +504,30 @@ impl EditWebsocket {
                 .next()
                 .and_then(|s| s.parse::<u32>().ok())
                 .ok_or_else(|| {
-                    error_response(StatusCode::BAD_REQUEST, "Bad Request: Invalid webview ID")
+                    #[cfg(not(target_env = "ohos"))]
+                    {
+                        Response::builder()
+                            .status(400)
+                            .body(Some("Bad Request: Invalid webview ID".to_string()))
+                            .unwrap()
+                    }
+                    #[cfg(target_env = "ohos")]
+                    {
+                        error_response(StatusCode::BAD_REQUEST, "Bad Request: Invalid webview ID")
+                    }
                 })?;
             let key = segments.next().ok_or_else(|| {
-                error_response(StatusCode::BAD_REQUEST, "Bad Request: Missing key")
+                #[cfg(not(target_env = "ohos"))]
+                {
+                    Response::builder()
+                        .status(400)
+                        .body(Some("Bad Request: Missing key".to_string()))
+                        .unwrap()
+                }
+                #[cfg(target_env = "ohos")]
+                {
+                    error_response(StatusCode::BAD_REQUEST, "Bad Request: Missing key")
+                }
             })?;
 
             // Make sure the key matches the expected key.
@@ -403,10 +537,20 @@ impl EditWebsocket {
                 subtle::ConstantTimeEq::ct_eq(hex_encoded_client_key.as_ref(), key.as_bytes())
                     .into();
             if !key_matches {
-                return Err(error_response(
-                    StatusCode::FORBIDDEN,
-                    "Forbidden: Invalid key",
-                ));
+                #[cfg(not(target_env = "ohos"))]
+                {
+                    return Err(Response::builder()
+                        .status(403)
+                        .body(Some("Forbidden: Invalid key".to_string()))
+                        .unwrap());
+                }
+                #[cfg(target_env = "ohos")]
+                {
+                    return Err(error_response(
+                        StatusCode::FORBIDDEN,
+                        "Forbidden: Invalid key",
+                    ));
+                }
             }
 
             location = Some(WebviewWebsocketLocation {
@@ -427,6 +571,11 @@ impl EditWebsocket {
         };
 
         // Immediately send the key to authenticate the server
+        #[cfg(not(target_env = "ohos"))]
+        websocket
+            .send(tungstenite::Message::Text(hex_encoded_server_key.into()))
+            .unwrap();
+        #[cfg(target_env = "ohos")]
         if let Err(err) = websocket.send(tungstenite::Message::Text(hex_encoded_server_key.into()))
         {
             tracing::warn!(%err, "failed to send server key; closing edit connection");
@@ -473,6 +622,9 @@ impl EditWebsocket {
                     }
                 }
 
+                #[cfg(not(target_env = "ohos"))]
+                let msg = queued_message.take().expect("Message should be set here");
+                #[cfg(target_env = "ohos")]
                 let Some(msg) = queued_message.take() else {
                     tracing::warn!(
                         "edit message missing after acknowledgement; closing edit connection"
@@ -490,12 +642,21 @@ impl EditWebsocket {
             if let Some(msg) = queued_message {
                 connection.add_message_pair(msg);
             }
+            #[cfg(not(target_env = "ohos"))]
+            connections_
+                .write()
+                .unwrap()
+                .insert(location.webview_id, connection);
+            #[cfg(target_env = "ohos")]
             connections_
                 .write()
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(location.webview_id, connection);
         });
 
+        #[cfg(not(target_env = "ohos"))]
+        let mut connections = connections.write().unwrap();
+        #[cfg(target_env = "ohos")]
         let mut connections = connections.write().unwrap_or_else(|e| e.into_inner());
         match connections.remove(&location.webview_id) {
             // If there are pending edits, send them to the new connection
@@ -530,10 +691,17 @@ impl EditWebsocket {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let server = self.current_location.clone();
         let server_location = self.server_location.clone();
+        #[cfg(target_env = "ohos")]
+        let server_location_changed_future = owned_ohos_notify_future(server_location.clone());
+        #[cfg(not(target_env = "ohos"))]
+        let server_location_changed_future = owned_notify_future(server_location.clone());
         WryQueue {
             inner: Rc::new(RefCell::new(WryQueueInner {
+                #[cfg(target_env = "ohos")]
                 server_location_changed: server_location.clone(),
-                server_location_changed_future: owned_notify_future(server_location),
+                #[cfg(not(target_env = "ohos"))]
+                server_location_changed: server_location,
+                server_location_changed_future,
                 location: WebviewWebsocketLocation { webview_id, server },
                 websocket: self.clone(),
                 edits_in_progress: None,
@@ -543,6 +711,9 @@ impl EditWebsocket {
     }
 
     fn send_edits(&mut self, webview: u32, edits: Vec<u8>) -> oneshot::Receiver<()> {
+        #[cfg(not(target_env = "ohos"))]
+        let mut connections_mut = self.connections.write().unwrap();
+        #[cfg(target_env = "ohos")]
         let mut connections_mut = self.connections.write().unwrap_or_else(|e| e.into_inner());
         let connection = connections_mut.entry(webview).or_default();
         connection.add_message(edits)
@@ -634,8 +805,27 @@ fn test_key_encoding_length() {
     }
 }
 
+// Take an Arc<Notify> and create a future that waits for the notify to be triggered.
+#[cfg(not(target_env = "ohos"))]
+fn owned_notify_future(notify: Arc<Notify>) -> Pin<Box<dyn Future<Output = ()>>> {
+    let mut notify_owned = Box::pin(async move {
+        let notified = notify.notified();
+
+        // The future should be after this statement once it is polled bellow
+        tokio::task::yield_now().await;
+        notified.await;
+    });
+
+    // Start tracking notify before the output future is polled
+    _ = (&mut notify_owned).now_or_never();
+    notify_owned
+}
+
 // Take an Arc<ServerLocationNotify> and create a future that waits for the notify to be triggered.
-fn owned_notify_future(notify: Arc<ServerLocationNotify>) -> Pin<Box<dyn Future<Output = ()>>> {
+#[cfg(any(target_env = "ohos", test))]
+fn owned_ohos_notify_future(
+    notify: Arc<ServerLocationNotify>,
+) -> Pin<Box<dyn Future<Output = ()>>> {
     let fut = notify.notified();
     Box::pin(async move {
         fut.await;
@@ -684,7 +874,7 @@ mod tests {
     #[test]
     fn ut_owned_notify_future_completes_after_notify() {
         let notify = Arc::new(ServerLocationNotify::new());
-        let mut fut = owned_notify_future(notify.clone());
+        let mut fut = owned_ohos_notify_future(notify.clone());
         assert!(matches!(poll_once(&mut fut), Poll::Pending));
         notify.notify_waiters();
         assert!(matches!(poll_once(&mut fut), Poll::Ready(())));
@@ -698,6 +888,7 @@ mod tests {
 
     /// UT for binding an edit socket on an already-occupied port.
     /// # Brief: `EditWebsocket::start_on` degrades to the disabled state instead of panicking.
+    #[cfg(target_env = "ohos")]
     #[test]
     fn ut_start_on_bind_failure_disables() {
         let (occupied, addr) = occupied_addr();
@@ -712,6 +903,7 @@ mod tests {
 
     /// UT for sending edits while the edit socket is disabled.
     /// # Brief: `send_edits` resolves the pending oneshot immediately so `poll_edits_flushed` is ready.
+    #[cfg(target_env = "ohos")]
     #[test]
     fn ut_send_edits_disabled_resolves_immediately() {
         let (occupied, addr) = occupied_addr();
@@ -738,7 +930,7 @@ mod tests {
     /// # Brief: `EditWebsocket::start_on` enables the queue with a non-empty websocket path and key.
     #[test]
     fn ut_start_on_success_enables() {
-        let websocket = EditWebsocket::start_on(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let websocket = EditWebsocket::start();
         assert!(websocket.is_enabled());
         let queue = websocket.create_queue();
         assert!(queue.is_enabled());
@@ -783,21 +975,36 @@ mod tests {
         drop(occupied);
     }
 
-    /// UT source guard for panic-free production code in `edits.rs`.
-    /// # Brief: the production segment contains no `.expect(` or `.unwrap()` calls.
+    /// UT source guard for upstream non-OHOS behavior and OHOS gating in `edits.rs`.
+    /// # Brief: non-OHOS keeps the upstream panic-on-bind/message expects, while OHOS keeps the
+    /// disabled/degraded edit-socket path.
     #[test]
-    fn ut_edits_source_no_panic() {
+    fn ut_edits_source_restores_upstream_and_gates_ohos() {
         let production = include_str!("edits.rs")
             .split("#[cfg(test)]")
             .next()
-            .expect("production segment");
+            .expect("production segment")
+            .replace("\r\n", "\n");
         assert!(
-            !production.contains(".expect("),
-            "edits.rs production must not call .expect("
+            production.contains(".expect(\"Failed to bind local TCP listener for edit socket\")"),
+            "non-OHOS must restore upstream bind panic"
         );
         assert!(
-            !production.contains(".unwrap()"),
-            "edits.rs production must not call .unwrap()"
+            production.contains(".expect(\"Message should be set here\")"),
+            "non-OHOS must restore upstream queued message expect"
+        );
+        assert!(
+            production.contains("#[cfg(not(target_env = \"ohos\"))]\n    fn accept_loop("),
+            "non-OHOS accept_loop must keep the upstream Notify signature"
+        );
+        assert!(production.contains("notify: Arc<Notify>,"));
+        assert!(
+            production.contains("#[cfg(target_env = \"ohos\")]\n    fn accept_loop("),
+            "OHOS accept_loop must stay gated"
+        );
+        assert!(
+            production.contains("hot-patch edits disabled"),
+            "OHOS must keep the degraded edit-socket path"
         );
     }
 
@@ -805,18 +1012,31 @@ mod tests {
     /// # Brief: binds an ephemeral localhost port and reports the bound port in the location.
     #[test]
     fn ut_start_server_binds_ephemeral_port() {
-        let (location, server) = start_server().expect("start_server should bind");
-        assert!(location.is_enabled());
-        assert_ne!(location.port, 0);
-        assert_eq!(
-            server.local_addr().expect("local addr").port(),
-            location.port
-        );
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let (location, server) = start_server();
+            assert_ne!(location.port, 0);
+            assert_eq!(
+                server.local_addr().expect("local addr").port(),
+                location.port
+            );
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let (location, server) = start_server().expect("start_server should bind");
+            assert!(location.is_enabled());
+            assert_ne!(location.port, 0);
+            assert_eq!(
+                server.local_addr().expect("local addr").port(),
+                location.port
+            );
+        }
     }
 
     /// UT for `accept_loop` restarting the server after an accept error.
     /// # Brief: a nonblocking listener yields `WouldBlock`, then `start_server` succeeds and the
     /// location is replaced and waiters are notified.
+    #[cfg(target_env = "ohos")]
     #[test]
     fn ut_accept_loop_restarts_after_accept_error() {
         let listener = TcpListener::bind((IpAddr::from([127, 0, 0, 1]), 0)).expect("bind listener");
@@ -889,7 +1109,7 @@ mod tests {
     /// callback instead of registering a connection.
     #[test]
     fn ut_handle_connection_rejects_invalid_requests() {
-        let websocket = EditWebsocket::start_on(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let websocket = EditWebsocket::start();
         let queue = websocket.create_queue();
         let (addr, path) = ws_addr_and_path(&queue.edits_path());
         let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
@@ -917,7 +1137,7 @@ mod tests {
     /// resolves `poll_edits_flushed` once the acknowledgement arrives.
     #[test]
     fn ut_enabled_queue_send_edits_roundtrip() {
-        let websocket = EditWebsocket::start_on(SocketAddr::from(([127, 0, 0, 1], 0)));
+        let websocket = EditWebsocket::start();
         let queue = websocket.create_queue();
         let (addr, path) = ws_addr_and_path(&queue.edits_path());
         let mut client = connect_with_timeout(addr, &path).expect("client handshake");
@@ -959,12 +1179,15 @@ mod tests {
     /// containing the websocket path and server key.
     #[test]
     fn ut_edits_script_disabled_returns_none() {
-        let (occupied, addr) = occupied_addr();
-        let disabled = EditWebsocket::start_on(addr).create_queue();
-        assert_eq!(disabled.edits_script(), None);
-        drop(occupied);
+        #[cfg(target_env = "ohos")]
+        {
+            let (occupied, addr) = occupied_addr();
+            let disabled = EditWebsocket::start_on(addr).create_queue();
+            assert_eq!(disabled.edits_script(), None);
+            drop(occupied);
+        }
 
-        let enabled = EditWebsocket::start_on(SocketAddr::from(([127, 0, 0, 1], 0))).create_queue();
+        let enabled = EditWebsocket::start().create_queue();
         let script = enabled.edits_script().expect("enabled script");
         assert!(script.contains("waitForRequest"), "script: {script}");
         assert!(script.contains(&enabled.edits_path()), "script: {script}");

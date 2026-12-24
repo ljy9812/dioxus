@@ -49,25 +49,27 @@ const _: Option<fn(muda::Menu) -> DioxusMenu> = Some(|menu| menu);
 const _: Option<fn(muda::Icon) -> DioxusMenuIcon> = Some(|icon| icon);
 
 /// Initializes the menu bar for the window.
-///
-/// Returns an error when synchronous platform menu bar initialization fails so
-/// the caller can abort window creation. On OHOS the menu is refreshed through
-/// the shared `muda` client and its snapshot is recorded before returning, so
-/// refresh and snapshot failures propagate to the caller as `Err`.
-pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) -> Result<(), String> {
-    #[cfg(not(any(target_os = "ios", target_os = "android", target_env = "ohos")))]
+#[cfg(not(target_env = "ohos"))]
+pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) {
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
-        desktop_platforms::init_menu_bar(menu, window)
+        desktop_platforms::init_menu_bar(menu, window);
     }
     #[cfg(any(target_os = "ios", target_os = "android"))]
     {
         let _ = (menu, window);
-        Ok(())
     }
-    #[cfg(target_env = "ohos")]
-    {
-        ohos_platforms::init_menu_bar(menu, window)
-    }
+}
+
+/// Initializes the menu bar for the window on OHOS.
+///
+/// Returns an error when synchronous platform menu bar initialization fails so
+/// the caller can abort window creation. The menu is refreshed through the
+/// shared `muda` client and its snapshot is recorded before returning, so
+/// refresh and snapshot failures propagate to the caller as `Err`.
+#[cfg(target_env = "ohos")]
+pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) -> Result<(), String> {
+    ohos_platforms::init_menu_bar(menu, window)
 }
 
 /// Creates a standard menu bar depending on the users platform. It may be used as a starting point
@@ -91,24 +93,18 @@ mod desktop_platforms {
     use super::*;
     use muda::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 
-    /// Initializes the desktop menu bar, returning an error when the platform
-    /// rejects it.
-    pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String> {
+    pub fn init_menu_bar(menu: &Menu, window: &Window) {
         #[cfg(target_os = "windows")]
         unsafe {
-            // SAFETY: `window.hwnd()` is valid for the live tao window on the
-            // main thread during window creation, and `init_for_hwnd` requires
-            // that HWND for this window.
             use tao::platform::windows::WindowExtWindows;
-            menu.init_for_hwnd(window.hwnd())
-                .map_err(|err| format!("failed to initialize the Windows menu bar: {err}"))?;
+            let _ = menu.init_for_hwnd(window.hwnd());
         }
 
-        #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+        #[cfg(target_os = "linux")]
         {
             use tao::platform::unix::WindowExtUnix;
             menu.init_for_gtk_window(window.gtk_window(), window.default_vbox())
-                .map_err(|err| format!("failed to initialize the GTK menu bar: {err}"))?;
+                .unwrap();
         }
 
         #[cfg(target_os = "macos")]
@@ -116,8 +112,6 @@ mod desktop_platforms {
             use tao::platform::macos::WindowExtMacOS;
             menu.init_for_nsapp();
         }
-
-        Ok(())
     }
 
     pub fn default_menu_bar() -> Menu {
@@ -818,14 +812,24 @@ mod tests {
         );
     }
 
-    /// Source assertion for `init_menu_bar` Result signatures and synchronous error propagation.
-    /// # Brief: the OHOS init resolves the window key, refreshes the menubar, writes the snapshot and returns errors without spawning a thread.
+    /// Source assertion for `init_menu_bar` signatures and synchronous error propagation.
+    /// # Brief: non-OHOS keeps the upstream infallible signature; OHOS returns `Result` and
+    /// resolves the window key, refreshes the menubar, writes the snapshot without spawning a thread.
     #[test]
     fn ut_init_menu_bar_result_and_propagation_source() {
         let production = production();
-        assert!(production.contains(
-            "pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) -> Result<(), String>"
-        ));
+        assert!(
+            production.contains(
+                "#[cfg(not(target_env = \"ohos\"))]\npub fn init_menu_bar(menu: &DioxusMenu, window: &Window) {"
+            ),
+            "non-OHOS init_menu_bar must keep the upstream infallible signature"
+        );
+        assert!(
+            production.contains(
+                "pub fn init_menu_bar(menu: &DioxusMenu, window: &Window) -> Result<(), String>"
+            ),
+            "OHOS init_menu_bar must return Result"
+        );
 
         let ohos = &production[production.find("mod ohos_platforms {").unwrap()..];
         let region = doc_and_block(
@@ -1137,8 +1141,9 @@ mod tests {
         assert!(root.contains("tray-icon = \"0.21.0\""));
     }
 
-    /// Source assertion for desktop menu bar error mapping.
-    /// # Brief: Windows and Linux map native menu init errors to `Err` instead of panicking.
+    /// Source assertion for desktop menu bar initialization behavior.
+    /// # Brief: non-OHOS restores upstream behavior: Windows ignores `init_for_hwnd`, Linux
+    /// unwraps `init_for_gtk_window`, and macOS calls `init_for_nsapp`.
     #[test]
     fn ut_init_menu_bar_desktop_error_mapping_source() {
         let production = include_str!("menubar.rs")
@@ -1147,7 +1152,7 @@ mod tests {
             .unwrap();
         let desktop_start = production.find("mod desktop_platforms {").unwrap();
         let fn_start = production[desktop_start..]
-            .find("pub fn init_menu_bar(menu: &Menu, window: &Window) -> Result<(), String>")
+            .find("pub fn init_menu_bar(menu: &Menu, window: &Window) {")
             .unwrap()
             + desktop_start;
         let fn_end = production[fn_start..]
@@ -1156,18 +1161,18 @@ mod tests {
             + fn_start;
         let body = &production[fn_start..fn_end];
         assert!(body.contains("init_for_gtk_window"), "body: {body}");
-        assert!(
-            body.contains("failed to initialize the GTK menu bar: {err}"),
-            "body: {body}"
-        );
-        assert!(body.contains("map_err"), "body: {body}");
+        assert!(body.contains(".unwrap()"), "body: {body}");
         assert!(body.contains("init_for_hwnd"), "body: {body}");
         assert!(
-            body.contains("failed to initialize the Windows menu bar: {err}"),
-            "body: {body}"
+            body.contains("let _ = menu.init_for_hwnd"),
+            "Windows init_for_hwnd result must be ignored: {body}"
         );
         assert!(body.contains("init_for_nsapp"), "body: {body}");
-        assert!(!body.contains(".unwrap()"), "body: {body}");
+        assert!(
+            !body.contains("failed to initialize the"),
+            "desktop init must not map errors: {body}"
+        );
+        assert!(!body.contains("map_err"), "body: {body}");
     }
 
     /// Source assertion for the OHOS-compatible 08-apis examples.

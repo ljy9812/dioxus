@@ -119,6 +119,7 @@ fn error_response(status: u16, body: Vec<u8>) -> Response<Vec<u8>> {
 /// Inserts `insertion` before the first `tag` in `index`.
 ///
 /// Returns `false` and logs a warning when `tag` is missing.
+#[cfg(any(target_env = "ohos", test))]
 fn inject_before_tag(index: &mut String, tag: &str, insertion: &str) -> bool {
     if let Some(pos) = index.find(tag) {
         index.insert_str(pos, insertion);
@@ -156,25 +157,49 @@ fn index_request(
 
     // Insert a custom head if provided
     // We look just for the closing head tag. If a user provided a custom index with weird syntax, this might fail
-    if let Some(head) = custom_head {
-        inject_before_tag(&mut index, "</head>", &head);
+    #[cfg(not(target_env = "ohos"))]
+    {
+        if let Some(head) = custom_head {
+            index.insert_str(index.find("</head>").expect("Head element to exist"), &head);
+        }
+
+        // Inject our module loader by looking for a body tag
+        // A failure mode here, obviously, is if the user provided a custom index without a body tag
+        // Might want to document this
+        index.insert_str(
+            index.find("</body>").expect("Body element to exist"),
+            &module_loader(root_name, headless, edit_state),
+        );
+
+        Response::builder()
+            .header("Content-Type", "text/html")
+            .header("Access-Control-Allow-Origin", "*")
+            .body(index.into())
+            .ok()
     }
 
-    // Inject our module loader by looking for a body tag
-    // A failure mode here, obviously, is if the user provided a custom index without a body tag
-    // Might want to document this
-    inject_before_tag(
-        &mut index,
-        "</body>",
-        &module_loader(root_name, headless, edit_state),
-    );
+    #[cfg(target_env = "ohos")]
+    {
+        if let Some(head) = custom_head {
+            inject_before_tag(&mut index, "</head>", &head);
+        }
 
-    let mut response = Response::new(index.into_bytes());
-    response.headers_mut().insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    Some(response)
+        // Inject our module loader by looking for a body tag
+        // A failure mode here, obviously, is if the user provided a custom index without a body tag
+        // Might want to document this
+        inject_before_tag(
+            &mut index,
+            "</body>",
+            &module_loader(root_name, headless, edit_state),
+        );
+
+        let mut response = Response::new(index.into_bytes());
+        response.headers_mut().insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        );
+        Some(response)
+    }
 }
 
 /// Construct the inline script that boots up the page and bridges the webview with rust code.
@@ -183,19 +208,55 @@ fn index_request(
 /// - root_name: the root element (by Id) that we stream edits into
 /// - headless: is this page being loaded but invisible? Important because not all windows are visible and the
 ///   interpreter can't connect until the window is ready.
-/// - edit_state: supplies the edit websocket script via `edits_script`; when the edit socket is disabled the
-///   `waitForRequest` call is omitted.
+/// - edit_state: supplies the edit websocket path/key (non-OHOS) or `edits_script` (OHOS); when
+///   the OHOS edit socket is disabled the `waitForRequest` call is omitted.
 fn module_loader(root_id: &str, headless: bool, edit_state: &WebviewEdits) -> String {
-    let edits_script = match edit_state.wry_queue.edits_script() {
-        Some(script) => script,
-        None => {
-            tracing::debug!("edits disabled; skipping waitForRequest injection");
-            String::new()
-        }
-    };
+    #[cfg(not(target_env = "ohos"))]
+    {
+        let edits_path = edit_state.wry_queue.edits_path();
+        let expected_key = edit_state.wry_queue.required_server_key();
 
-    format!(
-        r#"
+        format!(
+            r#"
+<script type="module">
+    // Bring the sledgehammer code
+    {SLEDGEHAMMER_JS}
+
+    // And then extend it with our native bindings
+    {NATIVE_JS}
+
+    // The native interpreter extends the sledgehammer interpreter with a few extra methods that we use for IPC
+    window.interpreter = new NativeInterpreter("{BASE_URI}", {headless});
+
+    // Wait for the page to load before sending the initialize message
+    window.onload = function() {{
+        let root_element = window.document.getElementById("{root_id}");
+        if (root_element != null) {{
+            window.interpreter.initialize(root_element);
+            window.interpreter.sendIpcMessage("initialize");
+        }}
+        window.interpreter.waitForRequest("{edits_path}", "{expected_key}");
+    }}
+</script>
+<script type="module">
+    // Include the code for eval
+    {NATIVE_EVAL_JS}
+</script>
+"#
+        )
+    }
+    #[cfg(target_env = "ohos")]
+    {
+        let edits_script = match edit_state.wry_queue.edits_script() {
+            Some(script) => script,
+            None => {
+                tracing::debug!("edits disabled; skipping waitForRequest injection");
+                String::new()
+            }
+        };
+
+        format!(
+            r#"
 <script type="module">
     // Bring the sledgehammer code
     {SLEDGEHAMMER_JS}
@@ -221,7 +282,8 @@ fn module_loader(root_id: &str, headless: bool, edit_state: &WebviewEdits) -> St
     {NATIVE_EVAL_JS}
 </script>
 "#
-    )
+        )
+    }
 }
 
 /// Parses the base64-encoded JSON file dialog request header.
@@ -515,6 +577,7 @@ fn append_ohos_file_entries(
 mod tests {
     use super::*;
     use crate::edits::EditWebsocket;
+    #[cfg(target_env = "ohos")]
     use std::net::{SocketAddr, TcpListener};
 
     fn test_edits(websocket: &EditWebsocket) -> WebviewEdits {
@@ -527,21 +590,21 @@ mod tests {
     /// (the bundled interpreter still defines the method); enabled edits inject it.
     #[test]
     fn ut_module_loader_skips_wait_for_request_when_disabled() {
-        let occupied =
-            TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind holder");
-        let addr = occupied.local_addr().expect("holder addr");
-        let disabled = test_edits(&EditWebsocket::start_on(addr));
-        let html = module_loader("main", false, &disabled);
-        assert!(
-            !html.contains("window.interpreter.waitForRequest("),
-            "disabled edits must skip the waitForRequest injection"
-        );
-        drop(occupied);
+        #[cfg(target_env = "ohos")]
+        {
+            let occupied =
+                TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind holder");
+            let addr = occupied.local_addr().expect("holder addr");
+            let disabled = test_edits(&EditWebsocket::start_on(addr));
+            let html = module_loader("main", false, &disabled);
+            assert!(
+                !html.contains("window.interpreter.waitForRequest("),
+                "disabled edits must skip the waitForRequest injection"
+            );
+            drop(occupied);
+        }
 
-        let enabled = test_edits(&EditWebsocket::start_on(SocketAddr::from((
-            [127, 0, 0, 1],
-            0,
-        ))));
+        let enabled = test_edits(&EditWebsocket::start());
         let html = module_loader("main", false, &enabled);
         assert!(
             html.contains("window.interpreter.waitForRequest("),

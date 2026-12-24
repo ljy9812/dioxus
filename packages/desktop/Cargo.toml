@@ -114,7 +114,7 @@ jni = "0.21.1"
 ndk = { version = "0.9.0" }
 ndk-sys = { version = "0.6.0" }
 ndk-context = { version = "0.1.1" }
-tungstenite = { workspace = true }
+tungstenite = { workspace = true, features = ["rustls"] }
 libc = "0.2.174"
 
 # Hot reload needs tungstenite everywhere: the desktop process hosts the

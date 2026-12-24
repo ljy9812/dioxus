@@ -770,7 +770,7 @@ impl BuildRequest {
 
         let target_kinds = if args.example.is_some() {
             vec![TargetKind::Example]
-        } else if matches!(platform, Platform::Ios | Platform::Android | Platform::Ohos) {
+        } else if matches!(platform, Platform::Ohos) {
             vec![TargetKind::CDyLib, TargetKind::Bin]
         } else {
             vec![TargetKind::Bin]
@@ -787,7 +787,7 @@ impl BuildRequest {
                     return Some(default_run.to_string());
                 }
 
-                if matches!(platform, Platform::Ios | Platform::Android | Platform::Ohos) {
+                if matches!(platform, Platform::Ohos) {
                     let mobile_libraries = main_package
                         .targets
                         .iter()
@@ -823,47 +823,53 @@ impl BuildRequest {
         // specific build. This is important for @client @server syntax so we use the client's output directory for the bundle.
         let main_target = args.client_target.clone().unwrap_or(target_name.clone());
 
-        let crate_target = target_kinds
-            .iter()
-            .find_map(|kind| {
+        let crate_target = if matches!(platform, Platform::Ohos) {
+            target_kinds.iter().find_map(|kind| {
                 main_package.targets.iter().find(|target| {
                     target_name == target.name.as_str() && target.kind.contains(kind)
                 })
             })
-            .with_context(|| {
-                let target_of_kind = |kind|-> String {
-                    let filtered_packages = main_package
-                .targets
-                .iter()
-                .filter_map(|target| {
-                    target.kind.contains(kind).then_some(target.name.as_str())
-                }).collect::<Vec<_>>();
-                filtered_packages.join(", ")};
-                if let Some(example) = &args.example {
-                    let examples = target_of_kind(&TargetKind::Example);
-                    format!("Failed to find example {example}. \nAvailable examples are:\n{examples}")
-                } else if let Some(bin) = &args.bin {
-                    let binaries = target_of_kind(&TargetKind::Bin);
-                    format!("Failed to find binary {bin}. \nAvailable binaries are:\n{binaries}")
-                } else {
-                    let library_targets = target_of_kind(&TargetKind::CDyLib);
-                    if matches!(
-                        platform,
-                        Platform::Ios | Platform::Android | Platform::Ohos
-                    ) {
-                        format!(
-                            "Failed to find target {target_name}. \nAvailable binaries are:\n{}\nAvailable mobile libraries are:\n{}",
-                            target_of_kind(&TargetKind::Bin),
-                            library_targets
-                        )
-                    } else {
-                        format!("Failed to find target {target_name}. \nIt looks like you are trying to build dioxus in a library crate. \
-                        You either need to run dx from inside a binary crate or build a specific example with the `--example` flag. \
-                        Available examples are:\n{}", target_of_kind(&TargetKind::Example))
-                    }
-                }
-            })?
-            .clone();
+        } else {
+            let target_kind = if args.example.is_some() {
+                TargetKind::Example
+            } else {
+                TargetKind::Bin
+            };
+            main_package.targets.iter().find(|target| {
+                target_name == target.name.as_str() && target.kind.contains(&target_kind)
+            })
+        }
+        .with_context(|| {
+            let target_of_kind = |kind| -> String {
+                let filtered_packages = main_package
+                    .targets
+                    .iter()
+                    .filter_map(|target| {
+                        target.kind.contains(kind).then_some(target.name.as_str())
+                    })
+                    .collect::<Vec<_>>();
+                filtered_packages.join(", ")
+            };
+            if let Some(example) = &args.example {
+                let examples = target_of_kind(&TargetKind::Example);
+                format!("Failed to find example {example}. \nAvailable examples are:\n{examples}")
+            } else if let Some(bin) = &args.bin {
+                let binaries = target_of_kind(&TargetKind::Bin);
+                format!("Failed to find binary {bin}. \nAvailable binaries are:\n{binaries}")
+            } else if matches!(platform, Platform::Ohos) {
+                let library_targets = target_of_kind(&TargetKind::CDyLib);
+                format!(
+                    "Failed to find target {target_name}. \nAvailable binaries are:\n{}\nAvailable mobile libraries are:\n{}",
+                    target_of_kind(&TargetKind::Bin),
+                    library_targets
+                )
+            } else {
+                format!("Failed to find target {target_name}. \nIt looks like you are trying to build dioxus in a library crate. \
+                You either need to run dx from inside a binary crate or build a specific example with the `--example` flag. \
+                Available examples are:\n{}", target_of_kind(&TargetKind::Example))
+            }
+        })?
+        .clone();
 
         // Load config from Dioxus.toml and/or inline config in the target's source file.
         // Inline config in doc comments takes precedence over Dioxus.toml.
@@ -1598,17 +1604,19 @@ impl BuildRequest {
                         target_name,
                         artifact.fresh,
                     );
-                    let artifact_output = artifact.executable.map(Into::into).or_else(|| {
-                        let expected = self.platform_exe_name().ok()?;
-                        artifact.filenames.iter().find_map(|path| {
-                            path.file_name()
-                                .filter(|name| *name == expected.as_str())
-                                .map(|_| path.clone().into_std_path_buf())
-                        })
-                    });
-
-                    if artifact_output.is_some() {
-                        output_location = artifact_output;
+                    if self.bundle == BundleFormat::Ohos && artifact.executable.is_none() {
+                        let artifact_output = self.platform_exe_name().ok().and_then(|expected| {
+                            artifact.filenames.iter().find_map(|path| {
+                                path.file_name()
+                                    .filter(|name| *name == expected.as_str())
+                                    .map(|_| path.clone().into_std_path_buf())
+                            })
+                        });
+                        if artifact_output.is_some() {
+                            output_location = artifact_output;
+                        }
+                    } else {
+                        output_location = artifact.executable.map(Into::into);
                     }
                 }
 
@@ -1658,10 +1666,14 @@ impl BuildRequest {
             None
         };
 
-        let exe = if prefer_raw_ohos_cdylib {
-            direct_output().or(output_location)
+        let exe = if self.bundle == BundleFormat::Ohos {
+            if prefer_raw_ohos_cdylib {
+                direct_output().or(output_location)
+            } else {
+                output_location.or_else(direct_output)
+            }
         } else {
-            output_location.or_else(direct_output)
+            output_location
         }
         .context(
             "Cargo build failed - no output location. Toggle tracing mode (press `t`) for more information.",
@@ -1845,11 +1857,9 @@ impl BuildRequest {
         let link_args = artifacts.workspace_rustc.link_args.clone();
 
         // We have some prebuilt stuff that needs to be copied into the framework dir
-        let openssl_dir = self.bundle_openssl_lib_dir();
-        let openssl_dir_disp = openssl_dir
-            .as_ref()
-            .map(|dir| dir.display().to_string())
-            .unwrap_or_default();
+        let openssl_dir = AndroidTools::openssl_lib_dir(&self.triple);
+        let openssl_dir_disp = openssl_dir.display().to_string();
+
         for arg in &link_args {
             // todo - how do we handle windows dlls? we don't want to bundle the system dlls
             // for now, we don't do anything with dlls, and only use .dylibs and .so files
@@ -1862,7 +1872,7 @@ impl BuildRequest {
                 // The main bundle artifact is written separately by `write_executable`.
                 // On mobile bundles the frameworks folder can be the same directory as the main
                 // executable, so copying or symlinking it here would overwrite the patched output.
-                if to == self.main_exe()? {
+                if self.bundle == BundleFormat::Ohos && to == self.main_exe()? {
                     continue;
                 }
 
@@ -1875,9 +1885,21 @@ impl BuildRequest {
                 // in dev and on normal oses, we want to symlink the file
                 // otherwise, just copy it (since in release you want to distribute the framework)
                 if cfg!(any(windows, unix)) && !self.release {
-                    link_or_copy_dir(&from, &to).with_context(|| {
-                        format!("Failed to link framework into bundle: {from:?} -> {to:?}")
-                    })?;
+                    if self.bundle == BundleFormat::Ohos {
+                        link_or_copy_dir(&from, &to).with_context(|| {
+                            format!("Failed to link framework into bundle: {from:?} -> {to:?}")
+                        })?;
+                    } else {
+                        #[cfg(windows)]
+                        std::os::windows::fs::symlink_file(from, to).with_context(|| {
+                            "Failed to symlink framework into bundle: {from:?} -> {to:?}"
+                        })?;
+
+                        #[cfg(unix)]
+                        std::os::unix::fs::symlink(from, to).with_context(|| {
+                            "Failed to symlink framework into bundle: {from:?} -> {to:?}"
+                        })?;
+                    }
                 } else {
                     std::fs::copy(from, to)?;
                 }
@@ -1897,17 +1919,9 @@ impl BuildRequest {
                 )
                 .with_context(|| "Failed to copy libc++_shared.so into bundle")?;
             }
-        }
 
-        let needs_mobile_openssl = self.bundle == BundleFormat::Android
-            && !openssl_dir_disp.is_empty()
-            && (link_args
-                .iter()
-                .any(|arg| arg.contains(openssl_dir_disp.as_str()))
-                || Self::binary_needs_mobile_openssl(&artifacts.exe));
-
-        if needs_mobile_openssl {
-            if let Some(openssl_dir) = openssl_dir.as_ref() {
+            // Copy over libssl and libcrypto if they are present in the link args
+            if self.bundle == BundleFormat::Android && arg.contains(openssl_dir_disp.as_str()) {
                 let libssl_source = openssl_dir.join("libssl.so");
                 let libcrypto_source = openssl_dir.join("libcrypto.so");
                 let libssl_target = framework_dir.join("libssl.so");
@@ -1988,27 +2002,6 @@ impl BuildRequest {
             is_executable_path,
             is_directory_path,
         )
-    }
-
-    fn bundle_openssl_lib_dir(&self) -> Option<PathBuf> {
-        match self.bundle {
-            BundleFormat::Android => Some(AndroidTools::openssl_lib_dir(&self.triple)),
-            _ => None,
-        }
-    }
-
-    fn binary_needs_mobile_openssl(binary: &Path) -> bool {
-        std::fs::read(binary)
-            .ok()
-            .map(|contents| {
-                contents
-                    .windows(b"libssl.so".len())
-                    .any(|window| window == b"libssl.so")
-                    || contents
-                        .windows(b"libcrypto.so".len())
-                        .any(|window| window == b"libcrypto.so")
-            })
-            .unwrap_or(false)
     }
 
     /// Copy the assets out of the manifest and into the target location
@@ -2256,20 +2249,30 @@ impl BuildRequest {
         cargo_args.push(self.package.clone());
 
         // Set the executable
-        match self.executable_type() {
-            TargetKind::Bin => {
-                cargo_args.push("--bin".to_string());
-                cargo_args.push(self.executable_name().to_string());
-            }
-            TargetKind::Lib | TargetKind::CDyLib => {
-                cargo_args.push("--lib".to_string());
-            }
-            TargetKind::Example => {
-                cargo_args.push("--example".to_string());
-                cargo_args.push(self.executable_name().to_string());
-            }
-            _ => {}
-        };
+        if self.bundle == BundleFormat::Ohos {
+            match self.executable_type() {
+                TargetKind::Bin => {
+                    cargo_args.push("--bin".to_string());
+                    cargo_args.push(self.executable_name().to_string());
+                }
+                TargetKind::Lib | TargetKind::CDyLib => {
+                    cargo_args.push("--lib".to_string());
+                }
+                TargetKind::Example => {
+                    cargo_args.push("--example".to_string());
+                    cargo_args.push(self.executable_name().to_string());
+                }
+                _ => {}
+            };
+        } else {
+            match self.executable_type() {
+                TargetKind::Bin => cargo_args.push("--bin".to_string()),
+                TargetKind::Lib => cargo_args.push("--lib".to_string()),
+                TargetKind::Example => cargo_args.push("--example".to_string()),
+                _ => {}
+            };
+            cargo_args.push(self.executable_name().to_string());
+        }
 
         // Set offline/locked/frozen
         let lock_opts = crate::verbosity_or_default();

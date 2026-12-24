@@ -490,6 +490,7 @@ impl<A, M, F: HotFunction<A, M>> HotFn<A, M, F> {
 }
 
 /// Symbol exported by OHOS builds to anchor ASLR offset calculations.
+#[cfg(any(target_env = "ohos", test))]
 pub const OHOS_ANCHOR_SYMBOL: &str = "__dioxus_subsecond_anchor";
 
 /// Anchor function exported on OHOS so patch loading can locate the current
@@ -499,7 +500,7 @@ pub const OHOS_ANCHOR_SYMBOL: &str = "__dioxus_subsecond_anchor";
 pub extern "C" fn __dioxus_subsecond_anchor() {}
 
 /// Return the anchor symbol bytes used for the current platform.
-#[cfg(any(unix, windows))]
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) fn anchor_symbol_for(is_ohos: bool) -> &'static [u8] {
     if is_ohos {
         OHOS_ANCHOR_SYMBOL.as_bytes()
@@ -511,7 +512,7 @@ pub(crate) fn anchor_symbol_for(is_ohos: bool) -> &'static [u8] {
 /// Lazily select the runtime ASLR reference address for the current platform.
 ///
 /// Only the selected provider is invoked.
-#[cfg(any(unix, windows))]
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) fn aslr_reference_with<A, M>(is_ohos: bool, anchor: A, main: M) -> usize
 where
     A: FnOnce() -> usize,
@@ -525,7 +526,7 @@ where
 }
 
 /// Compute the runtime-minus-link-time anchor offset, rejecting invalid anchors.
-#[cfg(any(unix, windows))]
+#[cfg(target_env = "ohos")]
 pub(crate) fn anchor_offset(runtime: usize, link_time: usize) -> Result<usize, PatchError> {
     if link_time == 0 || runtime < link_time {
         return Err(PatchError::InvalidAnchor { runtime, link_time });
@@ -536,7 +537,7 @@ pub(crate) fn anchor_offset(runtime: usize, link_time: usize) -> Result<usize, P
 }
 
 /// Resolve an anchor symbol through `lookup`, mapping failures to [`PatchError::AnchorLookup`].
-#[cfg(any(unix, windows))]
+#[cfg(target_env = "ohos")]
 pub(crate) fn resolve_anchor_with<F>(
     symbol: &[u8],
     lookup: F,
@@ -580,21 +581,48 @@ pub unsafe fn apply_patch(mut table: JumpTable) -> Result<(), PatchError> {
             }
         }));
 
-        let is_ohos = cfg!(target_env = "ohos");
-        let symbol = anchor_symbol_for(is_ohos);
+        #[cfg(target_env = "ohos")]
+        let (old_offset, new_offset) = {
+            let symbol = anchor_symbol_for(true);
 
-        // Use the platform anchor symbol as a sentinel for the current executable. This is basically a
-        // cross-platform version of `__mh_execute_header` on macOS that we can use to base the executable.
-        let old_offset = anchor_offset(aslr_reference(), table.aslr_reference as usize)?;
+            // Use the platform anchor symbol as a sentinel for the current executable. This is basically a
+            // cross-platform version of `__mh_execute_header` on macOS that we can use to base the executable.
+            let old_offset = anchor_offset(aslr_reference(), table.aslr_reference as usize)?;
 
-        // Resolve the matching anchor in the loaded patch library, then compute the new offset.
-        let new_anchor = resolve_anchor_with(symbol, || {
-            let anchor = unsafe { lib.get::<*const ()>(symbol) }.map_err(|e| format!("{e}"))?;
-            unsafe { anchor.try_as_raw_ptr() }
-                .map(|ptr| ptr as *const std::ffi::c_void)
-                .ok_or_else(|| "symbol handle has no raw pointer".to_string())
-        })?;
-        let new_offset = anchor_offset(new_anchor as usize, table.new_base_address as usize)?;
+            // Resolve the matching anchor in the loaded patch library, then compute the new offset.
+            let new_anchor = resolve_anchor_with(symbol, || {
+                let anchor = unsafe { lib.get::<*const ()>(symbol) }.map_err(|e| format!("{e}"))?;
+                unsafe { anchor.try_as_raw_ptr() }
+                    .map(|ptr| ptr as *const std::ffi::c_void)
+                    .ok_or_else(|| "symbol handle has no raw pointer".to_string())
+            })?;
+            let new_offset = anchor_offset(new_anchor as usize, table.new_base_address as usize)?;
+            (old_offset, new_offset)
+        };
+
+        #[cfg(not(target_env = "ohos"))]
+        let (old_offset, new_offset) = {
+            // Use the `main` symbol as a sentinel for the current executable. This is basically a
+            // cross-platform version of `__mh_execute_header` on macOS that we can use to base the executable.
+            let old_offset = aslr_reference() - table.aslr_reference as usize;
+
+            // Use the `main` symbol as a sentinel for the loaded library. Might want to move away
+            // from this at some point, or make it configurable
+            let new_offset = unsafe {
+                // Leak the library. dlopen is basically a no-op on many platforms and if we even try to drop it,
+                // some code might be called (ie drop) that results in really bad crashes (restart your computer...)
+                //
+                // This code currently assumes "main" always makes it to the export list (which it should)
+                // and requires coordination from the CLI to export it.
+                lib.get::<*const ()>(b"main")
+                    .ok()
+                    .unwrap()
+                    .try_as_raw_ptr()
+                    .unwrap()
+                    .wrapping_byte_sub(table.new_base_address as usize) as usize
+            };
+            (old_offset, new_offset)
+        };
 
         // Modify the jump table to be relative to the base address of the loaded library
         table.map = table
@@ -769,10 +797,12 @@ pub enum PatchError {
     AndroidMemfd(String),
 
     /// The anchor symbol could not be resolved from a loaded module.
+    #[cfg(target_env = "ohos")]
     #[error("Failed to resolve anchor symbol '{symbol}': {reason}")]
     AnchorLookup { symbol: String, reason: String },
 
     /// The runtime anchor address was invalid relative to the link-time address.
+    #[cfg(target_env = "ohos")]
     #[error("Invalid patch anchor address: runtime {runtime:#x} < link-time {link_time:#x}")]
     InvalidAnchor { runtime: usize, link_time: usize },
 }
@@ -796,36 +826,40 @@ pub fn aslr_reference() -> usize {
     }
 
     #[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
-    {
-        aslr_reference_with(false, || 0, runtime_main_address)
+    unsafe {
+        use std::ffi::c_void;
+
+        // The first call to this function should occur in the
+        static mut MAIN_PTR: *mut c_void = std::ptr::null_mut();
+
+        if MAIN_PTR.is_null() {
+            #[cfg(unix)]
+            {
+                MAIN_PTR = libc::dlsym(libc::RTLD_DEFAULT, c"main".as_ptr() as _);
+            }
+
+            #[cfg(windows)]
+            {
+                extern "system" {
+                    fn GetModuleHandleA(lpModuleName: *const i8) -> *mut std::ffi::c_void;
+                    fn GetProcAddress(
+                        hModule: *mut std::ffi::c_void,
+                        lpProcName: *const i8,
+                    ) -> *mut std::ffi::c_void;
+                }
+
+                MAIN_PTR =
+                    GetProcAddress(GetModuleHandleA(std::ptr::null()), c"main".as_ptr() as _) as _;
+            }
+        }
+
+        MAIN_PTR as usize
     }
 }
 
 #[cfg(all(not(target_family = "wasm"), target_env = "ohos"))]
 fn runtime_anchor_address() -> usize {
     __dioxus_subsecond_anchor as *const () as usize
-}
-
-#[cfg(all(not(target_family = "wasm"), not(target_env = "ohos")))]
-fn runtime_main_address() -> usize {
-    current_process_symbol_address(anchor_symbol_for(false))
-}
-
-#[cfg(all(not(target_env = "ohos"), not(target_family = "wasm")))]
-fn current_process_symbol_address(symbol: &[u8]) -> usize {
-    #[cfg(unix)]
-    let library: libloading::Library = libloading::os::unix::Library::this().into();
-
-    #[cfg(windows)]
-    let library: libloading::Library = match libloading::os::windows::Library::this() {
-        Ok(library) => library.into(),
-        Err(_) => return 0,
-    };
-
-    unsafe { library.get::<*const ()>(symbol) }
-        .ok()
-        .and_then(|symbol| unsafe { symbol.try_as_raw_ptr() })
-        .map_or(0, |ptr| ptr as usize)
 }
 
 /// On Android, we can't dlopen libraries that aren't placed inside /data/data/<package_name>/lib/

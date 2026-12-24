@@ -32,7 +32,16 @@ fn load_image_from_memory(value: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
     Ok((rgba.to_vec(), width, height))
 }
 
-fn load_image_from_path<P: AsRef<Path>>(
+#[cfg(not(target_env = "ohos"))]
+fn load_image_from_path<P: AsRef<Path>>(path: P) -> Result<(Vec<u8>, u32, u32)> {
+    let img = ImageReader::open(path)?.decode()?;
+    let rgba = img.to_rgba8();
+    let (width, height) = img.dimensions();
+    Ok((rgba.to_vec(), width, height))
+}
+
+#[cfg(any(target_env = "ohos", test))]
+fn load_image_from_path_with_size<P: AsRef<Path>>(
     path: P,
     size: Option<(u32, u32)>,
 ) -> Result<(Vec<u8>, u32, u32)> {
@@ -40,6 +49,15 @@ fn load_image_from_path<P: AsRef<Path>>(
     resize_rgba_image(img, size)
 }
 
+#[cfg(target_env = "ohos")]
+fn load_image_from_path<P: AsRef<Path>>(
+    path: P,
+    size: Option<(u32, u32)>,
+) -> Result<(Vec<u8>, u32, u32)> {
+    load_image_from_path_with_size(path, size)
+}
+
+#[cfg(any(target_env = "ohos", test))]
 fn resize_rgba_image(
     image: image::RgbaImage,
     size: Option<(u32, u32)>,
@@ -94,8 +112,20 @@ impl DioxusIconTrait for DioxusTrayIcon {
     where
         Self: Sized,
     {
-        let (img, width, height) = load_image_from_path(path, size)?;
-        Ok(DioxusTrayIcon::from_rgba(img, width, height)?)
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let (img, width, height) = load_image_from_path(path)?;
+            if let Some((width, height)) = size {
+                Ok(DioxusTrayIcon::from_rgba(img, width, height)?)
+            } else {
+                Ok(DioxusTrayIcon::from_rgba(img, width, height)?)
+            }
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let (img, width, height) = load_image_from_path(path, size)?;
+            Ok(DioxusTrayIcon::from_rgba(img, width, height)?)
+        }
     }
 }
 
@@ -132,8 +162,20 @@ impl DioxusIconTrait for DioxusMenuIcon {
     where
         Self: Sized,
     {
-        let (img, width, height) = load_image_from_path(path, size)?;
-        Ok(DioxusMenuIcon::from_rgba(img, width, height)?)
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let (img, width, height) = load_image_from_path(path)?;
+            if let Some((width, height)) = size {
+                Ok(DioxusMenuIcon::from_rgba(img, width, height)?)
+            } else {
+                Ok(DioxusMenuIcon::from_rgba(img, width, height)?)
+            }
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let (img, width, height) = load_image_from_path(path, size)?;
+            Ok(DioxusMenuIcon::from_rgba(img, width, height)?)
+        }
     }
 }
 
@@ -171,8 +213,20 @@ impl DioxusIconTrait for Icon {
     where
         Self: Sized,
     {
-        let (img, width, height) = load_image_from_path(path, size)?;
-        Ok(Icon::from_rgba(img, width, height)?)
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let (img, width, height) = load_image_from_path(path)?;
+            if let Some((width, height)) = size {
+                Ok(Icon::from_rgba(img, width, height)?)
+            } else {
+                Ok(Icon::from_rgba(img, width, height)?)
+            }
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let (img, width, height) = load_image_from_path(path, size)?;
+            Ok(Icon::from_rgba(img, width, height)?)
+        }
     }
 }
 
@@ -247,7 +301,8 @@ mod tests {
     }
 
     /// UT for `load_image_from_path` scaling a PNG file.
-    /// # Brief: a 4x4 PNG loaded with size 2x2 yields a 2x2 red image; the temp file is cleaned up.
+    /// # Brief: non-OHOS restores upstream behavior (ignores the requested size and keeps the
+    /// original dimensions); the OHOS resize helper scales to 2x2; the temp file is cleaned up.
     #[test]
     fn ut_load_image_from_path_scales_png() {
         let path = std::env::temp_dir().join(format!(
@@ -255,19 +310,41 @@ mod tests {
             std::process::id()
         ));
         red_image(4, 4).save(&path).expect("temp PNG should save");
-        let result = load_image_from_path(&path, Some((2, 2)));
+        let result = load_image_from_path_with_size(&path, Some((2, 2)));
+        let upstream_result = {
+            #[cfg(not(target_env = "ohos"))]
+            {
+                Some(load_image_from_path(&path))
+            }
+            #[cfg(target_env = "ohos")]
+            {
+                None
+            }
+        };
         let _ = std::fs::remove_file(&path);
         let (bytes, width, height) = result.expect("PNG should load and scale");
         assert_eq!((width, height), (2, 2));
         assert_eq!(bytes, [255, 0, 0, 255].repeat(4));
 
+        if let Some(upstream_result) = upstream_result {
+            let (_, width, height) = upstream_result.expect("PNG should load");
+            assert_eq!(
+                (width, height),
+                (4, 4),
+                "non-OHOS icon path must ignore the requested size like upstream"
+            );
+        }
+
         // Cleanup must happen even if the file was already removed by another test run.
         let missing = std::env::temp_dir().join("dioxus-default-icon-missing-file.png");
+        #[cfg(not(target_env = "ohos"))]
+        assert!(load_image_from_path(&missing).is_err());
+        #[cfg(target_env = "ohos")]
         assert!(load_image_from_path(&missing, None).is_err());
     }
 
     /// Source assertion for OHOS tray and menu icon trait impls.
-    /// # Brief: D12 keeps DioxusTrayIcon behind the linux/macos/windows cfg (OHOS reports target_os = "linux") and DioxusMenuIcon behind not(ios, android); production never mentions target_env = "ohos" and from_resource stays windows-only.
+    /// # Brief: D12 keeps DioxusTrayIcon behind the linux/macos/windows cfg (OHOS reports target_os = "linux") and DioxusMenuIcon behind not(ios, android); OHOS-gated resizing is explicit and from_resource stays windows-only.
     #[test]
     fn ut_ohos_icon_impls_source() {
         let production = include_str!("default_icon.rs")
@@ -287,8 +364,12 @@ mod tests {
             "DioxusMenuIcon impl cfg must cover OHOS"
         );
         assert!(
-            !production.contains("target_env = \"ohos\""),
-            "default_icon production must not mention target_env = \"ohos\""
+            production.contains("#[cfg(not(target_env = \"ohos\"))]\nfn load_image_from_path"),
+            "non-OHOS path loading must keep the upstream signature"
+        );
+        assert!(
+            production.contains("#[cfg(target_env = \"ohos\")]\nfn load_image_from_path"),
+            "OHOS path loading must be gated to OHOS"
         );
         let mut remaining = production;
         let mut from_resource = 0;
@@ -312,8 +393,8 @@ mod tests {
             "fallback icon dimensions must stay 460x460"
         );
         assert!(
-            production.contains("fn resize_rgba_image("),
-            "resize_rgba_image must stay available"
+            production.contains("#[cfg(any(target_env = \"ohos\", test))]\nfn resize_rgba_image("),
+            "resize_rgba_image must be gated to OHOS/tests"
         );
     }
 }

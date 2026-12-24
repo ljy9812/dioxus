@@ -176,13 +176,17 @@ pub fn accept_to_filters(accept: Option<&str>) -> Vec<FileDialogFilter> {
         let Ok(filter) = Filters::from_str(part) else {
             continue;
         };
-        if let Filters::Mime(mime) = &filter {
-            if mime_to_extensions(mime).is_empty() {
-                tracing::warn!("unsupported MIME type '{mime}' in accept filter; omitting");
-                continue;
+        let filter_extensions: Vec<&str> = match &filter {
+            Filters::Mime(mime) => {
+                let mapped = mime_to_extensions(mime);
+                if mapped.is_empty() {
+                    tracing::warn!("unsupported MIME type '{mime}' in accept filter; omitting");
+                }
+                mapped.to_vec()
             }
-        }
-        for extension in filter.as_extensions() {
+            other => other.as_extensions(),
+        };
+        for extension in filter_extensions {
             if !extension.is_empty() && seen.insert(extension.to_string()) {
                 extensions.push(extension.to_string());
             }

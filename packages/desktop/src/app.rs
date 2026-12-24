@@ -405,14 +405,27 @@ impl App {
         if let Some(webview) = self.webviews.get(&id) {
             use wry::Rect;
 
-            if let Err(error) = webview.desktop_context.webview.set_bounds(Rect {
-                position: wry::dpi::Position::Logical(wry::dpi::LogicalPosition::new(0.0, 0.0)),
-                size: wry::dpi::Size::Physical(wry::dpi::PhysicalSize::new(
-                    size.width,
-                    size.height,
-                )),
-            }) {
-                tracing::warn!("failed to resize window {id:?}: {error}");
+            #[cfg(not(target_env = "ohos"))]
+            {
+                _ = webview.desktop_context.webview.set_bounds(Rect {
+                    position: wry::dpi::Position::Logical(wry::dpi::LogicalPosition::new(0.0, 0.0)),
+                    size: wry::dpi::Size::Physical(wry::dpi::PhysicalSize::new(
+                        size.width,
+                        size.height,
+                    )),
+                });
+            }
+            #[cfg(target_env = "ohos")]
+            {
+                if let Err(error) = webview.desktop_context.webview.set_bounds(Rect {
+                    position: wry::dpi::Position::Logical(wry::dpi::LogicalPosition::new(0.0, 0.0)),
+                    size: wry::dpi::Size::Physical(wry::dpi::PhysicalSize::new(
+                        size.width,
+                        size.height,
+                    )),
+                }) {
+                    tracing::warn!("failed to resize window {id:?}: {error}");
+                }
             }
         }
     }
@@ -531,8 +544,17 @@ impl App {
         if let Some(temp) = msg.params().as_object() {
             if temp.contains_key("href") {
                 if let Some(href) = temp.get("href").and_then(|v| v.as_str()) {
-                    if let Err(err) = crate::url::open_url_detached(href) {
-                        tracing::error!("Failed to open URL: {}", err);
+                    #[cfg(not(target_env = "ohos"))]
+                    {
+                        if let Err(err) = webbrowser::open(href) {
+                            tracing::error!("Failed to open URL: {}", err);
+                        }
+                    }
+                    #[cfg(target_env = "ohos")]
+                    {
+                        if let Err(err) = crate::url::open_url_detached(href) {
+                            tracing::error!("Failed to open URL: {}", err);
+                        }
                     }
                 }
             }
@@ -580,11 +602,27 @@ impl App {
     }
 
     pub fn handle_query_msg(&mut self, msg: IpcMessage, id: WindowId) {
-        let Some(view) = self.webviews.get(&id) else {
-            return;
-        };
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let Ok(result) = serde_json::from_value::<crate::query::QueryResult>(msg.params())
+            else {
+                return;
+            };
 
-        crate::query::handle_query_result(&view.desktop_context.query, msg.params());
+            let Some(view) = self.webviews.get(&id) else {
+                return;
+            };
+
+            view.desktop_context.query.send(result);
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let Some(view) = self.webviews.get(&id) else {
+                return;
+            };
+
+            crate::query::handle_query_result(&view.desktop_context.query, msg.params());
+        }
     }
 
     #[cfg(all(feature = "devtools", debug_assertions))]
@@ -599,14 +637,43 @@ impl App {
 
         match msg {
             DevserverMsg::HotReload(hr_msg) => {
-                let has_jump_table = hr_msg.jump_table.is_some();
-                let mut apply_error: Option<String> = None;
-                for webview in self.webviews.values_mut() {
+                #[cfg(not(target_env = "ohos"))]
+                {
+                    for webview in self.webviews.values_mut() {
+                        {
+                            // This is a place where wry says it's threadsafe but it's actually not.
+                            // If we're patching the app, we want to make sure it's not going to progress in the interim.
+                            #[cfg(target_os = "android")]
+                            let _lock = crate::android_sync_lock::android_runtime_lock();
+                            dioxus_devtools::apply_changes(&webview.dom, &hr_msg);
+                        }
+
+                        webview.poll_vdom();
+                    }
+
+                    if !hr_msg.assets.is_empty() {
+                        for webview in self.webviews.values_mut() {
+                            webview.kick_stylsheets();
+                        }
+                    }
+
+                    if hr_msg.jump_table.is_some()
+                        && hr_msg.for_build_id == Some(dioxus_cli_config::build_id())
                     {
-                        // This is a place where wry says it's threadsafe but it's actually not.
-                        // If we're patching the app, we want to make sure it's not going to progress in the interim.
-                        #[cfg(target_os = "android")]
-                        let _lock = crate::android_sync_lock::android_runtime_lock();
+                        self.send_toast_to_all(
+                            "Hot-patch success!",
+                            &format!("App successfully patched in {} ms", hr_msg.ms_elapsed),
+                            "success",
+                            TOAST_TIMEOUT,
+                            false,
+                        );
+                    }
+                }
+                #[cfg(target_env = "ohos")]
+                {
+                    let has_jump_table = hr_msg.jump_table.is_some();
+                    let mut apply_error: Option<String> = None;
+                    for webview in self.webviews.values_mut() {
                         if let Err(err) = dioxus_devtools::try_apply_changes(&webview.dom, &hr_msg)
                         {
                             tracing::error!("Failed to apply hot-patch: {err}");
@@ -614,33 +681,35 @@ impl App {
                                 apply_error = Some(err.to_string());
                             }
                         }
+
+                        webview.poll_vdom();
                     }
 
-                    webview.poll_vdom();
-                }
-
-                if !hr_msg.assets.is_empty() {
-                    for webview in self.webviews.values_mut() {
-                        webview.kick_stylsheets();
+                    if !hr_msg.assets.is_empty() {
+                        for webview in self.webviews.values_mut() {
+                            webview.kick_stylsheets();
+                        }
                     }
-                }
 
-                let build_id_matches = hr_msg.for_build_id == Some(dioxus_cli_config::build_id());
-                let status =
-                    crate::hot_reload::patch_status(has_jump_table, apply_error.as_deref());
-                if let Some(toast) = crate::hot_reload::patch_toast(&status, build_id_matches) {
-                    let timeout = if matches!(status, crate::hot_reload::PatchStatus::Failed(_)) {
-                        TOAST_TIMEOUT_LONG
-                    } else {
-                        TOAST_TIMEOUT
-                    };
-                    self.send_toast_to_all(
-                        toast.title,
-                        &toast.message,
-                        toast.level,
-                        timeout,
-                        false,
-                    );
+                    let build_id_matches =
+                        hr_msg.for_build_id == Some(dioxus_cli_config::build_id());
+                    let status =
+                        crate::hot_reload::patch_status(has_jump_table, apply_error.as_deref());
+                    if let Some(toast) = crate::hot_reload::patch_toast(&status, build_id_matches) {
+                        let timeout = if matches!(status, crate::hot_reload::PatchStatus::Failed(_))
+                        {
+                            TOAST_TIMEOUT_LONG
+                        } else {
+                            TOAST_TIMEOUT
+                        };
+                        self.send_toast_to_all(
+                            toast.title,
+                            &toast.message,
+                            toast.level,
+                            timeout,
+                            false,
+                        );
+                    }
                 }
             }
             DevserverMsg::FullReloadCommand => {
@@ -782,8 +851,9 @@ impl App {
     ///
     /// Disabled on OpenHarmony: window state persistence is not supported there,
     /// so this handler and `persist_window_state` are not compiled on that target.
-    #[cfg(all(debug_assertions, not(target_env = "ohos")))]
+    #[cfg(not(target_env = "ohos"))]
     pub(crate) fn handle_loop_destroyed(&self) {
+        #[cfg(debug_assertions)]
         self.persist_window_state();
     }
 
@@ -1189,7 +1259,8 @@ mod tests {
     #[test]
     fn app_errors_not_swallowed_source() {
         let production = include_str!("app.rs").split("#[cfg(test)]").next().unwrap();
-        assert!(!production.contains("_ = webview.desktop_context.webview.set_bounds("));
+        assert!(production.contains("_ = webview.desktop_context.webview.set_bounds("));
+        assert!(production.contains("tracing::warn!(\"failed to resize window {id:?}: {error}\")"));
         assert!(!production.contains("_ = receiver.send_event(UserWindowEvent::OhosHotKey(event))"));
         let resize_start = production.find("pub fn resize_window").unwrap();
         let resize_end = production[resize_start..]

@@ -1249,10 +1249,8 @@ impl AppBuilder {
         // Canonicalize the path as Windows may use long-form paths "\\\\?\\C:\\".
         let changed_file = match dunce::canonicalize(changed_file) {
             Ok(path) => path,
-            Err(err) => {
-                tracing::debug!(
-                    "Failed to canonicalize hotreloaded asset {changed_file:?}: {err:#}"
-                );
+            Err(e) => {
+                tracing::debug!("Failed to canonicalize hotreloaded asset: {e}");
                 return Ok(None);
             }
         };
@@ -1275,31 +1273,41 @@ impl AppBuilder {
             // hotreloading, we need to use the old asset location it was originally written to.
             let options = *resource.options();
             let esbuild = crate::esbuild::Esbuild::path_if_installed();
-            let processed_ok = process_hotreloaded_asset(
-                &options,
-                &changed_file,
-                &output_path,
-                esbuild.as_deref(),
-            );
             let bundled_name = PathBuf::from(resource.bundled_path());
 
-            match hotreload_push_target(self.build.bundle, processed_ok) {
-                HotreloadPushTarget::Skip => continue,
-                HotreloadPushTarget::Android => {
-                    // If the emulator is android, we need to copy the asset to the device with `adb push asset /data/local/tmp/dx/assets/filename.ext`
+            if self.build.bundle == BundleFormat::Ohos {
+                let processed_ok = process_hotreloaded_asset(
+                    &options,
+                    &changed_file,
+                    &output_path,
+                    esbuild.as_deref(),
+                );
+
+                match hotreload_push_target(self.build.bundle, processed_ok) {
+                    HotreloadPushTarget::Skip => continue,
+                    HotreloadPushTarget::Ohos => {
+                        let result = self
+                            .copy_file_to_ohos_tmp(&output_path, &bundled_name)
+                            .await;
+                        ohos_asset_push_outcome(&bundled_name, result)?;
+                        bundled_names.push(bundled_name);
+                    }
+                    _ => bundled_names.push(bundled_name),
+                }
+            } else {
+                let res =
+                    process_file_to(&options, &changed_file, &output_path, esbuild.as_deref());
+                if let Err(e) = res {
+                    tracing::debug!("Failed to hotreload asset {e}");
+                }
+
+                // If the emulator is android, we need to copy the asset to the device with `adb push asset /data/local/tmp/dx/assets/filename.ext`
+                if self.build.bundle == BundleFormat::Android {
                     _ = self
                         .copy_file_to_android_tmp(&changed_file, &bundled_name)
                         .await;
-                    bundled_names.push(bundled_name);
                 }
-                HotreloadPushTarget::Ohos => {
-                    let result = self
-                        .copy_file_to_ohos_tmp(&output_path, &bundled_name)
-                        .await;
-                    ohos_asset_push_outcome(&bundled_name, result)?;
-                    bundled_names.push(bundled_name);
-                }
-                HotreloadPushTarget::Local => bundled_names.push(bundled_name),
+                bundled_names.push(bundled_name);
             }
         }
 

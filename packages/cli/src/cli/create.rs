@@ -123,7 +123,11 @@ impl Create {
         tracing::debug!(dx_src = ?TraceSrc::Dev, "Creating new project with args: {args:#?}");
         let path = cargo_generate::generate(args)?;
 
-        post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?;
+        if should_adapt_ohos(&path, ohos_options.explicit_ohos) {
+            post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?;
+        } else {
+            _ = post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options);
+        }
 
         Ok(StructuredOutput::Success)
     }

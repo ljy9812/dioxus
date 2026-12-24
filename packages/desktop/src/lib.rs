@@ -36,7 +36,7 @@ mod ffi_ohos;
 pub mod file_dialog;
 mod file_upload;
 mod hooks;
-#[cfg(any(test, all(feature = "devtools", debug_assertions)))]
+#[cfg(any(target_env = "ohos", test))]
 mod hot_reload;
 mod ipc;
 /// Pure OHOS menu model, plugin wire conversion and error classification.

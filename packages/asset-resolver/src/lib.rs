@@ -199,7 +199,13 @@ pub async fn read_asset_bytes(asset: impl ToString) -> Result<Vec<u8>, AssetReso
         .await
         .map_err(AssetResolveError::Web);
 
-    #[cfg(feature = "native")]
+    #[cfg(all(feature = "native", not(target_env = "ohos")))]
+    return tokio::task::spawn_blocking(move || native::resolve_native_asset(&path))
+        .await
+        .map_err(|err| AssetResolveError::Native(NativeAssetResolveError::JoinError(err)))
+        .and_then(|result| result.map_err(AssetResolveError::Native));
+
+    #[cfg(all(feature = "native", target_env = "ohos"))]
     return native::resolve_native_asset(&path).map_err(AssetResolveError::Native);
 
     Err(AssetResolveError::UnsupportedPlatform)
@@ -259,14 +265,33 @@ mod tests {
         ))
     }
 
-    /// UT for reading an existing native asset file without a tokio runtime.
-    /// # Brief: block_on drives `read_asset_bytes` and returns the file bytes.
+    /// Drives `read_asset_bytes` on the current platform.
+    /// # Brief: OHOS has no tokio runtime and calls it directly; other targets run it
+    /// inside a single-threaded tokio runtime because the native resolver uses
+    /// `spawn_blocking`.
+    fn block_on_read_asset_bytes(path: String) -> Result<Vec<u8>, AssetResolveError> {
+        #[cfg(target_env = "ohos")]
+        {
+            futures::executor::block_on(read_asset_bytes(path))
+        }
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("build tokio runtime");
+            runtime.block_on(read_asset_bytes(path))
+        }
+    }
+
+    /// UT for reading an existing native asset file without a tokio runtime on OHOS.
+    /// # Brief: returns the file bytes (non-OHOS runs inside a tokio runtime).
     #[test]
     fn ut_read_asset_bytes_reads_temp_file_without_tokio_runtime() {
         let path = unique_temp_path("read");
         let contents = b"asset-bytes-without-tokio";
         std::fs::write(&path, contents).expect("write temp asset");
-        let result = futures::executor::block_on(read_asset_bytes(path.to_string_lossy()));
+        let result = block_on_read_asset_bytes(path.to_string_lossy().into_owned());
         let _ = std::fs::remove_file(&path);
         assert_eq!(result.expect("asset read succeeds"), contents);
     }
@@ -275,8 +300,10 @@ mod tests {
     /// # Brief: returns `Native(IoError(NotFound))` rather than a join error.
     #[test]
     fn ut_read_asset_bytes_missing_returns_io_not_found() {
-        let path = unique_temp_path("missing");
-        let result = futures::executor::block_on(read_asset_bytes(path.to_string_lossy()));
+        // Use a root-relative missing path so upstream `strip_prefix("/")` succeeds
+        // on non-OHOS targets as well.
+        let path = format!("/dioxus_asset_missing_{}.bin", std::process::id());
+        let result = block_on_read_asset_bytes(path);
         let not_found = matches!(
             &result,
             Err(AssetResolveError::Native(NativeAssetResolveError::IoError(error)))
@@ -316,8 +343,12 @@ mod tests {
             "ungated web branch still present: {body}"
         );
         assert!(
-            body.contains("#[cfg(feature = \"native\")]"),
-            "native branch must stay available: {body}"
+            body.contains("#[cfg(all(feature = \"native\", not(target_env = \"ohos\")))]"),
+            "native branch must stay available off OHOS: {body}"
+        );
+        assert!(
+            body.contains("#[cfg(all(feature = \"native\", target_env = \"ohos\"))]"),
+            "native branch must stay available on OHOS: {body}"
         );
     }
 
@@ -365,14 +396,18 @@ mod tests {
         assert!(docs.contains("filesystem path"), "docs: {docs}");
     }
 
-    /// Source assertion for the panic-free web resolver.
-    /// # Brief: web.rs production contains no `unwrap()` or `unreachable!`.
+    /// Source assertion for the upstream web resolver.
+    /// # Brief: web.rs keeps the upstream `unreachable!` and `web_sys::window().unwrap()` behavior.
     #[test]
-    fn ut_web_source_no_panic() {
+    fn ut_web_source_matches_upstream() {
         let production = include_str!("web.rs").split("#[cfg(test)]").next().unwrap();
-        assert!(!production.contains(".unwrap()"), "web.rs: {production}");
-        assert!(!production.contains("unreachable!"), "web.rs: {production}");
-        assert!(!production.contains("expect("), "web.rs: {production}");
-        assert!(!production.contains("panic!"), "web.rs: {production}");
+        assert!(
+            production.contains("unreachable!(\"Expected a js_sys::Error"),
+            "web.rs: {production}"
+        );
+        assert!(
+            production.contains("web_sys::window().unwrap()"),
+            "web.rs: {production}"
+        );
     }
 }

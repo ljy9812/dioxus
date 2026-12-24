@@ -20,6 +20,7 @@ use std::{cell::OnceCell, time::Duration};
 use std::{rc::Rc, task::Waker};
 use wry::{DragDropEvent, RequestAsyncResponder, WebContext, WebViewBuilder, WebViewId};
 
+#[cfg(any(target_env = "ohos", test))]
 fn event_response_from(result: Result<Vec<u8>, serde_json::Error>) -> wry::http::Response<Vec<u8>> {
     match result {
         Ok(body) => wry::http::Response::new(body),
@@ -32,6 +33,7 @@ fn event_response_from(result: Result<Vec<u8>, serde_json::Error>) -> wry::http:
     }
 }
 
+#[cfg(target_env = "ohos")]
 fn resolve_webview_context(desktop_context: Option<&WeakDesktopContext>) -> Option<DesktopContext> {
     desktop_context?.upgrade()
 }
@@ -39,6 +41,7 @@ fn resolve_webview_context(desktop_context: Option<&WeakDesktopContext>) -> Opti
 /// Applies the default window icon unless the caller configured one explicitly.
 ///
 /// Returns the loader result unchanged when no explicit icon was configured.
+#[cfg(any(target_env = "ohos", test))]
 fn apply_default_window_icon(
     has_explicit_icon: bool,
     load: impl FnOnce() -> Result<(), String>,
@@ -143,8 +146,18 @@ impl WebviewEdits {
         request: wry::http::Request<Vec<u8>>,
         responder: wry::RequestAsyncResponder,
     ) {
-        let response = event_response_from(self.try_handle_event(request));
-        responder.respond(response);
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let body = self
+                .try_handle_event(request)
+                .expect("Writing bodies to succeed");
+            responder.respond(wry::http::Response::new(body));
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let response = event_response_from(self.try_handle_event(request));
+            responder.respond(response);
+        }
     }
 
     pub fn try_handle_event(
@@ -201,9 +214,24 @@ impl WebviewEdits {
             bubbles,
             data,
         } = event;
-        let Some(desktop_context) = resolve_webview_context(self.desktop_context.get()) else {
-            tracing::warn!("webview context dropped before handling HTML event");
-            return Default::default();
+        #[cfg(not(target_env = "ohos"))]
+        let desktop_context = {
+            let Some(desktop_context) = self.desktop_context.get() else {
+                tracing::error!(
+                    "Tried to handle event before setting the desktop context on the event handler"
+                );
+                return Default::default();
+            };
+
+            desktop_context.upgrade().unwrap()
+        };
+        #[cfg(target_env = "ohos")]
+        let desktop_context = {
+            let Some(desktop_context) = resolve_webview_context(self.desktop_context.get()) else {
+                tracing::warn!("webview context dropped before handling HTML event");
+                return Default::default();
+            };
+            desktop_context
         };
 
         let query = desktop_context.query.clone();
@@ -422,17 +450,29 @@ impl WebviewInstance {
         }
 
         // We assume that if the icon is None in cfg, then the user just didnt set it
-        let window_slot = &mut window;
-        if let Err(err) = apply_default_window_icon(cfg.window.window.window_icon.is_none(), || {
-            crate::default_icon()
-                .map(|icon| {
-                    *window_slot = (*window_slot).clone().with_window_icon(Some(icon));
+        #[cfg(not(target_env = "ohos"))]
+        if cfg.window.window.window_icon.is_none() {
+            window = window.with_window_icon(crate::default_icon().ok());
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let window_slot = &mut window;
+            if let Err(err) =
+                apply_default_window_icon(cfg.window.window.window_icon.is_none(), || {
+                    crate::default_icon()
+                        .map(|icon| {
+                            *window_slot = (*window_slot).clone().with_window_icon(Some(icon));
+                        })
+                        .map_err(|e| e.to_string())
                 })
-                .map_err(|e| e.to_string())
-        }) {
-            tracing::warn!("failed to load the default window icon: {err}");
+            {
+                tracing::warn!("failed to load the default window icon: {err}");
+            }
         }
 
+        #[cfg(not(target_env = "ohos"))]
+        let window = Arc::new(window.build(&shared.target).unwrap());
+        #[cfg(target_env = "ohos")]
         let window = Arc::new(
             window
                 .build(&shared.target)
@@ -574,8 +614,15 @@ impl WebviewInstance {
                     || var.starts_with("https://")
                     || var.starts_with("mailto:")
                 {
-                    if let Err(err) = crate::url::open_url_detached(&var) {
-                        tracing::error!("failed to open external URL {var}: {err}");
+                    #[cfg(not(target_env = "ohos"))]
+                    {
+                        _ = webbrowser::open(&var);
+                    }
+                    #[cfg(target_env = "ohos")]
+                    {
+                        if let Err(err) = crate::url::open_url_detached(&var) {
+                            tracing::error!("failed to open external URL {var}: {err}");
+                        }
                     }
                     return false;
                 }
@@ -684,12 +731,19 @@ impl WebviewInstance {
         let menu = if cfg!(not(any(target_os = "android", target_os = "ios"))) {
             let menu_option = cfg.menu.into();
             if let Some(menu) = &menu_option {
-                // Menu bar init errors abort this window's creation and are
-                // returned from `try_new`: on OHOS the root window path records
-                // `root_window_failed` and exits the event loop, while a child
-                // window surfaces the error to `try_create_window`'s caller.
-                crate::menubar::init_menu_bar(menu, &window)
-                    .map_err(|err| format!("failed to initialize the menu bar: {err}"))?;
+                #[cfg(target_env = "ohos")]
+                {
+                    // Menu bar init errors abort this window's creation and are
+                    // returned from `try_new`: on OHOS the root window path records
+                    // `root_window_failed` and exits the event loop, while a child
+                    // window surfaces the error to `try_create_window`'s caller.
+                    crate::menubar::init_menu_bar(menu, &window)
+                        .map_err(|err| format!("failed to initialize the menu bar: {err}"))?;
+                }
+                #[cfg(not(target_env = "ohos"))]
+                {
+                    crate::menubar::init_menu_bar(menu, &window);
+                }
             }
             menu_option
         } else {
@@ -730,6 +784,9 @@ impl WebviewInstance {
             let vbox = window.default_vbox().unwrap();
             webview.build_gtk(vbox)
         };
+        #[cfg(not(target_env = "ohos"))]
+        let webview = webview.unwrap();
+        #[cfg(target_env = "ohos")]
         let webview = webview.map_err(|err| format!("failed to build webview: {err:?}"))?;
 
         let desktop_context = Rc::from(DesktopService::new(
@@ -784,6 +841,15 @@ impl WebviewInstance {
                 .poll_new_edits_location(&mut cx)
                 .is_ready()
             {
+                #[cfg(not(target_env = "ohos"))]
+                {
+                    _ = self.desktop_context.webview.evaluate_script(&format!(
+                        "window.interpreter.waitForRequest(\"{edits_path}\", \"{expected_key}\");",
+                        edits_path = self.edits.wry_queue.edits_path(),
+                        expected_key = self.edits.wry_queue.required_server_key()
+                    ));
+                }
+                #[cfg(target_env = "ohos")]
                 match self.edits.wry_queue.edits_script() {
                     Some(script) => {
                         _ = self.desktop_context.webview.evaluate_script(&script);
@@ -1009,6 +1075,7 @@ mod tests {
 
     /// UT for `handle_html_event` with a dropped desktop context.
     /// # Brief: a dropped weak context returns the default response instead of panicking.
+    #[cfg(target_env = "ohos")]
     #[test]
     fn ut_handle_html_event_dropped_context_returns_default() {
         let dom = VirtualDom::new(|| Ok(dioxus_core::VNode::placeholder()));
@@ -1026,30 +1093,54 @@ mod tests {
         assert_eq!(value["preventDefault"], serde_json::json!(false));
     }
 
-    /// Source assertion for menu bar error propagation in `try_new`.
-    /// # Brief: `init_menu_bar` errors abort window creation with a prefixed message
-    /// and no bare call ignoring the result remains.
+    /// UT for `handle_html_event` with a dropped desktop context on non-OHOS.
+    /// # Brief: non-OHOS keeps the upstream `upgrade().unwrap()` panic.
+    #[cfg(not(target_env = "ohos"))]
+    #[test]
+    #[should_panic]
+    fn ut_handle_html_event_dropped_context_panics_like_upstream() {
+        let dom = VirtualDom::new(|| Ok(dioxus_core::VNode::placeholder()));
+        let websocket = EditWebsocket::start();
+        let edits = WebviewEdits::new(dom.runtime(), websocket.create_queue());
+        edits.set_desktop_context(std::rc::Weak::<crate::DesktopService>::new());
+
+        let _ = edits.handle_html_event(HtmlEvent {
+            element: ElementId(0),
+            name: "click".into(),
+            bubbles: false,
+            data: EventData::Mounted,
+        });
+    }
+
+    /// Source assertion for menu bar initialization in `try_new`.
+    /// # Brief: non-OHOS keeps the upstream bare `init_menu_bar` call; OHOS propagates
+    /// errors with a prefixed message and aborts window creation.
     #[test]
     fn ut_init_menu_bar_result_and_propagation_source() {
         let production = include_str!("webview.rs")
             .split("#[cfg(test)]")
             .next()
-            .unwrap();
-        let idx = production
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(
+            production.contains("crate::menubar::init_menu_bar(menu, &window);"),
+            "non-OHOS must keep the upstream bare init_menu_bar call"
+        );
+        let ohos_idx = production
+            .find("#[cfg(target_env = \"ohos\")]\n                {")
+            .expect("OHOS menu init branch should exist");
+        let ohos = &production[ohos_idx..];
+        let idx = ohos
             .find("crate::menubar::init_menu_bar(menu, &window)")
             .unwrap();
-        let end = production[idx..].find("menu_option").unwrap() + idx;
-        let snippet = &production[idx..end];
+        let end = ohos[idx..].find("menu_option").unwrap() + idx;
+        let snippet = &ohos[idx..end];
         assert!(
             snippet.contains("failed to initialize the menu bar: {err}"),
             "snippet: {snippet}"
         );
         assert!(snippet.contains("map_err"), "snippet: {snippet}");
         assert!(snippet.contains('?'), "snippet: {snippet}");
-        assert!(
-            !production.contains("crate::menubar::init_menu_bar(menu, &window);"),
-            "bare init_menu_bar call must be removed"
-        );
     }
 
     /// UT for `ohos_webview_background_rgba`.

@@ -35,6 +35,7 @@ pub(crate) struct QueryEntry {
 }
 
 /// Formats the error delivered to a query whose script evaluation failed.
+#[cfg(any(target_env = "ohos", test))]
 fn query_eval_failure_message(err: &str) -> String {
     format!("Failed to evaluate query script: {err}")
 }
@@ -107,7 +108,14 @@ impl QueryEngine {
                 }}
             }})();"#
         )) {
-            self.handle_eval_error(request_id, err);
+            #[cfg(target_env = "ohos")]
+            {
+                self.handle_eval_error(request_id, err);
+            }
+            #[cfg(not(target_env = "ohos"))]
+            {
+                tracing::warn!("Query error: {err}");
+            }
         }
 
         Query {
@@ -120,6 +128,7 @@ impl QueryEngine {
     }
 
     /// Fail a pending query with an error message.
+    #[cfg(any(target_env = "ohos", test))]
     pub(crate) fn fail(&self, id: usize, error: String) {
         let mut slab = self.active_requests.slab.borrow_mut();
         if let Some(entry) = slab.get_mut(id) {
@@ -134,6 +143,7 @@ impl QueryEngine {
     }
 
     /// Logs a script evaluation error and fails the matching pending query.
+    #[cfg(any(target_env = "ohos", test))]
     pub(crate) fn handle_eval_error(&self, id: usize, err: impl std::fmt::Display) {
         tracing::warn!("Query error: {err}");
         self.fail(id, query_eval_failure_message(&err.to_string()));
@@ -268,11 +278,13 @@ enum QueryResultData {
 }
 
 /// Parse a query result payload, converting serde errors into strings.
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) fn parse_query_result(value: Value) -> Result<QueryResult, String> {
     serde_json::from_value::<QueryResult>(value).map_err(|err| err.to_string())
 }
 
 /// Extract the query id from a raw payload, if present and representable.
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) fn query_result_id(value: &Value) -> Option<usize> {
     value
         .get("id")?
@@ -284,6 +296,7 @@ pub(crate) fn query_result_id(value: &Value) -> Option<usize> {
 ///
 /// Invalid payloads fail the waiting query when an id can be extracted, and are
 /// logged as warnings when no id is available.
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) fn handle_query_result(engine: &QueryEngine, value: Value) {
     let id = query_result_id(&value);
     match parse_query_result(value) {
@@ -428,11 +441,15 @@ mod tests {
         );
     }
 
-    /// UT for `new_query` wiring to `handle_eval_error`.
-    /// # Brief: the eval failure branch delegates to `handle_eval_error` instead of only warning.
+    /// UT for `new_query` wiring on both platforms.
+    /// # Brief: non-OHOS keeps the upstream warning-only branch; OHOS delegates to
+    /// `handle_eval_error` so pending queries fail.
     #[test]
     fn ut_new_query_fails_pending_query_on_eval_error() {
         let source = include_str!("query.rs");
         assert!(source.contains("self.handle_eval_error(request_id, err);"));
+        assert!(source.contains("tracing::warn!(\"Query error: {err}\");"));
+        assert!(source.contains("#[cfg(not(target_env = \"ohos\"))]\n            {\n                tracing::warn!(\"Query error: {err}\");"));
+        assert!(source.contains("#[cfg(target_env = \"ohos\")]\n            {\n                self.handle_eval_error(request_id, err);"));
     }
 }

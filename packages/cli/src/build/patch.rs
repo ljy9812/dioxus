@@ -480,14 +480,27 @@ pub fn create_native_jump_table(
     }
 
     let sentinel = main_sentinel(triple);
-    let new_base_address = new_name_to_addr
-        .get(sentinel)
-        .cloned()
-        .with_context(|| format!("failed to find '{sentinel}' symbol in patch"))?;
-    let aslr_reference = old_name_to_addr
-        .get(sentinel)
-        .map(|s| s.address)
-        .with_context(|| format!("failed to find '{sentinel}' symbol in patch"))?;
+    let new_base_address = if triple.environment == Environment::Ohos {
+        new_name_to_addr
+            .get(sentinel)
+            .cloned()
+            .with_context(|| format!("failed to find '{sentinel}' symbol in patch"))?
+    } else {
+        new_name_to_addr
+            .get(sentinel)
+            .cloned()
+            .context("failed to find 'main' symbol in base - are deubg symbols enabled?")?
+    };
+    let aslr_reference = if triple.environment == Environment::Ohos {
+        old_name_to_addr
+            .get(sentinel)
+            .map(|s| s.address)
+            .with_context(|| format!("failed to find '{sentinel}' symbol in patch"))?
+    } else {
+        old_name_to_addr.get(sentinel).map(|s| s.address).context(
+            "failed to find 'main' symbol in original module - are debug symbols enabled?",
+        )?
+    };
 
     Ok(JumpTable {
         lib: patch.to_path_buf(),
@@ -980,9 +993,25 @@ pub fn create_undefined_symbol_stub(
     }
 
     // Get the offset from the main module and adjust the addresses by the slide;
-    let sentinel = main_sentinel(triple);
-    let sentinel_addr = cache.symbol_table.get(sentinel).map(|sym| sym.address);
-    let aslr_offset = resolve_aslr_offset(sentinel_addr, Some(aslr_reference), sentinel)?;
+    let aslr_offset = if triple.environment == Environment::Ohos {
+        let sentinel = main_sentinel(triple);
+        let sentinel_addr = cache.symbol_table.get(sentinel).map(|sym| sym.address);
+        resolve_aslr_offset(sentinel_addr, Some(aslr_reference), sentinel)?
+    } else {
+        let aslr_ref_address = cache
+            .symbol_table
+            .get(main_sentinel(triple))
+            .context("failed to find '_main' symbol in patch")?
+            .address;
+
+        if aslr_reference < aslr_ref_address {
+            return Err(PatchError::InvalidModule(format!(
+                "ASLR reference is less than the main module's address - is there a `main`?. {aslr_reference:x} < {aslr_ref_address:x}"
+            )));
+        }
+
+        aslr_reference - aslr_ref_address
+    };
 
     // we need to assemble a PLT/GOT so direct calls to the patch symbols work
     // for each symbol we either write the address directly (as a symbol) or create a PLT/GOT entry

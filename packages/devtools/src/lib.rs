@@ -13,8 +13,10 @@ pub use dioxus_devtools_types::*;
 pub use subsecond;
 use subsecond::PatchError;
 
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) const APPLY_PATCH_FAILED_LOG: &str = "Failed to apply hot-patch";
 
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) fn apply_patch_result_logged(result: Result<(), subsecond::PatchError>) -> bool {
     match result {
         Ok(()) => true,
@@ -85,6 +87,7 @@ pub fn try_apply_changes(dom: &VirtualDom, msg: &HotReloadMsg) -> Result<(), Pat
 #[cfg(not(target_family = "wasm"))]
 pub fn connect(callback: impl FnMut(DevserverMsg) + Send + 'static) {
     let Some(endpoint) = dioxus_cli_config::devserver_ws_endpoint() else {
+        #[cfg(target_env = "ohos")]
         tracing::debug!("devtools: no endpoint configured; skipping connect");
         return;
     };
@@ -100,6 +103,7 @@ pub fn connect(callback: impl FnMut(DevserverMsg) + Send + 'static) {
 /// To handle the full devserver protocol, use `connect` instead.
 #[cfg(not(target_family = "wasm"))]
 pub fn connect_subsecond() {
+    #[cfg(target_env = "ohos")]
     if dioxus_cli_config::devserver_ws_endpoint().is_none() {
         tracing::debug!("devtools: no endpoint configured; skipping connect");
         return;
@@ -109,7 +113,15 @@ pub fn connect_subsecond() {
         if let DevserverMsg::HotReload(hot_reload_msg) = msg {
             if let Some(jumptable) = hot_reload_msg.jump_table {
                 if hot_reload_msg.for_pid == Some(std::process::id()) {
-                    let _ = apply_patch_result_logged(unsafe { subsecond::apply_patch(jumptable) });
+                    #[cfg(not(target_env = "ohos"))]
+                    unsafe {
+                        subsecond::apply_patch(jumptable).unwrap()
+                    };
+                    #[cfg(target_env = "ohos")]
+                    {
+                        let _ =
+                            apply_patch_result_logged(unsafe { subsecond::apply_patch(jumptable) });
+                    }
                 }
             }
         }
@@ -129,7 +141,10 @@ pub fn connect_at(endpoint: String, mut callback: impl FnMut(DevserverMsg) + Sen
         let (mut websocket, _req) = match tungstenite::connect(uri) {
             Ok((websocket, req)) => (websocket, req),
             Err(err) => {
+                #[cfg(target_env = "ohos")]
                 tracing::debug!(%err, "devtools: failed to connect; continuing without devtools");
+                #[cfg(not(target_env = "ohos"))]
+                let _ = err;
                 return;
             }
         };
@@ -217,6 +232,12 @@ where
     connect(move |msg| {
         if let DevserverMsg::HotReload(hot_reload_msg) = msg {
             if let Some(jumptable) = hot_reload_msg.jump_table {
+                #[cfg(not(target_env = "ohos"))]
+                if hot_reload_msg.for_pid == Some(std::process::id()) {
+                    unsafe { subsecond::apply_patch(jumptable).unwrap() };
+                    tx.unbounded_send(()).unwrap();
+                }
+                #[cfg(target_env = "ohos")]
                 if hot_reload_msg.for_pid == Some(std::process::id())
                     && apply_patch_result_logged(unsafe { subsecond::apply_patch(jumptable) })
                 {
@@ -263,36 +284,41 @@ mod tests {
         assert!(apply_patch_result_logged(Ok(())));
         assert_eq!(APPLY_PATCH_FAILED_LOG, "Failed to apply hot-patch");
 
-        let err = subsecond::PatchError::AnchorLookup {
-            symbol: "main".into(),
-            reason: "missing".into(),
-        };
+        let err = subsecond::PatchError::Dlopen("missing".into());
         assert!(!apply_patch_result_logged(Err(err)));
 
-        let source = include_str!("lib.rs");
-        for marker in [
-            "pub fn connect(",
-            "pub fn connect_subsecond()",
-            "pub fn connect_at(",
-            "pub async fn serve_subsecond_with_args",
-        ] {
-            let start = source.find(marker).expect("function must exist");
-            let rest = &source[start..];
-            let end = rest.find("\n}").expect("function body must end");
-            let body = &rest[..end];
-            assert!(
-                !body.contains(".unwrap()"),
-                "{marker} must not unwrap: {body}"
-            );
-            if marker.starts_with("pub fn connect") {
-                assert!(
-                    body.contains("tracing::debug!"),
-                    "{marker} must log skipped/failed connections: {body}"
-                );
-            }
-        }
-
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
         let production = source.split("#[cfg(test)]").next().expect("production");
+
+        assert!(
+            production.contains("#[cfg(target_env = \"ohos\")]"),
+            "OHOS-specific behavior must be gated by target_env"
+        );
+        assert!(
+            production.contains(
+                "apply_patch_result_logged(unsafe { subsecond::apply_patch(jumptable) })"
+            ),
+            "OHOS path must use panic-free patch application"
+        );
+        assert!(
+            production.contains("#[cfg(not(target_env = \"ohos\"))]"),
+            "non-OHOS path must be gated"
+        );
+        assert!(
+            production.contains("subsecond::apply_patch(jumptable).unwrap()"),
+            "non-OHOS connect_subsecond must restore upstream unwrap semantics"
+        );
+        assert!(
+            production.contains("tx.unbounded_send(()).unwrap()"),
+            "non-OHOS serve_subsecond_with_args must restore upstream unwrap semantics"
+        );
+        assert!(
+            production.contains(
+                "#[cfg(target_env = \"ohos\")]\n    if dioxus_cli_config::devserver_ws_endpoint().is_none()"
+            ),
+            "OHOS connect_subsecond endpoint check must be cfg-gated"
+        );
+
         let apply_start = production
             .find("/// Applies template and literal changes to the VirtualDom\n")
             .expect("apply_changes docs present");
@@ -316,7 +342,7 @@ mod tests {
     }
 
     /// UT for connect and connect_subsecond without a configured endpoint.
-    /// # Brief: missing devserver endpoints log and return instead of panicking.
+    /// # Brief: missing devserver endpoints return instead of panicking.
     #[test]
     fn ut_connect_without_endpoint_is_noop() {
         if dioxus_cli_config::devserver_ws_endpoint().is_some() {
@@ -327,7 +353,7 @@ mod tests {
     }
 
     /// UT for connect_at with an invalid endpoint.
-    /// # Brief: an unreachable or malformed endpoint is logged and the worker thread exits.
+    /// # Brief: an unreachable or malformed endpoint exits the worker thread without panic.
     #[test]
     fn ut_connect_at_invalid_endpoint_returns_without_panic() {
         connect_at("not a websocket endpoint".to_string(), |_| {

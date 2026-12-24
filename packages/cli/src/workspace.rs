@@ -7,6 +7,7 @@ use ignore::gitignore::Gitignore;
 use krates::{semver::Version, KrateDetails, LockOptions};
 use krates::{Cmd, Krates, NodeId};
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::{collections::HashSet, path::Path};
 use std::{path::PathBuf, time::Duration};
 use target_lexicon::Triple;
@@ -21,20 +22,7 @@ pub struct Workspace {
     pub(crate) ignore: Gitignore,
     pub(crate) cargo_toml: cargo_toml::Manifest,
     pub(crate) android_tools: Option<Arc<AndroidTools>>,
-    pub(crate) ohos_tools: Option<Arc<OhosTools>>,
-}
-
-/// A workspace `dioxus` version is compatible with the CLI when they share the
-/// same major/minor line, the CLI is at least as new as `dioxus`, and both
-/// carry the same prerelease tag.
-pub(crate) fn dioxus_version_is_compatible(dx: &Version, dioxus: &Version) -> bool {
-    dx.major == dioxus.major && dx.minor == dioxus.minor && dioxus <= dx && dioxus.pre == dx.pre
-}
-
-pub(crate) fn dioxus_versions_are_compatible(dx: &Version, dioxus: &[Version]) -> bool {
-    dioxus
-        .iter()
-        .all(|version| dioxus_version_is_compatible(dx, version))
+    pub(crate) ohos_tools: OnceLock<Option<Arc<OhosTools>>>,
 }
 
 impl Workspace {
@@ -116,7 +104,6 @@ impl Workspace {
         .context("Failed to load Cargo.toml")?;
 
         let android_tools = AndroidTools::current();
-        let ohos_tools = crate::build::get_ohos_tools();
 
         let workspace = Arc::new(Self {
             krates,
@@ -127,7 +114,7 @@ impl Workspace {
             ignore,
             cargo_toml,
             android_tools,
-            ohos_tools,
+            ohos_tools: OnceLock::new(),
         });
 
         tracing::debug!(
@@ -160,9 +147,12 @@ impl Workspace {
     }
 
     pub fn ohos_tools(&self) -> Result<Arc<OhosTools>> {
-        self.ohos_tools.clone().context(
-            "OpenHarmony tooling not installed properly. Please set `OHOS_SDK_NATIVE`, `OHOS_NDK_HOME`, `OHOS_SDK_HOME`, or `DEVECO_SDK_HOME`.",
-        )
+        self.ohos_tools
+            .get_or_init(crate::build::get_ohos_tools)
+            .clone()
+            .context(
+                "OpenHarmony tooling not installed properly. Please set `OHOS_SDK_NATIVE`, `OHOS_NDK_HOME`, `OHOS_SDK_HOME`, or `DEVECO_SDK_HOME`.",
+            )
     }
 
     pub fn is_release_profile(&self, profile: &str) -> bool {
@@ -209,8 +199,14 @@ impl Workspace {
             return;
         }
 
-        // If any dioxus version is incompatible with the current cli version, warn the user
-        if !dioxus_versions_are_compatible(&dx_semver, &dioxus_versions) {
+        let min = dioxus_versions.iter().min().unwrap();
+        let max = dioxus_versions.iter().max().unwrap();
+
+        // If the minimum dioxus version is greater than the current cli version, warn the user
+        if min > &dx_semver
+            || max < &dx_semver
+            || dioxus_versions.iter().any(|f| f.pre != dx_semver.pre)
+        {
             tracing::error!(
                 r#"🚫dx and dioxus versions are incompatible!
                   • dx version: {dx_semver}
@@ -673,113 +669,10 @@ impl std::fmt::Debug for Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn version(value: &str) -> Version {
-        Version::parse(value).expect("test version must be valid semver")
-    }
-
-    /// UT: a CLI patch ahead of the workspace dioxus version is compatible.
+    /// UT source review: the CLI version check restores the upstream range
+    /// check (`min <= dx <= max` with matching prerelease tags).
     #[test]
-    fn dioxus_version_compat_accepts_cli_patch_ahead() {
-        assert!(dioxus_version_is_compatible(
-            &version("0.7.11"),
-            &version("0.7.10")
-        ));
-        assert!(dioxus_versions_are_compatible(
-            &version("0.7.11"),
-            &[version("0.7.10")]
-        ));
-    }
-
-    /// UT: identical versions are compatible.
-    #[test]
-    fn dioxus_version_compat_accepts_exact() {
-        assert!(dioxus_version_is_compatible(
-            &version("0.7.11"),
-            &version("0.7.11")
-        ));
-    }
-
-    /// UT: a dioxus version newer than the CLI is incompatible.
-    #[test]
-    fn dioxus_version_compat_rejects_newer_dioxus() {
-        assert!(!dioxus_version_is_compatible(
-            &version("0.7.11"),
-            &version("0.7.12")
-        ));
-        assert!(!dioxus_versions_are_compatible(
-            &version("0.7.11"),
-            &[version("0.7.12")]
-        ));
-    }
-
-    /// UT: different major or minor versions are incompatible.
-    #[test]
-    fn dioxus_version_compat_rejects_major_minor_mismatch() {
-        assert!(!dioxus_version_is_compatible(
-            &version("0.7.11"),
-            &version("0.6.99")
-        ));
-        assert!(!dioxus_version_is_compatible(
-            &version("0.7.11"),
-            &version("0.8.0")
-        ));
-        assert!(!dioxus_version_is_compatible(
-            &version("0.7.11"),
-            &version("1.7.0")
-        ));
-    }
-
-    /// UT: prerelease tags must match exactly.
-    #[test]
-    fn dioxus_version_compat_requires_matching_prerelease() {
-        assert!(!dioxus_version_is_compatible(
-            &version("0.7.11"),
-            &version("0.7.11-beta.1")
-        ));
-        assert!(!dioxus_version_is_compatible(
-            &version("0.7.11-beta.1"),
-            &version("0.7.11-beta.2")
-        ));
-        assert!(dioxus_version_is_compatible(
-            &version("0.7.11-beta.1"),
-            &version("0.7.11-beta.1")
-        ));
-    }
-
-    /// UT: prerelease mismatch wins even when the dioxus patch is older.
-    #[test]
-    fn dioxus_version_compat_rejects_older_minor_prerelease_handling() {
-        assert!(!dioxus_version_is_compatible(
-            &version("0.7.11"),
-            &version("0.7.10-beta.1")
-        ));
-    }
-
-    /// UT: every dioxus version in the workspace must be compatible.
-    #[test]
-    fn dioxus_versions_compat_rejects_any_incompatible() {
-        assert!(!dioxus_versions_are_compatible(
-            &version("0.7.11"),
-            &[version("0.7.10"), version("0.7.12")]
-        ));
-        assert!(dioxus_versions_are_compatible(
-            &version("0.7.11"),
-            &[version("0.7.10"), version("0.7.11")]
-        ));
-    }
-
-    /// UT: an empty dioxus version list is compatible.
-    #[test]
-    fn dioxus_versions_compat_empty_is_ok() {
-        assert!(dioxus_versions_are_compatible(&version("0.7.11"), &[]));
-    }
-
-    /// UT source review: the CLI version check delegates to the helper and
-    /// keeps the non-silent error message.
-    #[test]
-    fn check_dioxus_version_against_cli_uses_helper() {
+    fn check_dioxus_version_against_cli_uses_upstream_range_logic() {
         let source = include_str!("workspace.rs");
         let start = source
             .find("pub fn check_dioxus_version_against_cli")
@@ -790,12 +683,44 @@ mod tests {
             .unwrap_or(source.len());
         let body = &source[start..end];
 
-        assert!(body.contains("dioxus_versions_are_compatible"));
+        assert!(body.contains("let min = dioxus_versions.iter().min().unwrap();"));
+        assert!(body.contains("let max = dioxus_versions.iter().max().unwrap();"));
+        assert!(body.contains("min > &dx_semver"));
+        assert!(body.contains("max < &dx_semver"));
+        assert!(body.contains("dioxus_versions.iter().any(|f| f.pre != dx_semver.pre)"));
+        assert!(!body.contains("dioxus_versions_are_compatible"));
         assert!(body.contains("tracing::error!"));
         assert!(body.contains("dx and dioxus versions are incompatible!"));
         assert!(body.contains("dx version: {dx_semver}"));
         assert!(body.contains("dioxus versions: [{}]"));
-        assert!(!body.contains("let min ="));
-        assert!(!body.contains("let max ="));
+    }
+
+    /// UT source review: OHOS tool discovery is lazy and only triggered when
+    /// OHOS tooling is actually requested.
+    #[test]
+    fn ohos_tools_are_discovered_lazily() {
+        let source = include_str!("workspace.rs");
+        let load_start = source
+            .find("pub async fn current() -> Result<Arc<Workspace>>")
+            .expect("missing current");
+        let load_end = source[load_start..]
+            .find("pub fn android_tools")
+            .map(|offset| load_start + offset)
+            .unwrap_or(source.len());
+        let load = &source[load_start..load_end];
+        assert!(
+            !load.contains("get_ohos_tools"),
+            "Workspace::current must not eagerly probe OHOS tools: {load}"
+        );
+
+        let helper_start = source
+            .find("pub fn ohos_tools(&self) -> Result<Arc<OhosTools>>")
+            .expect("missing ohos_tools");
+        let helper_end = source[helper_start..]
+            .find("pub fn is_release_profile")
+            .map(|offset| helper_start + offset)
+            .unwrap_or(source.len());
+        let helper = &source[helper_start..helper_end];
+        assert!(helper.contains("get_or_init(crate::build::get_ohos_tools)"));
     }
 }

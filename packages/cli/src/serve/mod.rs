@@ -27,11 +27,17 @@ pub(crate) enum HotpatchFailureAction {
 
 pub(crate) const HOTPATCH_FULL_REBUILD_LOG: &str = "Starting full rebuild:";
 
-pub(crate) fn hotpatch_failure_decision(err: &anyhow::Error) -> HotpatchFailureAction {
-    if err
-        .chain()
-        .any(|cause| cause.downcast_ref::<crate::build::PatchError>().is_some())
-    {
+pub(crate) fn hotpatch_failure_decision(
+    bundle_format: BundleFormat,
+    err: &anyhow::Error,
+) -> HotpatchFailureAction {
+    let is_patch_error = if bundle_format == BundleFormat::Ohos {
+        err.chain()
+            .any(|cause| cause.downcast_ref::<crate::build::PatchError>().is_some())
+    } else {
+        err.downcast_ref::<crate::build::PatchError>().is_some()
+    };
+    if is_patch_error {
         HotpatchFailureAction::FullRebuild
     } else {
         HotpatchFailureAction::Fail
@@ -131,8 +137,6 @@ pub(crate) async fn serve_all(args: ServeArgs, tracer: &TraceController) -> Resu
                 aslr_reference,
                 pid,
             } => {
-                tracing::info!("Devtools client connected: id={}, pid={:?}", id.0, pid);
-
                 devserver
                     .send_hotreload(builder.applied_hot_reload_changes(BuildId::PRIMARY))
                     .await;
@@ -207,7 +211,8 @@ pub(crate) async fn serve_all(args: ServeArgs, tracer: &TraceController) -> Resu
                                 {
                                     tracing::error!("Failed to hot-patch app: {err}");
 
-                                    if hotpatch_failure_decision(&err)
+                                    let bundle_format = builder.get_build(id).unwrap().build.bundle;
+                                    if hotpatch_failure_decision(bundle_format, &err)
                                         == HotpatchFailureAction::FullRebuild
                                     {
                                         tracing::info!("{}", hotpatch_failure_message(&err));
@@ -334,7 +339,11 @@ mod tests {
     fn hotpatch_failure_decision_matrix() {
         let staging = anyhow::Error::new(crate::build::PatchError::DeviceStaging("x".to_string()));
         assert_eq!(
-            hotpatch_failure_decision(&staging),
+            hotpatch_failure_decision(BundleFormat::Ohos, &staging),
+            HotpatchFailureAction::FullRebuild
+        );
+        assert_eq!(
+            hotpatch_failure_decision(BundleFormat::Linux, &staging),
             HotpatchFailureAction::FullRebuild
         );
         let message = hotpatch_failure_message(&staging);
@@ -343,7 +352,38 @@ mod tests {
 
         let other = anyhow::anyhow!("other");
         assert_eq!(
-            hotpatch_failure_decision(&other),
+            hotpatch_failure_decision(BundleFormat::Ohos, &other),
+            HotpatchFailureAction::Fail
+        );
+        assert_eq!(
+            hotpatch_failure_decision(BundleFormat::Linux, &other),
+            HotpatchFailureAction::Fail
+        );
+
+        #[derive(Debug)]
+        struct WrappedPatch(crate::build::PatchError);
+
+        impl std::fmt::Display for WrappedPatch {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+
+        impl std::error::Error for WrappedPatch {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        let wrapped = anyhow::Error::new(WrappedPatch(crate::build::PatchError::DeviceStaging(
+            "wrapped".to_string(),
+        )));
+        assert_eq!(
+            hotpatch_failure_decision(BundleFormat::Ohos, &wrapped),
+            HotpatchFailureAction::FullRebuild
+        );
+        assert_eq!(
+            hotpatch_failure_decision(BundleFormat::Linux, &wrapped),
             HotpatchFailureAction::Fail
         );
     }
@@ -354,7 +394,7 @@ mod tests {
             "Failed to stage OHOS hot-patch /tmp/libfoo-patch.so: hdc failed".to_string(),
         ));
         assert_eq!(
-            hotpatch_failure_decision(&err),
+            hotpatch_failure_decision(BundleFormat::Ohos, &err),
             HotpatchFailureAction::FullRebuild
         );
         let message = hotpatch_failure_message(&err);

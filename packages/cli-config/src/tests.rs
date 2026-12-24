@@ -279,7 +279,8 @@ fn ut_ohos_session_cache_dir_host_uses_planned_value() {
 #[test]
 fn ohos_planned_helpers_do_not_touch_host_fs() {
     const SOURCE: &str = include_str!("lib.rs");
-    let prod = SOURCE.split("#[cfg(test)]").next().unwrap();
+    let source = SOURCE.replace("\r\n", "\n");
+    let prod = source.split("#[cfg(test)]").next().unwrap();
 
     for signature in [
         "pub fn resolve_ohos_planned_session_cache_dir(",
@@ -468,9 +469,18 @@ fn android_session_cache_dir_keeps_its_path() {
 #[test]
 fn devserver_raw_addr_parses_port_without_panicking() {
     let addr = devserver_raw_addr();
-    if cfg!(any(target_os = "android", target_env = "ohos")) {
+    if cfg!(target_os = "android") || cfg!(target_env = "ohos") {
         assert!(addr.is_some());
     }
+    let source = include_str!("lib.rs");
+    assert!(
+        source.contains("Some(format!(\"127.0.0.1:{}\", port).parse().unwrap())"),
+        "Android devserver_raw_addr must restore upstream parse().unwrap()"
+    );
+    assert!(
+        source.contains("raw.parse().ok()"),
+        "OHOS devserver_raw_addr keeps non-panicking parse"
+    );
 }
 
 /// UT: `session_cache_dir` delegates to the pure precedence helper on the current target.

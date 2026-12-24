@@ -864,13 +864,7 @@ struct ShortcutInner {
 
 /// Returns a detached hotkey value for backend unregistration.
 ///
-/// On desktop targets `HotKey` is `Copy`; on OHOS it carries an optional
-/// validation message and must be cloned.
-#[cfg(not(target_env = "ohos"))]
-fn hotkey_for_unregister(hotkey: &HotKey) -> HotKey {
-    *hotkey
-}
-
+/// On OHOS `HotKey` carries an optional validation message and must be cloned.
 #[cfg(target_env = "ohos")]
 fn hotkey_for_unregister(hotkey: &HotKey) -> HotKey {
     hotkey.clone()
@@ -881,6 +875,7 @@ fn hotkey_for_unregister(hotkey: &HotKey) -> HotKey {
 ///
 /// If unregistration fails the entry is kept (with its callbacks already
 /// updated) so the backend and registry stay in sync.
+#[cfg(any(target_env = "ohos", test))]
 fn remove_shortcut_entry<T, E: std::fmt::Display>(
     shortcuts: &mut HashMap<u32, T>,
     id: u32,
@@ -1021,17 +1016,32 @@ impl ShortcutRegistry {
     }
 
     pub(crate) fn remove_shortcut(&self, id: ShortcutHandle) {
-        let mut shortcuts = self.shortcuts.borrow_mut();
-        let manager = &self.manager;
-        remove_shortcut_entry(
-            &mut shortcuts,
-            id.id,
-            |entry| {
-                let _ = entry.callbacks.remove(id.number);
-            },
-            |entry| !entry.callbacks.is_empty(),
-            |entry| manager.unregister(hotkey_for_unregister(&entry.shortcut)),
-        );
+        #[cfg(target_env = "ohos")]
+        {
+            let mut shortcuts = self.shortcuts.borrow_mut();
+            let manager = &self.manager;
+            remove_shortcut_entry(
+                &mut shortcuts,
+                id.id,
+                |entry| {
+                    let _ = entry.callbacks.remove(id.number);
+                },
+                |entry| !entry.callbacks.is_empty(),
+                |entry| manager.unregister(hotkey_for_unregister(&entry.shortcut)),
+            );
+        }
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let mut shortcuts = self.shortcuts.borrow_mut();
+            if let Some(callbacks) = shortcuts.get_mut(&id.id) {
+                let _ = callbacks.callbacks.remove(id.number);
+                if callbacks.callbacks.is_empty() {
+                    if let Some(_shortcut) = shortcuts.remove(&id.id) {
+                        let _ = self.manager.unregister(_shortcut.shortcut);
+                    }
+                }
+            }
+        }
     }
 
     pub(crate) fn remove_all(&self) {
@@ -1057,9 +1067,7 @@ impl ShortcutRegistry {
         #[cfg(not(target_env = "ohos"))]
         {
             let hotkeys: Vec<_> = shortcuts.drain().map(|(_, v)| v.shortcut).collect();
-            if let Err(err) = self.manager.unregister_all(&hotkeys) {
-                tracing::error!("failed to unregister all global shortcuts: {err}");
-            }
+            let _ = self.manager.unregister_all(&hotkeys);
         }
     }
 }
@@ -1092,19 +1100,7 @@ impl IntoAccelerator for dioxus_html::KeyCode {
 #[cfg(not(target_env = "ohos"))]
 impl IntoAccelerator for &str {
     fn accelerator(&self) -> HotKey {
-        match HotKey::from_str(self) {
-            Ok(hotkey) => hotkey,
-            Err(err) => {
-                // Invalid shortcut strings degrade to an `Unidentified` sentinel
-                // instead of panicking; the warning keeps the parse error visible.
-                tracing::warn!(
-                    hotkey = %self,
-                    error = ?err,
-                    "invalid hotkey string; using Unidentified sentinel"
-                );
-                HotKey::new(None, Code::Unidentified)
-            }
-        }
+        HotKey::from_str(self).unwrap()
     }
 }
 

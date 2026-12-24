@@ -92,12 +92,13 @@ fullstack = [
   "dioxus-web?/mounted",
   "dioxus-web?/document"
 ]
-# `desktop` is only for non-OHOS desktop targets and has no cfg guard: enabling it on an
-# OHOS target still pulls the desktop runtime. OHOS apps use the `mobile` feature instead,
-# which pulls `dioxus-desktop` without the `tokio_runtime` feature. The workspace root
-# `Cargo.toml` default feature enables `desktop`, so OHOS builds pass `--no-default-features`
-# and `dx` injects `dioxus/mobile`.
-desktop = ["dep:dioxus-desktop", "dioxus-desktop/transparent", "dioxus-desktop/devtools", "dioxus-config-macro/desktop"]
+# `desktop` pulls the desktop runtime and has no cfg guard; on OHOS targets
+# `dioxus-desktop` is built without `tokio_runtime` (see the target dependency
+# tables below). OHOS apps use the `mobile` feature instead. non-OHOS targets
+# (including Android/iOS and desktop) keep the upstream `dioxus-desktop` default
+# features. The workspace root `Cargo.toml` default feature enables `desktop`, so
+# OHOS builds pass `--no-default-features` and `dx` injects `dioxus/mobile`.
+desktop = ["dep:dioxus-desktop", "dioxus-config-macro/desktop"]
 mobile = ["dep:dioxus-desktop", "dioxus-config-macro/mobile"]
 web = [
   "dep:dioxus-web",
@@ -123,14 +124,15 @@ third-party-renderer = []
 # OHOS autotest-only hooks forwarded to the desktop/mobile renderer.
 autotest = ["dioxus-desktop?/autotest"]
 
-[target.'cfg(any(target_env = "ohos", target_os = "android", target_os = "ios"))'.dependencies]
-# OHOS and other mobile targets launch without a tokio runtime; the desktop
-# runtime path is gated in packages/desktop/src/{webview.rs,file_upload.rs}.
-dioxus-desktop = { workspace = true, default-features = false, optional = true }
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+# non-OHOS targets keep the upstream `dioxus-desktop` default features
+# (`tokio_runtime`, `transparent`, `devtools`) across desktop and mobile targets.
+dioxus-desktop = { workspace = true, default-features = false, features = ["tokio_runtime", "transparent", "devtools"], optional = true }
 
-[target.'cfg(not(any(target_env = "ohos", target_os = "android", target_os = "ios")))'.dependencies]
-# Non-mobile desktops keep the `tokio_runtime` feature for async webview/protocol support.
-dioxus-desktop = { workspace = true, default-features = false, features = ["tokio_runtime"], optional = true }
+[target.'cfg(target_env = "ohos")'.dependencies]
+# OHOS launches without a tokio runtime; the desktop runtime path is gated in
+# packages/desktop/src/{webview.rs,file_upload.rs}.
+dioxus-desktop = { workspace = true, default-features = false, optional = true }
 
 [dev-dependencies]
 futures-util = { workspace = true }

@@ -18,10 +18,7 @@ impl WebAssetResolveError {
         if let Some(error) = value.dyn_ref::<js_sys::Error>() {
             WebAssetResolveError::from(error.clone())
         } else {
-            WebAssetResolveError::from(js_sys::Error::new(&format!(
-                "Expected a js_sys::Error, got: {:?}",
-                value
-            )))
+            unreachable!("Expected a js_sys::Error, got: {:?}", value)
         }
     }
 }
@@ -35,11 +32,7 @@ pub(crate) async fn resolve_web_asset(path: &str) -> Result<Vec<u8>, WebAssetRes
 
     let request = Request::new_with_str(&url).map_err(WebAssetResolveError::from_js_value)?;
 
-    let Some(window) = web_sys::window() else {
-        return Err(WebAssetResolveError::from(js_sys::Error::new(
-            "window is not available",
-        )));
-    };
+    let window = web_sys::window().unwrap();
     let response_promise = JsFuture::from(window.fetch_with_request(&request))
         .await
         .map_err(WebAssetResolveError::from_js_value)?;

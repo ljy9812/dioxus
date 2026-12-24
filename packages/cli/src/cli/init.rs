@@ -74,7 +74,9 @@ impl Init {
             self.name = Some(create::name_from_path(&self.path)?);
         }
 
-        create::check_init_path(&self.path)?;
+        if self.ohos {
+            create::check_init_path(&self.path)?;
+        }
 
         // Perform a connectivity check so we just don't it around doing nothing if there's a network error
         if self.template.is_none() {
@@ -106,44 +108,49 @@ impl Init {
         };
 
         let path = cargo_generate::generate(args)?;
-        create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?;
+        if create::should_adapt_ohos(&path, ohos_options.explicit_ohos) {
+            create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?;
+        } else {
+            _ = create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options);
+        }
         Ok(StructuredOutput::Success)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    /// UT source review: `Init::init` validates the path before creating the
-    /// destination directory and propagates `post_create` errors.
+    /// UT source review: OHOS `init --ohos` validates the destination path and
+    /// propagates `post_create` errors, while the non-OHOS path preserves the
+    /// upstream behavior of ignoring `post_create` errors.
     #[test]
-    fn init_validates_path_before_creating_directory() {
+    fn init_gates_strict_checks_to_ohos_path() {
         let source = include_str!("init.rs");
-        let resolve_idx = source
-            .find("create::resolve_dioxus_path(path)?")
-            .expect("Init::init must validate --dioxus-path");
-        let check_idx = source
+        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let ohos_gate = production
+            .find("if self.ohos {")
+            .expect("Init::init must gate check_init_path on --ohos");
+        let check_idx = production
             .find("create::check_init_path(&self.path)?")
             .expect("Init::init must call check_init_path");
-        let create_idx = source
+        let create_idx = production
             .find("std::fs::create_dir_all(&self.path)?")
             .expect("Init::init must create the directory");
-        let generate_idx = source
+        let generate_idx = production
             .find("cargo_generate::generate(args)?")
             .expect("Init::init must call cargo_generate::generate");
-        let post_idx = source
+        let ohos_post_idx = production
             .find("create::post_create(&path, &self.vcs.unwrap_or(Vcs::Git), &ohos_options)?")
-            .expect("Init::init must propagate post_create errors");
-        let ohos_idx = source
-            .find("explicit_ohos: self.ohos")
-            .expect("Init::init must forward --ohos");
+            .expect("OHOS init must propagate post_create errors");
+        let ignored_post = format!("_ = {}", "create::post_create");
+        let ignored_post_idx = production
+            .find(&ignored_post)
+            .expect("non-OHOS init must ignore post_create errors");
 
-        assert!(resolve_idx < check_idx);
+        assert!(ohos_gate < check_idx);
         assert!(check_idx < create_idx);
         assert!(create_idx < generate_idx);
-        assert!(generate_idx < post_idx);
-        assert!(ohos_idx < post_idx);
-        let discarded = format!("_ = {}", "create::post_create");
-        assert!(!source.contains(&discarded));
+        assert!(generate_idx < ohos_post_idx);
+        assert!(generate_idx < ignored_post_idx);
     }
 }
 

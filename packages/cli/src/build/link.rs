@@ -242,12 +242,18 @@ impl BuildRequest {
         // Android apps can take a long time to open, and a hot patch might've been issued in the interim,
         // making this hotpatch a failure.
         if !self.is_wasm_or_wasi() {
-            let stub_bytes = crate::build::create_undefined_symbol_stub(
+            let is_ohos = self.triple.environment == target_lexicon::Environment::Ohos;
+            let stub_result = crate::build::create_undefined_symbol_stub(
                 cache,
                 &object_files,
                 &self.triple,
                 *aslr_reference,
-            )?;
+            );
+            let stub_bytes = if is_ohos {
+                stub_result?
+            } else {
+                stub_result.expect("failed to resolve patch symbols")
+            };
 
             // Currently we're dropping stub.o in the exe dir, but should probably just move to a tempfile?
             let patch_file = self.main_exe()?.with_file_name("stub.o");
@@ -259,9 +265,13 @@ impl BuildRequest {
             for arg in &artifacts.workspace_rustc.link_args {
                 if arg.ends_with(".dylib") || arg.ends_with(".so") {
                     let path = PathBuf::from(arg);
-                    let file_name = path.file_name().with_context(|| {
-                        format!("linked library has no file name: {}", path.display())
-                    })?;
+                    let file_name = if is_ohos {
+                        path.file_name().with_context(|| {
+                            format!("linked library has no file name: {}", path.display())
+                        })?
+                    } else {
+                        path.file_name().unwrap()
+                    };
                     dylibs.push(self.frameworks_folder()?.join(file_name));
                 }
             }

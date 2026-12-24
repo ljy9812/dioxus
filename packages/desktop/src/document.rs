@@ -4,10 +4,14 @@ use dioxus_document::{
     create_element_in_head, Document, Eval, EvalError, Evaluator, LinkProps, MetaProps,
     ScriptProps, StyleProps,
 };
+#[cfg(any(target_env = "ohos", test))]
 use std::cell::RefCell;
+#[cfg(any(target_env = "ohos", test))]
 use std::rc::Rc;
 
-use generational_box::{AnyStorage, GenerationalBox, Owner, UnsyncStorage};
+#[cfg(any(target_env = "ohos", test))]
+use generational_box::Owner;
+use generational_box::{AnyStorage, GenerationalBox, UnsyncStorage};
 
 /// Code for the Dioxus channel used to communicate between the dioxus and javascript code
 pub const NATIVE_EVAL_JS: &str = include_str!("./js/native_eval.js");
@@ -16,6 +20,7 @@ pub const NATIVE_EVAL_JS: &str = include_str!("./js/native_eval.js");
 #[derive(Clone)]
 pub struct DesktopDocument {
     pub(crate) desktop_ctx: WeakDesktopContext,
+    #[cfg(any(target_env = "ohos", test))]
     failed_evaluators: Rc<RefCell<Vec<Owner>>>,
 }
 
@@ -24,6 +29,7 @@ impl DesktopDocument {
         let desktop_ctx = std::rc::Rc::downgrade(&desktop_ctx);
         Self {
             desktop_ctx,
+            #[cfg(any(target_env = "ohos", test))]
             failed_evaluators: Rc::new(RefCell::new(Vec::new())),
         }
     }
@@ -31,13 +37,25 @@ impl DesktopDocument {
 
 impl Document for DesktopDocument {
     fn eval(&self, js: String) -> Eval {
-        let Some(desktop_context) = self.desktop_ctx.upgrade() else {
-            tracing::warn!("document context dropped before eval");
-            let (evaluator, owner) = DesktopEvaluator::failed_boxed("window closed");
-            self.failed_evaluators.borrow_mut().push(owner);
-            return Eval::new(evaluator);
-        };
-        Eval::new(DesktopEvaluator::create(desktop_context, js))
+        #[cfg(not(target_env = "ohos"))]
+        {
+            Eval::new(DesktopEvaluator::create(
+                self.desktop_ctx
+                    .upgrade()
+                    .expect("Window to exist when document is alive"),
+                js,
+            ))
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let Some(desktop_context) = self.desktop_ctx.upgrade() else {
+                tracing::warn!("document context dropped before eval");
+                let (evaluator, owner) = DesktopEvaluator::failed_boxed("window closed");
+                self.failed_evaluators.borrow_mut().push(owner);
+                return Eval::new(evaluator);
+            };
+            Eval::new(DesktopEvaluator::create(desktop_context, js))
+        }
     }
 
     /// Sets the window title, logging a warning when the platform rejects it.
@@ -111,6 +129,7 @@ pub(crate) struct DesktopEvaluator {
 
 enum EvaluatorState {
     Live(Query<serde_json::Value>),
+    #[cfg(any(target_env = "ohos", test))]
     Failed(String),
 }
 
@@ -131,6 +150,7 @@ impl DesktopEvaluator {
     }
 
     /// Creates an evaluator that always reports a communication failure.
+    #[cfg(any(target_env = "ohos", test))]
     pub fn failed(reason: impl Into<String>) -> Self {
         Self {
             state: EvaluatorState::Failed(reason.into()),
@@ -138,6 +158,7 @@ impl DesktopEvaluator {
     }
 
     /// Creates an owned boxed evaluator that always reports a communication failure.
+    #[cfg(target_env = "ohos")]
     pub fn failed_boxed(reason: impl Into<String>) -> (GenerationalBox<Box<dyn Evaluator>>, Owner) {
         let owner = UnsyncStorage::owner();
         let boxed = owner.insert(Box::new(Self::failed(reason)) as Box<dyn Evaluator>);
@@ -154,6 +175,7 @@ impl Evaluator for DesktopEvaluator {
             EvaluatorState::Live(query) => query
                 .poll_result(cx)
                 .map_err(|e| EvalError::Communication(e.to_string())),
+            #[cfg(any(target_env = "ohos", test))]
             EvaluatorState::Failed(reason) => {
                 std::task::Poll::Ready(Err(EvalError::Communication(reason.clone())))
             }
@@ -169,6 +191,7 @@ impl Evaluator for DesktopEvaluator {
                 }
                 Ok(())
             }
+            #[cfg(any(target_env = "ohos", test))]
             EvaluatorState::Failed(reason) => Err(EvalError::Communication(reason.clone())),
         }
     }
@@ -182,6 +205,7 @@ impl Evaluator for DesktopEvaluator {
             EvaluatorState::Live(query) => query
                 .poll_recv(cx)
                 .map_err(|e| EvalError::Communication(e.to_string())),
+            #[cfg(any(target_env = "ohos", test))]
             EvaluatorState::Failed(reason) => {
                 std::task::Poll::Ready(Err(EvalError::Communication(reason.clone())))
             }
@@ -192,6 +216,7 @@ impl Evaluator for DesktopEvaluator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_env = "ohos")]
     use futures_util::FutureExt;
 
     /// UT for the failed evaluator state and dropped document context.
@@ -234,20 +259,40 @@ mod tests {
             desktop_ctx: std::rc::Weak::new(),
             failed_evaluators: Default::default(),
         };
-        let result = document
-            .eval("1".into())
-            .join::<serde_json::Value>()
-            .now_or_never()
-            .expect("failed eval should resolve immediately");
-        match result {
-            Err(EvalError::Communication(reason)) => {
-                assert!(
-                    reason.contains("window closed"),
-                    "unexpected reason: {reason}"
-                );
+        #[cfg(target_env = "ohos")]
+        {
+            let result = document
+                .eval("1".into())
+                .join::<serde_json::Value>()
+                .now_or_never()
+                .expect("failed eval should resolve immediately");
+            match result {
+                Err(EvalError::Communication(reason)) => {
+                    assert!(
+                        reason.contains("window closed"),
+                        "unexpected reason: {reason}"
+                    );
+                }
+                other => panic!("expected communication error, got {other:?}"),
             }
-            other => panic!("expected communication error, got {other:?}"),
         }
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let _ = document;
+            assert!(document.failed_evaluators.borrow().is_empty());
+        }
+    }
+
+    /// UT for upstream `eval` panic behavior on non-OHOS when the context is dropped.
+    #[cfg(not(target_env = "ohos"))]
+    #[test]
+    #[should_panic(expected = "Window to exist when document is alive")]
+    fn ut_dropped_document_eval_panics_like_upstream() {
+        let document = DesktopDocument {
+            desktop_ctx: std::rc::Weak::new(),
+            failed_evaluators: Default::default(),
+        };
+        let _ = document.eval("1".into());
     }
 
     /// Source assertion for `set_title` warn behavior and documentation.

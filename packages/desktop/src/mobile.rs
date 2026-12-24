@@ -38,8 +38,7 @@ pub extern "C" fn start_app() {
             }
 
             if main_fn_ptr.is_null() {
-                eprintln!("failed to find the `main` symbol in the current process");
-                std::process::abort();
+                panic!("Failed to find main symbol");
             }
 
             // Set the env vars that rust code might expect, passed off to us by the android app

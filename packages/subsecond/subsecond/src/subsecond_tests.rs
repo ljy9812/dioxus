@@ -1,10 +1,16 @@
 use super::*;
+#[cfg(target_env = "ohos")]
 use std::ffi::c_void;
 
 #[test]
 fn subsecond_anchor_symbol_and_offset() {
     assert_eq!(anchor_symbol_for(true), b"__dioxus_subsecond_anchor");
     assert_eq!(anchor_symbol_for(false), b"main");
+}
+
+#[cfg(target_env = "ohos")]
+#[test]
+fn subsecond_anchor_offset_valid() {
     assert_eq!(anchor_offset(0x2000, 0x1000), Ok(0x1000));
     assert_eq!(anchor_offset(0x1000, 0x1000), Ok(0));
 }
@@ -29,6 +35,7 @@ fn subsecond_aslr_reference_selection() {
     );
 }
 
+#[cfg(target_env = "ohos")]
 #[test]
 fn subsecond_anchor_offset_invalid() {
     let err = anchor_offset(0x1000, 0x2000).unwrap_err();
@@ -51,6 +58,7 @@ fn subsecond_anchor_offset_invalid() {
     );
 }
 
+#[cfg(target_env = "ohos")]
 #[test]
 fn subsecond_resolve_anchor_lookup_errors() {
     let missing = resolve_anchor_with(b"__dioxus_subsecond_anchor", || {
@@ -89,6 +97,7 @@ fn subsecond_resolve_anchor_lookup_errors() {
 
 /// UT for `anchor_offset` rejecting zero and regressed anchors.
 /// # Brief: zero link-time and runtime < link-time map to InvalidAnchor; valid offsets succeed.
+#[cfg(target_env = "ohos")]
 #[test]
 fn ut_anchor_offset_rejects_zero_and_regressed_anchor() {
     assert!(matches!(
@@ -110,6 +119,7 @@ fn ut_anchor_offset_rejects_zero_and_regressed_anchor() {
 
 /// UT for `resolve_anchor_with` mapping lookup failures to AnchorLookup.
 /// # Brief: lookup error reason and symbol are preserved in the PatchError.
+#[cfg(target_env = "ohos")]
 #[test]
 fn ut_resolve_anchor_with_maps_lookup_error() {
     let err = resolve_anchor_with(b"main", || Err("missing".to_string())).unwrap_err();
@@ -122,9 +132,9 @@ fn ut_resolve_anchor_with_maps_lookup_error() {
     );
 }
 
-/// UT source guard for the OHOS anchor symbol wiring.
-/// # Brief: production exports `OHOS_ANCHOR_SYMBOL`/`__dioxus_subsecond_anchor` and
-/// `runtime_main_address` is excluded on OHOS.
+/// UT source guard for the OHOS anchor symbol wiring and upstream non-OHOS path.
+/// # Brief: production exports `OHOS_ANCHOR_SYMBOL`/`__dioxus_subsecond_anchor`, OHOS uses
+/// `runtime_anchor_address`, and non-OHOS restores the upstream `MAIN_PTR` lookup.
 #[test]
 fn ut_ohos_anchor_guard() {
     let source = include_str!("lib.rs").replace("\r\n", "\n");
@@ -135,20 +145,32 @@ fn ut_ohos_anchor_guard() {
     assert!(production.contains("OHOS_ANCHOR_SYMBOL"));
     assert!(production.contains("__dioxus_subsecond_anchor"));
     let start = production
-        .find("fn runtime_main_address()")
-        .expect("runtime_main_address present");
-    let attr_start = production[..start]
-        .rfind("#[cfg")
-        .expect("runtime_main_address cfg present");
-    let attr_end = production[attr_start..]
-        .find(']')
-        .map(|offset| attr_start + offset)
-        .expect("cfg attribute ends");
-    let attr = &production[attr_start..=attr_end];
+        .find("pub fn aslr_reference()")
+        .expect("aslr_reference present");
+    let rest = &production[start..];
+    let end = rest.find("\n}").expect("aslr_reference ends");
+    let body = &rest[..end];
     assert!(
-        attr.contains("not(target_env = \"ohos\")"),
-        "runtime_main_address must exclude OHOS: {attr}"
+        body.contains("runtime_anchor_address"),
+        "OHOS aslr_reference must use the anchor: {body}"
     );
+    assert!(
+        body.contains("MAIN_PTR"),
+        "non-OHOS aslr_reference must restore upstream MAIN_PTR: {body}"
+    );
+    assert!(
+        body.contains("libc::dlsym"),
+        "non-OHOS aslr_reference must restore upstream dlsym: {body}"
+    );
+    for needle in [
+        "#[cfg(target_env = \"ohos\")]\n    #[error(\"Failed to resolve anchor symbol",
+        "#[cfg(target_env = \"ohos\")]\n    #[error(\"Invalid patch anchor address",
+    ] {
+        assert!(
+            production.contains(needle),
+            "OHOS-only PatchError variant gate missing: {needle}"
+        );
+    }
 }
 
 /// UT source guard for the OHOS hot-patch platform-limit documentation.

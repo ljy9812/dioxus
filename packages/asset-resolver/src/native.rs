@@ -82,6 +82,35 @@ pub(crate) fn find_rawfile_candidate(
 }
 
 /// Try to resolve the path of an asset from a given URI path.
+#[cfg(not(target_env = "ohos"))]
+fn resolve_asset_path_from_filesystem(path: &str) -> Option<PathBuf> {
+    // If the user provided a custom asset handler, then call it and return the response if the request was handled.
+    // The path is the first part of the URI, so we need to trim the leading slash.
+    let mut uri_path = PathBuf::from(
+        percent_encoding::percent_decode_str(path)
+            .decode_utf8()
+            .expect("expected URL to be UTF-8 encoded")
+            .as_ref(),
+    );
+
+    // If the asset doesn't exist, or starts with `/assets/`, then we'll try to serve out of the bundle
+    // This lets us handle both absolute and relative paths without being too "special"
+    // It just means that our macos bundle is a little "special" because we need to place an `assets`
+    // dir in the `Resources` dir.
+    //
+    // If there's no asset root, we use the cargo manifest dir as the root, or the current dir
+    if !uri_path.exists() || uri_path.starts_with("/assets/") {
+        let bundle_root = get_asset_root();
+        let relative_path = uri_path.strip_prefix("/").unwrap();
+        uri_path = bundle_root.join(relative_path);
+    }
+
+    // If the asset exists, return it
+    uri_path.exists().then_some(uri_path)
+}
+
+/// Try to resolve the path of an asset from a given URI path.
+#[cfg(target_env = "ohos")]
 fn resolve_asset_path_from_filesystem(path: &str) -> Option<PathBuf> {
     // If the user provided a custom asset handler, then call it and return the response if the request was handled.
     // The path is the first part of the URI, so we need to trim the leading slash.
@@ -203,6 +232,71 @@ pub fn serve_asset(path: &str) -> Result<Response<Vec<u8>>, AssetServeError> {
 
 /// Get the asset directory, following tauri/cargo-bundles directory discovery approach
 ///
+/// Currently supports:
+/// - [x] macOS
+/// - [x] iOS
+/// - [x] Windows
+/// - [x] Linux (appimage)
+/// - [x] Linux (rpm)
+/// - [x] Linux (deb)
+/// - [x] Android (returns current exe.)
+#[cfg(not(target_env = "ohos"))]
+#[allow(unreachable_code)]
+fn get_asset_root() -> PathBuf {
+    let cur_exe = std::env::current_exe().unwrap();
+
+    // In macOS bundles, the assets are in the `Resources` directory
+    if cfg!(target_os = "macos") {
+        return cur_exe
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("Resources");
+    }
+
+    // In linux bundles, the assets are placed in the lib/$product_name directory
+    // bin/
+    //   main
+    // lib/
+    //   $product_name/
+    //     assets/
+    if cfg!(target_os = "linux") {
+        if let Some(lib_dir) = cur_exe
+            .parent()
+            .and_then(|parent| parent.parent())
+            .map(|root| root.join("lib"))
+        {
+            // Try the product name from the compile-time env var first
+            if let Some(product_name) = dioxus_cli_config::product_name() {
+                let path = lib_dir.join(&product_name);
+                if path.exists() {
+                    return path;
+                }
+            }
+
+            // Fall back to scanning lib/ for a directory containing an `assets/` subfolder.
+            // This handles debug builds where DIOXUS_PRODUCT_NAME isn't baked in.
+            if let Ok(entries) = std::fs::read_dir(&lib_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() && path.join("assets").is_dir() {
+                        return path;
+                    }
+                }
+            }
+        }
+    }
+
+    // For all others, the structure looks like this:
+    // app.(exe/appimage)
+    //   main.exe
+    //   assets/
+    cur_exe.parent().unwrap().to_path_buf()
+}
+
+/// Get the asset directory, following tauri/cargo-bundles directory discovery approach
+///
 /// On OpenHarmony, assets live in the app's `rawfile` resource root and are
 /// read through the resource manager (or the debug override directory), not
 /// through a filesystem path. The returned directory is therefore only a
@@ -217,7 +311,7 @@ pub fn serve_asset(path: &str) -> Result<Response<Vec<u8>>, AssetServeError> {
 /// - [x] Linux (rpm)
 /// - [x] Linux (deb)
 /// - [x] Android (returns current exe.)
-#[allow(unreachable_code)]
+#[cfg(target_env = "ohos")]
 fn get_asset_root() -> Option<PathBuf> {
     let cur_exe = std::env::current_exe().ok()?;
 
@@ -227,45 +321,31 @@ fn get_asset_root() -> Option<PathBuf> {
         return Some(cur_exe.parent()?.parent()?.join("Resources"));
     }
 
-    // In linux bundles, the assets are placed in the lib/$product_name directory
-    // bin/
-    //   main
-    // lib/
-    //   $product_name/
-    //     assets/
-    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
-    {
-        if let Some(lib_dir) = cur_exe
-            .parent()
-            .and_then(|parent| parent.parent())
-            .map(|root| root.join("lib"))
-        {
-            // Try the product name from the compile-time env var first
-            if let Some(product_name) = dioxus_cli_config::product_name() {
-                let path = lib_dir.join(&product_name);
-                if path.exists() {
-                    return Some(path);
-                }
-            }
-
-            // Fall back to scanning lib/ for a directory containing an `assets/` subfolder.
-            // This handles debug builds where DIOXUS_PRODUCT_NAME isn't baked in.
-            if let Ok(entries) = std::fs::read_dir(&lib_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_dir() && path.join("assets").is_dir() {
-                        return Some(path);
-                    }
-                }
-            }
-        }
-    }
-
     // For all others, the structure looks like this:
     // app.(exe/appimage)
     //   main.exe
     //   assets/
     cur_exe.parent().map(Path::to_path_buf)
+}
+
+/// Get the mime type from a path-like string
+#[cfg(not(target_env = "ohos"))]
+fn get_mime_from_path(asset: &Path) -> std::io::Result<&'static str> {
+    if asset.extension().is_some_and(|ext| ext == "svg") {
+        return Ok("image/svg+xml");
+    }
+
+    match infer::get_from_path(asset)?.map(|f| f.mime_type()) {
+        Some(f) if f != "text/plain" => Ok(f),
+        _other => Ok(get_mime_by_ext(asset)),
+    }
+}
+
+/// Get the mime type from a URI using its extension
+#[cfg(not(target_env = "ohos"))]
+fn get_mime_by_ext(trimmed: &Path) -> &'static str {
+    let ext = trimmed.extension().as_ref().and_then(|ext| ext.to_str());
+    get_mime_from_ext(ext)
 }
 
 /// Get the mime type from a path-like string.
@@ -275,6 +355,7 @@ fn get_asset_root() -> Option<PathBuf> {
 /// extension are sniffed with `infer`; when sniffing yields nothing more
 /// specific than `text/plain` the unknown-extension fallback
 /// (`application/octet-stream`) is returned.
+#[cfg(target_env = "ohos")]
 fn get_mime_from_path(asset: &Path) -> std::io::Result<&'static str> {
     if let Some(ext) = asset.extension().and_then(|ext| ext.to_str()) {
         return Ok(get_mime_from_ext(Some(ext)));
@@ -286,12 +367,50 @@ fn get_mime_from_path(asset: &Path) -> std::io::Result<&'static str> {
     }
 }
 
-/// Get the mime type from a URI using its extension.
+/// Get the mime type from a URI using its extension
+#[cfg(not(target_env = "ohos"))]
+pub fn get_mime_from_ext(ext: Option<&str>) -> &'static str {
+    match ext {
+        // The common assets are all utf-8 encoded
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("svg") => "image/svg+xml; charset=utf-8",
+        Some("html") => "text/html; charset=utf-8",
+
+        // the rest... idk? probably not
+        Some("mjs") => "text/javascript; charset=utf-8",
+        Some("bin") => "application/octet-stream",
+        Some("csv") => "text/csv",
+        Some("ico") => "image/vnd.microsoft.icon",
+        Some("jsonld") => "application/ld+json",
+        Some("rtf") => "application/rtf",
+        Some("mp4") => "video/mp4",
+        // Assume HTML when a TLD is found for eg. `dioxus:://dioxuslabs.app` | `dioxus://hello.com`
+        Some(_) => "text/html; charset=utf-8",
+        // https://developer.mozilla.org/en-US/docs/Web/HTTP/Basics_of_HTTP/MIME_types/Common_types
+        // using octet stream according to this:
+        None => "application/octet-stream",
+    }
+}
+
+/// Get the mime type from a URI using its extension on OpenHarmony.
 ///
 /// Text-like types keep their UTF-8 charset; `ico` keeps its historical
 /// `image/vnd.microsoft.icon` value. Unknown extensions (including TLD-like
 /// fallbacks) and `None` return `application/octet-stream`.
+#[cfg(target_env = "ohos")]
 pub fn get_mime_from_ext(ext: Option<&str>) -> &'static str {
+    get_mime_from_ext_ohos(ext)
+}
+
+/// OpenHarmony extension table used by [`get_mime_from_ext`].
+///
+/// Text-like types keep their UTF-8 charset; `ico` keeps its historical
+/// `image/vnd.microsoft.icon` value. Unknown extensions (including TLD-like
+/// fallbacks) and `None` return `application/octet-stream`.
+#[cfg(any(target_env = "ohos", test))]
+pub(crate) fn get_mime_from_ext_ohos(ext: Option<&str>) -> &'static str {
     match ext {
         // The common assets are all utf-8 encoded
         Some("js") => "text/javascript; charset=utf-8",
@@ -504,17 +623,36 @@ mod tests {
     }
 
     /// UT for invalid percent-encoded UTF-8 in the filesystem path resolver.
-    /// # Brief: invalid encoding resolves to `None` without panicking.
+    /// # Brief: on OpenHarmony invalid encoding resolves to `None` without panicking.
+    #[cfg(target_env = "ohos")]
     #[test]
     fn ut_resolve_path_invalid_percent_utf8_returns_none() {
         assert_eq!(resolve_asset_path_from_filesystem("%FF"), None);
     }
 
+    /// UT for invalid percent-encoded UTF-8 in the filesystem path resolver.
+    /// # Brief: on non-OHOS targets upstream panics with the UTF-8 expectation message.
+    #[cfg(not(target_env = "ohos"))]
+    #[test]
+    #[should_panic(expected = "expected URL to be UTF-8 encoded")]
+    fn ut_resolve_path_invalid_percent_utf8_panics_upstream() {
+        let _ = resolve_asset_path_from_filesystem("%FF");
+    }
+
     /// UT for the asset root discovery helper.
-    /// # Brief: returns the executable parent without panicking.
+    /// # Brief: on OpenHarmony returns `Some` without panicking.
+    #[cfg(target_env = "ohos")]
     #[test]
     fn ut_get_asset_root_is_available() {
         assert!(get_asset_root().is_some());
+    }
+
+    /// UT for the asset root discovery helper.
+    /// # Brief: on non-OHOS targets returns the existing upstream `PathBuf` root.
+    #[cfg(not(target_env = "ohos"))]
+    #[test]
+    fn ut_get_asset_root_is_available() {
+        assert!(get_asset_root().exists());
     }
 
     /// UT for `normalize_ohos_asset_path`.
@@ -686,20 +824,50 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for (ext, expected) in table {
             assert!(seen.insert(*ext), "duplicate extension: {ext}");
-            assert_eq!(get_mime_from_ext(Some(ext)), *expected, "extension: {ext}");
+            assert_eq!(
+                get_mime_from_ext_ohos(Some(ext)),
+                *expected,
+                "extension: {ext}"
+            );
         }
         assert_eq!(
-            get_mime_from_ext(Some("unknownext")),
+            get_mime_from_ext_ohos(Some("unknownext")),
             "application/octet-stream"
         );
-        assert_eq!(get_mime_from_ext(Some("com")), "application/octet-stream");
+        assert_eq!(
+            get_mime_from_ext_ohos(Some("com")),
+            "application/octet-stream"
+        );
+        assert_eq!(get_mime_from_ext_ohos(None), "application/octet-stream");
+    }
+
+    /// UT for the upstream MIME extension mapping on non-OHOS targets.
+    /// # Brief: unknown extensions and TLD-like strings fall back to HTML, and svg keeps its charset.
+    #[cfg(not(target_env = "ohos"))]
+    #[test]
+    fn ut_get_mime_from_ext_matches_upstream() {
+        assert_eq!(
+            get_mime_from_ext(Some("js")),
+            "text/javascript; charset=utf-8"
+        );
+        assert_eq!(
+            get_mime_from_ext(Some("svg")),
+            "image/svg+xml; charset=utf-8"
+        );
+        assert_eq!(get_mime_from_ext(Some("png")), "text/html; charset=utf-8");
+        assert_eq!(get_mime_from_ext(Some("com")), "text/html; charset=utf-8");
+        assert_eq!(
+            get_mime_from_ext(Some("unknownext")),
+            "text/html; charset=utf-8"
+        );
         assert_eq!(get_mime_from_ext(None), "application/octet-stream");
     }
 
-    /// UT for `get_mime_from_path` consistency with the extension table.
+    /// UT for `get_mime_from_path` consistency with the OHOS extension table.
     /// # Brief: files with an extension use the extension table directly (including svg),
     /// unknown extensions fall back to octet-stream, and extension-less files are sniffed
     /// by content with `text/plain`/unknown sniff results falling back to octet-stream.
+    #[cfg(target_env = "ohos")]
     #[test]
     fn ut_get_mime_from_path_matches_ext_table() {
         let dir = temp_test_dir("mime-path");
@@ -739,6 +907,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// UT for `get_mime_from_path` on non-OHOS targets.
+    /// # Brief: svg short-circuits to `image/svg+xml`, unknown extensions fall back to the
+    /// upstream HTML mapping, and extension-less files are sniffed by content.
+    #[cfg(not(target_env = "ohos"))]
+    #[test]
+    fn ut_get_mime_from_path_matches_upstream() {
+        let dir = temp_test_dir("mime-path");
+        let png_bytes = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+        let cases: &[(&str, &[u8], &str)] = &[
+            ("a.png", b"not really png", "text/html; charset=utf-8"),
+            ("a.js", b"console.log(1)", "text/javascript; charset=utf-8"),
+            ("a.css", b"body{}", "text/css; charset=utf-8"),
+            ("a.html", b"<p>x</p>", "text/html"),
+            ("a.svg", b"<svg/>", "image/svg+xml"),
+            ("a.unknownext", b"opaque", "text/html; charset=utf-8"),
+        ];
+        let mime = |path: &Path| get_mime_from_path(path).expect("mime type should resolve");
+        for (name, contents, expected) in cases {
+            let path = dir.join(name);
+            std::fs::write(&path, contents).expect("write fixture");
+            assert_eq!(mime(&path), *expected, "fixture: {name}");
+        }
+
+        let noext_png = dir.join("noext_png");
+        std::fs::write(&noext_png, png_bytes).expect("write png fixture");
+        assert_eq!(mime(&noext_png), "image/png");
+
+        let noext_txt = dir.join("noext_txt");
+        std::fs::write(&noext_txt, b"hello world").expect("write txt fixture");
+        assert_eq!(mime(&noext_txt), "application/octet-stream");
+
+        let noext_bin = dir.join("noext_bin");
+        std::fs::write(&noext_bin, [0u8, 1, 2, 3, 4, 5]).expect("write bin fixture");
+        assert_eq!(mime(&noext_bin), "application/octet-stream");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Source assertion for `get_asset_root` documentation.
     /// # Brief: docs explain that OpenHarmony rawfile assets are not filesystem paths
     /// and the returned directory is not the rawfile root.
@@ -749,12 +956,12 @@ mod tests {
             .next()
             .unwrap();
         let start = production
-            .find("/// Get the asset directory")
-            .expect("get_asset_root docs present");
+            .find("/// On OpenHarmony, assets live in the app's `rawfile`")
+            .expect("OHOS get_asset_root docs present");
         let end = production[start..]
             .find("fn get_asset_root(")
             .map(|offset| start + offset)
-            .expect("get_asset_root follows docs");
+            .expect("OHOS get_asset_root follows docs");
         let docs = &production[start..end];
         assert!(docs.contains("OpenHarmony"), "docs: {docs}");
         assert!(docs.contains("rawfile"), "docs: {docs}");

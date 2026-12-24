@@ -4,7 +4,6 @@ use crate::{
     ipc::{IpcMethod, UserWindowEvent},
 };
 use dioxus_core::*;
-#[cfg(target_os = "windows")]
 use dioxus_document::eval;
 use std::any::Any;
 use tao::event::{Event, StartCause, WindowEvent};
@@ -27,7 +26,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
 
         match window_event {
             Event::NewEvents(StartCause::Init) => app.handle_start_cause_init(),
-            #[cfg(debug_assertions)]
             Event::LoopDestroyed => app.handle_loop_destroyed(),
             Event::WindowEvent {
                 event, window_id, ..
@@ -60,7 +58,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                 UserWindowEvent::HotReloadEvent(msg) => app.handle_hot_reload_msg(msg),
 
                 // Windows-only drag-n-drop fix events. We need to call the interpreter drag-n-drop code.
-                #[cfg(target_os = "windows")]
                 UserWindowEvent::WindowsDragDrop(id) => {
                     if let Some(webview) = app.webviews.get(&id) {
                         webview.dom.in_scope(ScopeId::ROOT, || {
@@ -68,7 +65,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                         });
                     }
                 }
-                #[cfg(target_os = "windows")]
                 UserWindowEvent::WindowsDragLeave(id) => {
                     if let Some(webview) = app.webviews.get(&id) {
                         webview.dom.in_scope(ScopeId::ROOT, || {
@@ -76,7 +72,6 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
                         });
                     }
                 }
-                #[cfg(target_os = "windows")]
                 UserWindowEvent::WindowsDragOver(id, x_pos, y_pos) => {
                     if let Some(webview) = app.webviews.get(&id) {
                         webview.dom.in_scope(ScopeId::ROOT, || {
@@ -111,39 +106,29 @@ pub fn launch_virtual_dom_blocking(virtual_dom: VirtualDom, mut desktop_config: 
 
 /// Launches the WebView and runs the event loop, with configuration and root props.
 pub fn launch_virtual_dom(virtual_dom: VirtualDom, desktop_config: Config) -> ! {
-    #[cfg(all(feature = "tokio_runtime", not(target_env = "ohos")))]
+    #[cfg(feature = "tokio_runtime")]
     {
         if let std::result::Result::Ok(handle) = tokio::runtime::Handle::try_current() {
-            if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread {
-                tracing::error!(
-                    "the tokio current-thread runtime does not work with dioxus event handling; falling back to blocking desktop launch"
-                );
-                launch_virtual_dom_blocking(virtual_dom, desktop_config);
-            } else {
-                launch_virtual_dom_blocking(virtual_dom, desktop_config);
-            }
+            assert_ne!(
+                handle.runtime_flavor(),
+                tokio::runtime::RuntimeFlavor::CurrentThread,
+                "The tokio current-thread runtime does not work with dioxus event handling"
+            );
+            launch_virtual_dom_blocking(virtual_dom, desktop_config);
         } else {
-            match tokio::runtime::Builder::new_multi_thread()
+            tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
-            {
-                std::result::Result::Ok(rt) => {
-                    rt.block_on(
-                        async move { launch_virtual_dom_blocking(virtual_dom, desktop_config) },
-                    )
-                }
-                std::result::Result::Err(err) => {
-                    tracing::error!(
-                        %err,
-                        "failed to build tokio runtime; falling back to blocking desktop launch"
-                    );
+                .unwrap()
+                .block_on(tokio::task::unconstrained(async move {
                     launch_virtual_dom_blocking(virtual_dom, desktop_config)
-                }
-            }
+                }));
+
+            unreachable!("The desktop launch function will never exit")
         }
     }
 
-    #[cfg(not(all(feature = "tokio_runtime", not(target_env = "ohos"))))]
+    #[cfg(not(feature = "tokio_runtime"))]
     {
         launch_virtual_dom_blocking(virtual_dom, desktop_config);
     }
@@ -171,10 +156,9 @@ pub fn launch(
 
 #[cfg(test)]
 mod tests {
-    /// Source assertion for panic-free `launch_virtual_dom` runtime selection.
-    /// # Brief: the function gates the tokio branch on non-OHOS, falls back to
-    /// `launch_virtual_dom_blocking` on current-thread runtimes and runtime build errors,
-    /// and contains no `.unwrap()`, `unreachable!` or `assert_ne!`.
+    /// Source assertion for upstream `launch_virtual_dom` runtime selection.
+    /// # Brief: restores upstream semantics: current-thread runtime asserts, multi-thread
+    /// runtime is built with `.unwrap()` and `unreachable!()` ends the launch path.
     #[test]
     fn ut_launch_virtual_dom_no_panic() {
         let source = include_str!("launch.rs");
@@ -187,63 +171,50 @@ mod tests {
             .map(|offset| start + offset)
             .expect("launch follows launch_virtual_dom");
         let body = &production[start..end];
-        assert!(!body.contains(".unwrap()"), "body: {body}");
-        assert!(!body.contains(".expect("), "body: {body}");
-        assert!(!body.contains("unreachable!"), "body: {body}");
-        assert!(!body.contains("assert_ne!"), "body: {body}");
-        assert!(!body.contains("panic!"), "body: {body}");
-        let compact: String = body
-            .chars()
-            .filter(|c| !c.is_whitespace() && *c != '/')
-            .collect();
+        assert!(body.contains("assert_ne!"), "body: {body}");
         assert!(
-            compact.contains("all(feature=\"tokio_runtime\",not(target_env=\"ohos\"))"),
+            body.contains(
+                "The tokio current-thread runtime does not work with dioxus event handling"
+            ),
+            "body: {body}"
+        );
+        assert!(body.contains("Builder::new_multi_thread()"), "body: {body}");
+        assert!(body.contains(".unwrap()"), "body: {body}");
+        assert!(body.contains("tokio::task::unconstrained"), "body: {body}");
+        assert!(body.contains("unreachable!"), "body: {body}");
+        assert!(
+            body.contains("The desktop launch function will never exit"),
             "body: {body}"
         );
         assert!(
-            compact.contains("not(all(feature=\"tokio_runtime\",not(target_env=\"ohos\")))"),
+            body.contains("#[cfg(feature = \"tokio_runtime\")]"),
             "body: {body}"
         );
         assert!(
-            compact.contains("launch_virtual_dom_blocking"),
+            body.contains("#[cfg(not(feature = \"tokio_runtime\"))]"),
             "body: {body}"
         );
         assert!(
-            compact.contains("RuntimeFlavor::CurrentThread"),
-            "body: {body}"
-        );
-        assert!(compact.contains("tracing::error!("), "body: {body}");
-        assert!(
-            compact.contains("Builder::new_multi_thread()"),
-            "body: {body}"
-        );
-        assert!(compact.contains("Err(err)=>"), "body: {body}");
-        assert!(
-            compact.contains("failedtobuildtokioruntime;fallingbacktoblockingdesktoplaunch"),
+            body.contains("launch_virtual_dom_blocking(virtual_dom, desktop_config);"),
             "body: {body}"
         );
         assert!(
-            compact.contains("fallingbacktoblockingdesktoplaunch"),
-            "body: {body}"
+            !body.contains("tracing::error!"),
+            "non-OHOS launch must not fall back silently: {body}"
         );
     }
 
     /// Source assertion for the Android entry trampoline in mobile.rs.
-    /// # Brief: a missing `main` symbol logs and aborts instead of panicking across FFI.
+    /// # Brief: restores upstream panic when the `main` symbol is missing.
     #[test]
     fn ut_mobile_start_app_no_panic_source() {
         let production = include_str!("mobile.rs")
             .split("#[cfg(test)]")
             .next()
             .unwrap();
-        assert!(!production.contains("panic!("), "production: {production}");
         assert!(
-            production.contains("std::process::abort()"),
-            "missing main symbol must abort explicitly"
-        );
-        assert!(
-            production.contains("failed to find the `main` symbol"),
-            "abort path must log a diagnostic"
+            production.contains("panic!(\"Failed to find main symbol\");"),
+            "production: {production}"
         );
     }
 }

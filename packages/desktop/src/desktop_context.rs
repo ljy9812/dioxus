@@ -173,14 +173,26 @@ impl DesktopService {
     pub fn new_window(&self, dom: VirtualDom, cfg: Config) -> PendingDesktopContext {
         let (window, context) = PendingWebview::new(dom, cfg);
 
-        let send_result = self
-            .shared
-            .proxy
-            .send_event(UserWindowEvent::NewWindow)
-            .map_err(|err| format!("{err:?}"));
-        dispatch_new_window(send_result, window, |window| {
-            self.shared.pending_webviews.borrow_mut().push(window)
-        });
+        #[cfg(not(target_env = "ohos"))]
+        {
+            self.shared
+                .proxy
+                .send_event(UserWindowEvent::NewWindow)
+                .unwrap();
+
+            self.shared.pending_webviews.borrow_mut().push(window);
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let send_result = self
+                .shared
+                .proxy
+                .send_event(UserWindowEvent::NewWindow)
+                .map_err(|err| format!("{err:?}"));
+            dispatch_new_window(send_result, window, |window| {
+                self.shared.pending_webviews.borrow_mut().push(window)
+            });
+        }
 
         context
     }
@@ -194,8 +206,17 @@ impl DesktopService {
     /// onmousedown: move |_| { desktop.drag_window(); }
     /// ```
     pub fn drag(&self) {
-        if let Err(err) = self.try_drag() {
-            tracing::warn!("{err}");
+        #[cfg(not(target_env = "ohos"))]
+        {
+            if self.window.fullscreen().is_none() {
+                _ = self.window.drag_window();
+            }
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            if let Err(err) = self.try_drag() {
+                tracing::warn!("{err}");
+            }
         }
     }
 
@@ -203,6 +224,7 @@ impl DesktopService {
     ///
     /// Returns `Ok(())` without doing anything when the window is fullscreen,
     /// and an error prefixed with `"failed to drag window: "` otherwise.
+    #[cfg(target_env = "ohos")]
     pub fn try_drag(&self) -> Result<(), String> {
         drag_outcome(self.window.fullscreen().is_some(), || {
             self.window.drag_window().map_err(|e| e.to_string())
@@ -230,13 +252,23 @@ impl DesktopService {
     /// `SubWindow` calls the OS destroy-window path. Window state persistence
     /// is disabled on OpenHarmony.
     pub fn close(&self) {
-        let _ = report_send_event(
-            self.shared
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let _ = self
+                .shared
                 .proxy
-                .send_event(UserWindowEvent::CloseWindow(self.id()))
-                .map_err(|err| format!("{err:?}")),
-            "close window",
-        );
+                .send_event(UserWindowEvent::CloseWindow(self.id()));
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let _ = report_send_event(
+                self.shared
+                    .proxy
+                    .send_event(UserWindowEvent::CloseWindow(self.id()))
+                    .map_err(|err| format!("{err:?}")),
+                "close window",
+            );
+        }
     }
 
     /// Close a particular window, given its ID
@@ -247,13 +279,23 @@ impl DesktopService {
     /// `SubWindow` destroys that window. Window state persistence is disabled
     /// on OpenHarmony.
     pub fn close_window(&self, id: WindowId) {
-        let _ = report_send_event(
-            self.shared
+        #[cfg(not(target_env = "ohos"))]
+        {
+            let _ = self
+                .shared
                 .proxy
-                .send_event(UserWindowEvent::CloseWindow(id))
-                .map_err(|err| format!("{err:?}")),
-            "close window",
-        );
+                .send_event(UserWindowEvent::CloseWindow(id));
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            let _ = report_send_event(
+                self.shared
+                    .proxy
+                    .send_event(UserWindowEvent::CloseWindow(id))
+                    .map_err(|err| format!("{err:?}")),
+                "close window",
+            );
+        }
     }
 
     /// change window to fullscreen
@@ -264,35 +306,67 @@ impl DesktopService {
     /// to `Borderless(None)` (the platform primary display) instead of a
     /// silent no-op.
     pub fn set_fullscreen(&self, fullscreen: bool) {
-        let monitor = self.window.current_monitor();
-        self.window
-            .set_fullscreen(fullscreen_target(fullscreen, monitor));
+        #[cfg(not(target_env = "ohos"))]
+        {
+            if let Some(handle) = &self.window.current_monitor() {
+                self.window.set_fullscreen(
+                    fullscreen.then_some(WryFullscreen::Borderless(Some(handle.clone()))),
+                );
+            }
+        }
+
+        #[cfg(target_env = "ohos")]
+        {
+            let monitor = self.window.current_monitor();
+            self.window
+                .set_fullscreen(fullscreen_target(fullscreen, monitor));
+        }
     }
 
     /// launch print modal
     pub fn print(&self) {
-        if let Err(err) = self.try_print() {
-            tracing::warn!("{err}");
+        #[cfg(not(target_env = "ohos"))]
+        {
+            if let Err(e) = self.webview.print() {
+                tracing::warn!("Open print modal failed: {e}");
+            }
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            if let Err(err) = self.try_print() {
+                tracing::warn!("{err}");
+            }
         }
     }
 
     /// Attempts to open the print modal.
     ///
     /// Errors are formatted as `"Open print modal failed: {err}"`.
+    #[cfg(target_env = "ohos")]
     pub fn try_print(&self) -> Result<(), String> {
         self.webview.print().map_err(print_error_message)
     }
 
     /// Set the zoom level of the webview
     pub fn set_zoom_level(&self, level: f64) {
-        if let Err(err) = self.try_set_zoom_level(level) {
-            tracing::warn!("{err}");
+        #[cfg(not(target_env = "ohos"))]
+        {
+            if let Err(e) = self.webview.zoom(level) {
+                tracing::warn!("Set webview zoom failed: {e}");
+            }
+        }
+        #[cfg(target_env = "ohos")]
+        {
+            if let Err(err) = self.try_set_zoom_level(level) {
+                tracing::warn!("{err}");
+            }
         }
     }
 
     /// Attempts to set the webview zoom level.
     ///
     /// Errors are formatted as `"Set webview zoom failed: {err}"`.
+    #[cfg(target_env = "ohos")]
     pub fn try_set_zoom_level(&self, level: f64) -> Result<(), String> {
         self.webview.zoom(level).map_err(zoom_error_message)
     }
@@ -469,11 +543,13 @@ impl IntoFuture for PendingDesktopContext {
 }
 
 /// Formats the error for opening the print modal.
+#[cfg(any(target_env = "ohos", test))]
 fn print_error_message(err: impl std::fmt::Display) -> String {
     format!("Open print modal failed: {err}")
 }
 
 /// Formats the error for changing the webview zoom level.
+#[cfg(any(target_env = "ohos", test))]
 fn zoom_error_message(err: impl std::fmt::Display) -> String {
     format!("Set webview zoom failed: {err}")
 }
@@ -482,6 +558,7 @@ fn zoom_error_message(err: impl std::fmt::Display) -> String {
 ///
 /// A fullscreen window cannot be dragged, so the operation succeeds without
 /// invoking `result`.
+#[cfg(any(target_env = "ohos", test))]
 fn drag_outcome(
     fullscreen: bool,
     result: impl FnOnce() -> Result<(), String>,
@@ -498,6 +575,7 @@ fn drag_outcome(
 /// Entering fullscreen uses the given monitor, or `Borderless(None)` (the
 /// platform primary display) when no monitor is available. Leaving fullscreen
 /// always returns `None`.
+#[cfg(any(target_env = "ohos", test))]
 fn fullscreen_target(
     fullscreen: bool,
     monitor: Option<tao::monitor::MonitorHandle>,
@@ -508,6 +586,7 @@ fn fullscreen_target(
 /// Reports the result of sending a window event.
 ///
 /// Returns `true` on success and logs `action` plus the error on failure.
+#[cfg(any(target_env = "ohos", test))]
 pub(crate) fn report_send_event(result: Result<(), impl std::fmt::Display>, action: &str) -> bool {
     match result {
         Ok(()) => true,
@@ -522,6 +601,7 @@ pub(crate) fn report_send_event(result: Result<(), impl std::fmt::Display>, acti
 ///
 /// A failed send drops `window` so the matching pending context resolves to a
 /// cancellation error.
+#[cfg(any(target_env = "ohos", test))]
 fn dispatch_new_window<W>(
     send_result: Result<(), impl std::fmt::Display>,
     window: W,

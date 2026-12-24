@@ -117,11 +117,11 @@ impl RunArgs {
                                     .map(|f| f.to_string_lossy())
                                     .unwrap_or_default(),
                             ),
+                            BuildStage::Linking => tracing::info!("Linking app"),
                             BuildStage::Initializing
                             | BuildStage::Compiling { .. }
                             | BuildStage::RunningBindgen
                             | BuildStage::OptimizingWasm
-                            | BuildStage::Linking
                             | BuildStage::Bundling
                             | BuildStage::RunningGradle
                             | BuildStage::RunningOhpm

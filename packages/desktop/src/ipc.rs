@@ -1,8 +1,7 @@
-#![allow(missing_docs)]
-
 use serde::{Deserialize, Serialize};
 use tao::window::WindowId;
 
+/// Events delivered to the desktop application event loop.
 #[non_exhaustive]
 #[derive(Debug, Clone)]
 pub enum UserWindowEvent {
@@ -13,18 +12,21 @@ pub enum UserWindowEvent {
     ))]
     GlobalHotKeyEvent(global_hotkey::GlobalHotKeyEvent),
 
+    /// A menu bar event from `muda`.
     #[cfg(all(
         any(target_os = "windows", target_os = "linux", target_os = "macos"),
         not(target_env = "ohos")
     ))]
     MudaMenuEvent(muda::MenuEvent),
 
+    /// A tray icon event.
     #[cfg(all(
         any(target_os = "windows", target_os = "linux", target_os = "macos"),
         not(target_env = "ohos")
     ))]
     TrayIconEvent(tray_icon::TrayIconEvent),
 
+    /// A tray icon menu event.
     #[cfg(all(
         any(target_os = "windows", target_os = "linux", target_os = "macos"),
         not(target_env = "ohos")
@@ -61,17 +63,25 @@ pub enum UserWindowEvent {
     Poll(WindowId),
 
     /// Handle an ipc message eminating from the window.postMessage of a given webview
-    Ipc { id: WindowId, msg: IpcMessage },
+    Ipc {
+        /// The window that sent the IPC message.
+        id: WindowId,
+        /// The decoded IPC message.
+        msg: IpcMessage,
+    },
 
     /// Handle a hotreload event, basically telling us to update our templates
     #[cfg(all(feature = "devtools", debug_assertions))]
     HotReloadEvent(dioxus_devtools::DevserverMsg),
 
     // Windows-only drag-n-drop fix events.
+    /// A Windows drag-and-drop completion event.
     #[cfg(target_os = "windows")]
     WindowsDragDrop(WindowId),
+    /// A Windows drag-and-drop hover event with cursor position.
     #[cfg(target_os = "windows")]
     WindowsDragOver(WindowId, i32, i32),
+    /// A Windows drag-and-drop leave event.
     #[cfg(target_os = "windows")]
     WindowsDragLeave(WindowId),
 

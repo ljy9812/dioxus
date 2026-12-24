@@ -70,9 +70,11 @@ struct OhosDoctorSection {
 }
 
 /// Resolve the OHOS doctor section from the rustlib directory and host tools.
-fn ohos_doctor_section(rustlib: &Path) -> OhosDoctorSection {
-    let tools = crate::build::get_ohos_tools();
-    let report = ohos_doctor_report(rustlib, tools.as_deref());
+fn ohos_doctor_section(
+    rustlib: &Path,
+    tools: Option<&crate::build::OhosTools>,
+) -> OhosDoctorSection {
+    let report = ohos_doctor_report(rustlib, tools);
     let ohos_toolchain_lines = ohos_toolchain_lines(&report);
     let ohos_hints = report
         .hints
@@ -427,23 +429,39 @@ impl Doctor {
             has_aarch64_apple_darwin = "✅";
         }
 
-        // OHOS
-        let OhosDoctorSection {
-            ohos_sdk_native,
-            ohos_hdc,
-            ohos_ohpm,
-            ohos_hvigorw,
-            ohos_cc,
-            ohos_cxx,
-            ohos_linker,
-            ohos_ar,
-            ohos_ranlib,
-            ohos_sysroot,
-            ohos_lldb_server,
-            ohos_devices,
-            ohos_hints,
-            ohos_toolchain_lines,
-        } = ohos_doctor_section(&rustlib);
+        use crate::styles::*;
+
+        // OHOS: only probe and render the OHOS section when OHOS tools are
+        // actually available on this machine.
+        let ohos_tools = crate::build::get_ohos_tools();
+        let (ohos_section, ohos_toolchain_lines, ohos_setup_line) = if let Some(tools) =
+            ohos_tools.as_deref()
+        {
+            let OhosDoctorSection {
+                ohos_sdk_native,
+                ohos_hdc,
+                ohos_ohpm,
+                ohos_hvigorw,
+                ohos_cc,
+                ohos_cxx,
+                ohos_linker,
+                ohos_ar,
+                ohos_ranlib,
+                ohos_sysroot,
+                ohos_lldb_server,
+                ohos_devices,
+                ohos_hints,
+                ohos_toolchain_lines,
+            } = ohos_doctor_section(&rustlib, Some(tools));
+            let section = format!(
+                    "\n\n{LINK_STYLE}OHOS{LINK_STYLE:#}\n sdk native: {HINT_STYLE}{ohos_sdk_native}{HINT_STYLE:#}\n hdc: {HINT_STYLE}{ohos_hdc}{HINT_STYLE:#}\n ohpm: {HINT_STYLE}{ohos_ohpm}{HINT_STYLE:#}\n hvigorw: {HINT_STYLE}{ohos_hvigorw}{HINT_STYLE:#}\n cc: {HINT_STYLE}{ohos_cc}{HINT_STYLE:#}\n cxx: {HINT_STYLE}{ohos_cxx}{HINT_STYLE:#}\n linker: {HINT_STYLE}{ohos_linker}{HINT_STYLE:#}\n ar: {HINT_STYLE}{ohos_ar}{HINT_STYLE:#}\n ranlib: {HINT_STYLE}{ohos_ranlib}{HINT_STYLE:#}\n sysroot: {HINT_STYLE}{ohos_sysroot}{HINT_STYLE:#}\n lldb-server: {HINT_STYLE}{ohos_lldb_server}{HINT_STYLE:#}\n devices: {HINT_STYLE}{ohos_devices}{HINT_STYLE:#}\n{ohos_hints}",
+                );
+            let toolchain_lines = format!("\n{ohos_toolchain_lines}");
+            let setup_line = "\n OHOS: install DevEco Studio (SDK auto-detected; or set DEVECO_HOME / OHOS_SDK_NATIVE), companion deps via DIOXUS_OHOS_ABILITY_SRC, and run `dx doctor` to verify".to_string();
+            (section, toolchain_lines, setup_line)
+        } else {
+            (String::new(), String::new(), String::new())
+        };
 
         // Rust tool paths
         let mut rustc_path = "not found".to_string();
@@ -463,7 +481,6 @@ impl Doctor {
         // - current rust version and rust-related things
         // - installed toolchains
         // -
-        use crate::styles::*;
         println!(
             r#"{LINK_STYLE}Setup{LINK_STYLE:#}
  {GLOW_STYLE}Web{GLOW_STYLE:#}: wasm-bindgen, wasm-opt, and TailwindCSS are downloaded automatically
@@ -472,8 +489,7 @@ impl Doctor {
  {GLOW_STYLE}macOS{GLOW_STYLE:#}: all tools should be installed by default
  {GLOW_STYLE}Windows{GLOW_STYLE:#}: install the webview2 binary
  {GLOW_STYLE}Linux{GLOW_STYLE:#}: Install libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev libudev-dev libayatana-appindicator3-dev libxdo-dev libglib2.0-dev
- {GLOW_STYLE}nix{GLOW_STYLE:#}: Make sure all tools are in your path (codesign, ld, etc.)
- OHOS: install DevEco Studio (SDK auto-detected; or set DEVECO_HOME / OHOS_SDK_NATIVE), companion deps via DIOXUS_OHOS_ABILITY_SRC, and run `dx doctor` to verify
+ {GLOW_STYLE}nix{GLOW_STYLE:#}: Make sure all tools are in your path (codesign, ld, etc.){ohos_setup_line}
 
 {LINK_STYLE}Rust{LINK_STYLE:#}
  Rustc version: {HINT_STYLE}{rustc_version}{HINT_STYLE:#}
@@ -507,22 +523,7 @@ impl Doctor {
  ndk: {HINT_STYLE}{ndk}{HINT_STYLE:#}
  adb: {HINT_STYLE}{adb}{HINT_STYLE:#}
  emulator: {HINT_STYLE}{emulator}{HINT_STYLE:#}
- java_home: {HINT_STYLE}{java_home}{HINT_STYLE:#}
-
-{LINK_STYLE}OHOS{LINK_STYLE:#}
- sdk native: {HINT_STYLE}{ohos_sdk_native}{HINT_STYLE:#}
- hdc: {HINT_STYLE}{ohos_hdc}{HINT_STYLE:#}
- ohpm: {HINT_STYLE}{ohos_ohpm}{HINT_STYLE:#}
- hvigorw: {HINT_STYLE}{ohos_hvigorw}{HINT_STYLE:#}
- cc: {HINT_STYLE}{ohos_cc}{HINT_STYLE:#}
- cxx: {HINT_STYLE}{ohos_cxx}{HINT_STYLE:#}
- linker: {HINT_STYLE}{ohos_linker}{HINT_STYLE:#}
- ar: {HINT_STYLE}{ohos_ar}{HINT_STYLE:#}
- ranlib: {HINT_STYLE}{ohos_ranlib}{HINT_STYLE:#}
- sysroot: {HINT_STYLE}{ohos_sysroot}{HINT_STYLE:#}
- lldb-server: {HINT_STYLE}{ohos_lldb_server}{HINT_STYLE:#}
- devices: {HINT_STYLE}{ohos_devices}{HINT_STYLE:#}
-{ohos_hints}
+ java_home: {HINT_STYLE}{java_home}{HINT_STYLE:#}{ohos_section}
 
 {LINK_STYLE}Toolchains{LINK_STYLE:#}
  {HINT_STYLE}{has_wasm32_unknown_unknown}{HINT_STYLE:#} wasm32-unknown-unknown {HINT_STYLE}(web){HINT_STYLE:#}
@@ -533,8 +534,7 @@ impl Doctor {
  {HINT_STYLE}{has_x86_64_apple_ios}{HINT_STYLE:#} x86_64-apple-ios {HINT_STYLE}(iOS){HINT_STYLE:#}
  {HINT_STYLE}{has_aarch64_apple_ios}{HINT_STYLE:#} aarch64-apple-ios {HINT_STYLE}(iOS){HINT_STYLE:#}
  {HINT_STYLE}{has_aarch64_apple_ios_sim}{HINT_STYLE:#} aarch64-apple-ios-sim {HINT_STYLE}(iOS){HINT_STYLE:#}
- {HINT_STYLE}{has_aarch64_apple_darwin}{HINT_STYLE:#} aarch64-apple-darwin {HINT_STYLE}(iOS){HINT_STYLE:#}
-{ohos_toolchain_lines}
+ {HINT_STYLE}{has_aarch64_apple_darwin}{HINT_STYLE:#} aarch64-apple-darwin {HINT_STYLE}(iOS){HINT_STYLE:#}{ohos_toolchain_lines}
 
 Get help: {LINK_STYLE}https://discord.gg/XgGxMSkvUM{LINK_STYLE:#}
 More info: {LINK_STYLE}https://dioxuslabs.com/learn/0.7/{LINK_STYLE:#}
@@ -699,7 +699,7 @@ mod tests {
             "{toolchain_lines}"
         );
 
-        let section = ohos_doctor_section(dir.path());
+        let section = ohos_doctor_section(dir.path(), crate::build::get_ohos_tools().as_deref());
         assert!(!section.ohos_sdk_native.is_empty());
         assert!(!section.ohos_hdc.is_empty());
         assert!(!section.ohos_ohpm.is_empty());

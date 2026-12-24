@@ -676,8 +676,7 @@ fn ut_into_accelerator_invalid_string_does_not_panic() {
 }
 
 /// UT for the non-OHOS `IntoAccelerator for &str` invalid string behaviour.
-/// # Brief: an invalid hotkey string degrades to the `Unidentified` sentinel without panicking,
-/// while a valid chord parses to its key and modifiers.
+/// # Brief: restores upstream panic behavior for invalid hotkey strings while valid chords parse.
 #[cfg(all(
     not(target_env = "ohos"),
     any(
@@ -691,30 +690,44 @@ fn ut_into_accelerator_invalid_string_does_not_panic() {
     )
 ))]
 #[test]
-fn ut_invalid_hotkey_string_uses_unidentified() {
+#[should_panic]
+fn ut_invalid_hotkey_string_panics_like_upstream() {
+    use super::IntoAccelerator;
+
+    let _ = "NotAKey".accelerator();
+}
+
+/// UT for the non-OHOS `IntoAccelerator for &str` valid chord behaviour.
+#[cfg(all(
+    not(target_env = "ohos"),
+    any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    )
+))]
+#[test]
+fn ut_valid_hotkey_string_parses_chord() {
     use super::IntoAccelerator;
     use super::{Code, HotKey};
     use global_hotkey::hotkey::Modifiers;
-
-    let invalid = "NotAKey".accelerator();
-    assert_eq!(invalid.key, Code::Unidentified);
-    assert_eq!(invalid, HotKey::new(None, Code::Unidentified));
-
-    let empty = "".accelerator();
-    assert_eq!(empty, HotKey::new(None, Code::Unidentified));
 
     let valid = "Ctrl+Shift+A".accelerator();
     assert_eq!(valid.key, Code::KeyA);
     assert!(valid.mods.contains(Modifiers::CONTROL));
     assert!(valid.mods.contains(Modifiers::SHIFT));
     assert!(!valid.mods.contains(Modifiers::ALT));
+    assert_eq!(valid, HotKey::from_str("Ctrl+Shift+A").unwrap());
 }
 
 /// Source assertion for the non-OHOS `IntoAccelerator for &str` implementation.
-/// # Brief: the non-OHOS impl matches `HotKey::from_str` with a tracing warning and
-/// `Unidentified` fallback, and never calls `.unwrap()`.
+/// # Brief: restores upstream `HotKey::from_str(self).unwrap()` behavior.
 #[test]
-fn ut_non_ohos_into_accelerator_no_unwrap() {
+fn ut_non_ohos_into_accelerator_uses_upstream_unwrap() {
     let production = include_str!("shortcut.rs")
         .split("#[cfg(test)]")
         .next()
@@ -727,14 +740,12 @@ fn ut_non_ohos_into_accelerator_no_unwrap() {
         .map(|offset| start + offset)
         .expect("IntoModifiersState follows the impl");
     let body = &production[start..end];
-    assert!(body.contains("HotKey::from_str(self)"), "body: {body}");
-    assert!(body.contains("tracing::warn!"), "body: {body}");
     assert!(
-        body.contains("HotKey::new(None, Code::Unidentified)"),
+        body.contains("HotKey::from_str(self).unwrap()"),
         "body: {body}"
     );
-    assert!(!body.contains(".unwrap()"), "body: {body}");
-    assert!(!body.contains(".expect("), "body: {body}");
+    assert!(!body.contains("tracing::warn!"), "body: {body}");
+    assert!(!body.contains("Code::Unidentified"), "body: {body}");
 }
 
 /// Source assertion for the OHOS shortcut model's pressed-only semantics.

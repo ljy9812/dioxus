@@ -39,8 +39,8 @@ fn ohos_cargo_target_uses_rustls_without_native_tls() {
 
     let android = target_dependency_block(desktop, r#"target_os = "android""#);
     let android_tungstenite = tungstenite_line(&android);
-    assert!(!android_tungstenite.contains("features"));
-    assert!(!android.contains("rustls"));
+    assert!(android_tungstenite.contains("features = [\"rustls\"]"));
+    assert!(android.contains("rustls"));
     assert!(!android.contains("native-tls"));
 }
 
