@@ -1,7 +1,7 @@
 From 9c9e69655be675f7ea55b09e8bef26fad3c8d321 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 21:41:30 +0800
-Subject: [PATCH 171/190] fix(desktop): address r6 p2 audit findings and cargo
+Subject: [PATCH 171/191] fix(desktop): address r6 p2 audit findings and cargo
  fmt
 
 ---

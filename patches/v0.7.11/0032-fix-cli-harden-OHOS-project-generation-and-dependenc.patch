@@ -1,7 +1,7 @@
 From 2e258ce60a653d3435c166696fb5e9b5c52fd1e1 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 16:51:51 +0800
-Subject: [PATCH 032/190] fix(cli): harden OHOS project generation and
+Subject: [PATCH 032/191] fix(cli): harden OHOS project generation and
  dependency state (phase 2 group 3)
 
 ---

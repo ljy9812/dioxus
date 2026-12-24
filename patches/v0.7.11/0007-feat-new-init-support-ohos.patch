@@ -1,7 +1,7 @@
 From b5ce484151bcb8ef451011f60044cdd12b4a6833 Mon Sep 17 00:00:00 2001
 From: richerfu <southorange0929@foxmail.com>
 Date: Fri, 13 Mar 2026 18:02:07 +0800
-Subject: [PATCH 007/190] feat: new/init support ohos
+Subject: [PATCH 007/191] feat: new/init support ohos
 
 ---
  packages/cli/src/cli/create.rs | 315 ++++++++++++++++++++++++++++++++-

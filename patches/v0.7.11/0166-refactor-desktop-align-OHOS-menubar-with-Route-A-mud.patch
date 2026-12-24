@@ -1,7 +1,7 @@
 From e3a19c012b84db58564e49f8d84f77352a4c3e8a Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 21:12:50 +0800
-Subject: [PATCH 166/190] refactor(desktop): align OHOS menubar with Route A
+Subject: [PATCH 166/191] refactor(desktop): align OHOS menubar with Route A
  muda API (tasks 3.1-3.8)
 
 ---

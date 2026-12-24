@@ -1,7 +1,7 @@
 From 3b0b93c68d6ac508120e09f868c4c445e9e1ae15 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 23:39:33 +0800
-Subject: [PATCH 187/190] fix(cli): align desktop dependency guard, gate
+Subject: [PATCH 187/191] fix(cli): align desktop dependency guard, gate
  test-only wrappers, format r6 p5 files
 
 ---

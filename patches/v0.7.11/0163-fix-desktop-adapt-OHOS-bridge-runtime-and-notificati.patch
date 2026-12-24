@@ -1,7 +1,7 @@
 From 5b35312992c77c827a460187d36a2a9804784b41 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 20:50:56 +0800
-Subject: [PATCH 163/190] fix(desktop): adapt OHOS bridge runtime and
+Subject: [PATCH 163/191] fix(desktop): adapt OHOS bridge runtime and
  notification authorization wrappers
 
 ---

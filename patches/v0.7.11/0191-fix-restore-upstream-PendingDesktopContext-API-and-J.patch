@@ -1,0 +1,423 @@
+From de67e4426135ea4ceb4e822eb29a5bc45332de3e Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Thu, 24 Dec 2026 10:18:47 +0800
+Subject: [PATCH 191/191] fix: restore upstream PendingDesktopContext API and
+ JoinError variant
+
+- Restore PendingDesktopContext::resolve/try_resolve/IntoFuture to the
+  upstream v0.7.11 signatures and remove PendingWindowError.
+- Update examples and runner tests to use try_resolve().
+- Restore NativeAssetResolveError::JoinError behind
+  cfg(all(feature = "native", not(target_env = "ohos"))) with a
+  non-OHOS optional tokio dependency.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ Cargo.lock                                    |   1 +
+ examples/08-apis/multiwindow.rs               |   4 +-
+ .../08-apis/multiwindow_with_tray_icon.rs     |   4 +-
+ .../example-ohos-runner/src/tests/window.rs   |   4 +-
+ packages/asset-resolver/Cargo.toml            |   4 +
+ packages/asset-resolver/src/lib.rs            |   5 +
+ packages/desktop/src/config.rs                |   3 +-
+ packages/desktop/src/desktop_context.rs       | 149 +++++++-----------
+ packages/desktop/src/lib.rs                   |   3 +-
+ packages/desktop/src/webview.rs               |  11 +-
+ 10 files changed, 86 insertions(+), 102 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 8e0d116d323934481997473bb1eed357ba3ccff2..00da0376d4d7d231d75b2ef40eb451e9b59c6991 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3299,6 +3299,7 @@ dependencies = [
+  "percent-encoding",
+  "serde_json",
+  "thiserror 2.0.18",
++ "tokio",
+  "tracing",
+  "wasm-bindgen-futures",
+  "web-sys",
+diff --git a/examples/08-apis/multiwindow.rs b/examples/08-apis/multiwindow.rs
+index b2724c88ca0f91c740b7933d8a9f4b46aeeaafe1..8af84ad64ec0f09d1b450eaccf5cf41088041623 100644
+--- a/examples/08-apis/multiwindow.rs
++++ b/examples/08-apis/multiwindow.rs
+@@ -42,8 +42,8 @@ pub fn app() -> Element {
+         let cfg = Default::default();
+         let pending = window.new_window(VirtualDom::new(popup), cfg);
+         spawn(async move {
+-            if let Err(err) = pending.resolve().await {
+-                dioxus::logger::tracing::warn!("failed to create popup window: {err}");
++            if let Err(err) = pending.try_resolve().await {
++                dioxus::logger::tracing::warn!("failed to create popup window: {err:?}");
+             }
+         });
+     };
+diff --git a/examples/08-apis/multiwindow_with_tray_icon.rs b/examples/08-apis/multiwindow_with_tray_icon.rs
+index 0b4ed464c4f0fb0471a815797e3f9e57cb7fdc2f..a170da1e8a6242bd5c9449e74577733e24237028 100644
+--- a/examples/08-apis/multiwindow_with_tray_icon.rs
++++ b/examples/08-apis/multiwindow_with_tray_icon.rs
+@@ -60,8 +60,8 @@ pub fn app() -> Element {
+                 let cfg = Default::default();
+                 let pending = window.new_window(VirtualDom::new(popup), cfg);
+                 spawn(async move {
+-                    if let Err(err) = pending.resolve().await {
+-                        dioxus::logger::tracing::warn!("failed to create popup window: {err}");
++                    if let Err(err) = pending.try_resolve().await {
++                        dioxus::logger::tracing::warn!("failed to create popup window: {err:?}");
+                     }
+                 });
+             },
+diff --git a/examples/ohos/example-ohos-runner/src/tests/window.rs b/examples/ohos/example-ohos-runner/src/tests/window.rs
+index 674a6bb583f44258564cd1218b831f5b211330e6..a87c2c3d5b2e4f1cbfb101b4f80b18aebd99e8c1 100644
+--- a/examples/ohos/example-ohos-runner/src/tests/window.rs
++++ b/examples/ohos/example-ohos-runner/src/tests/window.rs
+@@ -133,7 +133,7 @@ async fn resolve_pending(
+     pending: dioxus::mobile::PendingDesktopContext,
+     wait: Duration,
+ ) -> Result<dioxus::mobile::DesktopContext, String> {
+-    match timeout::with_timeout(wait, pending.resolve()).await {
++    match timeout::with_timeout(wait, pending.try_resolve()).await {
+         Some(Ok(context)) => Ok(context),
+         Some(Err(_canceled)) => Err("new_window resolved with Err(Canceled)".to_string()),
+         None => Err(format!(
+@@ -423,7 +423,7 @@ pub fn visible() -> TestFuture {
+             .with_ohos_window_label("   ")
+             .with_ohos_window_kind(WindowKind::SubWindow);
+         let pending = dioxus::mobile::window().new_window(VirtualDom::new(popup), blank_cfg);
+-        match timeout::with_timeout(Duration::from_secs(2), pending.resolve()).await {
++        match timeout::with_timeout(Duration::from_secs(2), pending.try_resolve()).await {
+             Some(Err(_canceled)) => {}
+             Some(Ok(_context)) => {
+                 return TestOutcome::Fail(
+diff --git a/packages/asset-resolver/Cargo.toml b/packages/asset-resolver/Cargo.toml
+index fe84b6ec116f3669550aa107a6bd6fd873a95b1f..17658f937368bdde1cf6710aee27633d0aad80e4 100644
+--- a/packages/asset-resolver/Cargo.toml
++++ b/packages/asset-resolver/Cargo.toml
+@@ -30,6 +30,9 @@ ndk = { version = "0.9.0" }
+ ndk-sys = { version = "0.6.0" }
+ ndk-context = { version = "0.1.1" }
+ 
++[target.'cfg(not(target_env = "ohos"))'.dependencies]
++tokio = { workspace = true, features = ["rt"], optional = true }
++
+ [target.'cfg(target_env = "ohos")'.dependencies]
+ openharmony-ability-plugin-resource = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-resource", optional = true }
+ tracing = { workspace = true, optional = true }
+@@ -47,6 +50,7 @@ native = [
+     "dep:percent-encoding",
+     "dep:infer",
+     "dep:dioxus-cli-config",
++    "dep:tokio",
+     "dep:openharmony-ability-plugin-resource",
+     "dep:tracing",
+ ]
+diff --git a/packages/asset-resolver/src/lib.rs b/packages/asset-resolver/src/lib.rs
+index 39151624468fadcf33c2054157035d83643d49a8..0cac01df1fc3302f365cddd135d3c197acf3c1ae 100644
+--- a/packages/asset-resolver/src/lib.rs
++++ b/packages/asset-resolver/src/lib.rs
+@@ -212,6 +212,11 @@ pub enum NativeAssetResolveError {
+     /// An I/O error occurred while reading the asset from the filesystem.
+     #[error("Failed to read asset: {0}")]
+     IoError(#[from] std::io::Error),
++
++    /// The asset resolver failed to complete and could not be joined.
++    #[cfg(all(feature = "native", not(target_env = "ohos")))]
++    #[error("Asset resolver join failed: {0}")]
++    JoinError(tokio::task::JoinError),
+ }
+ 
+ /// An error that occurs when resolving an asset on the web.
+diff --git a/packages/desktop/src/config.rs b/packages/desktop/src/config.rs
+index b04ecddcf5dec214619a1fd80c4648aa4e00fffd..eae005d9bb53841a6da243ff3b7d69aa57ee1070 100644
+--- a/packages/desktop/src/config.rs
++++ b/packages/desktop/src/config.rs
+@@ -185,7 +185,8 @@ impl Config {
+     /// non-empty label/title, and the app's `module_name`. A label that is
+     /// empty or whitespace-only is rejected and makes
+     /// `PendingDesktopContext::resolve().await` (and awaiting the pending
+-    /// context directly) return `Err(PendingWindowError::Failed(message))`.
++    /// context directly) panic with `"Failed to resolve pending desktop context"`.
++    /// Use `PendingDesktopContext::try_resolve()` to observe `Err(Canceled)`.
+     #[cfg(target_env = "ohos")]
+     pub fn with_ohos_window_label(mut self, label: impl Into<String>) -> Self {
+         self.ohos_window_label = Some(label.into());
+diff --git a/packages/desktop/src/desktop_context.rs b/packages/desktop/src/desktop_context.rs
+index 330a6aa41ca1fd8e35e1fe995fd17498a3718e65..310278b449b97d64b199af18985d3c9f9d254f6c 100644
+--- a/packages/desktop/src/desktop_context.rs
++++ b/packages/desktop/src/desktop_context.rs
+@@ -134,12 +134,13 @@ impl DesktopService {
+     /// `new_window` default to `SubWindow`; explicitly creating a `UIAbility`
+     /// child window requires a desktop form device, a non-empty label/title and
+     /// the app's `module_name`. Invalid configuration or window/webview build
+-    /// failure does not crash the app: `PendingDesktopContext::resolve()` and
+-    /// `IntoFuture` return `Err(PendingWindowError::Failed(message))`; a closed
+-    /// creation event channel returns `Err(PendingWindowError::Canceled)`.
+-    /// On OpenHarmony window state persistence is disabled, the main window
+-    /// cannot be hidden at the window level, and undecorated windows do not
+-    /// display a title.
++    /// failure does not crash the event loop, but the pending context's sender is
++    /// dropped: `PendingDesktopContext::resolve()` (and awaiting the pending
++    /// context directly) panics with `"Failed to resolve pending desktop context"`.
++    /// Use `PendingDesktopContext::try_resolve()` to observe `Err(Canceled)`
++    /// instead. On OpenHarmony window state persistence is disabled, the main
++    /// window cannot be hidden at the window level, and undecorated windows do
++    /// not display a title.
+     ///
+     /// # Example
+     ///
+@@ -157,8 +158,7 @@ impl DesktopService {
+     /// // Create and wait for the window
+     /// let window = dioxus::desktop::window()
+     ///     .new_window(dom, Default::default())
+-    ///     .await
+-    ///     .expect("window creation was canceled");
++    ///     .await;
+     /// // Fullscreen the new window
+     /// window.set_fullscreen(true);
+     /// # }
+@@ -428,54 +428,38 @@ fn is_main_thread() -> bool {
+ /// let pending_context = dioxus::desktop::window().new_window(dom, Default::default());
+ ///
+ /// // Wait for the context to be created
+-/// let window = pending_context.await.expect("window creation was canceled");
++/// let window = pending_context.await;
+ ///
+ /// // Now control the window
+ /// window.set_fullscreen(true);
+ /// # }
+ /// ```
+ pub struct PendingDesktopContext {
+-    pub(crate) receiver: futures_channel::oneshot::Receiver<Result<DesktopContext, String>>,
++    pub(crate) receiver: futures_channel::oneshot::Receiver<DesktopContext>,
+ }
+ 
+-/// Error returned when a pending window could not be created.
+-#[derive(Debug, Clone, PartialEq, Eq)]
+-pub enum PendingWindowError {
+-    /// The window creation request was canceled before completion.
+-    Canceled,
+-    /// The window failed to build with the given reason.
+-    Failed(String),
+-}
+-
+-impl std::fmt::Display for PendingWindowError {
+-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        match self {
+-            PendingWindowError::Canceled => f.write_str("window creation was canceled"),
+-            PendingWindowError::Failed(message) => {
+-                write!(f, "window creation failed: {message}")
+-            }
+-        }
+-    }
+-}
+-
+-impl std::error::Error for PendingWindowError {}
+-
+ impl PendingDesktopContext {
+-    /// Resolves the pending context into a [`DesktopContext`].
++    /// Resolve the pending context into a [`DesktopContext`].
+     ///
+-    /// Returns `Err(PendingWindowError::Failed(_))` when the window failed to
+-    /// build and `Err(PendingWindowError::Canceled)` when creation was canceled.
+-    pub async fn resolve(self) -> Result<DesktopContext, PendingWindowError> {
+-        match self.receiver.await {
+-            Ok(Ok(context)) => Ok(context),
+-            Ok(Err(message)) => Err(PendingWindowError::Failed(message)),
+-            Err(_) => Err(PendingWindowError::Canceled),
+-        }
++    /// ## Panics
++    ///
++    /// Panics if the pending context could not be resolved (for example, when
++    /// window creation failed or was canceled). Use [`Self::try_resolve`] to
++    /// handle that case without panicking.
++    pub async fn resolve(self) -> DesktopContext {
++        self.try_resolve()
++            .await
++            .expect("Failed to resolve pending desktop context")
++    }
++
++    /// Try to resolve the pending context into a [`DesktopContext`].
++    pub async fn try_resolve(self) -> Result<DesktopContext, futures_channel::oneshot::Canceled> {
++        self.receiver.await
+     }
+ }
+ 
+ impl IntoFuture for PendingDesktopContext {
+-    type Output = Result<DesktopContext, PendingWindowError>;
++    type Output = DesktopContext;
+ 
+     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
+ 
+@@ -562,64 +546,51 @@ mod tests {
+         future.as_mut().poll(&mut context)
+     }
+ 
+-    /// UT for `PendingDesktopContext::resolve` and `IntoFuture` on a dropped sender.
+-    /// # Brief: canceled window creation resolves to `Err(Canceled)` without panic.
++    /// UT for `PendingDesktopContext::try_resolve` and `IntoFuture` on a dropped sender.
++    /// # Brief: canceled window creation resolves to `Err(Canceled)` via `try_resolve`
++    /// and panics through `IntoFuture`.
+     #[test]
+-    fn ut_pending_desktop_context_resolve_returns_err_when_canceled() {
+-        let (sender, receiver) =
+-            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
++    fn ut_pending_desktop_context_try_resolve_returns_err_when_canceled() {
++        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
+         drop(sender);
+         let pending = PendingDesktopContext { receiver };
+         assert!(matches!(
+-            poll_once(pending.resolve()),
+-            Poll::Ready(Err(PendingWindowError::Canceled))
++            poll_once(pending.try_resolve()),
++            Poll::Ready(Err(_canceled))
+         ));
+ 
+-        let (sender, receiver) =
+-            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
++        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
+         drop(sender);
+         let pending = PendingDesktopContext { receiver };
+-        assert!(matches!(
+-            poll_once(pending.into_future()),
+-            Poll::Ready(Err(PendingWindowError::Canceled))
+-        ));
++        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++            poll_once(pending.into_future())
++        }));
++        assert!(
++            outcome.is_err(),
++            "awaiting a canceled pending context must panic"
++        );
+     }
+ 
+-    /// UT for `PendingDesktopContext::resolve` with a failed creation message.
+-    /// # Brief: a failed build resolves to `Err(Failed(message))` preserving the message.
++    /// UT for `PendingDesktopContext::resolve` panic and pending states.
++    /// # Brief: `resolve` panics when creation was canceled, and a live sender
++    /// leaves `try_resolve` pending.
+     #[test]
+-    fn ut_pending_desktop_context_resolve_returns_failed_with_message() {
+-        let (sender, receiver) =
+-            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
+-        assert!(sender.send(Err("boom".to_string())).is_ok());
++    fn ut_pending_desktop_context_resolve_panics_when_canceled() {
++        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
++        drop(sender);
+         let pending = PendingDesktopContext { receiver };
+-        assert!(matches!(
+-            poll_once(pending.resolve()),
+-            Poll::Ready(Err(PendingWindowError::Failed(message))) if message == "boom"
+-        ));
++        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++            poll_once(pending.resolve())
++        }));
++        assert!(
++            outcome.is_err(),
++            "resolve on a canceled pending context must panic"
++        );
+ 
+-        let (sender, receiver) =
+-            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
+-        assert!(sender.send(Err("boom".to_string())).is_ok());
++        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
+         let pending = PendingDesktopContext { receiver };
+-        assert!(matches!(
+-            poll_once(pending.into_future()),
+-            Poll::Ready(Err(PendingWindowError::Failed(message))) if message == "boom"
+-        ));
+-    }
+-
+-    /// UT for `PendingWindowError` display strings.
+-    /// # Brief: canceled and failed variants format with the documented prefixes.
+-    #[test]
+-    fn ut_pending_window_error_display() {
+-        assert_eq!(
+-            PendingWindowError::Canceled.to_string(),
+-            "window creation was canceled"
+-        );
+-        assert_eq!(
+-            PendingWindowError::Failed("boom".to_string()).to_string(),
+-            "window creation failed: boom"
+-        );
++        assert!(matches!(poll_once(pending.try_resolve()), Poll::Pending));
++        drop(sender);
+     }
+ 
+     /// UT for `drag_outcome` on a fullscreen window.
+@@ -682,7 +653,7 @@ mod tests {
+     }
+ 
+     /// UT for the pending window cancellation path.
+-    /// # Brief: dropping a pending window after a failed send resolves the pending context to Err(Canceled).
++    /// # Brief: dropping a pending window after a failed send resolves `try_resolve` to `Err(Canceled)`.
+     #[test]
+     fn ut_new_window_send_failure_cancels_pending() {
+         let (window, pending) = PendingWebview::new(
+@@ -696,8 +667,8 @@ mod tests {
+         assert!(!sent);
+         assert!(pushed.is_empty());
+         assert!(matches!(
+-            poll_once(pending.resolve()),
+-            Poll::Ready(Err(PendingWindowError::Canceled))
++            poll_once(pending.try_resolve()),
++            Poll::Ready(Err(_canceled))
+         ));
+     }
+ 
+diff --git a/packages/desktop/src/lib.rs b/packages/desktop/src/lib.rs
+index 2588cac966b3ae52f3587170e3c7c275eafcbffc..0af5b542eef9e50c263ecd02b83ef0e5fe53a1ab 100644
+--- a/packages/desktop/src/lib.rs
++++ b/packages/desktop/src/lib.rs
+@@ -111,8 +111,7 @@ pub use assets::AssetRequest;
+ pub use config::{Config, WindowCloseBehaviour};
+ pub use default_icon::{default_icon, icon_from_memory, icon_from_path};
+ pub use desktop_context::{
+-    window, DesktopContext, DesktopService, PendingDesktopContext, PendingWindowError,
+-    WeakDesktopContext,
++    window, DesktopContext, DesktopService, PendingDesktopContext, WeakDesktopContext,
+ };
+ pub use event_handlers::WryEventHandler;
+ pub use hooks::*;
+diff --git a/packages/desktop/src/webview.rs b/packages/desktop/src/webview.rs
+index 48ac1e29ad241879436d70b30a7e53f69d368355..4ebec96238ac1919b8e56ee63398a1d2e99865b9 100644
+--- a/packages/desktop/src/webview.rs
++++ b/packages/desktop/src/webview.rs
+@@ -879,7 +879,7 @@ impl SynchronousEventResponse {
+ pub(crate) struct PendingWebview {
+     dom: VirtualDom,
+     cfg: Config,
+-    sender: futures_channel::oneshot::Sender<Result<DesktopContext, String>>,
++    sender: futures_channel::oneshot::Sender<DesktopContext>,
+ }
+ 
+ impl PendingWebview {
+@@ -897,7 +897,7 @@ impl PendingWebview {
+         let cx = window
+             .dom
+             .in_scope(ScopeId::ROOT, consume_context::<Rc<DesktopService>>);
+-        _ = self.sender.send(Ok(cx));
++        _ = self.sender.send(cx);
+ 
+         window
+     }
+@@ -911,7 +911,10 @@ impl PendingWebview {
+         let window = match WebviewInstance::try_new(cfg, dom, shared.clone(), false) {
+             Ok(window) => window,
+             Err(error) => {
+-                _ = sender.send(Err(error.clone()));
++                // Dropping the sender cancels the pending context so callers
++                // using `try_resolve` observe `Err(Canceled)`.
++                tracing::warn!("failed to create OHOS window: {error}");
++                drop(sender);
+                 return Err(error);
+             }
+         };
+@@ -919,7 +922,7 @@ impl PendingWebview {
+         let cx = window
+             .dom
+             .in_scope(ScopeId::ROOT, consume_context::<Rc<DesktopService>>);
+-        _ = sender.send(Ok(cx));
++        _ = sender.send(cx);
+ 
+         Ok(window)
+     }

@@ -1,7 +1,7 @@
 From 60b8b4c202ac5b2ea2fabebd730b418de6c7af54 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:39:47 +0800
-Subject: [PATCH 081/190] fix(desktop): replace panic paths in webview,
+Subject: [PATCH 081/191] fix(desktop): replace panic paths in webview,
  document, element and protocol with errors
 
 ---

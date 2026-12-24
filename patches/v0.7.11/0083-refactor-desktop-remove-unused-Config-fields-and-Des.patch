@@ -1,7 +1,7 @@
 From 7ed9ebfffbdf850dc4dc497cc98dd2809fc10f91 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:49:13 +0800
-Subject: [PATCH 083/190] refactor(desktop): remove unused Config fields and
+Subject: [PATCH 083/191] refactor(desktop): remove unused Config fields and
  DesktopDataTransfer
 
 ---

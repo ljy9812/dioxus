@@ -1,7 +1,7 @@
 From e03a5f5e8bf3f34cadca86239c9198cf1a80f923 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 15:02:21 +0800
-Subject: [PATCH 090/190] test: satisfy clippy in default_icon unit tests
+Subject: [PATCH 090/191] test: satisfy clippy in default_icon unit tests
 
 ---
  packages/desktop/src/default_icon.rs | 6 +++---

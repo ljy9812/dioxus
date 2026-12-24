@@ -1,7 +1,7 @@
 From 865e76cafb00a83984d800160ae05a8cfdee289f Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 20:27:30 +0800
-Subject: [PATCH 047/190] feat(cli): generate OHOS FFI plugin registration
+Subject: [PATCH 047/191] feat(cli): generate OHOS FFI plugin registration
 
 ---
  .../cli/assets/ohos/ffi/ManganisFfiPlugin.ets |  30 ++++

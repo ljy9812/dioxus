@@ -1,7 +1,7 @@
 From ab0729c96fce4795ceeeb940d62b46988161e8d2 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 23:19:04 +0800
-Subject: [PATCH 184/190] feat(cli): update stale OHOS scaffold dependency pins
+Subject: [PATCH 184/191] feat(cli): update stale OHOS scaffold dependency pins
  in place (r6 p5 task 11)
 
 ---

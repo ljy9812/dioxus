@@ -1,7 +1,7 @@
 From 815302977684f07b1f30d9bf6987f062f7bd340b Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 20:47:42 +0800
-Subject: [PATCH 052/190] ohos p3 group 9: hot-patch device staging and
+Subject: [PATCH 052/191] ohos p3 group 9: hot-patch device staging and
  fallback
 
 ---

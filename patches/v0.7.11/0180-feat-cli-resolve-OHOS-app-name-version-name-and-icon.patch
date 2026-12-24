@@ -1,7 +1,7 @@
 From 9e5d8c9b7caa78be721f3b30850aa4d6cb8cb909 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 23:13:10 +0800
-Subject: [PATCH 180/190] feat(cli): resolve OHOS app name, version name and
+Subject: [PATCH 180/191] feat(cli): resolve OHOS app name, version name and
  icon metadata (r6 p5 task 7)
 
 ---

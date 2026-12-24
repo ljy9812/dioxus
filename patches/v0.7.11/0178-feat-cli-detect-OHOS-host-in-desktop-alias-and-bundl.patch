@@ -1,7 +1,7 @@
 From d2d8aaf29e66ea5876c5739afcb4e8de47ddae95 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 23:05:53 +0800
-Subject: [PATCH 178/190] feat(cli): detect OHOS host in desktop alias and
+Subject: [PATCH 178/191] feat(cli): detect OHOS host in desktop alias and
  bundle format (r6 p5 task 5)
 
 Co-Authored-By: Claude <noreply@anthropic.com>
