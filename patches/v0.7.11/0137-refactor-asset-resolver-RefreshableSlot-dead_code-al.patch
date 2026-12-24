@@ -1,7 +1,7 @@
 From 158ef3327722d35242a09ba3acb29aa329489c88 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 16:30:24 +0800
-Subject: [PATCH 137/189] =?UTF-8?q?refactor(asset-resolver):=20=E6=B8=85?=
+Subject: [PATCH 137/190] =?UTF-8?q?refactor(asset-resolver):=20=E6=B8=85?=
  =?UTF-8?q?=E7=90=86=20RefreshableSlot=20=E4=B8=8E=E6=97=A0=E4=BE=9D?=
  =?UTF-8?q?=E6=8D=AE=20dead=5Fcode=20allow?=
 MIME-Version: 1.0

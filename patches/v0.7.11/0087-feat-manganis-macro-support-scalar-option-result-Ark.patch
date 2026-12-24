@@ -1,7 +1,7 @@
 From 4f23680ae9bc94267924a5e906c734dce02fcf7d Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:53:37 +0800
-Subject: [PATCH 087/189] feat(manganis-macro): support scalar/option/result
+Subject: [PATCH 087/190] feat(manganis-macro): support scalar/option/result
  ArkTS FFI types
 
 ---

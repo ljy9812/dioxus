@@ -1,7 +1,7 @@
 From c81c73e3e2931fc1fa7f8b5cc584480ad7d1382c Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 21:46:05 +0800
-Subject: [PATCH 172/189] docs(r6-p2): sync design and docs with
+Subject: [PATCH 172/190] docs(r6-p2): sync design and docs with
  thread/snapshot semantics
 
 ---

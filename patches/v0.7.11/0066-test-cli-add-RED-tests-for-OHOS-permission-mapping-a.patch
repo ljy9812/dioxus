@@ -1,7 +1,7 @@
 From 31369cbb2a40423eaf83d13c7cb9bf9ae32fce59 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 12:19:28 +0800
-Subject: [PATCH 066/189] test(cli): add RED tests for OHOS permission mapping
+Subject: [PATCH 066/190] test(cli): add RED tests for OHOS permission mapping
  and deep link host validation
 
 ---

@@ -1,7 +1,7 @@
 From fc8222b803099f84eb7b2bbc79032d7e36dba5ca Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 17:42:50 +0800
-Subject: [PATCH 039/189] test(cli): cover OHOS phase 2 paths and record host
+Subject: [PATCH 039/190] test(cli): cover OHOS phase 2 paths and record host
  verification (phase 2 group 11)
 
 ---

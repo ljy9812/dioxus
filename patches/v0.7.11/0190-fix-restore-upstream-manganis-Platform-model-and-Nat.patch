@@ -1,0 +1,131 @@
+From 6e00c8ffd4f389a5d1353bbbf5048efa1b8011ba Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Thu, 24 Dec 2026 10:09:44 +0800
+Subject: [PATCH 190/190] fix: restore upstream manganis Platform model and
+ NativeFileHover::current
+
+Restore public API items deleted in earlier cleanup commits:
+- manganis-core: Platform, PlatformFlags, PlatformIdentifiers (+ Hash import)
+- dioxus-desktop: NativeFileHover event field and current()
+
+Use #[expect(dead_code)] on the upstream-only public items to keep the
+source-hygiene test and clippy -D warnings green.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ packages/desktop/src/file_upload.rs        | 17 +++++--
+ packages/manganis/manganis-core/src/ffi.rs | 53 ++++++++++++++++++++++
+ 2 files changed, 66 insertions(+), 4 deletions(-)
+
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index 373e69d91eab6d9888d9b848d15210cc0ed651f4..bdabb8c281751a9280568e67caf15f100c7df311 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -478,15 +478,23 @@ impl HasFormData for DesktopFormData {
+ 
+ #[derive(Default, Clone)]
+ pub struct NativeFileHover {
++    event: Rc<RefCell<Option<DragDropEvent>>>,
+     paths: Rc<RefCell<Vec<PathBuf>>>,
+ }
+ impl NativeFileHover {
+     pub fn set(&self, event: DragDropEvent) {
+-        match event {
+-            DragDropEvent::Enter { paths, .. } => self.paths.borrow_mut().clone_from(&paths),
+-            DragDropEvent::Drop { paths, .. } => self.paths.borrow_mut().clone_from(&paths),
++        match &event {
++            DragDropEvent::Enter { paths, .. } => self.paths.borrow_mut().clone_from(paths),
++            DragDropEvent::Drop { paths, .. } => self.paths.borrow_mut().clone_from(paths),
+             _ => {}
+         }
++        self.event.borrow_mut().replace(event);
++    }
++
++    /// Returns the most recent native drag/drop event recorded for upstream API parity.
++    #[expect(dead_code)]
++    pub fn current(&self) -> Option<DragDropEvent> {
++        self.event.borrow_mut().clone()
+     }
+ 
+     pub fn current_paths(&self) -> Vec<PathBuf> {
+@@ -743,7 +751,8 @@ impl NativeFileData for DesktopFileData {
+     }
+ }
+ 
+-#[allow(dead_code)]
++/// Marker type kept for upstream API parity; the private module does not re-export it.
++#[expect(dead_code)]
+ pub struct DesktopDataTransfer {}
+ 
+ #[cfg(test)]
+diff --git a/packages/manganis/manganis-core/src/ffi.rs b/packages/manganis/manganis-core/src/ffi.rs
+index e39963569e3ed3da550e475701ef29dd7a89910a..2b07150b1e4b6ff9521d9c2484dc9e11e3773451 100644
+--- a/packages/manganis/manganis-core/src/ffi.rs
++++ b/packages/manganis/manganis-core/src/ffi.rs
+@@ -2,6 +2,7 @@ use crate::BundledAsset;
+ use const_serialize::{ConstStr, SerializeConst};
+ use const_serialize_08 as const_serialize;
+ use serde::{Deserialize, Serialize};
++use std::hash::Hash;
+ 
+ /// Unified symbol data that can represent both assets and permissions
+ ///
+@@ -29,6 +30,58 @@ pub enum SymbolData {
+     OhosPlugin(OhosPluginMetadata),
+ }
+ 
++/// Platform categories for permission mapping
++#[repr(u8)]
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SerializeConst)]
++pub enum Platform {
++    Android,
++    Ios,
++    Macos,
++}
++
++/// Bit flags for supported platforms
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SerializeConst)]
++pub struct PlatformFlags(u8);
++
++impl PlatformFlags {
++    pub const fn new() -> Self {
++        Self(0)
++    }
++}
++
++impl Default for PlatformFlags {
++    fn default() -> Self {
++        Self::new()
++    }
++}
++
++impl PlatformFlags {
++    pub const fn with_platform(mut self, platform: Platform) -> Self {
++        self.0 |= 1 << platform as u8;
++        self
++    }
++
++    pub const fn supports(&self, platform: Platform) -> bool {
++        (self.0 & (1 << platform as u8)) != 0
++    }
++
++    pub const fn all() -> Self {
++        Self(0b000111) // Android + iOS + macOS
++    }
++
++    pub const fn mobile() -> Self {
++        Self(0b000011) // Android + iOS
++    }
++}
++
++/// Platform-specific permission identifiers
++#[derive(Debug, Clone, PartialEq, Eq, Hash)]
++pub struct PlatformIdentifiers {
++    pub android: Option<ConstStr>,
++    pub ios: Option<ConstStr>,
++    pub macos: Option<ConstStr>,
++}
++
+ /// Metadata describing an Android plugin artifact (.aar) that must be copied into the host Gradle project.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, SerializeConst, Serialize, Deserialize)]
+ pub struct AndroidArtifactMetadata {

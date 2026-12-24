@@ -1,7 +1,7 @@
 From 05ae31dec2a033e3a9a2a3e9bc9f96de35a42110 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:50:45 +0800
-Subject: [PATCH 085/189] fix(subsecond): lazily select OHOS anchor reference
+Subject: [PATCH 085/190] fix(subsecond): lazily select OHOS anchor reference
 
 ---
  packages/subsecond/subsecond/src/lib.rs | 71 +++++++++++++++++--------

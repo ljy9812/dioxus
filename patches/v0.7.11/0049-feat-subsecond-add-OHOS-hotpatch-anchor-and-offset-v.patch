@@ -1,7 +1,7 @@
 From bf52618f5a4b3174d44bdf5588728de843ad4e93 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 20:35:32 +0800
-Subject: [PATCH 049/189] feat(subsecond): add OHOS hotpatch anchor and offset
+Subject: [PATCH 049/190] feat(subsecond): add OHOS hotpatch anchor and offset
  validation
 
 ---

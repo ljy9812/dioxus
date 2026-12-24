@@ -1,7 +1,7 @@
 From 92ec69ecace19ffb61c9a9d557965b9d1789bee0 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 23:17:26 +0800
-Subject: [PATCH 183/189] feat(cli): clarify OHOS RunningOhpm stage wording (r6
+Subject: [PATCH 183/190] feat(cli): clarify OHOS RunningOhpm stage wording (r6
  p5 task 10)
 
 ---

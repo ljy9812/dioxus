@@ -5,7 +5,7 @@
                      "tag":  "v0.7.11",
                      "commit":  "0527dab1d1a1da1a34a8eee08499d05ba737cd3b"
                  },
-    "sourceCommit":  "c2aa2aa527487536a91773ae3fd1c6e558d0874d",
+    "sourceCommit":  "6e00c8ffd4f389a5d1353bbbf5048efa1b8011ba",
     "includedPaths":  [
                           "Cargo.toml",
                           "Cargo.lock",
@@ -17,948 +17,953 @@
     "patches":  [
                     {
                         "file":  "0001-feat-add-ohos-support.patch",
-                        "sha256":  "f35f223e42cccacb392dcda7f8e5e3f101d4189520841a766c8619477a98f16b",
+                        "sha256":  "d4f0201b8372a2019d826d837b7da92cf63de5a7d4cdab211677220016d6fe5d",
                         "subject":  "feat: add ohos support"
                     },
                     {
                         "file":  "0002-fix-js-crash.patch",
-                        "sha256":  "dda652bc87a7fe5fbce2168436271f824eedf62517d958ce19807a54755bb2d3",
+                        "sha256":  "5a8d7ca2460d920ac723d748badef83c31d035d6698631f774823220572513b5",
                         "subject":  "fix: js crash"
                     },
                     {
                         "file":  "0003-fix-js-crash.patch",
-                        "sha256":  "964fc10148bbf0e8a5fae86c095d164d54d47c5a53ead0466bba892986f5d23d",
+                        "sha256":  "207bc1cab7e3736456896c7e52290200d4bb7db2dff7a1a46c2394b74c099cd9",
                         "subject":  "fix: js crash"
                     },
                     {
                         "file":  "0004-fix-lifecycle-crash-when-application-reopen.patch",
-                        "sha256":  "cdb5d59b516454367b41b605be02fa6fe82392cd32237cba1c2a172f70cbbc31",
+                        "sha256":  "68e5ed4b365861ced9c50205a97211b16f1e6e0aba85e7a01672ad5ddd2cc748",
                         "subject":  "fix: lifecycle crash when application reopen"
                     },
                     {
                         "file":  "0005-feat-allow-ohos-use-openssl-vendor-mode.patch",
-                        "sha256":  "c1c54ecd30473603e4220d0473fdacc575c759c3564960f9d491affa8c06a954",
+                        "sha256":  "206cb48bd8080c97b621d8807eb6c3d92e3b3d4ca889a3064e15d3974504954a",
                         "subject":  "feat: allow ohos use openssl vendor mode"
                     },
                     {
                         "file":  "0006-feat-add-dx-build.patch",
-                        "sha256":  "35ceb390d855a7ee305d201f9e307251339b5a8622671ab417266742209b7d95",
+                        "sha256":  "3b78ed5031b79fa6f83731975003f62ecccf025f82c31f0012ce5637ec6a4dd1",
                         "subject":  "feat: add dx build"
                     },
                     {
                         "file":  "0007-feat-new-init-support-ohos.patch",
-                        "sha256":  "7441d1fab841f1433128cfe482419f2b57c5d4366ce34900f94588fae0851bbe",
+                        "sha256":  "196163ff7d60a782a0d59dc4ff46ed3d058fb9c49e67df12dd5ed5f6b3ad50ca",
                         "subject":  "feat: new/init support ohos"
                     },
                     {
                         "file":  "0008-feat-add-basic-dx-run-and-serve.patch",
-                        "sha256":  "ec2324e71a3bcbd3aa4b70cbebefd204379be27594145d1f46392f7def4f3af6",
+                        "sha256":  "14f7d13fe2c517964014b61cb366aae2e03095de914f10e177abfeae4788db7e",
                         "subject":  "feat: add basic dx/run and serve"
                     },
                     {
                         "file":  "0009-feat-support-hot-reload.patch",
-                        "sha256":  "42b9e13127cff681876fad73440974ef00fff564069a389bd2d478f12533d5b8",
+                        "sha256":  "0b5a3460f7ddc09400e0c224b860edb8b4c156befbd8a8a02822eb3954d802c8",
                         "subject":  "feat: support hot reload"
                     },
                     {
                         "file":  "0010-chore-ignore-local-OHOS-build-artifacts-and-machine-.patch",
-                        "sha256":  "62f737a2f913a05e19176171bec0ead53d56ed2bfa35bb43d9ddb5fd1ce5e431",
+                        "sha256":  "99983323fac422ce68ad91a47cd50fe4b6c62d31ed0835d06cd46643e5247465",
                         "subject":  "chore: ignore local OHOS build artifacts and"
                     },
                     {
                         "file":  "0011-chore-workspace-include-OHOS-examples-and-pin-Eulogi.patch",
-                        "sha256":  "9d2b83e43af24fa845370901d9d8fd42b6fa7f82e9f2090f3acda7293a0c76d9",
+                        "sha256":  "a28507b2c849cc0df4926638bbee66eb8f1addf8801b0cb32a6f54415fa7d11f",
                         "subject":  "chore(workspace): include OHOS examples and pin"
                     },
                     {
                         "file":  "0012-feat-ohos-wire-native-runtime-and-restore-cross-plat.patch",
-                        "sha256":  "b4b791ee7755b4baee035b48ea8d4116ad6d3ab1945f24d7321e92fdc6dbfe22",
+                        "sha256":  "f4ae1ae22ec615bb12f847e71b953d81ca4ef5b628f8194b665001933d8a7758",
                         "subject":  "feat(ohos): wire native runtime and restore"
                     },
                     {
                         "file":  "0013-feat-cli-add-OHOS-build-serve-support-and-ArkTS-proj.patch",
-                        "sha256":  "3135c4b15a2233cffad05181577cb4773a58b19bfd7f3b97e966a36ffde0ab66",
+                        "sha256":  "19bd667105f0ef263d1bdfdb53af236208033c5d7bb72d6d3882f19fc9932857",
                         "subject":  "feat(cli): add OHOS build/serve support and ArkTS"
                     },
                     {
                         "file":  "0014-test-runner-cover-the-run-loop-report-IO-and-hilog-o.patch",
-                        "sha256":  "3a888663e79b44de11ea1fe5b9a1d1773c8adf6dbbf946ff0f0167d7196fcef8",
+                        "sha256":  "fa0aa0884d1fea691d9d8604f58c0e72fb8a5b57506f8a7181f1c8c539ca53c7",
                         "subject":  "test(runner): cover the run loop, report IO and hilog"
                     },
                     {
                         "file":  "0015-feat-ohos-move-to-the-Tauri-3.0-ability-stack-and-wi.patch",
-                        "sha256":  "1652f616a295668598f0d0f01be55c40f788ce29f25c2214e4b33b6d364374c3",
+                        "sha256":  "5f21a4939698ffa73bee3ed9a5528a942dfe36e7df5c370bc2d7eaf23108aead",
                         "subject":  "feat(ohos): move to the Tauri 3.0 ability stack and"
                     },
                     {
                         "file":  "0016-feat-ohos-add-file-dialogs-clipboard-and-system-inte.patch",
-                        "sha256":  "768236eb32a9fcdb39792d128f425e801efff53fd99e68a2f81fc6292c92b858",
+                        "sha256":  "71b1b9436693088821c1f3b10f5ecdc8f238c7945e4b5f69aa01ee8cf97220f9",
                         "subject":  "feat(ohos): add file dialogs, clipboard and system"
                     },
                     {
                         "file":  "0017-feat-ohos-add-window-operations-multi-window-and-inp.patch",
-                        "sha256":  "85659c4036d49bb5b900e7cff45e2b1ece96b9674be1b0a7c39b72617b001dea",
+                        "sha256":  "e8ee3b1491f5a3f99af52a7208d0214dc775c7e64b02f86aa5eabf59bcc4fc69",
                         "subject":  "feat(ohos): add window operations, multi-window and"
                     },
                     {
                         "file":  "0018-fix-ohos-adapt-to-openharmony-ability-164-refactor.patch",
-                        "sha256":  "8acf6310fdc182710ea13ab6a99da998b1158d8c405cac39500c0f7bd4ef11af",
+                        "sha256":  "3303050d1d54f561c441735186117ff961ae0ab370b5e3be5a6c7df0ac905a6f",
                         "subject":  "fix(ohos): adapt to openharmony-ability #164 refactor"
                     },
                     {
                         "file":  "0019-feat-ohos-add-menu-tray-and-global-shortcut-runtime-.patch",
-                        "sha256":  "46feae2a2d6e3842241406ed55c4eaf81b131865a803ab3509d2676fb6a32701",
+                        "sha256":  "6ea8b15273ecfc4d36e12f6f5ae09179c8553aeee68954f2b2e7fc2c675d3329",
                         "subject":  "feat(ohos): add menu, tray and global shortcut"
                     },
                     {
                         "file":  "0020-feat-ohos-complete-dx-toolchain-and-device-automatio.patch",
-                        "sha256":  "6ce7ee3a22d7b0ded335461aa96eb00f3764b6b8792f45bc914a93321311c443",
+                        "sha256":  "56458e395947b345872e7dec5099abe4807bc4d96c3a637210469177a27d4c8a",
                         "subject":  "feat(ohos): complete dx toolchain and device"
                     },
                     {
                         "file":  "0021-fix-ohos-rebase-openharmony-ability-pin-to-d723ff89.patch",
-                        "sha256":  "750e33ddf6825a832e2bc2a134263f62008073899823c9fcb48560cb4b162cb6",
+                        "sha256":  "b602063050c6e0e215f510ef2e9b511871bbe682c2dd3aa203e83d2a6225fb38",
                         "subject":  "fix(ohos): rebase openharmony-ability pin to d723ff89"
                     },
                     {
                         "file":  "0022-feat-ohos-release-engineering-and-upstreaming-p8.patch",
-                        "sha256":  "b5ac0cbe468728244db306c058b5132320d2df8d7a5b97f755a691329c93144b",
+                        "sha256":  "1a02ca72934c5698db1ca96dc8dc47b8dc5573bebf273ffbd3865a727e92a99d",
                         "subject":  "feat(ohos): release engineering and upstreaming (p8)"
                     },
                     {
                         "file":  "0023-fix-ohos-align-patch-series-default-dir-and-add-mani.patch",
-                        "sha256":  "712525228598fe6d8d1b139389d92579891833377d65245ff61616d7112b770d",
+                        "sha256":  "008503278d30c5e21ff7dfeeab7e19daa8f1e18eb37eb4284609c6b8bc5adb4a",
                         "subject":  "fix(ohos): align patch series default dir and add"
                     },
                     {
                         "file":  "0024-feat-ohos-bootstrap-launch-from-current-Ability-and-.patch",
-                        "sha256":  "3520c13a5ef09d153b101aed0e26b5f2b0e4e2f1fc32956e68627260a4607426",
+                        "sha256":  "0861282cbb916af8938594d3b5a962ed676a096518b88d959cb436c328385303",
                         "subject":  "feat(ohos): bootstrap launch from current Ability and"
                     },
                     {
                         "file":  "0025-feat-desktop-isolate-OHOS-from-tokio-runtime-and-uni.patch",
-                        "sha256":  "7a41fe8f5fd9517f159d0ad0e8a9a2f1c0f3d1fceb8dca26d6d6e9de71858eb2",
+                        "sha256":  "4aec326e3f4692a10a1400565158e4b8aa3b7db9fb6dd07417499327eb8af419",
                         "subject":  "feat(desktop): isolate OHOS from tokio runtime and"
                     },
                     {
                         "file":  "0026-fix-asset-resolver-read-assets-without-tokio-and-ref.patch",
-                        "sha256":  "a6397d8d1b3e9e29035d4e0ea2187322b2f855b53face225bcd91ce3f3c72920",
+                        "sha256":  "2380eb339257f7d54ef3d4b390ca99364f5605e5c00bdafe895631fd47c92c24",
                         "subject":  "fix(asset-resolver): read assets without tokio and"
                     },
                     {
                         "file":  "0027-feat-desktop-hotkey-table-lifecycle-and-OHOS-acceler.patch",
-                        "sha256":  "76a904621453d5a1c96f5bdb4ff1f7c544157bca03d5b396be4407bf83aeb814",
+                        "sha256":  "1a4977d80796e63a6a58cdf2aee38997d590751593be072a41297b0dcc797272",
                         "subject":  "feat(desktop): hotkey table lifecycle and OHOS"
                     },
                     {
                         "file":  "0028-fix-desktop-API-edge-cases-and-typed-clipboard-permi.patch",
-                        "sha256":  "b7ff6d829ca3e4b60161fafc713e60e57441d4d4ad7766a3b4cef1471bdf2f6b",
+                        "sha256":  "8a712a80aec46f5775e9b2d5c20ffaa1b85ad23e48f01b64d31b64b88f38ed53",
                         "subject":  "fix(desktop): API edge cases and typed clipboard"
                     },
                     {
                         "file":  "0029-fix-ohos-harden-p1-hotkey-menu-session-and-mobile-ru.patch",
-                        "sha256":  "c1d2b8d93fb328accaede772f5e0ef97d39fb74361e2b29b7b597504c4f5665f",
+                        "sha256":  "d64e921e128479e521f86e46ef4e14c0c6f1d5d85a9f7d3bac8ab96cd4fb5ce5",
                         "subject":  "fix(ohos): harden p1 hotkey, menu session and mobile"
                     },
                     {
                         "file":  "0030-fix-ohos-propagate-toolchain-errors-and-device-probi.patch",
-                        "sha256":  "6d517c740d7a81b721b737ba406d4edd8f885e838dd6869689cf90a86024ad1c",
+                        "sha256":  "54c78725190467eaebe7c15dea7edaee86b94aa30dae5b12c9d105bea564a717",
                         "subject":  "fix(ohos): propagate toolchain errors and device"
                     },
                     {
                         "file":  "0031-fix-ohos-merge-compiler-flags-and-skip-desktop-rpath.patch",
-                        "sha256":  "61a4191f95722da04923bb74bc1b0419f43a9081377e8984c27d808443396cd7",
+                        "sha256":  "c6409db2c2c73bcb0d6d5e4d223a85f71695f67ccc816b12783112de394cf751",
                         "subject":  "fix(ohos): merge compiler flags and skip desktop"
                     },
                     {
                         "file":  "0032-fix-cli-harden-OHOS-project-generation-and-dependenc.patch",
-                        "sha256":  "c57a1114dee804a749728715aa2f5ae381e318c809cd1c7c221e5e6e1b641dfd",
+                        "sha256":  "5e76f30a957e9a84ecb3f27278892add74f88b6935a4135e543b0d67346210e5",
                         "subject":  "fix(cli): harden OHOS project generation and"
                     },
                     {
                         "file":  "0033-fix-cli-render-OHOS-deep-link-skills-and-validate-bu.patch",
-                        "sha256":  "dcca2142070ebae941b8c9ebea5efc8eb918e826a00193fa3798dfb97a29eb45",
+                        "sha256":  "786c5f493a06849f2ae931c588febbfc6175394973dc7cf24343a1be9ed1a555",
                         "subject":  "fix(cli): render OHOS deep link skills and validate"
                     },
                     {
                         "file":  "0034-fix-cli-bundle-OHOS-HAP-via-dx-bundle-phase-2-group-.patch",
-                        "sha256":  "3f0b371de4b37dd2423d098a4ff6f984240fef1775261d12209767b796b7f755",
+                        "sha256":  "b92794c69b5978d6e3445e91b4a2de90330bb4b0ba2d150691e36d0b61eb648d",
                         "subject":  "fix(cli): bundle OHOS HAP via dx bundle (phase 2"
                     },
                     {
                         "file":  "0035-fix-cli-harden-OHOS-device-deploy-commands-and-error.patch",
-                        "sha256":  "0f2fa3979535e309ba3f75398bebb60c4b0d9f6ae335de21b1cff0a00fbc4d74",
+                        "sha256":  "9b4add9c303b375726fee66c394e293ac805bc2deae639021bce3b53ce0c1c02",
                         "subject":  "fix(cli): harden OHOS device deploy commands and"
                     },
                     {
                         "file":  "0036-fix-cli-generate-OHOS-debugger-attach-plan-with-expl.patch",
-                        "sha256":  "1f385bbc6870eb5f47dcf7a87d3f56ba2e878bbf49ee268b97e2d39bfbec0b06",
+                        "sha256":  "ae3bbdecabf0baae3a07b744650434fa5a7b7da1f3edee696e47794451f0173a",
                         "subject":  "fix(cli): generate OHOS debugger attach plan with"
                     },
                     {
                         "file":  "0037-fix-cli-gate-OHOS-scaffold-and-preserve-user-files-p.patch",
-                        "sha256":  "9c6c81a2d336fff7007289077ae820b621d636cf9fadcf6f753b0fa193209249",
+                        "sha256":  "14a2f6a0353e501f98a373b19293b6f04f2ec78db81c1f912e4fb9f9b38292fb",
                         "subject":  "fix(cli): gate OHOS scaffold and preserve user files"
                     },
                     {
                         "file":  "0038-fix-cli-config-document-OHOS-paths-and-fallback-Wind.patch",
-                        "sha256":  "54795d7d6b99755e2286e1fe647f6e9a3d9669794217d40caf6a902f9273b232",
+                        "sha256":  "a80398e694c095699f99c237567958017b4995d64e9374f803f4f7bb3d5d3d12",
                         "subject":  "fix(cli-config): document OHOS paths and fallback"
                     },
                     {
                         "file":  "0039-test-cli-cover-OHOS-phase-2-paths-and-record-host-ve.patch",
-                        "sha256":  "85996ca3d28aa00466c2d60da536e40b492396efa2d8c6db18a60f1814cf7500",
+                        "sha256":  "61cd331ad286b4f4d11d4b7be271dcaa15be720c12265d4a59c85c779b58ea10",
                         "subject":  "test(cli): cover OHOS phase 2 paths and record host"
                     },
                     {
                         "file":  "0040-fix-cli-address-OHOS-phase-2-audit-findings-tooling-.patch",
-                        "sha256":  "0cd8f9925d33180f6b00eb5260b3e49c55748326f3c8f441e542aadef619378c",
+                        "sha256":  "7f91f64eb9227d5e4f1184a3322e1a8bd4e8b44f34d1b851a55b8461e187f620",
                         "subject":  "fix(cli): address OHOS phase 2 audit findings"
                     },
                     {
                         "file":  "0041-fix-cli-finish-OHOS-phase-2-round-2-audit-fixes.patch",
-                        "sha256":  "66e261e5bf453d46427861231dcb32d46fc3d403378423327a78df6ab34bb08f",
+                        "sha256":  "be783a43dca792c255abc227ed2cbba8b40e61fa2dd803c6324fe9952b1ce019",
                         "subject":  "fix(cli): finish OHOS phase 2 round 2 audit fixes"
                     },
                     {
                         "file":  "0042-fix-cli-make-OHOS-env-var-tests-hermetic-with-inject.patch",
-                        "sha256":  "5653900aafd60c07cfd806a2ce7404f6eba0ade4a5dda81127e0efa2d1628ee3",
+                        "sha256":  "0664002960a921969c4f417e6a4bf608e38fff7727fc08b81704a54d1ce1312f",
                         "subject":  "fix(cli): make OHOS env var tests hermetic with"
                     },
                     {
                         "file":  "0043-feat-manganis-core-add-OHOS-platform-model-and-plugi.patch",
-                        "sha256":  "daee02e881332a41bd3be117847985a8bc5c27781c27f90dd5a22aa40d35ea8b",
+                        "sha256":  "06a94b8944604a4e89e0fb018f4b5924902bbca23e9de9ce7214a46c471b5cf2",
                         "subject":  "feat(manganis-core): add OHOS platform model and"
                     },
                     {
                         "file":  "0044-feat-manganis-add-OHOS-async-FFI-invoker-and-metadat.patch",
-                        "sha256":  "e40a2acf6606eed9412f405acd842eea3fc26f29cdd7ed740be7de39cf50dcb8",
+                        "sha256":  "4a117a53290b73b7c1e28321967535f0122377d7736c5cf786bb5c9ea85ab9df",
                         "subject":  "feat(manganis): add OHOS async FFI invoker and"
                     },
                     {
                         "file":  "0045-feat-manganis-macro-generate-ArkTS-FFI-bindings-for-.patch",
-                        "sha256":  "ae1ba17995b7a96c9d4e2e03cb43be7e8ce70065900e9d2ca5cf1b76cf1495e4",
+                        "sha256":  "c1f69961a1129e8b03497fceb29439e7d1138c00cc7dcd2b623ef20bb3026838",
                         "subject":  "feat(manganis-macro): generate ArkTS FFI bindings for"
                     },
                     {
                         "file":  "0046-feat-cli-extract-OHOS-plugin-metadata-into-AppManife.patch",
-                        "sha256":  "b3007a587be81b1083fd62f638b2f0789fc3a750d9081f605a0f1a3a24f8915b",
+                        "sha256":  "14cc528a330874e086a9b08fc86d149b83c3682b43cc4fa571c9ac786039db9e",
                         "subject":  "feat(cli): extract OHOS plugin metadata into"
                     },
                     {
                         "file":  "0047-feat-cli-generate-OHOS-FFI-plugin-registration.patch",
-                        "sha256":  "6e33b8fb7f92fc0c271654e5f810af13f5421715f56d7469c46fd692318c6f29",
+                        "sha256":  "cdccea40bd05049001bcabb34d6e5560ae29adb6ec0c1a0d2d4cec1a483666f6",
                         "subject":  "feat(cli): generate OHOS FFI plugin registration"
                     },
                     {
                         "file":  "0048-feat-desktop-install-OHOS-FFI-bridge-invoker.patch",
-                        "sha256":  "913dbe60735c6be05c9598d4327f4cd03983eda7a7e74f7269b33769cd80dce2",
+                        "sha256":  "14d60f536e60e4f5ae54a9ddca07c593f37caead33b367e97a729ad9e708ac79",
                         "subject":  "feat(desktop): install OHOS FFI bridge invoker"
                     },
                     {
                         "file":  "0049-feat-subsecond-add-OHOS-hotpatch-anchor-and-offset-v.patch",
-                        "sha256":  "66326ce13b9f00277cd40c89ba6ff4b02d5fe58d6e106ae97961acc8308dcf90",
+                        "sha256":  "b18e02e13abe588c3fd4f9f34898eacd30e2178fe444d993001ff4f1b97acae6",
                         "subject":  "feat(subsecond): add OHOS hotpatch anchor and offset"
                     },
                     {
                         "file":  "0050-chore-update-lockfile-for-desktop-manganis-dependenc.patch",
-                        "sha256":  "5da0b88438cf006b8556cdb2ab2c4880921ec86321d4d5b732a8b6c7f6be12e4",
+                        "sha256":  "f53ec1847e3e7de64313d0d4304b517b523e1889ceae5211b87f331653f09af9",
                         "subject":  "chore: update lockfile for desktop manganis"
                     },
                     {
                         "file":  "0051-feat-cli-add-OHOS-hotpatch-sentinel-anchor-stub-and-.patch",
-                        "sha256":  "5ada790c7a4c518513112c664e595fb2993bc84af99abc89c7b72e9c1769825a",
+                        "sha256":  "1abd3d5aa2990e8280c9eebedfd9946eeb62c7b09cac512859d788a53d88000a",
                         "subject":  "feat(cli): add OHOS hotpatch sentinel anchor stub and"
                     },
                     {
                         "file":  "0052-ohos-p3-group-9-hot-patch-device-staging-and-fallbac.patch",
-                        "sha256":  "0b4aed21d7427b157c32b64849521156e00755cf18fadfd864ae045440a66961",
+                        "sha256":  "63ec5cec614a551aa36fd1a935f6710c401c095b822053a58c5f715fab3a91a0",
                         "subject":  "ohos p3 group 9: hot-patch device staging and"
                     },
                     {
                         "file":  "0053-ohos-p3-group-10-enable-OHOS-hot-patch-validation-an.patch",
-                        "sha256":  "457bae5185d7389117ed5fb0dd487f363097e677b21a99aa797f0843a631ec09",
+                        "sha256":  "d1e6c6ec237e3f537ec9ad04495cca3529932e2370301f125083d921764001e1",
                         "subject":  "ohos p3 group 10: enable OHOS hot-patch validation"
                     },
                     {
                         "file":  "0054-ohos-p3-group-11-non-panicking-patch-apply-and-patch.patch",
-                        "sha256":  "4bbda26788b3c27a1e80c3609e42a9f6d4d89a760a2095fdc81f7e97fd226df0",
+                        "sha256":  "a87574f9353f3d4d2a4df7e7d4c641172213060c183e42eab149fbd078f19f81",
                         "subject":  "ohos p3 group 11: non-panicking patch apply and patch"
                     },
                     {
                         "file":  "0055-ohos-p3-group-12-add-ohos-ffi-demo-example.patch",
-                        "sha256":  "7c9f5b3c52f7f821e511bf234605c8ff9b3381c4e334fe257b56f628db429601",
+                        "sha256":  "2bf319bdc13ea5df0b6df1a57470cd415ffa386dfb3f04153cb5382e1246fc08",
                         "subject":  "ohos p3 group 12: add ohos-ffi-demo example"
                     },
                     {
                         "file":  "0056-ohos-p3-group-13-14-host-verification-coverage-and-f.patch",
-                        "sha256":  "12c6cf68649eb5390c8e8a81cf7bfd5789c4803420f36919865d0b725c22b303",
+                        "sha256":  "5cccd756415aaf950a3c35fb6b30d2a954a1ea607e5cf13426886fdf4eee20ed",
                         "subject":  "ohos p3 group 13-14: host verification, coverage, and"
                     },
                     {
                         "file":  "0057-ohos-p3-audit-round-1-wire-FFI-demo-end-to-end.patch",
-                        "sha256":  "d052da2b1577a74de64872c6535b232511af75293efe82e7e7529feca2e19966",
+                        "sha256":  "19425c078b360d9f56af30520d2a5f78a58cc6e342b8b1f0a49b6fabba939e2a",
                         "subject":  "ohos p3 audit round 1: wire FFI demo end-to-end"
                     },
                     {
                         "file":  "0058-ohos-p3-audit-round-2-install-FFI-invoker-in-demo.patch",
-                        "sha256":  "6532dfab4b9ac4a1b9d7c752b419674388e7a197f8cce99afc1ec2ea4144d4af",
+                        "sha256":  "c6c5359248cb35ee3970ad8d39e39d38ae68f5538261375b4253ea616f767ce9",
                         "subject":  "ohos p3 audit round 2: install FFI invoker in demo"
                     },
                     {
                         "file":  "0059-test-cli-add-RED-tests-for-OHOS-scaffold-fixes.patch",
-                        "sha256":  "648a374fabebe47cdf901952d8a347fcba6901e9a9dcb0a89791ec328126d281",
+                        "sha256":  "317daa7229670266356e572485f7fa7bf8eb7aeca5462b84c6f378f6428e784e",
                         "subject":  "test(cli): add RED tests for OHOS scaffold fixes"
                     },
                     {
                         "file":  "0060-fix-cli-OHOS-scaffold-inner-attr-dependency-rewrite-.patch",
-                        "sha256":  "f8f571db48a27b80ec04f49337a5db9b65461427f5b539d76adbf992f4d67055",
+                        "sha256":  "655984a9dd027dcb326a1b8b2a5f752b3056ed4e5afe377dcc409b5435f89b4a",
                         "subject":  "fix(cli): OHOS scaffold inner attr, dependency"
                     },
                     {
                         "file":  "0061-test-cli-add-RED-tests-for-OHOS-deploy-error-markers.patch",
-                        "sha256":  "5ce9f25661ddb8ab06bec68adb2015db66656e040dea6603d7c5d6e43b07bbe7",
+                        "sha256":  "5625cc6c6e14af2e3de3e90c43acb009967244a89428d9144390021cdcfd08bc",
                         "subject":  "test(cli): add RED tests for OHOS deploy error"
                     },
                     {
                         "file":  "0062-fix-cli-unify-OHOS-hdc-error-markers-bftpd-port-and-.patch",
-                        "sha256":  "ebd2606b0d37a7d56f804f6bc0baa3e81c9b5df7fa31eca645f7aa832203d698",
+                        "sha256":  "e4c4b41661c98a655f93a85f177cf51234d85ff9ad917ec426857c3aff22164b",
                         "subject":  "fix(cli): unify OHOS hdc error markers, bftpd port,"
                     },
                     {
                         "file":  "0063-test-cli-add-RED-tests-for-builder-hotreload-lldb-mo.patch",
-                        "sha256":  "fd99c4a734a6aad2c7af4e33e73a8d673dc7ef5f050ab2b99959cc6241a56623",
+                        "sha256":  "dbb5119621868a42bb416342dbc07037314a2d32538e628acc32d267765058ae",
                         "subject":  "test(cli): add RED tests for builder hotreload, lldb"
                     },
                     {
                         "file":  "0064-fix-cli-forward-open-args-skip-failed-hotreload-asse.patch",
-                        "sha256":  "3e523e6b4fa1dc96b72265cfc4693702db2013e80442f42c9303980a2f5fc7d7",
+                        "sha256":  "4088277768ab0f8e0193341af970d14a63f359cc390334d8b7932a6917676138",
                         "subject":  "fix(cli): forward open args, skip failed hotreload"
                     },
                     {
                         "file":  "0065-test-cli-add-RED-tests-for-OHOS-build-config-and-ven.patch",
-                        "sha256":  "620e060d340cda41c5a6f9297d4ddfb1ecc2527f4d272cc851bd6726d3812be1",
+                        "sha256":  "4eda53a0fd709cb6ee8c7036e5f5649aea864f06381b031ff87e627dede65b64",
                         "subject":  "test(cli): add RED tests for OHOS build config and"
                     },
                     {
                         "file":  "0066-test-cli-add-RED-tests-for-OHOS-permission-mapping-a.patch",
-                        "sha256":  "9f53dca13af415de451f744cdccd82dddf2900b43839ca66a5b055c95d7a34d6",
+                        "sha256":  "6dc499b887c509bd8ae58b82e88ecb05e947e929e964ccb55018e9fbdbf62ecd",
                         "subject":  "test(cli): add RED tests for OHOS permission mapping"
                     },
                     {
                         "file":  "0067-test-cli-add-RED-tests-for-OHOS-hot-patch-triple-gat.patch",
-                        "sha256":  "38ab837fb2b481da63801ae1a70ec6a2c0ec40ae1b75b0be9cf447fa83289597",
+                        "sha256":  "39923c478199ba2e453b736c1caf9cd52d29da28e8a9cbdeb80c703220e07f43",
                         "subject":  "test(cli): add RED tests for OHOS hot-patch triple"
                     },
                     {
                         "file":  "0068-feat-cli-map-OHOS-permissions-harden-manifests-and-g.patch",
-                        "sha256":  "f6ead58188f22717c5abb0fbd90be8a2ebe1ddcc8b1862292e69191bba6c6013",
+                        "sha256":  "5a37c4048646194eb5d7d3e3d79a87dda14cb81ce1eba199b1b49d0355c27eb9",
                         "subject":  "feat(cli): map OHOS permissions, harden manifests and"
                     },
                     {
                         "file":  "0069-chore-ohos-default-hello-ohos-to-mobile-and-ignore-g.patch",
-                        "sha256":  "ab1a94f027f7580aafda571588f287c25bb1fd28e4f8f19c4c7ed3ea83077d92",
+                        "sha256":  "42c523960673856bd818b8bf458bbf9662c2fafb5807fdac53b25521c84963f1",
                         "subject":  "chore(ohos): default hello-ohos to mobile and ignore"
                     },
                     {
                         "file":  "0070-style-cli-format-OHOS-changes-and-annotate-test-only.patch",
-                        "sha256":  "b5bd5978f61a54927558f134c9daa667cbc21d8104126c08ba578c8d4cdc363c",
+                        "sha256":  "1d96356ff9e2b29a9b5ff31a7edcd112e36475b6c6d9f59b11cc94efe703cfa5",
                         "subject":  "style(cli): format OHOS changes and annotate"
                     },
                     {
                         "file":  "0071-refactor-cli-avoid-unrelated-ohos_project-path-churn.patch",
-                        "sha256":  "dfa3acf3784dee6a1a73dbfa8e5595e7f58c5328c188632b647cd8c6eb15da83",
+                        "sha256":  "93c8d87dd8854299254958349d3e9afea0b16c5e1b9833b2cae703717d864ce9",
                         "subject":  "refactor(cli): avoid unrelated ohos_project path"
                     },
                     {
                         "file":  "0072-fix-cli-scripts-tighten-hotpatch-source-assertion-an.patch",
-                        "sha256":  "c0516a7f7f2875689bab8e84899a0de1b1aa692059b65ab54297aed9fcde9f52",
+                        "sha256":  "35ad4f89aabb7621791a118b2400e0bd73c8a15281b23e1a46c36a4d2bf36b94",
                         "subject":  "fix(cli,scripts): tighten hotpatch source assertion"
                     },
                     {
                         "file":  "0073-test-cli-compact-builder-tests-to-keep-file-under-me.patch",
-                        "sha256":  "77899909a72799636b9b44a036e8f12163af90de79385d89dff4778a703c359d",
+                        "sha256":  "d2dcc71b660a1c7571c81d259080cfd0b4fd2a1786f461c0bbdd991d235ee292",
                         "subject":  "test(cli): compact builder tests to keep file under"
                     },
                     {
                         "file":  "0074-fix-desktop-fail-pending-query-on-invalid-QueryResul.patch",
-                        "sha256":  "b9f4379262a7b56a96c50657940d7802385f98681aee17dbf83bfd36448a3b7c",
+                        "sha256":  "b7bb41402d32c75920ab735dc28ed295c89a0cc7ad4107340d191842079c7dfe",
                         "subject":  "fix(desktop): fail pending query on invalid"
                     },
                     {
                         "file":  "0075-fix-desktop-restore-OHOS-hotkey-monitor-entries-on-r.patch",
-                        "sha256":  "555741aaf88b30a04a9a38a7fece49864262e1d0e6abcce90db17513d0691f5a",
+                        "sha256":  "de722fb6855c6c8cc97dab680b298875a4dd668e9280fe1d3443c9f1326ee141",
                         "subject":  "fix(desktop): restore OHOS hotkey monitor entries on"
                     },
                     {
                         "file":  "0076-fix-desktop-resize-icons-to-requested-size-when-load.patch",
-                        "sha256":  "22d83812030ea51a24220f574fb751b9320f0673901a901c4461fee0ee501201",
+                        "sha256":  "a980831a7c11454855bca563993116639c705869c6b3f4146f94aec95641b621",
                         "subject":  "fix(desktop): resize icons to requested size when"
                     },
                     {
                         "file":  "0077-fix-desktop-replace-event-downcast-unwraps-with-logg.patch",
-                        "sha256":  "2bb388c8301709068bad9ff50b8585867d99d78a6f1f58e5ec83412057d74cb3",
+                        "sha256":  "ceb8b1f824691ff6c532305c120aaf8fb7828b2714b2b0019bc88af7567062b3",
                         "subject":  "fix(desktop): replace event downcast unwraps with"
                     },
                     {
                         "file":  "0078-fix-desktop-map-accept-MIME-types-to-extensions-and-.patch",
-                        "sha256":  "ab1c1adeea405d9b853593d3f7328f72a928eb0a26257d45a21f7e73fe1b3d01",
+                        "sha256":  "d8e9b07f5aeecee3144b5fe41f3910912c7bfb9f863e3799262b9dd69689598f",
                         "subject":  "fix(desktop): map accept MIME types to extensions and"
                     },
                     {
                         "file":  "0079-fix-desktop-validate-URL-once-and-return-DetachedUrl.patch",
-                        "sha256":  "cab180ae429c405137108949402514069d9f17fc0021de2bb1426886d9cee67c",
+                        "sha256":  "a68accd84a24153c783f346880fd2be58bfb846ff3cd3177fe726188479eccf4",
                         "subject":  "fix(desktop): validate URL once and return"
                     },
                     {
                         "file":  "0080-fix-desktop-avoid-leaking-App-on-OHOS-launch-and-sco.patch",
-                        "sha256":  "3c5ccd1c617f1b0ead64642ae978e35d429954088b4d12b27f11b9b6bf2b3135",
+                        "sha256":  "1ab6f430d6669889fff35d8855069f0623ca3f7bb90bf0690266e7737f005ede",
                         "subject":  "fix(desktop): avoid leaking App on OHOS launch and"
                     },
                     {
                         "file":  "0081-fix-desktop-replace-panic-paths-in-webview-document-.patch",
-                        "sha256":  "f7b454a0047c09b39c0be0ee7186c5c4d85c198d6995425cb03ad964ae3d54c9",
+                        "sha256":  "ab631fc049eb4a0dbe21ea7a14526d70b117c43518c3d1a221d92e67c9460777",
                         "subject":  "fix(desktop): replace panic paths in webview,"
                     },
                     {
                         "file":  "0082-fix-desktop-report-window-event-send-failures-and-ma.patch",
-                        "sha256":  "7ba02f4ba9ce5816204e5425362c175dcbe53b8695bc9219b4b2fc02be9dc536",
+                        "sha256":  "9becc26515929bbe1101ba030ce21ef036d5ad7d6e30f321b2f2a05140f9437f",
                         "subject":  "fix(desktop): report window event send failures and"
                     },
                     {
                         "file":  "0083-refactor-desktop-remove-unused-Config-fields-and-Des.patch",
-                        "sha256":  "7aac74349bf8f4503ec0a2a3389c3ba1fce72472a73b2983e818edf98caf882d",
+                        "sha256":  "fd7a74d92fa7a75f208bc091db6bca3f1c1a509ec6b39f4b9b8e57cac99d4bc5",
                         "subject":  "refactor(desktop): remove unused Config fields and"
                     },
                     {
                         "file":  "0084-fix-asset-resolver-avoid-reading-rawfile-content-for.patch",
-                        "sha256":  "d85c973f60ea723e5fb1d978cd5cd4e30eb0219201d7152d74cdef8a455b672e",
+                        "sha256":  "752018dc8e04ef9c858c4b8773f205cbc75de95e6a24385ca135931fcae17aa7",
                         "subject":  "fix(asset-resolver): avoid reading rawfile content"
                     },
                     {
                         "file":  "0085-fix-subsecond-lazily-select-OHOS-anchor-reference.patch",
-                        "sha256":  "b3b38b5a8cdbd87ac9379d87cadc63788e6316f38052ca8413a4df081e7565f4",
+                        "sha256":  "91b4ee5c5160daa74a463ae0d6f77ad765ece22f41d74e644a899b291973e981",
                         "subject":  "fix(subsecond): lazily select OHOS anchor reference"
                     },
                     {
                         "file":  "0086-feat-manganis-add-OHOS-FFI-encode-decode-traits-and-.patch",
-                        "sha256":  "e5e2a0ff3760cb59bc7334a0b5298184e8f81d9ce8f12a03fe39b543b46a0e44",
+                        "sha256":  "b79f527ed564acc7e77862dabbc055612841dac4d7a7e009b87b562925608c5f",
                         "subject":  "feat(manganis): add OHOS FFI encode/decode traits and"
                     },
                     {
                         "file":  "0087-feat-manganis-macro-support-scalar-option-result-Ark.patch",
-                        "sha256":  "a057b86c3f2ba099376b79a97133583e4434a9aa30abbdf3061b20c1c1f16840",
+                        "sha256":  "1ebce948a2a43b398addf0d5fba7a968235ec3386dec0c499a0be7c59dbdc845",
                         "subject":  "feat(manganis-macro): support scalar/option/result"
                     },
                     {
                         "file":  "0088-fix-examples-clarify-runner-skip-reasons-and-consume.patch",
-                        "sha256":  "3c8868e55a8bd51bc69734593a9fb88d109488340ab1327435e21f7154c9b8ab",
+                        "sha256":  "570b2cf696260de236a014555ca2bba633b779a4e0e066fc3d0495ebdae73c30",
                         "subject":  "fix(examples): clarify runner skip reasons and"
                     },
                     {
                         "file":  "0089-docs-document-OHOS-notes-and-external-workspace-depe.patch",
-                        "sha256":  "dcaf5a42a09529e1344efaf509a1b1bc06ea9613ef821e5343f8714d0b89d24d",
+                        "sha256":  "dc06b1e833040f03df882af58876a310849aff9888954180e1297e86afd1a79a",
                         "subject":  "docs: document OHOS notes and external workspace"
                     },
                     {
                         "file":  "0090-test-satisfy-clippy-in-default_icon-unit-tests.patch",
-                        "sha256":  "f8da461c3859b36b44b5246093b9d48adbadc3c30c32cc617203f268dac40ed7",
+                        "sha256":  "dac44650ee7da48738b0ecd3324b3718930fe0de4e2f2cc1bbb4852b8e9d6708",
                         "subject":  "test: satisfy clippy in default_icon unit tests"
                     },
                     {
                         "file":  "0091-test-raise-host-coverage-for-event-fallback-FFI-help.patch",
-                        "sha256":  "815a840eb83a33c9f916649631ffce7ec851d1294eaaeabdf8837b2448a6690f",
+                        "sha256":  "255fce99c80c703023dc4d38e04dbe82f5604bdd035a5e050784a4c835f0ce74",
                         "subject":  "test: raise host coverage for event fallback, FFI"
                     },
                     {
                         "file":  "0092-fix-asset-resolver-import-rawfile-helper-in-OHOS-mod.patch",
-                        "sha256":  "2a3158e2d9217aeaa06f5b9903b23a111571fb4038ac7a2d44861bd6050b68cb",
+                        "sha256":  "8764a243ee06f3141dff7e516fd9678a2d53ea1593bbd6ccdb75048115a40512",
                         "subject":  "fix(asset-resolver): import rawfile helper in OHOS"
                     },
                     {
                         "file":  "0093-style-format-p2-changes.patch",
-                        "sha256":  "0e060636e4a60c7d9d0a15a4a970c932497ffef88244e6fcda8a0321587421cf",
+                        "sha256":  "32a863daf6a4e53a5a9194ea2bc8c7c7f4e1de1720efe9a5a94101473ab433b0",
                         "subject":  "style: format p2 changes"
                     },
                     {
                         "file":  "0094-style-format-asset-resolver-helper.patch",
-                        "sha256":  "af3d3d0e464f8260e11f2e7321483232940a5026cad53008664335ff47c453e9",
+                        "sha256":  "72e48138d3b967a59e226745e984925b2d1373d0cd13ba017f32e7e690c38b25",
                         "subject":  "style: format asset resolver helper"
                     },
                     {
                         "file":  "0095-fix-address-p2-audit-findings-for-cfg-panics-send-er.patch",
-                        "sha256":  "31256f27deaafb5e2c69e41ebfdac7d2ebc9dc0656608d29293ada86c4a053de",
+                        "sha256":  "205587d9fd172ed8770632c4a72f2c731c6eafcdc29213851d9984242302491d",
                         "subject":  "fix: address p2 audit findings for cfg panics, send"
                     },
                     {
                         "file":  "0096-docs-add-ohos-cli-serve-hmr-spec-delta-and-sync-p2-d.patch",
-                        "sha256":  "afc0640b38639b5bbd03bf11f78b837b793f7e20a92842e6c5f866f1e97c302e",
+                        "sha256":  "eb6fde1cea36c6b0863d940c1052246851475f15515e11cd16f833f7bf70d69e",
                         "subject":  "docs: add ohos-cli-serve-hmr spec delta and sync p2"
                     },
                     {
                         "file":  "0097-fix-OHOS-CLI.patch",
-                        "sha256":  "32766d9796b3754e1e6e1ad919102765c9b4cec7f27bb76bea9b42121a3d8a7f",
+                        "sha256":  "7190703523e2f116498fb514dc46be6837330ba517bc6f8363fac23aafef2bba",
                         "subject":  "=?UTF-8?q?fix:=20=E4=BF=AE=E5=A4=8D=20OHOS=20CLI?="
                     },
                     {
                         "file":  "0098-fix-OHOS.patch",
-                        "sha256":  "2d18ac936298a0d5583eee14cca1c909327f9aba9ee91e2444d2d2fa749ef198",
+                        "sha256":  "e8590366ed062ce2a40306efaef13fb7651e79a437087bca8e551848c0cf4cd2",
                         "subject":  "=?UTF-8?q?fix:=20=E4=BF=AE=E5=A4=8D=20OHOS=20?="
                     },
                     {
                         "file":  "0099-fix-OHOS-feature.patch",
-                        "sha256":  "0740a57838a72e023f9f8eb6761076951318d0072f4c44d18f5bef966804ab02",
+                        "sha256":  "cc2c66887db68aeca60f3aad379411f231e3e93482503cfced191daa68ea1a41",
                         "subject":  "=?UTF-8?q?fix:=20=E4=BF=AE=E5=A4=8D=20OHOS=20?="
                     },
                     {
                         "file":  "0100-fix-runner.patch",
-                        "sha256":  "7724d445ed0d6dbde8845386dc02cccefc24b10c1685de9fcdfb0bc5fbc2ec7b",
+                        "sha256":  "59b5bf75bb32eeacf238668ae6ed9eedebef50723e1352add7dce627afddb0f8",
                         "subject":  "=?UTF-8?q?fix:=20runner=20=E6=8A=A5=E5=91=8A?="
                     },
                     {
                         "file":  "0101-docs-examples-ohos-deps-tauri3.patch",
-                        "sha256":  "0830d32e346737b07945a1e45e6e3f1d751793ffcee77d8b4bfab1005f72bc07",
+                        "sha256":  "a35ff22d14b9e2ec5c426bda709ac6f6f146bf2d91a7f4fc813f4c7a77e28930",
                         "subject":  "=?UTF-8?q?docs:=20=E8=AF=B4=E6=98=8E=20examples/o?="
                     },
                     {
                         "file":  "0102-style-cargo-fmt-08-apis.patch",
-                        "sha256":  "48f8b6756b84c7d3c3a4a51f96d28f563727b55947777e52a48f04102abae1e7",
+                        "sha256":  "c8a8f0be2e6f9fc245390cd7598b951454b60879eec017f678899f091988b9ea",
                         "subject":  "=?UTF-8?q?style:=20cargo=20fmt=20=E6=A0=BC?="
                     },
                     {
                         "file":  "0103-fix.patch",
-                        "sha256":  "e87a7423dc36accf345698e0c67134fc7ee4c1678c6a3d04d7884122099e51b2",
+                        "sha256":  "8a6c30904438f34799376ea860bdc87579b999196262e136e3a2de328753c933",
                         "subject":  "=?UTF-8?q?fix:=20=E5=88=9B=E5=BB=BA=E6=9C=9F?="
                     },
                     {
                         "file":  "0104-fix-cli-config-OHOS-session.patch",
-                        "sha256":  "ae090c391365b7768e7ba723af16a3df653a5bf9917057326a9c520a1c1dbeb8",
+                        "sha256":  "9d5bc357e57758f426f552a2542eb42cb38475751a112fb263e356a2538ee4db",
                         "subject":  "=?UTF-8?q?fix(cli-config):=20=E5=88=86=E7=A6=BB?="
                     },
                     {
                         "file":  "0105-fix-cli-OHOS-bundle_identifier.patch",
-                        "sha256":  "51b86988a4b21505b8ba8d52f50f53188989e7b0975fe362a37131d21a2bb8a0",
+                        "sha256":  "1d07a48d21093d95d5717e03efa3a9f2426b66130e692791f0aa62c09da1d111",
                         "subject":  "=?UTF-8?q?fix(cli):=20=E8=AF=B7=E6=B1=82=E8=A7=84?="
                     },
                     {
                         "file":  "0106-feat-cli-ABI-lldb-server.patch",
-                        "sha256":  "62b74e3299836f6efc330a1c6cdcdcedcaa068f0bcd1ca8a5837c2d3fdac58d0",
+                        "sha256":  "2a4f04ce6ba2e4d2e5ec10a5affd1d4aa82a026080d4d3336fb40314102a6e66",
                         "subject":  "=?UTF-8?q?feat(cli):=20=E6=8C=89=E7=9B=AE?="
                     },
                     {
                         "file":  "0107-feat-cli-env-bftpd.patch",
-                        "sha256":  "35daab5258fe34b7072b14c4088597d97065fb6c843d2f1782b414ab963b3d5f",
+                        "sha256":  "1e150711e4289e74d2a4d225a42c5ea335398a56dc8dd458acea0a0f26bb3f1b",
                         "subject":  "=?UTF-8?q?feat(cli):=20=E5=90=AF=E5=8A=A8?="
                     },
                     {
                         "file":  "0108-fix-cli-OHOS-lldb-server.patch",
-                        "sha256":  "6e04feeb8aec92212fcc1f97ac514277a5f26f489f2d16dfca83b581adb7318f",
+                        "sha256":  "9802e47ec291b36011fdf14c6706c30c524fffc6948032f742adb0de51bd1211",
                         "subject":  "=?UTF-8?q?fix(cli):=20=E5=9B=9E=E6=94=B6=20OHOS?="
                     },
                     {
                         "file":  "0109-refactor-cli-OHOS.patch",
-                        "sha256":  "b288763df515496752fa8e8a778405955a430cb1b30757ce15ff1fea0c047b73",
+                        "sha256":  "5f65bc55eff2a8485f6ca42707512e21a426a992210b5a40908909a0443d1a46",
                         "subject":  "=?UTF-8?q?refactor(cli):=20=E6=94=B6=E6=95=9B=20O?="
                     },
                     {
                         "file":  "0110-test-cli-OHOS.patch",
-                        "sha256":  "5995539fcab4a4b429a425098f4164071e43db663a5de9b0499779f736f7d912",
+                        "sha256":  "f3393b55ef3718a9cd8158d62de8d8b16d5d05e0b19cc49bd75edbdd414338b5",
                         "subject":  "=?UTF-8?q?test(cli):=20=E8=A1=A5=E9=BD=90=20OHOS?="
                     },
                     {
                         "file":  "0111-style-cli-r5-p1.patch",
-                        "sha256":  "331741f990fd2bb701c45b54e7f2e2e4e571b90cefc681e746c0e7b95b5356e0",
+                        "sha256":  "5599822af30117949b40be557a7d81f3f99b72e853d69bfd344395c84700fd05",
                         "subject":  "=?UTF-8?q?style(cli):=20=E6=A0=BC=E5=BC=8F?="
                     },
                     {
                         "file":  "0112-refactor-cli-config-tests.rs.patch",
-                        "sha256":  "25dd583eb803eb93e9d677792b3066ba656519ad25d752c800a0c6b59d0b93f6",
+                        "sha256":  "01d9ad380965bd17a7c9b8bad4a920b11d4483513eae71d3bdce0ac4cb454323",
                         "subject":  "=?UTF-8?q?refactor(cli-config):=20=E5=B0=86?="
                     },
                     {
                         "file":  "0113-fix-cli-r5-p1.patch",
-                        "sha256":  "70dfaab2a2086f2609653a0d7178325045cfc604c282dd9efa94f06c8f90eba9",
+                        "sha256":  "474800f9fb0e9bf09f12ec703452c0d3b86a48f7a70f9fec98902ee14d3758ff",
                         "subject":  "=?UTF-8?q?fix(cli):=20=E6=94=B6=E6=95=9B=20r5-p1?="
                     },
                     {
                         "file":  "0114-feat-desktop-id.patch",
-                        "sha256":  "7a347ca4c964174167b2d01977f9053de14e18c9d2f1ad9e8205bf771ae4fa85",
+                        "sha256":  "3b5b232b9a9649530ac67ca71bf5680e8a9c0038b4865e7910014aac7ebff837",
                         "subject":  "=?UTF-8?q?feat(desktop):=20=E6=A0=B9=E7=AA=97?="
                     },
                     {
                         "file":  "0115-fix-desktop-helper.patch",
-                        "sha256":  "9f60d2e705e4ac34b9bdee282b61f2a788044e23f1298d9c593b0d13374577e7",
+                        "sha256":  "1096010915d57e63cd9548ffb68d4e327018c58363a7cddf2ca1088ee0753de0",
                         "subject":  "=?UTF-8?q?fix(desktop):=20=E7=BD=AE=E9=A1=B6=20he?="
                     },
                     {
                         "file":  "0116-feat-desktop-launch-Shutdown.patch",
-                        "sha256":  "5a38f7c2c939873e51d660211d08504f37841f34349425ab654a5d96ff0ff8cb",
+                        "sha256":  "311029b080056fb9109de587cfd817d265ff74c9e5515b3df5c5d5065bb2264a",
                         "subject":  "=?UTF-8?q?feat(desktop):=20=E6=94=B6=E6=95=9B=20l?="
                     },
                     {
                         "file":  "0117-feat-desktop-Result.patch",
-                        "sha256":  "9ec4b530668e974da40acd834cf6dd457311749f8c7b6958790c3a478593a14f",
+                        "sha256":  "505b5127ef8f5d111515121856d4fe9fc7242e2f3ee510cce590231d22cd2461",
                         "subject":  "=?UTF-8?q?feat(desktop):=20=E8=8F=9C=E5=8D=95?="
                     },
                     {
                         "file":  "0118-feat-desktop-URI-metadata.patch",
-                        "sha256":  "9059d6c0acd4fd84cad2857467d114394a23d27bdfa642b4cf9ba0a4329f5173",
+                        "sha256":  "aae39d79493553d160afb351e5ce4b4d2a261e53921b9e0d91f71e9504b4d29d",
                         "subject":  "=?UTF-8?q?feat(desktop):=20=E6=96=87=E4=BB=B6?="
                     },
                     {
                         "file":  "0119-feat-desktop.patch",
-                        "sha256":  "b9d2456e02a9dbcd94cd71c1a0e1a2e5b3559a1018766f05f1b36ca0dcc8d7e5",
+                        "sha256":  "084cdc9a14874caa43208ba962a545b73a67213ed716496f42f774d211b484ef",
                         "subject":  "=?UTF-8?q?feat(desktop):=20=E6=96=87=E4=BB=B6?="
                     },
                     {
                         "file":  "0120-feat-desktop-id.patch",
-                        "sha256":  "80e874a72147542a109185a4ab9530aab673692321d39925f9b13a606768b744",
+                        "sha256":  "ce794174902cb81323cbf9152a9c86809bcbc5bc1e7dca12a43550dc42e56935",
                         "subject":  "=?UTF-8?q?feat(desktop):=20=E5=BF=AB=E6=8D=B7?="
                     },
                     {
                         "file":  "0121-fix-desktop-API-13-token.patch",
-                        "sha256":  "a2608f9e1a8c0bdbc1b629b30b8d537a38891a2b4ef94fd8c2c54ad3f7c6bb90",
+                        "sha256":  "2add7a33fc4e9edcb30acff7470b5470374f612e005bcf1177a51226ccba938f",
                         "subject":  "=?UTF-8?q?fix(desktop):=20=E5=89=AA=E8=B4=B4?="
                     },
                     {
                         "file":  "0122-test-desktop-debug-.env-helper.patch",
-                        "sha256":  "355a90386016828057a4532cecb6fbf73e57bdbfa7bebd68bd98be338c296675",
+                        "sha256":  "894cab911372e76f49b4f7410a939b6b1f67285de15bc39489c22d568673f7b6",
                         "subject":  "=?UTF-8?q?test(desktop):=20=E8=A1=A5=E9=BD=90=20d?="
                     },
                     {
                         "file":  "0123-chore-desktop-allow.patch",
-                        "sha256":  "4cf6bdb70551b6e2d0a30a8a5f5f7e46ab11c8fe47bf5bc7a29c5d3df493eb0b",
+                        "sha256":  "61703e4ea7389393be412370d4b9bc7426b46c6232587e051aaa6f54dcf5f064",
                         "subject":  "=?UTF-8?q?chore(desktop):=20=E6=B8=85=E7=90=86?="
                     },
                     {
                         "file":  "0124-fix-dioxus-fullstack-devserver-URL-cli-config-Cargo.patch",
-                        "sha256":  "1237933293312cd0f47f86d1dd6bf15433e3915bca2256dbeb4d8f7c91267969",
+                        "sha256":  "7d1454d5d43ebe818d376c49202fd52553f02df0d6aa2eaf30ef3b51b9f16ada",
                         "subject":  "=?UTF-8?q?fix(dioxus):=20fullstack=20devserver=20?="
                     },
                     {
                         "file":  "0125-test-desktop-OHOS-cfg.patch",
-                        "sha256":  "90d2a70a3bbbe522fcdb3385f1d0b6fcb7a1160b44ccf2376813c351988a3266",
+                        "sha256":  "36a8fa655d4eeb34d43d77d7b46bc60c7b7203a7842812b8503b146c690718ff",
                         "subject":  "=?UTF-8?q?test(desktop):=20=E8=A1=A5=E9=BD=90?="
                     },
                     {
                         "file":  "0126-chore-desktop-clippy-lint.patch",
-                        "sha256":  "43d954b91a5ea8a3a05ffa72a31b137cf0096f6ef9c7e2a9226327e8754cc4bc",
+                        "sha256":  "221b213db8da22a4ca344e279265f907be0a99e600ad6a74d58f1de8bd5f5247",
                         "subject":  "=?UTF-8?q?chore(desktop):=20=E6=94=B6=E6=95=9B?="
                     },
                     {
                         "file":  "0127-test-ohos-runner-Close-Unsupported.patch",
-                        "sha256":  "2b37a3d3b6192c521a09ea3a1f9fa71cf70e146c4ef810e4d147459eb1fd3e2c",
+                        "sha256":  "542a5dcbe3a4ecc5d349cbb6973c60605bff3ae4364fb82e3256765ebc479c50",
                         "subject":  "=?UTF-8?q?test(ohos-runner):=20=E9=80=82=E9=85=8D?="
                     },
                     {
                         "file":  "0128-fix-desktop-rb-auditor.patch",
-                        "sha256":  "e905b952ab980144c5d63c97fa596bf963ab94e58b7325a8eb6292da5104e8a6",
+                        "sha256":  "12d78afe5f10e3d232f5adbed692eb83b3be57652a1e8546ca3d51851867c96c",
                         "subject":  "=?UTF-8?q?fix(desktop):=20=E6=94=B6=E6=95=9B=20rb?="
                     },
                     {
                         "file":  "0129-docs-openspec.patch",
-                        "sha256":  "9d2051be1603e86797c66885272230973baf209e815e5ea0296e1405dd6981f3",
+                        "sha256":  "983832702edceb47aef620e2b4f447a3849e03abe006ab444bf8f280cff532a5",
                         "subject":  "=?UTF-8?q?docs(openspec):=20=E4=BF=AE=E6=AD=A3?="
                     },
                     {
                         "file":  "0130-docs-openspec-minor.patch",
-                        "sha256":  "d68b7c495047da49ecb2ae326082412b83aeb6e4d9f3b6687dae0abb0b8a4087",
+                        "sha256":  "58c51b061c883812063a0864f83e006570a09696c50b788de203e570208117bb",
                         "subject":  "=?UTF-8?q?docs(openspec):=20=E6=94=B6=E6=95=9B?="
                     },
                     {
                         "file":  "0131-docs-manganis-ArkTS-ffi.patch",
-                        "sha256":  "a879b0c804654866d5c4cfebde9a14cecc88bd5f235b7f96ab5c594f91a4d6d5",
+                        "sha256":  "061411dc579e2b2718a991f6f176004b4a4c2ecc94a5ce5b5725a629d8d4993f",
                         "subject":  "=?UTF-8?q?docs(manganis):=20=E9=87=8D=E5=86=99=20?="
                     },
                     {
                         "file":  "0132-feat-manganis-plugin_hash-FNV-1a.patch",
-                        "sha256":  "b129b1a7c3ddc26be7002624083d0474f60396089b9094386ae15de8a94dbc52",
+                        "sha256":  "bba073dd422c2d4672fc850f890618cf49aa0e3e81f1526de32d66cf0deea2e0",
                         "subject":  "=?UTF-8?q?feat(manganis):=20plugin=5Fhash=20?="
                     },
                     {
                         "file":  "0133-fix-manganis-invoker-set_invoker.patch",
-                        "sha256":  "7170941e6657c7bef8b57ca274d0afb33a01f39c5d3a0a5da6dbb411bf4b053e",
+                        "sha256":  "cceea5367f6db9a221501553e7d9d9413e5c2d37a18ef56eb0c68216d6dcbaa2",
                         "subject":  "=?UTF-8?q?fix(manganis):=20invoker=20=E7=BC=BA?="
                     },
                     {
                         "file":  "0134-refactor-manganis-linker-if-false.patch",
-                        "sha256":  "921538db7fe996e929992571135615af37cea5af2b42dfecf7ca0b9222020f6a",
+                        "sha256":  "d40a6df05b879dc452980024c77295fa5499c691bd9e30ac1ddc8655e1d9319b",
                         "subject":  "=?UTF-8?q?refactor(manganis):=20=E5=88=A0?="
                     },
                     {
                         "file":  "0135-refactor-manganis-core-Platform.patch",
-                        "sha256":  "438d5d77fa0308da00c0f204e1110720094b5c3d9306f23785951dd1163f6449",
+                        "sha256":  "8fdb8292760a6ca8789a4384cb21d3ca0f5a64e5ead2a9ad6a7d68160d1cf233",
                         "subject":  "=?UTF-8?q?refactor(manganis-core):=20=E7=A7=BB?="
                     },
                     {
                         "file":  "0136-fix-asset-resolver-OHOS-debug-rawfile.patch",
-                        "sha256":  "55e19e40c75344f36573114a26292605fa5ce11af09005b5c605e4b45487b808",
+                        "sha256":  "335abf338e5d714cd8c727919e53a3bf939f4057e8dd0738ffcbad91fe690c72",
                         "subject":  "=?UTF-8?q?fix(asset-resolver):=20OHOS=20debug=20?="
                     },
                     {
                         "file":  "0137-refactor-asset-resolver-RefreshableSlot-dead_code-al.patch",
-                        "sha256":  "5866eeb768eeff4d0fbdaa9d9bbbb7da5e76a258b9ad2f5dd40a2ddbcb34a565",
+                        "sha256":  "fbf3306f1e1484baf1c5b75a18e85c0f135bde89314545d45745de4d018b703e",
                         "subject":  "=?UTF-8?q?refactor(asset-resolver):=20=E6=B8=85?="
                     },
                     {
                         "file":  "0138-fix-native-hot-reload-cfg-OHOS-native.patch",
-                        "sha256":  "7dc640290548f44a901b1e7b369948a653b82a5ce8a435cfdafadcc83b0d2a7c",
+                        "sha256":  "e32aaa56a0f335f4a77680d1c5b03f373f6d509908b47608d0c6634954e2584c",
                         "subject":  "=?UTF-8?q?fix(native):=20hot-reload=20cfg=20?="
                     },
                     {
                         "file":  "0139-docs-examples-08-apis-Cargo.toml.patch",
-                        "sha256":  "583e5246673ce4af5b78230b40ba3bf9acfbcb71c13cf066c34f7a364a8e183c",
+                        "sha256":  "1fa7f845724aee7e59a8a39a64d4a6f3e94a50f6290fba879e66ea47c8b9bf16",
                         "subject":  "=?UTF-8?q?docs(examples):=20=E8=A1=A5=E5=85=85=20?="
                     },
                     {
                         "file":  "0140-docs-ohos-deps-tauri3-CI.patch",
-                        "sha256":  "f50005bacda56202062e97e08dbe33029c781cb2043e24978b4f018cafd3d58f",
+                        "sha256":  "29d76a4ee5bc8c9eabc27ab29cbe202f1f3ab9fa9493fb77c3af3c81bcd00b10",
                         "subject":  "=?UTF-8?q?docs(ohos):=20=E8=A1=A5=E5=85=85?="
                     },
                     {
                         "file":  "0141-docs-manganis-README-ignore-doctest.patch",
-                        "sha256":  "d5f31d6b86eadf1b9874fde0f91d72189b3460d64543f1fa4a40fdae93657dd2",
+                        "sha256":  "51fe2f2362ac8b19251544722d5690b241cc9045d3f7b11375f5016c6edbff43",
                         "subject":  "=?UTF-8?q?docs(manganis):=20=E6=A0=87=E8=AE=B0=20?="
                     },
                     {
                         "file":  "0142-chore-openspec-p3.patch",
-                        "sha256":  "5a7b1334177fb2569d2da01b065ead20fcee65e8d65838b5641f2cc48476d47f",
+                        "sha256":  "74f87cc33b3356a08dffd9d1ae32d7d0e678402b5dcf8c5ab90efaca424ce457",
                         "subject":  "=?UTF-8?q?chore(openspec):=20=E5=8B=BE=E9=80=89?="
                     },
                     {
                         "file":  "0143-fix-p3.patch",
-                        "sha256":  "5a5061d343b20b701ad0e7825a7ac2ddf1717189c7d344a05b1c8f4707dc4afa",
+                        "sha256":  "8e7594d051f2d8135df22c036d37a3fe6d3f5d155fe1405fecc317e79401745b",
                         "subject":  "=?UTF-8?q?fix(p3):=20=E4=BF=AE=E5=A4=8D=E5=AE=A1?="
                     },
                     {
                         "file":  "0144-fix-desktop-gate-debug_always_on_top-tests-and-docum.patch",
-                        "sha256":  "f51ae8b892a069fcc769ccbd4beb260ba4d56a8e22b3f92a38a8301937609c71",
+                        "sha256":  "b8efd2f24b7281f601210f41b5ee14d4f7de5aeac4fd3144420bb8ab1a77e7d2",
                         "subject":  "fix(desktop): gate debug_always_on_top tests and"
                     },
                     {
                         "file":  "0145-fix-desktop-make-edit-socket-panic-free-with-control.patch",
-                        "sha256":  "a77440cb5319e92569ce00974d8e493e5bcef4ff2103aa214de03c2b13231bd5",
+                        "sha256":  "07d3f7f69da6ed00ffacdfe4b1f90198fc5e26a7ad13b96c016372a71b0b7bce",
                         "subject":  "fix(desktop): make edit socket panic-free with"
                     },
                     {
                         "file":  "0146-fix-desktop-share-OHOS-webview-background-conversion.patch",
-                        "sha256":  "82f6d5013ab9ab9f5e0fdb9208da94c46484174fca593c8a74d85237b0a216ae",
+                        "sha256":  "89e7a10d56126bc561f2486d988dd091b72cafb20ed939a8acd8b93baf946c4e",
                         "subject":  "fix(desktop): share OHOS webview background"
                     },
                     {
                         "file":  "0147-fix-desktop-extend-file-dialog-MIME-table-and-docume.patch",
-                        "sha256":  "481243d92d676b0f11ff0791f0233b29c74e102cb23daa92341216d6c879d1c3",
+                        "sha256":  "b543aa8badf482e24e99c5149154bc351eb44ff784ed0d122f08edb93ef8bbfb",
                         "subject":  "fix(desktop): extend file dialog MIME table and"
                     },
                     {
                         "file":  "0148-fix-desktop-extend-file_upload-MIME-table-tests-and-.patch",
-                        "sha256":  "b8dcd6e1e7c67ae8046e713ab3946afeec2e5b140710dbe9ec08a140699341dd",
+                        "sha256":  "0d93ef25646cedd665c453b218b415e40672dab680168b214c244d2707b133b3",
                         "subject":  "fix(desktop): extend file_upload MIME table tests and"
                     },
                     {
                         "file":  "0149-fix-desktop-degrade-invalid-hotkeys-preserve-autosta.patch",
-                        "sha256":  "07c0ad714321609a377392434ab7a8c1fc81bf3efa7973a02b67b5eb68667350",
+                        "sha256":  "017d49c03cedcf7228788d9fea82a565a0b6b51bf5785d9937b99abee0d800f7",
                         "subject":  "fix(desktop): degrade invalid hotkeys, preserve"
                     },
                     {
                         "file":  "0150-fix-desktop-make-launch-runtime-selection-panic-free.patch",
-                        "sha256":  "2c905633844fa4254bb4463c040fb8586c1f7dd2c632bf72899f05d6b679ad40",
+                        "sha256":  "205b3dcf56f9d149ecfcbb38578af9a3f2f8719f7ed1f8636c0abed99c1fb757",
                         "subject":  "fix(desktop): make launch runtime selection"
                     },
                     {
                         "file":  "0151-fix-asset-resolver-gate-web-resolver-to-wasm32-remov.patch",
-                        "sha256":  "e15c803c238248d56639af9addf37f6b01efa5bf4b107bc9185c5332657278a1",
+                        "sha256":  "4e8ae9d23e2ab97904aadcefb989e86e506b269fe68e6c395a52b82862ea3613",
                         "subject":  "fix(asset-resolver): gate web resolver to wasm32,"
                     },
                     {
                         "file":  "0152-fix-dioxus-devtools-native-subsecond-manganis-align-.patch",
-                        "sha256":  "59e81c74c4762dee29fdeb0a4d6575d849392b5166a8ff37096cb8927a06cfa6",
+                        "sha256":  "a9c27dd85e667f8b12fa361385a266d4fd7ce3ad08126537396e0dd5a636563a",
                         "subject":  "fix(dioxus,devtools,native,subsecond,manganis): align"
                     },
                     {
                         "file":  "0153-feat-runner-mount-six-08-apis-examples-and-document-.patch",
-                        "sha256":  "8ac3ba8d9d35b7fceef81c1a507fdca7e2bb4b501d94fec0b986828542235250",
+                        "sha256":  "28d5095e6f1e4b7d455d4c3209bcf889e83a7e8b268a19f09d8c58acdc37b756",
                         "subject":  "feat(runner): mount six 08-apis examples and document"
                     },
                     {
                         "file":  "0154-fix-runner-refresh-global-state-warn-on-report-failu.patch",
-                        "sha256":  "850bb593c650c61a31a7486916d39b6413e8fd4591cbd2e8e353df56f8240b3b",
+                        "sha256":  "a982a404521736d161b89edb1dd5d5678d045d2755fb534cf6c7ae63d3fd3a4a",
                         "subject":  "fix(runner): refresh global state, warn on report"
                     },
                     {
                         "file":  "0155-test-devtools-cover-connect-skip-paths-and-invalid-e.patch",
-                        "sha256":  "f22521684d3da39bd574e07b584272a09e211da0501c7a278367ea93988c1416",
+                        "sha256":  "091e8a33fb345c636319fda6dea18246bd2148423515f070af6f75039c2bc5cd",
                         "subject":  "test(devtools): cover connect skip paths and invalid"
                     },
                     {
                         "file":  "0156-refactor-split-oversized-test-modules-and-runner-cas.patch",
-                        "sha256":  "54356fcfbd14050f7b30c6a4888aa373f61fe95b2fde5c2858ed31eafd1f6898",
+                        "sha256":  "ecc63a5fc8498981da4f6f9e6ced7fb8d6905a2422efcfff90fc1a35fe18af22",
                         "subject":  "refactor: split oversized test modules and runner"
                     },
                     {
                         "file":  "0157-test-desktop-cover-extension-less-serialized-file-en.patch",
-                        "sha256":  "95d60e58bb1fa1917d054e5d2f13d1f5e88dfc54543ae78c8e33d08b407b69d4",
+                        "sha256":  "24a35306710778ce6b476413f623e9a182817d61ffadc5781a7f80822060c8fa",
                         "subject":  "test(desktop): cover extension-less serialized file"
                     },
                     {
                         "file":  "0158-style-apply-cargo-fmt-to-p4-files.patch",
-                        "sha256":  "c87b9ea1beabb9fa73f404c4deceb03849929f95a6cf215eb8e5cf006238d4d6",
+                        "sha256":  "2d6d22de7560cfe9f7a4ce7459f539943571b3dfe80194318d7dc9cb61039442",
                         "subject":  "style: apply cargo fmt to p4 files"
                     },
                     {
                         "file":  "0159-fix-ohos-r6-p3-window-routing-deep-link-runtime-push.patch",
-                        "sha256":  "b28fd5dd49c3e92b36a2dfc81d7c98da63e68f66349956c6373a058127ea3a0e",
+                        "sha256":  "316fa470a373b4c26681a33aabc0d960e0701856d5626e3d8ab0ab07a0ef8cca",
                         "subject":  "fix(ohos): r6 p3 window routing, deep link runtime"
                     },
                     {
                         "file":  "0160-test-desktop-cover-edit-socket-handshake-and-asset-e.patch",
-                        "sha256":  "d2c139f2f5abc589a6926a1eb3173d6901af0f769f06cf05d23d98d790ebd90a",
+                        "sha256":  "0272b06c2abd589e450f747043f299e95af91ee8741e503f85a48ec09301aecb",
                         "subject":  "test(desktop): cover edit socket handshake and asset"
                     },
                     {
                         "file":  "0161-test-desktop-assert-edit-handshake-rejection-status-.patch",
-                        "sha256":  "f42dcece7da58bbc2b1dec884234e300d68b97cb7bb27cdb724ff2485f60b401",
+                        "sha256":  "edbc7c1e19233d5d374bd765fb489dca3ebd188e4d40fe12944282dfc9074a5c",
                         "subject":  "test(desktop): assert edit handshake rejection status"
                     },
                     {
                         "file":  "0162-test-desktop-harden-edit-restart-wait-and-restore-ru.patch",
-                        "sha256":  "e09eba12960863dc9ce7f7f3707ffa90ac786d0ae4380478b4cbf6495e2c5aae",
+                        "sha256":  "8d26866849cb11402c21919012f2c30fa37beb02fc96130ff7c91b91d32c7632",
                         "subject":  "test(desktop): harden edit restart wait and restore"
                     },
                     {
                         "file":  "0163-fix-desktop-adapt-OHOS-bridge-runtime-and-notificati.patch",
-                        "sha256":  "1d941dd9952610869bc764b8734a52deffc98282a6c623cb554e8bc6f1d713be",
+                        "sha256":  "4d958a6eb42354ae9018f7c12a4d499009a880ce2a0a23b2f942e2f90a890ed6",
                         "subject":  "fix(desktop): adapt OHOS bridge runtime and"
                     },
                     {
                         "file":  "0164-chore-desktop-add-renamed-OHOS-muda-tray-icon-path-d.patch",
-                        "sha256":  "d0e59cbbe7a18d04c22f155d2cb3b130f070c00d25371576e63025493650829d",
+                        "sha256":  "9824af3b7576efc0d3ba7a0802d066f641c5e90bb0ce893fa2d170f00d2221b9",
                         "subject":  "chore(desktop): add renamed OHOS muda/tray-icon path"
                     },
                     {
                         "file":  "0165-refactor-desktop-add-host-testable-OHOS-menu-snapsho.patch",
-                        "sha256":  "ae8b92d19547d9193a03f97eb8473fc02821ed40ba3104a8d326d73a522a393c",
+                        "sha256":  "f8456dfc637b45e16759fe9686484afa37ddecd92f75be8692c97937831b9fd3",
                         "subject":  "refactor(desktop): add host-testable OHOS menu"
                     },
                     {
                         "file":  "0166-refactor-desktop-align-OHOS-menubar-with-Route-A-mud.patch",
-                        "sha256":  "d19a25bea9f902f21e4a6b90dc0c0f4e6fa1e3272adb2a9a8763d9094180e3bc",
+                        "sha256":  "182bf638c5b67cd8ddb73f0e78dc745a27ff0b816ce6a3cdd4e61235fc0ba8c0",
                         "subject":  "refactor(desktop): align OHOS menubar with Route A"
                     },
                     {
                         "file":  "0167-feat-desktop-route-OHOS-trayicon-through-fork-and-le.patch",
-                        "sha256":  "f1b808c197d4593e051eafb7ba30b968651c0f6b9d7c55d2024c01313ff3f9d0",
+                        "sha256":  "2c6e66f6a3d9b2ec34ed51cb17d5c420337162924813297c9ed7beb7d5687026",
                         "subject":  "feat(desktop): route OHOS trayicon through fork and"
                     },
                     {
                         "file":  "0168-feat-desktop-unify-OHOS-hooks-and-default-icon-impls.patch",
-                        "sha256":  "4317021b87da83a3565dd98245089e0df627d4809daa62f1ca8f9ae86cd276de",
+                        "sha256":  "67d18dd7b85474db5ddb972cac6b17c4fce6ac9c4ba765b8f87bcdd3a41ae451",
                         "subject":  "feat(desktop): unify OHOS hooks and default icon"
                     },
                     {
                         "file":  "0169-feat-desktop-rewrite-OHOS-examples-and-CI-companion-.patch",
-                        "sha256":  "2d0a4486e9d2ab8e52ba038d25edebc9b4bbd73366f6692c873bab2dc921df6d",
+                        "sha256":  "50e7ee3dc200f6c8fdfa4fcab9df7a6502eb0bc6e53739988a2aa279a1b241dd",
                         "subject":  "feat(desktop): rewrite OHOS examples and CI companion"
                     },
                     {
                         "file":  "0170-test-desktop-collapse-match-guard-in-menubar-test-he.patch",
-                        "sha256":  "83ec7c2e2e93a8918ec691a38ec74f5119e7f667dae18b05b23d85ca41a24cdc",
+                        "sha256":  "536bbe4707e1487084fb1ccd2e4cad760dde1264cf0a9ca97ba62bda7547d59a",
                         "subject":  "test(desktop): collapse match guard in menubar test"
                     },
                     {
                         "file":  "0171-fix-desktop-address-r6-p2-audit-findings-and-cargo-f.patch",
-                        "sha256":  "d32e6c91bdba616797c032d0a16cab1d3b181cddf4a26cd55d237b619d26b501",
+                        "sha256":  "590616fcd6697a1d3ffe9db6ae004e7db3fac7035a8f34a46f15dac9d44f5e3b",
                         "subject":  "fix(desktop): address r6 p2 audit findings and cargo"
                     },
                     {
                         "file":  "0172-docs-r6-p2-sync-design-and-docs-with-thread-snapshot.patch",
-                        "sha256":  "17fd5818252f953d349a194d571c8cccea14fe3180c26651690c99cfaa864f3e",
+                        "sha256":  "31e3e6dde4ea4fafdbc5160bfc874315b2a72002a59d757e2936801159c104ca",
                         "subject":  "docs(r6-p2): sync design and docs with"
                     },
                     {
                         "file":  "0173-fix-r6-p3-coordinate-p2-p4-handoff-and-remove-legacy.patch",
-                        "sha256":  "a55020097b1fb2bf664d91a6b52f3b22c9ed80d8da5e091e9dcb9607cb286a71",
+                        "sha256":  "90a3284ec2beef399d7caaee5fb057aff5dbd36d309bdf605274aaba9e3f58bd",
                         "subject":  "fix(r6-p3): coordinate p2/p4 handoff and remove"
                     },
                     {
                         "file":  "0174-feat-cli-expand-OHOS-SDK-autodetect-candidates-and-..patch",
-                        "sha256":  "42ffe8c83d4a1acbd0307c4ac45ed92b2ef928a0e2d2a56084efd52d1ee158ff",
+                        "sha256":  "fe90b27668a4f93d0ee79a568904a0c3c73f2788973d72c75a89133a15eac7f1",
                         "subject":  "feat(cli): expand OHOS SDK autodetect candidates and"
                     },
                     {
                         "file":  "0175-feat-cli-expand-OHOS-harness-probe-and-shared-host-t.patch",
-                        "sha256":  "307428a9372f43dfc5ac3a873900d02ffb512874d3aac873dae762e2e8a46b24",
+                        "sha256":  "0fbc2df0c8e2a7fd1fda4d5a39ae8048cc69790df365ca6e84a75bfc59ca5e7d",
                         "subject":  "feat(cli): expand OHOS harness probe and shared host"
                     },
                     {
                         "file":  "0176-feat-cli-warn-on-OHOS-device-ABI-probe-fallback-and-.patch",
-                        "sha256":  "7d63dab424d7e77b8c99bf57a2257cdb86ea1598e771501954ccb912460ed280",
+                        "sha256":  "5e2a8dd3f64278d24fa1d7565629e8aaa521a411357d28a783f3b2b4a635707a",
                         "subject":  "feat(cli): warn on OHOS device ABI probe fallback and"
                     },
                     {
                         "file":  "0177-feat-cli-expand-OHOS-doctor-report-with-tool-fallbac.patch",
-                        "sha256":  "9f08a08b5816b596bd155097d6c0127350c043fbc07f8198ddfccc3df759597e",
+                        "sha256":  "6ed013a0aadf6c7cb4ead29c4165ed22e79f58b2885105c6724e680367efe7f2",
                         "subject":  "feat(cli): expand OHOS doctor report with tool"
                     },
                     {
                         "file":  "0178-feat-cli-detect-OHOS-host-in-desktop-alias-and-bundl.patch",
-                        "sha256":  "1444db13ea66874b2dd1b16367ce7d56c6a985eeb2a6a85d904ad5d9e7b1d08d",
+                        "sha256":  "4e48f138c2abbe7980c4ca7a3af090b357dd7aa5890954390ee3a0f2ca913a76",
                         "subject":  "feat(cli): detect OHOS host in desktop alias and"
                     },
                     {
                         "file":  "0179-feat-cli-resolve-build-platform-with-OHOS-target-der.patch",
-                        "sha256":  "175e9c7cd167d87e80503420b4a50f686caca51e636b53ee62082f80332e39ff",
+                        "sha256":  "b0177b0e261f2ca7d19299d79b7ea2ed3e72227079561bdf9128bd41a57e23e5",
                         "subject":  "feat(cli): resolve build platform with OHOS target"
                     },
                     {
                         "file":  "0180-feat-cli-resolve-OHOS-app-name-version-name-and-icon.patch",
-                        "sha256":  "50f4a66d45dafc6c32cbfb9c3e7f6c8b39d6d51fee86c9633b63302fedd1c483",
+                        "sha256":  "83a521630e9ffaae03e37e190637eef4304cf3ffcdde024f5ea9a1bacbabd8d3",
                         "subject":  "feat(cli): resolve OHOS app name, version name and"
                     },
                     {
                         "file":  "0181-feat-cli-prefer-configured-OHOS-app-icon-and-fix-emp.patch",
-                        "sha256":  "e13f144b7f68ad93642620ab7116e9b06b94b02810734acdb294660cea448514",
+                        "sha256":  "eae4f383a2b92be7c64ca8a95a8d32213c0279ccd1f56b1a7b2b099967d4a7a6",
                         "subject":  "feat(cli): prefer configured OHOS app icon and fix"
                     },
                     {
                         "file":  "0182-feat-cli-declare-PRINT-and-WINDOW_TOPMOST-OHOS-permi.patch",
-                        "sha256":  "c46a60616b454d980f18177d35da572f5d11724376c40821affbcbc7b19dc4b4",
+                        "sha256":  "678209a34331c67c7c094b997693c32fe0f529c4112690a5ead6cf25258a69fd",
                         "subject":  "feat(cli): declare PRINT and WINDOW_TOPMOST OHOS"
                     },
                     {
                         "file":  "0183-feat-cli-clarify-OHOS-RunningOhpm-stage-wording-r6-p.patch",
-                        "sha256":  "1f4675260fcfd9ecc31e2444d80a083f0604472049bbcb82309049e6627acb2d",
+                        "sha256":  "10daa8e19c6a30b8946250878a9081f16d1831921c17c32116ab3247f1bc4611",
                         "subject":  "feat(cli): clarify OHOS RunningOhpm stage wording (r6"
                     },
                     {
                         "file":  "0184-feat-cli-update-stale-OHOS-scaffold-dependency-pins-.patch",
-                        "sha256":  "c62bcbf77275ac2886bfeb40a81eab2ce0a6926333b2ab4671ea204c61e2f18b",
+                        "sha256":  "bf78c5015e484025a6ad897164bdf12b46038ae2f4ef57407ffa56a6e7f0ffa4",
                         "subject":  "feat(cli): update stale OHOS scaffold dependency pins"
                     },
                     {
                         "file":  "0185-feat-cli-make-OHOS-bftpd-and-debugger-ports-configur.patch",
-                        "sha256":  "351c6e39d012d46645f0d4e247835a5c29ab9abc9ea9a0c8a6c84ac71cd2be25",
+                        "sha256":  "b5253a068409aa42df283bedb26320346ed7e7c7fd8c59c8575f106803ff6d07",
                         "subject":  "feat(cli): make OHOS bftpd and debugger ports"
                     },
                     {
                         "file":  "0186-test-cli-cover-harness-ohos-bundle-platform-conflict.patch",
-                        "sha256":  "c7c1990fe4ad5f6a3908264e7bc40e002ce214053a09c5529e83bb3e069e9226",
+                        "sha256":  "a03e55e14b99d7f2bcaf2ea15796a5f6f6ef76a8585dbfcb08f26a899bc9b1df",
                         "subject":  "test(cli): cover harness-ohos-bundle platform"
                     },
                     {
                         "file":  "0187-fix-cli-align-desktop-dependency-guard-gate-test-onl.patch",
-                        "sha256":  "70a555cffe2efa37b7afd64ef89db42890a0c67c1bb44d7e5df3f82d7be07ef6",
+                        "sha256":  "a40c739683ed18ee66c191c42df034842053d2dba6ba33a2f70b3d4e578ca3b2",
                         "subject":  "fix(cli): align desktop dependency guard, gate"
                     },
                     {
                         "file":  "0188-fix-cli-split-ohos_deploy-tests-and-harness-helper-t.patch",
-                        "sha256":  "ad914fef6da445ea931af62bd768042d782f87eb62fa6298a5b17adff37c38fa",
+                        "sha256":  "e3bfa8dee0e937d4a3e522d35b4912b7751d8d0eea79cf19404a02e83b1de797",
                         "subject":  "fix(cli): split ohos_deploy tests and harness helper"
                     },
                     {
                         "file":  "0189-fix-desktop-restore-upstream-Config-resource-prerend.patch",
-                        "sha256":  "f7cb61c114a8359659b820186345d23bcf6aaba662d66441cc0909d4c200bbc2",
+                        "sha256":  "398194b9cb908da0a6b024559af829ec79d3fcfd83e898dcb869dca234ab0f46",
                         "subject":  "fix(desktop): restore upstream Config"
+                    },
+                    {
+                        "file":  "0190-fix-restore-upstream-manganis-Platform-model-and-Nat.patch",
+                        "sha256":  "65f08598a261d44274899bb72248425bd0c31096f121c1d1ccc18e3b9d41791a",
+                        "subject":  "fix: restore upstream manganis Platform model and"
                     }
                 ],
     "upstreamMatrix":  [

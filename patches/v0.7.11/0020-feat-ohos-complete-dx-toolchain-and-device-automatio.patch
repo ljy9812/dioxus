@@ -1,7 +1,7 @@
 From 8b7c1687d3eaa406ca6e86947a143a2ccf19575b Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Thu, 17 Dec 2026 23:08:22 +0800
-Subject: [PATCH 020/189] feat(ohos): complete dx toolchain and device
+Subject: [PATCH 020/190] feat(ohos): complete dx toolchain and device
  automation (p7)
 
 ---

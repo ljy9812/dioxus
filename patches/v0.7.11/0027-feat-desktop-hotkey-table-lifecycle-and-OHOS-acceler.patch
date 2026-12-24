@@ -1,7 +1,7 @@
 From 9b3f6b33a4d9831be2039e9f2ce8e01a842dd9e1 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 15:44:18 +0800
-Subject: [PATCH 027/189] feat(desktop): hotkey table lifecycle and OHOS
+Subject: [PATCH 027/190] feat(desktop): hotkey table lifecycle and OHOS
  accelerator key mapping
 
 Introduce HotkeyTable/HotkeyBackend with failure-preserving unregister

@@ -1,7 +1,7 @@
 From 3f60e210ffab0c4484d619ea2d203dc69c6f35f5 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 16 Dec 2026 20:47:09 +0800
-Subject: [PATCH 017/189] feat(ohos): add window operations, multi-window and
+Subject: [PATCH 017/190] feat(ohos): add window operations, multi-window and
  input re-verification (p6)
 
 Co-Authored-By: Claude <noreply@anthropic.com>

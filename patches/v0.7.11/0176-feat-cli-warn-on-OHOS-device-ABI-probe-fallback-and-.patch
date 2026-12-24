@@ -1,7 +1,7 @@
 From 9579eac74b175c4b400da529edd9537d5217f79b Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 23:02:40 +0800
-Subject: [PATCH 176/189] feat(cli): warn on OHOS device ABI probe fallback and
+Subject: [PATCH 176/190] feat(cli): warn on OHOS device ABI probe fallback and
  document clang wrappers (r6 p5 task 3)
 
 Co-Authored-By: Claude <noreply@anthropic.com>

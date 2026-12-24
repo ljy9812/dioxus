@@ -1,7 +1,7 @@
 From 05a1eb379228b8e3675a8d4ce1ae7924bc5613f9 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 20:45:34 +0800
-Subject: [PATCH 162/189] test(desktop): harden edit restart wait and restore
+Subject: [PATCH 162/190] test(desktop): harden edit restart wait and restore
  runner state on drop
 
 ---
