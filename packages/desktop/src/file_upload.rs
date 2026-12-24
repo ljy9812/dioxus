@@ -743,6 +743,9 @@ impl NativeFileData for DesktopFileData {
     }
 }
 
+#[allow(dead_code)]
+pub struct DesktopDataTransfer {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

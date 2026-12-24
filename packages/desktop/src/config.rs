@@ -67,7 +67,9 @@ pub struct Config {
     pub(crate) menu: MenuBuilderState,
     pub(crate) protocols: Vec<WryProtocol>,
     pub(crate) asynchronous_protocols: Vec<AsyncWryProtocol>,
+    pub(crate) pre_rendered: Option<String>,
     pub(crate) disable_context_menu: bool,
+    pub(crate) resource_dir: Option<PathBuf>,
     pub(crate) data_dir: Option<PathBuf>,
     pub(crate) custom_head: Option<String>,
     pub(crate) custom_index: Option<String>,
@@ -149,7 +151,9 @@ impl Config {
             menu: MenuBuilderState::Unset,
             protocols: Vec::new(),
             asynchronous_protocols: Vec::new(),
+            pre_rendered: None,
             disable_context_menu: !cfg!(debug_assertions),
+            resource_dir: None,
             data_dir: None,
             custom_head: None,
             custom_index: None,
@@ -214,6 +218,12 @@ impl Config {
         self.ohos_window_kind
     }
 
+    /// set the directory from which assets will be searched in release mode
+    pub fn with_resource_directory(mut self, path: impl Into<PathBuf>) -> Self {
+        self.resource_dir = Some(path.into());
+        self
+    }
+
     /// Set the directory where WebView2 stores its user data (cookies, cache, IndexedDB, etc.).
     ///
     /// If not set, Dioxus automatically chooses a sensible default:
@@ -239,6 +249,12 @@ impl Config {
     /// On Windows the drop handler must be disabled for HTML drag and drop APIs to work.
     pub fn with_disable_drag_drop_handler(mut self, disable: bool) -> Self {
         self.disable_file_drop_handler = disable;
+        self
+    }
+
+    /// Set the pre-rendered HTML content
+    pub fn with_prerendered(mut self, content: String) -> Self {
+        self.pre_rendered = Some(content);
         self
     }
 
