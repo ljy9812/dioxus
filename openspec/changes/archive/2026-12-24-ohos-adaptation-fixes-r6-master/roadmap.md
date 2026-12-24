@@ -155,11 +155,11 @@
 
 | Phase | 名称 | change | 状态 | 依赖 | 验证方式 | Wave |
 |-------|------|--------|------|------|---------|------|
-| p1 | muda/tray-icon OHOS fork 结构化 API 适配 | ohos-adaptation-fixes-r6-p1 | ✓ 设计完成 | — | fork crate host UT + 纯转换层测试 + `cargo check --target aarch64-unknown-linux-ohos`（结构化 plugin 依赖）+ clippy -D warnings + 对抗性审查 | W1 |
-| p2 | dioxus-desktop Route A 接入 + 示例 + 依赖/CI | ohos-adaptation-fixes-r6-p2 | ✓ 设计完成 | p1 | host-check + `cargo test -p dioxus-desktop` + OHOS target `cargo check --no-default-features --features mobile --example custom_menu --example multiwindow_with_tray_icon` + 桌面 target 非回归 + clippy -D warnings + 对抗性审查 | W2 |
-| p3 | deps-tauri3 修复 + 主窗 app-control + 深链运行期推送 | ohos-adaptation-fixes-r6-p3 | ✓ 设计完成 | — | 各 crate host UT + OHOS target check（tao/wry/openharmony-ability/dioxus-desktop）+ `cargo test -p dioxus-desktop` + 桌面非回归 + clippy -D warnings + 对抗性审查 | W1 |
-| p4 | 其余包/桌面运行时/示例/runner 修复 | ohos-adaptation-fixes-r6-p4 | ✓ 设计完成 | — | host-check + 相关 crate `cargo test`（desktop/asset-resolver/dioxus/devtools/manganis/subsecond/runner）+ OHOS target 示例 check + clippy -D warnings + 对抗性审查 | W1 |
-| p5 | CLI 工具链与诊断修复 + 补丁栈/文档/回归收口 | ohos-adaptation-fixes-r6-p5 | ✓ 设计完成 | p1, p2, p3, p4 | host-check + `cargo test -p dioxus-cli --bin dx` + `cargo test -p dioxus-cli-config` + clippy -D warnings + `validate-patches.ps1` + 跨平台非回归 + 真机 runner 回归（可用时）+ 状态报告/notes 核对 | W3 |
+| p1 | muda/tray-icon OHOS fork 结构化 API 适配 | ohos-adaptation-fixes-r6-p1 | 📦 已归档 | — | fork crate host UT + 纯转换层测试 + `cargo check --target aarch64-unknown-linux-ohos`（结构化 plugin 依赖）+ clippy -D warnings + 对抗性审查 | W1 |
+| p2 | dioxus-desktop Route A 接入 + 示例 + 依赖/CI | ohos-adaptation-fixes-r6-p2 | 📦 已归档 | p1 | host-check + `cargo test -p dioxus-desktop` + OHOS target `cargo check --no-default-features --features mobile --example custom_menu --example multiwindow_with_tray_icon` + 桌面 target 非回归 + clippy -D warnings + 对抗性审查 | W2 |
+| p3 | deps-tauri3 修复 + 主窗 app-control + 深链运行期推送 | ohos-adaptation-fixes-r6-p3 | 📦 已归档 | — | 各 crate host UT + OHOS target check（tao/wry/openharmony-ability/dioxus-desktop）+ `cargo test -p dioxus-desktop` + 桌面非回归 + clippy -D warnings + 对抗性审查 | W1 |
+| p4 | 其余包/桌面运行时/示例/runner 修复 | ohos-adaptation-fixes-r6-p4 | 📦 已归档 | — | host-check + 相关 crate `cargo test`（desktop/asset-resolver/dioxus/devtools/manganis/subsecond/runner）+ OHOS target 示例 check + clippy -D warnings + 对抗性审查 | W1 |
+| p5 | CLI 工具链与诊断修复 + 补丁栈/文档/回归收口 | ohos-adaptation-fixes-r6-p5 | 📦 已归档 | p1, p2, p3, p4 | host-check + `cargo test -p dioxus-cli --bin dx` + `cargo test -p dioxus-cli-config` + clippy -D warnings + `validate-patches.ps1` + 跨平台非回归 + 真机 runner 回归（可用时）+ 状态报告/notes 核对 | W3 |
 
 ### Phase 1: muda/tray-icon OHOS fork 结构化 API 适配
 

@@ -145,7 +145,7 @@ OHOS scaffold 更新 `Cargo.toml` 的 `[lib]` 时 SHALL 解析已有 `crate-type
 - **THEN** 操作返回成功或错误但进程不 panic，且生成的依赖表结构有效
 
 ### Requirement: 脚手架外部依赖版本锁定
-OHOS scaffold 写入的 `openharmony-ability`/`openharmony-ability-derive` git 依赖 SHALL 包含 `rev` 键，值为 `OHOS_ABILITY_REV` 常量（与 `deps-tauri3` 固定 pin `d723ff89` 对应）；`napi-ohos`、`napi-derive-ohos`、`napi-build-ohos` 版本 SHALL 使用精确版本约束 `=1.2.0`（对应 `Cargo.lock` 的 `napi-ohos 1.2.0`），不得使用宽泛的 `"1.2"`。仅当未找到 sibling `dioxus` 源码树时使用该 git 依赖；`--dioxus-path` 路径依赖保持不变。
+OHOS scaffold 写入的 `openharmony-ability`/`openharmony-ability-derive` 依赖 SHALL 包含 `rev` 键（值为 `OHOS_ABILITY_REV` 常量，与 `deps-tauri3` 固定 pin 对应）或 path（sibling 源码/`--dioxus-path` 模式）；已存在的旧 `rev`、`branch`、`tag`、冲突的 `path`/`git` 源键 MUST 被更新/移除，非源键（`features`、`default-features`、`package`、`optional`）SHALL 保留。`napi-ohos`、`napi-derive-ohos`、`napi-build-ohos` 版本 SHALL 被覆盖为精确版本约束 `=1.2.0`（对应 `Cargo.lock` 的 `napi-ohos 1.2.0`），不得使用宽泛的 `"1.2"` 或残留旧值；`log` 依赖 SHALL 仅在缺失时插入（不覆盖用户版本）。仅当未找到 sibling `dioxus` 源码树时使用 git 依赖。
 
 #### Scenario: git 依赖包含 rev 且 napi 精确锁定
 - **WHEN** 在没有 sibling ability 源码的项目上执行 OHOS scaffold
@@ -154,6 +154,14 @@ OHOS scaffold 写入的 `openharmony-ability`/`openharmony-ability-derive` git �
 #### Scenario: 路径依赖模式不受影响
 - **WHEN** 以 `--dioxus-path` 指向含 sibling ability crate 的源码树执行 scaffold
 - **THEN** ability 依赖使用 path，`OHOS_ABILITY_REV` 不写入
+
+#### Scenario: 过时依赖被更新且非源键保留
+- **WHEN** 已有 `Cargo.toml` 含 `napi-ohos = "1.1"`、`openharmony-ability` 旧 `rev`/`branch` 以及 `features = ["x"]`，并含 `log = "0.4.99"`
+- **THEN** `napi-ohos` 被改为 `=1.2.0`；ability 依赖更新为当前 `rev` 且移除 `branch`/冲突 `path`、保留 `features`；`log` 保持 `"0.4.99"`
+
+#### Scenario: git 与 path 源键互斥切换
+- **WHEN** 依赖由 git 模式切换为 path 模式或反向切换
+- **THEN** 目标源键（`path` 或 `git`+`rev`）被设置，冲突源键（`git`/`rev`/`branch`/`tag`/`version` 或 `path`）被移除，其它键保留
 
 ### Requirement: OHOS scaffold inner attribute 位于 crate 根
 生成的 `src/lib.rs` SHALL 将 `#![cfg_attr(not(target_env = "ohos"), allow(dead_code))]` 置于文件首行（可选 UTF-8 BOM 之后）且仅出现一次，不得出现在 managed block 或用户 item 之后；新建、追加到已有 `lib.rs`、更新旧 managed block 与重写 legacy 模板时均 SHALL 满足该位置约束，前导空白或注释 SHALL 被移到属性之后保留；当 `src/main.rs` 不存在公开 `App` 入口而写入 compile_error 模板时 SHALL NOT 写入该 inner attribute；对已满足约束的文件重复执行 scaffold SHALL 保持字节不变。
@@ -261,3 +269,10 @@ sibling 源码依赖发现 SHALL 按顺序尝试：环境变量 `DIOXUS_OHOS_ABI
 #### Scenario: 占位 PNG 写入语义
 - **WHEN** 目标路径缺失、已有内容等于内置占位图、已有自定义 PNG（含空文件）
 - **THEN** 缺失时写入内置占位图；等于占位图时返回 `Ok` 且内容不变；自定义文件内容保留
+
+### Requirement: OHOS 依赖版本常量一致性测试
+`ohos_scaffold` 测试 SHALL 校验 `OHOS_NAPI_VERSION` 去掉前缀 `=` 后与工作区 `Cargo.lock` 中 `napi-ohos`、`napi-derive-ohos`、`napi-build-ohos` 的版本一致，并校验 `OHOS_ABILITY_REV` 为 8 位十六进制短 git rev。
+
+#### Scenario: 常量与 Cargo.lock 一致
+- **WHEN** 运行 `ohos_scaffold` 单元测试
+- **THEN** `OHOS_NAPI_VERSION` 与 `Cargo.lock` 中三个 napi 包版本一致；`OHOS_ABILITY_REV` 长度为 8 且全为十六进制字符
