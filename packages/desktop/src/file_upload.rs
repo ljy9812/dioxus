@@ -478,15 +478,23 @@ impl HasFormData for DesktopFormData {
 
 #[derive(Default, Clone)]
 pub struct NativeFileHover {
+    event: Rc<RefCell<Option<DragDropEvent>>>,
     paths: Rc<RefCell<Vec<PathBuf>>>,
 }
 impl NativeFileHover {
     pub fn set(&self, event: DragDropEvent) {
-        match event {
-            DragDropEvent::Enter { paths, .. } => self.paths.borrow_mut().clone_from(&paths),
-            DragDropEvent::Drop { paths, .. } => self.paths.borrow_mut().clone_from(&paths),
+        match &event {
+            DragDropEvent::Enter { paths, .. } => self.paths.borrow_mut().clone_from(paths),
+            DragDropEvent::Drop { paths, .. } => self.paths.borrow_mut().clone_from(paths),
             _ => {}
         }
+        self.event.borrow_mut().replace(event);
+    }
+
+    /// Returns the most recent native drag/drop event recorded for upstream API parity.
+    #[expect(dead_code)]
+    pub fn current(&self) -> Option<DragDropEvent> {
+        self.event.borrow_mut().clone()
     }
 
     pub fn current_paths(&self) -> Vec<PathBuf> {
@@ -743,7 +751,8 @@ impl NativeFileData for DesktopFileData {
     }
 }
 
-#[allow(dead_code)]
+/// Marker type kept for upstream API parity; the private module does not re-export it.
+#[expect(dead_code)]
 pub struct DesktopDataTransfer {}
 
 #[cfg(test)]
