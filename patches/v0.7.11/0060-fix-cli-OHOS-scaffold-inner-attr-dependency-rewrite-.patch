@@ -1,7 +1,7 @@
 From 44b080179ebf4a21b1e2258fe7cc78ba9815c4ac Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 12:04:20 +0800
-Subject: [PATCH 060/191] fix(cli): OHOS scaffold inner attr, dependency
+Subject: [PATCH 060/192] fix(cli): OHOS scaffold inner attr, dependency
  rewrite, App export and project detection
 
 ---

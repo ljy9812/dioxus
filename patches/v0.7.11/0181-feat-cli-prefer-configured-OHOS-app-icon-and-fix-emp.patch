@@ -1,7 +1,7 @@
 From 387ad2c5f22292555cef219c0d8e0c856229e783 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 23:15:15 +0800
-Subject: [PATCH 181/191] feat(cli): prefer configured OHOS app icon and fix
+Subject: [PATCH 181/192] feat(cli): prefer configured OHOS app icon and fix
  empty icon handling (r6 p5 task 8)
 
 ---

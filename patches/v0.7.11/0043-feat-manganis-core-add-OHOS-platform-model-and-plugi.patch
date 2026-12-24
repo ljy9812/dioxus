@@ -1,7 +1,7 @@
 From 4e8dfafb3f50f38154e0ca058aacae22d9b0afb8 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 20:12:24 +0800
-Subject: [PATCH 043/191] feat(manganis-core): add OHOS platform model and
+Subject: [PATCH 043/192] feat(manganis-core): add OHOS platform model and
  plugin metadata
 
 ---

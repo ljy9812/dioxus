@@ -1,7 +1,7 @@
 From 6e00c8ffd4f389a5d1353bbbf5048efa1b8011ba Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Thu, 24 Dec 2026 10:09:44 +0800
-Subject: [PATCH 190/191] fix: restore upstream manganis Platform model and
+Subject: [PATCH 190/192] fix: restore upstream manganis Platform model and
  NativeFileHover::current
 
 Restore public API items deleted in earlier cleanup commits:

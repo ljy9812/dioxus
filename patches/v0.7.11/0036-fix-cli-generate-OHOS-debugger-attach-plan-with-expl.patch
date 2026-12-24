@@ -1,7 +1,7 @@
 From 51d745e9931b29de1bd36f862ee5edd0da5e4a5f Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 17:01:32 +0800
-Subject: [PATCH 036/191] fix(cli): generate OHOS debugger attach plan with
+Subject: [PATCH 036/192] fix(cli): generate OHOS debugger attach plan with
  explicit errors (phase 2 group 7)
 
 ---

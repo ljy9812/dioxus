@@ -1,7 +1,7 @@
 From eb33c77d5587c47f9570fadcad0229253c81ed5b Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:25:40 +0800
-Subject: [PATCH 074/191] fix(desktop): fail pending query on invalid
+Subject: [PATCH 074/192] fix(desktop): fail pending query on invalid
  QueryResult payload
 
 ---

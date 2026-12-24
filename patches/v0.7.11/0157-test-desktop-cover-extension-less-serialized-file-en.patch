@@ -1,7 +1,7 @@
 From 2a07a6d920f798044801ce859f2fc48d0efc70a9 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 20:05:21 +0800
-Subject: [PATCH 157/191] test(desktop): cover extension-less serialized file
+Subject: [PATCH 157/192] test(desktop): cover extension-less serialized file
  entry MIME fallback
 
 ---

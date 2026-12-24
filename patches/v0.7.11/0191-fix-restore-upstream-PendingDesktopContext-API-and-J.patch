@@ -1,7 +1,7 @@
 From de67e4426135ea4ceb4e822eb29a5bc45332de3e Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Thu, 24 Dec 2026 10:18:47 +0800
-Subject: [PATCH 191/191] fix: restore upstream PendingDesktopContext API and
+Subject: [PATCH 191/192] fix: restore upstream PendingDesktopContext API and
  JoinError variant
 
 - Restore PendingDesktopContext::resolve/try_resolve/IntoFuture to the

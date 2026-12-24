@@ -1,7 +1,7 @@
 From d331ceb062253d5ca087995b02a6ddfdb576cdf7 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 21:27:22 +0800
-Subject: [PATCH 170/191] test(desktop): collapse match guard in menubar test
+Subject: [PATCH 170/192] test(desktop): collapse match guard in menubar test
  helper (r6 p2 task 7.1)
 
 ---

@@ -1,7 +1,7 @@
 From 28da5cbd8a279ebddd13736ce8c006664e930a4a Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 21:03:13 +0800
-Subject: [PATCH 164/191] chore(desktop): add renamed OHOS muda/tray-icon path
+Subject: [PATCH 164/192] chore(desktop): add renamed OHOS muda/tray-icon path
  deps and update r6 p2 design (tasks 1.1-1.2)
 
 ---

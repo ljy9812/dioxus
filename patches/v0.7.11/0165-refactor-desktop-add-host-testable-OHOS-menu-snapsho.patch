@@ -1,7 +1,7 @@
 From ad5966403209f33d162dab782add65501362acc6 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 21:04:37 +0800
-Subject: [PATCH 165/191] refactor(desktop): add host-testable OHOS menu
+Subject: [PATCH 165/192] refactor(desktop): add host-testable OHOS menu
  snapshot/error layer, drop menu write coordinator (tasks 2.1-2.4)
 
 ---
