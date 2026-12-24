@@ -1,7 +1,7 @@
 From 5b5b87b0344ee883d1cac1fa684d296f7b26d2f7 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 21:25:58 +0800
-Subject: [PATCH 169/188] feat(desktop): rewrite OHOS examples and CI companion
+Subject: [PATCH 169/189] feat(desktop): rewrite OHOS examples and CI companion
  checks (r6 p2 tasks 6.1-6.4)
 
 ---

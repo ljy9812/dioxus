@@ -1,7 +1,7 @@
 From c17f6e7305894b597bd4145c601050b3603006ac Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:50:15 +0800
-Subject: [PATCH 084/188] fix(asset-resolver): avoid reading rawfile content
+Subject: [PATCH 084/189] fix(asset-resolver): avoid reading rawfile content
  for OHOS existence checks
 
 ---

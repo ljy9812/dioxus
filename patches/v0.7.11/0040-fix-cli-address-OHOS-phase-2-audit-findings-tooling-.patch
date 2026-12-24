@@ -1,7 +1,7 @@
 From cabde08f12eab4840b8df186cfce47f484063874 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 18:07:08 +0800
-Subject: [PATCH 040/188] fix(cli): address OHOS phase 2 audit findings
+Subject: [PATCH 040/189] fix(cli): address OHOS phase 2 audit findings
  (tooling errors, signing paths, test modules)
 
 ---

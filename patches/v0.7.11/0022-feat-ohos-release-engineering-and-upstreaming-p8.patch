@@ -1,7 +1,7 @@
 From d790760c724803730db47a0782c135f466c400d4 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 09:26:14 +0800
-Subject: [PATCH 022/188] feat(ohos): release engineering and upstreaming (p8)
+Subject: [PATCH 022/189] feat(ohos): release engineering and upstreaming (p8)
 
 - Add ohos-release/ohos-release-fat/ohos-release-abort profiles and
   measure-size/release-smoke/perf-baseline scripts with recorded evidence

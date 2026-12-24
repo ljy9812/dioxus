@@ -1,7 +1,7 @@
 From 94312164a0c8568616c93989c20614d5fc01b68b Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 15:44:14 +0800
-Subject: [PATCH 025/188] feat(desktop): isolate OHOS from tokio runtime and
+Subject: [PATCH 025/189] feat(desktop): isolate OHOS from tokio runtime and
  unify URL opening
 
 Use target-specific dioxus-desktop features so OHOS does not enable

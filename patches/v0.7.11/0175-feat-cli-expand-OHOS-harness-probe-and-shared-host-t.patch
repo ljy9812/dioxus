@@ -1,7 +1,7 @@
 From 5a2010d9fad7aeb817b84b78e139b7160274630c Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 23:00:30 +0800
-Subject: [PATCH 175/188] feat(cli): expand OHOS harness probe and shared host
+Subject: [PATCH 175/189] feat(cli): expand OHOS harness probe and shared host
  target table (r6 p5 task 2)
 
 Co-Authored-By: Claude <noreply@anthropic.com>

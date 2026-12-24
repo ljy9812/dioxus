@@ -1,7 +1,7 @@
 From ad3b724ced1e6899e8c1e224817131be6d2424e7 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 19:15:12 +0800
-Subject: [PATCH 147/188] fix(desktop): extend file dialog MIME table and
+Subject: [PATCH 147/189] fix(desktop): extend file dialog MIME table and
  document folder/media limits
 
 ---

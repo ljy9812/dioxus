@@ -1,7 +1,7 @@
 From a420657ae9f38d73a42789a3540a5135b3a23d3e Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 20:32:39 +0800
-Subject: [PATCH 161/188] test(desktop): assert edit handshake rejection status
+Subject: [PATCH 161/189] test(desktop): assert edit handshake rejection status
  codes
 
 ---

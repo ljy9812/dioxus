@@ -1,7 +1,7 @@
 From 9bc9b5939ad62c84bef068381c3005ad2dfaf484 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 21:22:20 +0800
-Subject: [PATCH 168/188] feat(desktop): unify OHOS hooks and default icon
+Subject: [PATCH 168/189] feat(desktop): unify OHOS hooks and default icon
  impls (r6 p2 tasks 5.1-5.5)
 
 ---

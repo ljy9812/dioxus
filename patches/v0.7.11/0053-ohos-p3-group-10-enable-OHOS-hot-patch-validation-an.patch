@@ -1,7 +1,7 @@
 From 610687d4fedf96d7056e3d2adda9e2c9bd98c7b7 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Sat, 19 Dec 2026 20:48:37 +0800
-Subject: [PATCH 053/188] ohos p3 group 10: enable OHOS hot-patch validation
+Subject: [PATCH 053/189] ohos p3 group 10: enable OHOS hot-patch validation
  and normalize lib path
 
 ---

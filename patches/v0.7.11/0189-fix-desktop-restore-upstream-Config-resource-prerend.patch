@@ -1,0 +1,81 @@
+From c2aa2aa527487536a91773ae3fd1c6e558d0874d Mon Sep 17 00:00:00 2001
+From: ljy9810 <longjianyin@h-partners.com>
+Date: Thu, 24 Dec 2026 10:01:55 +0800
+Subject: [PATCH 189/189] fix(desktop): restore upstream Config
+ resource/prerender APIs and DesktopDataTransfer
+
+Restore Config::with_resource_directory, Config::with_prerendered,
+their backing fields, and the DesktopDataTransfer struct to match
+upstream v0.7.11. The fields remain write-only as upstream; restoring
+them preserves the official API surface without runtime behavior change.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ packages/desktop/src/config.rs      | 16 ++++++++++++++++
+ packages/desktop/src/file_upload.rs |  3 +++
+ 2 files changed, 19 insertions(+)
+
+diff --git a/packages/desktop/src/config.rs b/packages/desktop/src/config.rs
+index 52a0f65a0cdc6c63d10ee2efc29bd8ab960877c3..b04ecddcf5dec214619a1fd80c4648aa4e00fffd 100644
+--- a/packages/desktop/src/config.rs
++++ b/packages/desktop/src/config.rs
+@@ -67,7 +67,9 @@ pub struct Config {
+     pub(crate) menu: MenuBuilderState,
+     pub(crate) protocols: Vec<WryProtocol>,
+     pub(crate) asynchronous_protocols: Vec<AsyncWryProtocol>,
++    pub(crate) pre_rendered: Option<String>,
+     pub(crate) disable_context_menu: bool,
++    pub(crate) resource_dir: Option<PathBuf>,
+     pub(crate) data_dir: Option<PathBuf>,
+     pub(crate) custom_head: Option<String>,
+     pub(crate) custom_index: Option<String>,
+@@ -149,7 +151,9 @@ impl Config {
+             menu: MenuBuilderState::Unset,
+             protocols: Vec::new(),
+             asynchronous_protocols: Vec::new(),
++            pre_rendered: None,
+             disable_context_menu: !cfg!(debug_assertions),
++            resource_dir: None,
+             data_dir: None,
+             custom_head: None,
+             custom_index: None,
+@@ -214,6 +218,12 @@ impl Config {
+         self.ohos_window_kind
+     }
+ 
++    /// set the directory from which assets will be searched in release mode
++    pub fn with_resource_directory(mut self, path: impl Into<PathBuf>) -> Self {
++        self.resource_dir = Some(path.into());
++        self
++    }
++
+     /// Set the directory where WebView2 stores its user data (cookies, cache, IndexedDB, etc.).
+     ///
+     /// If not set, Dioxus automatically chooses a sensible default:
+@@ -242,6 +252,12 @@ impl Config {
+         self
+     }
+ 
++    /// Set the pre-rendered HTML content
++    pub fn with_prerendered(mut self, content: String) -> Self {
++        self.pre_rendered = Some(content);
++        self
++    }
++
+     /// Set the event loop to be used
+     pub fn with_event_loop(mut self, event_loop: EventLoop<UserWindowEvent>) -> Self {
+         self.event_loop = Some(event_loop);
+diff --git a/packages/desktop/src/file_upload.rs b/packages/desktop/src/file_upload.rs
+index 94f9c9fabdb9fc3d02583f80b44cd9e0c4c0df34..373e69d91eab6d9888d9b848d15210cc0ed651f4 100644
+--- a/packages/desktop/src/file_upload.rs
++++ b/packages/desktop/src/file_upload.rs
+@@ -743,6 +743,9 @@ impl NativeFileData for DesktopFileData {
+     }
+ }
+ 
++#[allow(dead_code)]
++pub struct DesktopDataTransfer {}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

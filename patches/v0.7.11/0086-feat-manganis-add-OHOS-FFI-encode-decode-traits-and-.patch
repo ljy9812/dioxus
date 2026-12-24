@@ -1,7 +1,7 @@
 From abc7f70beb8c2a433befe72a8d55b984b37f773d Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Mon, 21 Dec 2026 14:51:42 +0800
-Subject: [PATCH 086/188] feat(manganis): add OHOS FFI encode/decode traits and
+Subject: [PATCH 086/189] feat(manganis): add OHOS FFI encode/decode traits and
  JSON unescape
 
 ---

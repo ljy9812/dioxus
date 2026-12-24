@@ -1,7 +1,7 @@
 From c065a356209ac822e9fa54aa8fd4effcbecb484c Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 19:20:49 +0800
-Subject: [PATCH 149/188] fix(desktop): degrade invalid hotkeys, preserve
+Subject: [PATCH 149/189] fix(desktop): degrade invalid hotkeys, preserve
  autostart error causes, document notification and clipboard limits
 
 ---

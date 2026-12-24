@@ -1,7 +1,7 @@
 From a1135f94c4c5a938840a571b673f72d260f2ac95 Mon Sep 17 00:00:00 2001
 From: ljy9810 <longjianyin@h-partners.com>
 Date: Wed, 23 Dec 2026 20:21:25 +0800
-Subject: [PATCH 159/188] fix(ohos): r6 p3 window routing, deep link runtime
+Subject: [PATCH 159/189] fix(ohos): r6 p3 window routing, deep link runtime
  push, and plugin hardening
 
 ---
