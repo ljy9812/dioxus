@@ -111,8 +111,7 @@ pub use assets::AssetRequest;
 pub use config::{Config, WindowCloseBehaviour};
 pub use default_icon::{default_icon, icon_from_memory, icon_from_path};
 pub use desktop_context::{
-    window, DesktopContext, DesktopService, PendingDesktopContext, PendingWindowError,
-    WeakDesktopContext,
+    window, DesktopContext, DesktopService, PendingDesktopContext, WeakDesktopContext,
 };
 pub use event_handlers::WryEventHandler;
 pub use hooks::*;

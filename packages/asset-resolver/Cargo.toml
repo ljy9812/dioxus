@@ -30,6 +30,9 @@ ndk = { version = "0.9.0" }
 ndk-sys = { version = "0.6.0" }
 ndk-context = { version = "0.1.1" }
 
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+tokio = { workspace = true, features = ["rt"], optional = true }
+
 [target.'cfg(target_env = "ohos")'.dependencies]
 openharmony-ability-plugin-resource = { path = "../../../deps-tauri3/openharmony-ability/crates/plugin-resource", optional = true }
 tracing = { workspace = true, optional = true }
@@ -47,6 +50,7 @@ native = [
     "dep:percent-encoding",
     "dep:infer",
     "dep:dioxus-cli-config",
+    "dep:tokio",
     "dep:openharmony-ability-plugin-resource",
     "dep:tracing",
 ]

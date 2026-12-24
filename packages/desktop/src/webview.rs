@@ -879,7 +879,7 @@ impl SynchronousEventResponse {
 pub(crate) struct PendingWebview {
     dom: VirtualDom,
     cfg: Config,
-    sender: futures_channel::oneshot::Sender<Result<DesktopContext, String>>,
+    sender: futures_channel::oneshot::Sender<DesktopContext>,
 }
 
 impl PendingWebview {
@@ -897,7 +897,7 @@ impl PendingWebview {
         let cx = window
             .dom
             .in_scope(ScopeId::ROOT, consume_context::<Rc<DesktopService>>);
-        _ = self.sender.send(Ok(cx));
+        _ = self.sender.send(cx);
 
         window
     }
@@ -911,7 +911,10 @@ impl PendingWebview {
         let window = match WebviewInstance::try_new(cfg, dom, shared.clone(), false) {
             Ok(window) => window,
             Err(error) => {
-                _ = sender.send(Err(error.clone()));
+                // Dropping the sender cancels the pending context so callers
+                // using `try_resolve` observe `Err(Canceled)`.
+                tracing::warn!("failed to create OHOS window: {error}");
+                drop(sender);
                 return Err(error);
             }
         };
@@ -919,7 +922,7 @@ impl PendingWebview {
         let cx = window
             .dom
             .in_scope(ScopeId::ROOT, consume_context::<Rc<DesktopService>>);
-        _ = sender.send(Ok(cx));
+        _ = sender.send(cx);
 
         Ok(window)
     }

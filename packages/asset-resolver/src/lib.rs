@@ -212,6 +212,11 @@ pub enum NativeAssetResolveError {
     /// An I/O error occurred while reading the asset from the filesystem.
     #[error("Failed to read asset: {0}")]
     IoError(#[from] std::io::Error),
+
+    /// The asset resolver failed to complete and could not be joined.
+    #[cfg(all(feature = "native", not(target_env = "ohos")))]
+    #[error("Asset resolver join failed: {0}")]
+    JoinError(tokio::task::JoinError),
 }
 
 /// An error that occurs when resolving an asset on the web.

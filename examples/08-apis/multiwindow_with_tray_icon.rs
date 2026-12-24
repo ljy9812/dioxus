@@ -60,8 +60,8 @@ pub fn app() -> Element {
                 let cfg = Default::default();
                 let pending = window.new_window(VirtualDom::new(popup), cfg);
                 spawn(async move {
-                    if let Err(err) = pending.resolve().await {
-                        dioxus::logger::tracing::warn!("failed to create popup window: {err}");
+                    if let Err(err) = pending.try_resolve().await {
+                        dioxus::logger::tracing::warn!("failed to create popup window: {err:?}");
                     }
                 });
             },

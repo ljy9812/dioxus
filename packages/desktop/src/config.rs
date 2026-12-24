@@ -185,7 +185,8 @@ impl Config {
     /// non-empty label/title, and the app's `module_name`. A label that is
     /// empty or whitespace-only is rejected and makes
     /// `PendingDesktopContext::resolve().await` (and awaiting the pending
-    /// context directly) return `Err(PendingWindowError::Failed(message))`.
+    /// context directly) panic with `"Failed to resolve pending desktop context"`.
+    /// Use `PendingDesktopContext::try_resolve()` to observe `Err(Canceled)`.
     #[cfg(target_env = "ohos")]
     pub fn with_ohos_window_label(mut self, label: impl Into<String>) -> Self {
         self.ohos_window_label = Some(label.into());

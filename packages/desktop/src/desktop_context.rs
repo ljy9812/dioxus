@@ -134,12 +134,13 @@ impl DesktopService {
     /// `new_window` default to `SubWindow`; explicitly creating a `UIAbility`
     /// child window requires a desktop form device, a non-empty label/title and
     /// the app's `module_name`. Invalid configuration or window/webview build
-    /// failure does not crash the app: `PendingDesktopContext::resolve()` and
-    /// `IntoFuture` return `Err(PendingWindowError::Failed(message))`; a closed
-    /// creation event channel returns `Err(PendingWindowError::Canceled)`.
-    /// On OpenHarmony window state persistence is disabled, the main window
-    /// cannot be hidden at the window level, and undecorated windows do not
-    /// display a title.
+    /// failure does not crash the event loop, but the pending context's sender is
+    /// dropped: `PendingDesktopContext::resolve()` (and awaiting the pending
+    /// context directly) panics with `"Failed to resolve pending desktop context"`.
+    /// Use `PendingDesktopContext::try_resolve()` to observe `Err(Canceled)`
+    /// instead. On OpenHarmony window state persistence is disabled, the main
+    /// window cannot be hidden at the window level, and undecorated windows do
+    /// not display a title.
     ///
     /// # Example
     ///
@@ -157,8 +158,7 @@ impl DesktopService {
     /// // Create and wait for the window
     /// let window = dioxus::desktop::window()
     ///     .new_window(dom, Default::default())
-    ///     .await
-    ///     .expect("window creation was canceled");
+    ///     .await;
     /// // Fullscreen the new window
     /// window.set_fullscreen(true);
     /// # }
@@ -428,54 +428,38 @@ fn is_main_thread() -> bool {
 /// let pending_context = dioxus::desktop::window().new_window(dom, Default::default());
 ///
 /// // Wait for the context to be created
-/// let window = pending_context.await.expect("window creation was canceled");
+/// let window = pending_context.await;
 ///
 /// // Now control the window
 /// window.set_fullscreen(true);
 /// # }
 /// ```
 pub struct PendingDesktopContext {
-    pub(crate) receiver: futures_channel::oneshot::Receiver<Result<DesktopContext, String>>,
+    pub(crate) receiver: futures_channel::oneshot::Receiver<DesktopContext>,
 }
-
-/// Error returned when a pending window could not be created.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PendingWindowError {
-    /// The window creation request was canceled before completion.
-    Canceled,
-    /// The window failed to build with the given reason.
-    Failed(String),
-}
-
-impl std::fmt::Display for PendingWindowError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PendingWindowError::Canceled => f.write_str("window creation was canceled"),
-            PendingWindowError::Failed(message) => {
-                write!(f, "window creation failed: {message}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for PendingWindowError {}
 
 impl PendingDesktopContext {
-    /// Resolves the pending context into a [`DesktopContext`].
+    /// Resolve the pending context into a [`DesktopContext`].
     ///
-    /// Returns `Err(PendingWindowError::Failed(_))` when the window failed to
-    /// build and `Err(PendingWindowError::Canceled)` when creation was canceled.
-    pub async fn resolve(self) -> Result<DesktopContext, PendingWindowError> {
-        match self.receiver.await {
-            Ok(Ok(context)) => Ok(context),
-            Ok(Err(message)) => Err(PendingWindowError::Failed(message)),
-            Err(_) => Err(PendingWindowError::Canceled),
-        }
+    /// ## Panics
+    ///
+    /// Panics if the pending context could not be resolved (for example, when
+    /// window creation failed or was canceled). Use [`Self::try_resolve`] to
+    /// handle that case without panicking.
+    pub async fn resolve(self) -> DesktopContext {
+        self.try_resolve()
+            .await
+            .expect("Failed to resolve pending desktop context")
+    }
+
+    /// Try to resolve the pending context into a [`DesktopContext`].
+    pub async fn try_resolve(self) -> Result<DesktopContext, futures_channel::oneshot::Canceled> {
+        self.receiver.await
     }
 }
 
 impl IntoFuture for PendingDesktopContext {
-    type Output = Result<DesktopContext, PendingWindowError>;
+    type Output = DesktopContext;
 
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
 
@@ -562,64 +546,51 @@ mod tests {
         future.as_mut().poll(&mut context)
     }
 
-    /// UT for `PendingDesktopContext::resolve` and `IntoFuture` on a dropped sender.
-    /// # Brief: canceled window creation resolves to `Err(Canceled)` without panic.
+    /// UT for `PendingDesktopContext::try_resolve` and `IntoFuture` on a dropped sender.
+    /// # Brief: canceled window creation resolves to `Err(Canceled)` via `try_resolve`
+    /// and panics through `IntoFuture`.
     #[test]
-    fn ut_pending_desktop_context_resolve_returns_err_when_canceled() {
-        let (sender, receiver) =
-            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
+    fn ut_pending_desktop_context_try_resolve_returns_err_when_canceled() {
+        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
         drop(sender);
         let pending = PendingDesktopContext { receiver };
         assert!(matches!(
-            poll_once(pending.resolve()),
-            Poll::Ready(Err(PendingWindowError::Canceled))
+            poll_once(pending.try_resolve()),
+            Poll::Ready(Err(_canceled))
         ));
 
-        let (sender, receiver) =
-            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
+        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
         drop(sender);
         let pending = PendingDesktopContext { receiver };
-        assert!(matches!(
-            poll_once(pending.into_future()),
-            Poll::Ready(Err(PendingWindowError::Canceled))
-        ));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            poll_once(pending.into_future())
+        }));
+        assert!(
+            outcome.is_err(),
+            "awaiting a canceled pending context must panic"
+        );
     }
 
-    /// UT for `PendingDesktopContext::resolve` with a failed creation message.
-    /// # Brief: a failed build resolves to `Err(Failed(message))` preserving the message.
+    /// UT for `PendingDesktopContext::resolve` panic and pending states.
+    /// # Brief: `resolve` panics when creation was canceled, and a live sender
+    /// leaves `try_resolve` pending.
     #[test]
-    fn ut_pending_desktop_context_resolve_returns_failed_with_message() {
-        let (sender, receiver) =
-            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
-        assert!(sender.send(Err("boom".to_string())).is_ok());
+    fn ut_pending_desktop_context_resolve_panics_when_canceled() {
+        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
+        drop(sender);
         let pending = PendingDesktopContext { receiver };
-        assert!(matches!(
-            poll_once(pending.resolve()),
-            Poll::Ready(Err(PendingWindowError::Failed(message))) if message == "boom"
-        ));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            poll_once(pending.resolve())
+        }));
+        assert!(
+            outcome.is_err(),
+            "resolve on a canceled pending context must panic"
+        );
 
-        let (sender, receiver) =
-            futures_channel::oneshot::channel::<Result<DesktopContext, String>>();
-        assert!(sender.send(Err("boom".to_string())).is_ok());
+        let (sender, receiver) = futures_channel::oneshot::channel::<DesktopContext>();
         let pending = PendingDesktopContext { receiver };
-        assert!(matches!(
-            poll_once(pending.into_future()),
-            Poll::Ready(Err(PendingWindowError::Failed(message))) if message == "boom"
-        ));
-    }
-
-    /// UT for `PendingWindowError` display strings.
-    /// # Brief: canceled and failed variants format with the documented prefixes.
-    #[test]
-    fn ut_pending_window_error_display() {
-        assert_eq!(
-            PendingWindowError::Canceled.to_string(),
-            "window creation was canceled"
-        );
-        assert_eq!(
-            PendingWindowError::Failed("boom".to_string()).to_string(),
-            "window creation failed: boom"
-        );
+        assert!(matches!(poll_once(pending.try_resolve()), Poll::Pending));
+        drop(sender);
     }
 
     /// UT for `drag_outcome` on a fullscreen window.
@@ -682,7 +653,7 @@ mod tests {
     }
 
     /// UT for the pending window cancellation path.
-    /// # Brief: dropping a pending window after a failed send resolves the pending context to Err(Canceled).
+    /// # Brief: dropping a pending window after a failed send resolves `try_resolve` to `Err(Canceled)`.
     #[test]
     fn ut_new_window_send_failure_cancels_pending() {
         let (window, pending) = PendingWebview::new(
@@ -696,8 +667,8 @@ mod tests {
         assert!(!sent);
         assert!(pushed.is_empty());
         assert!(matches!(
-            poll_once(pending.resolve()),
-            Poll::Ready(Err(PendingWindowError::Canceled))
+            poll_once(pending.try_resolve()),
+            Poll::Ready(Err(_canceled))
         ));
     }
 

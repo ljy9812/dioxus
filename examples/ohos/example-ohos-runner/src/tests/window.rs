@@ -133,7 +133,7 @@ async fn resolve_pending(
     pending: dioxus::mobile::PendingDesktopContext,
     wait: Duration,
 ) -> Result<dioxus::mobile::DesktopContext, String> {
-    match timeout::with_timeout(wait, pending.resolve()).await {
+    match timeout::with_timeout(wait, pending.try_resolve()).await {
         Some(Ok(context)) => Ok(context),
         Some(Err(_canceled)) => Err("new_window resolved with Err(Canceled)".to_string()),
         None => Err(format!(
@@ -423,7 +423,7 @@ pub fn visible() -> TestFuture {
             .with_ohos_window_label("   ")
             .with_ohos_window_kind(WindowKind::SubWindow);
         let pending = dioxus::mobile::window().new_window(VirtualDom::new(popup), blank_cfg);
-        match timeout::with_timeout(Duration::from_secs(2), pending.resolve()).await {
+        match timeout::with_timeout(Duration::from_secs(2), pending.try_resolve()).await {
             Some(Err(_canceled)) => {}
             Some(Ok(_context)) => {
                 return TestOutcome::Fail(
