@@ -333,6 +333,6 @@ clippy `-D warnings` 清洁；OHOS-target `cargo check --lib --tests`（tao 与 
 r6 p3（`ohos-adaptation-fixes-r6-p3`）继续修改 `deps-tauri3/{tao,wry,openharmony-ability}`
 的 OHOS 运行时行为（主窗 hide/show/close、运行期深链接、通知授权复检、窗口/协议修复），
 文件清单见 `../UPSTREAM_MATRIX.md` 的「r6 phase summary」与 p3 design D15；companion 仓
-commit 为「同步后回填」（由 PM 执行 clone/copy/commit/push，不在本仓伪造已同步状态）。
+commit 已同步为 `e9f5969d4f6e0fefe2e6fcb5fcd8f0651fe54540`（PM 执行 clone/copy/commit/push，同步 `deps-tauri3/{tao,wry,openharmony-ability,muda,tray-icon}` 全量源码）。
 r6 p4（`ohos-adaptation-fixes-r6-p4`）不修改 `deps-tauri3`。`rwh_04`/`rwh_05` 限制与
 `rwh_06` 支持不变，见 [`rwh-04-05.md`](rwh-04-05.md)。

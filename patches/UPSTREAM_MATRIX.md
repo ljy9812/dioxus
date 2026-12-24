@@ -35,8 +35,9 @@ layout with top-level `muda/`, `tray-icon/`, `tao/`, `wry/` and
 the renamed OHOS path dependencies `muda_ohos` and `tray_icon_ohos`
 (`default-features = false`), and the root `Cargo.toml` has no
 `[patch.crates-io]` (see `openspec/changes/ohos-adaptation-fixes-r6-p2/design.md`
-D15). Companion commit: **同步后回填** (PM performs the companion commit/push
-and records the resulting SHA here and in the p1 Pin table).
+D15). Companion commit: `e9f5969d4f6e0fefe2e6fcb5fcd8f0651fe54540`
+(PM synced `muda/`, `tray-icon/`, `tao/`, `wry/` and `openharmony-ability/`
+from `deps-tauri3` on 2026-12-24; suitable for `OHOS_DEPS_REF`).
 
 ## r6 phase summary (p1–p4)
 
@@ -82,5 +83,8 @@ and records the resulting SHA here and in the p1 Pin table).
 4. Commit and push the companion repository (**PM only**); then backfill the
    companion commit SHA into the p1 Pin table and this file ("同步后回填").
 
-Companion sync status in this repository: **待 PM 同步/提交** (not yet
-performed from this patch-stack regeneration; no push is done here).
+Companion sync status in this repository: **已同步** — companion commit
+`e9f5969d4f6e0fefe2e6fcb5fcd8f0651fe54540` (full source mirror of
+`deps-tauri3/{tao,wry,openharmony-ability,muda,tray-icon}`, excluding build
+artifacts; includes the `plugin-menu`/`plugin-statusbar` Rust+ArkTS updates
+required by the Route A forks).

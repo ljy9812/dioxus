@@ -28,8 +28,9 @@ are pinned separately through `OHOS_DEPS_REPO` / `OHOS_DEPS_REF` (or
 in [`UPSTREAM_MATRIX.md`](UPSTREAM_MATRIX.md): `muda/` (0.19.1) and
 `tray-icon/` (0.24.0) come from r6 p1, while r6 p3 lists the `tao/`, `wry/` and
 `openharmony-ability/` sync files. Companion clone/copy/commit/push is a PM
-step; this repository only records the checklist and the "同步后回填" commit
-placeholder. The main-repo patch series records the `includedPaths` delta and
+step; it has been performed and pinned to commit
+`e9f5969d4f6e0fefe2e6fcb5fcd8f0651fe54540` (recorded in `UPSTREAM_MATRIX.md` and
+the p1 Pin table). The main-repo patch series records the `includedPaths` delta and
 must be regenerated/validated after commits with `generate-patches.ps1` /
 `validate-patches.ps1`.
 
